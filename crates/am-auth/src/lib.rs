@@ -9,6 +9,7 @@
 
 pub mod adi;
 pub mod adi_tables;
+pub mod adi_windows_tables;
 mod fastauth;
 mod gsa;
 mod http;

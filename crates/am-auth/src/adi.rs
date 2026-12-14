@@ -351,6 +351,160 @@ fn android_device_key(state: &[u8]) -> Result<[u8; 16], AuthError> {
     Ok(recover_key(&round_key))
 }
 
+// -- windows (208) grandslam state -------------------------------------------------------
+
+fn windows_device_key(state: &[u8]) -> Result<[u8; 16], AuthError> {
+    use crate::adi_windows_tables as w;
+    if state.len() != 208 {
+        return Err(bad("stato windows208 atteso"));
+    }
+    let maps = [
+        w::WINDOWS_SECONDARY_MAP_0,
+        w::WINDOWS_SECONDARY_MAP_1,
+        w::WINDOWS_SECONDARY_MAP_2,
+        w::WINDOWS_SECONDARY_MAP_3,
+    ];
+    let mut previous: [u8; 16] = w::WINDOWS_SECONDARY_IV.try_into().expect("iv");
+    let mut decoded = vec![0u8; 208];
+    for offset in (0..208).step_by(16) {
+        let plaintext = decrypt(w::WINDOWS_SECONDARY_KEY, &state[offset..offset + 16]);
+        for index in 0..16 {
+            let value = plaintext[index] ^ previous[index] ^ w::WINDOWS_SECONDARY_WHITENING[index];
+            decoded[offset + index] = linear(&maps[index % 4], value);
+        }
+        previous.copy_from_slice(&state[offset..offset + 16]);
+    }
+    let mut value: Vec<u8> = decoded.iter().map(|b| b ^ 5).collect();
+    let mut feedback = value[207]
+        .wrapping_add(value[147])
+        .wrapping_add(value[8])
+        .wrapping_add(value[123]);
+    value[31] = value[31].wrapping_sub(feedback);
+    for destination in w::WINDOWS_MIX_POSITIONS {
+        let at = *destination as usize;
+        let current = value[at];
+        let mixed = match feedback & 7 {
+            3 => current.wrapping_sub(feedback),
+            5 => current.wrapping_add(feedback),
+            6 | 7 => current ^ feedback,
+            _ => current,
+        };
+        value[at] = mixed;
+        feedback = (feedback ^ mixed).wrapping_add(0x6E);
+    }
+    for byte in value.iter_mut() {
+        *byte ^= 5;
+    }
+    let mut round_key = [0u8; 16];
+    for index in 0..16 {
+        let sources = w::WINDOWS_MIXED_SOURCES[index];
+        let mapped = value[sources[1] as usize] ^ value[sources[2] as usize];
+        round_key[index] = w::WINDOWS_MIXED_OFFSETS[index]
+            ^ value[sources[0] as usize]
+            ^ linear(&w::WINDOWS_MIXED_MAP, mapped);
+    }
+    Ok(recover_key(&round_key))
+}
+
+fn windows_hash_round(state: [u32; 8], message: u32, constant: u32) -> [u32; 8] {
+    let [a, b, c, dd, e, f, g, h] = state;
+    let sigma_a = rotr(a, 2)
+        .wrapping_add(rotr(a, 13))
+        .wrapping_sub(rotr(a, 22));
+    let mixed_abc = (a ^ b).wrapping_sub(a ^ c).wrapping_sub(b).wrapping_sub(c);
+    let sigma_e = rotr(e, 6).wrapping_sub(rotr(e, 11)) ^ rotr(e, 25);
+    let mixed_efg = ((f.wrapping_add(e)) ^ e ^ g).wrapping_add(g);
+    let first = (h
+        .wrapping_add(sigma_e)
+        .wrapping_sub(mixed_efg)
+        .wrapping_add(constant))
+        ^ message;
+    let second = sigma_a ^ mixed_abc;
+    [
+        first.wrapping_add(second),
+        a,
+        b,
+        c,
+        dd.wrapping_add(first),
+        e,
+        f,
+        g,
+    ]
+}
+
+fn windows_hash_schedule(oldest: u32, fifteen: u32, seven: u32, two: u32) -> u32 {
+    let first = rotr(fifteen, 7)
+        .wrapping_sub(rotr(fifteen, 18))
+        .wrapping_sub(fifteen >> 3);
+    let second = (rotr(two, 17) ^ rotr(two, 19)).wrapping_add(two >> 10);
+    first.wrapping_sub(second).wrapping_sub(seven) ^ oldest
+}
+
+fn windows_hash_compress(initial: [u32; 8], block: &[u8]) -> [u32; 8] {
+    use crate::adi_windows_tables as w;
+    let mut words = [0u32; 64];
+    for index in 0..16 {
+        words[index] = u32::from_be_bytes([
+            block[index * 4],
+            block[index * 4 + 1],
+            block[index * 4 + 2],
+            block[index * 4 + 3],
+        ]);
+    }
+    for index in 16..64 {
+        words[index] = windows_hash_schedule(
+            words[index - 16],
+            words[index - 15],
+            words[index - 7],
+            words[index - 2],
+        );
+    }
+    let mut state = initial;
+    for index in 0..64 {
+        state = windows_hash_round(state, words[index], w::WINDOWS_HASH_ROUND_CONSTANTS[index]);
+    }
+    state[0] = state[0].wrapping_sub(initial[0]);
+    state[1] = state[1].wrapping_add(initial[1]);
+    state[2] ^= initial[2];
+    state[3] ^= initial[3];
+    state[4] = state[4].wrapping_sub(initial[4]);
+    state[5] = state[5].wrapping_sub(initial[5]);
+    state[6] = state[6].wrapping_sub(initial[6]);
+    state[7] = state[7].wrapping_add(initial[7]);
+    state
+}
+
+fn windows_hash(message: &[u8]) -> [u8; 32] {
+    use crate::adi_windows_tables as w;
+    let mut state: [u32; 8] = w::WINDOWS_HASH_INITIAL.try_into().expect("initial");
+    let complete = message.len() - message.len() % 64;
+    for offset in (0..complete).step_by(64) {
+        state = windows_hash_compress(state, &message[offset..offset + 64]);
+    }
+    let remaining = message.len() - complete;
+    let padded = if remaining < 56 { 64 } else { 128 };
+    let mut tail = vec![0u8; padded];
+    tail[..remaining].copy_from_slice(&message[complete..]);
+    tail[remaining] = 0x80;
+    let bits = (message.len() as u64) * 8;
+    tail[padded - 8..].copy_from_slice(&bits.to_be_bytes());
+    for offset in (0..padded).step_by(64) {
+        state = windows_hash_compress(state, &tail[offset..offset + 64]);
+    }
+    let mut digest = [0u8; 32];
+    for index in 0..8 {
+        digest[index * 4..index * 4 + 4].copy_from_slice(&state[index].to_be_bytes());
+    }
+    digest
+}
+
+fn windows_otp(seed: &[u8; 32], counter: u32, key: &[u8]) -> [u8; 16] {
+    let seed_hash = windows_hash(seed);
+    let second = windows_hash(&expand_digest(&seed_hash));
+    let third = windows_hash(&counter_message(seed, counter));
+    otp_mac([&seed_hash, &second, &third], key)
+}
+
 /// A provisioned device state, as stored in `device.json`.
 #[derive(Debug, Clone)]
 pub struct State {
@@ -369,6 +523,8 @@ pub fn otp_header(state: &State, seconds: u64) -> Result<String, AuthError> {
         (device_key(&state.secondary)?, false, 1u8)
     } else if state.secondary.len() == 384 {
         (android_device_key(&state.secondary)?, true, 4u8)
+    } else if state.secondary.len() == 208 {
+        (windows_device_key(&state.secondary)?, true, 2u8)
     } else {
         return Err(bad("dimensione dello stato non supportata"));
     };
@@ -379,7 +535,11 @@ pub fn otp_header(state: &State, seconds: u64) -> Result<String, AuthError> {
     let second = arithmetic_hash(&expanded);
     let third = arithmetic_hash(&counter_message(&seed, counter));
     let material = [seed_hash.as_slice(), second.as_slice(), third.as_slice()];
-    let payload = otp_mac(material, &key);
+    let payload = if state.secondary.len() == 208 {
+        windows_otp(&seed, counter, &key)
+    } else {
+        otp_mac(material, &key)
+    };
     let mut envelope = vec![0u8, 0, 0, if grandslam { 5 } else { 4 }, 0, 0, 0, 16];
     envelope.extend_from_slice(&payload);
     if grandslam {

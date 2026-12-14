@@ -10,6 +10,7 @@ use crate::srp;
 use crate::AuthError;
 
 pub const URL: &str = "https://gsa.apple.com/grandslam/GsService2";
+pub const LOOKUP: &str = "https://gsa.apple.com/grandslam/GsService2/lookup";
 
 const AGENT: &str = "AMPLibraryAgent/1.7 (Windows 10.0.26300 x64; x64) \
 Chromium/158.0.4370.45 build/156 (dt:2)";
@@ -23,18 +24,6 @@ fn headers() -> reqwest::header::HeaderMap {
     );
     headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
     headers.insert(USER_AGENT, HeaderValue::from_static(AGENT));
-    headers.insert(
-        "X-Apple-Client-Application",
-        HeaderValue::from_static("com.apple.AMPLibraryAgent"),
-    );
-    headers.insert(
-        "X-Apple-Client-Bundle-ID",
-        HeaderValue::from_static("com.apple.AMPLibraryAgent"),
-    );
-    headers.insert(
-        "X-Apple-Client-Build-Version",
-        HeaderValue::from_static("156"),
-    );
     headers.insert("X-Apple-Locale", HeaderValue::from_static("it_IT"));
     headers.insert(
         "X-Apple-I-TimeZone",
@@ -59,34 +48,39 @@ fn data(value: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(value)
 }
 
-/// First message: the SRP public value.
+/// First message: the SRP public value, wrapped in the GrandSlam envelope.
 pub fn init_body(email: &str, public: &[u8]) -> String {
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-<plist version=\"1.0\"><dict>\
-<key>A2k</key><data>{}</data>\
+    envelope(&format!(
+        "<key>A2k</key><data>{}</data>\
 <key>o</key><string>init</string>\
 <key>ps</key><array><string>s2k</string><string>s2k_fo</string></array>\
-<key>u</key><string>{}</string>\
-</dict></plist>",
+<key>u</key><string>{}</string>",
         data(public),
         escape(email)
-    )
+    ))
 }
 
-/// Second message: the proof.
+/// Second message: the proof, in the same envelope.
 pub fn complete_body(email: &str, proof: &[u8], challenge: &str) -> String {
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-<plist version=\"1.0\"><dict>\
-<key>M1</key><data>{}</data>\
+    envelope(&format!(
+        "<key>M1</key><data>{}</data>\
 <key>c</key><string>{}</string>\
 <key>o</key><string>complete</string>\
-<key>u</key><string>{}</string>\
-</dict></plist>",
+<key>u</key><string>{}</string>",
         data(proof),
         escape(challenge),
         escape(email)
+    ))
+}
+
+/// GrandSlam expects `Header` + `Request`, not a bare dictionary.
+fn envelope(request: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<plist version=\"1.0\"><dict>\
+<key>Header</key><dict><key>Version</key><string>1.0.1</string></dict>\
+<key>Request</key><dict>{request}</dict>\
+</dict></plist>"
     )
 }
 
@@ -192,14 +186,23 @@ fn anisette(headers: &mut reqwest::header::HeaderMap, state: &crate::adi::State,
         headers.insert("X-Mme-Device-Id", value);
     }
     // The client environment is what tells Apple which app is calling.
-    headers.insert(
-        "X-MMe-Client-Info",
-        HeaderValue::from_static(
+    // The client fingerprint has to match the profile the state was provisioned for.
+    let (client_info, app_name) = match state.secondary.len() {
+        208 => (
+            "<PC> <Windows;6.2(0,0);9200> <com.apple.AuthKitWin/1 (com.apple.iCloud/1)>",
+            "Setup",
+        ),
+        _ => (
             "<Pixel 8> <Android;14;UQ1A.240205.004> \
 <com.apple.AuthKit/1 (com.apple.android.music/4.9.6)>",
+            "Music",
         ),
+    };
+    headers.insert("X-MMe-Client-Info", HeaderValue::from_static(client_info));
+    headers.insert(
+        "X-Apple-Client-App-Name",
+        HeaderValue::from_static(app_name),
     );
-    headers.insert("X-Apple-Client-App-Name", HeaderValue::from_static("Music"));
     if let Some(agent) = state
         .user_agent
         .as_deref()
@@ -250,6 +253,11 @@ pub async fn sign_in(
 ) -> Result<Answer, AuthError> {
     let client = srp::Client::new(email, password);
     let public = client.public_bytes();
+    // The session has to exist first: Apple ties the SRP exchange to the lookup.
+    let mut lookup_headers = headers();
+    anisette(&mut lookup_headers, state, now);
+    let _ = http.get(LOOKUP).headers(lookup_headers).send().await?;
+
     let mut first = headers();
     anisette(&mut first, state, now);
     let response = http
