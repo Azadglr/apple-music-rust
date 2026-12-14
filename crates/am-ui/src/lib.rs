@@ -1403,7 +1403,17 @@ async fn login_client(
     storefront: am_core::Storefront,
     language: String,
 ) -> Result<am_auth::SignIn, String> {
-    let state = std::fs::read_to_string(auth_device_path())
+    let report = am_auth::provision::ensure_device_state(&data_dir)
+        .await
+        .map_err(|error| format!("preparazione dispositivo non riuscita: {error}"))?;
+    if report.windows_provisioned || report.store_provisioned {
+        tracing::info!(
+            windows = report.windows_provisioned,
+            store = report.store_provisioned,
+            "profili ADI preparati"
+        );
+    }
+    let state = std::fs::read_to_string(data_dir.join("auth_device.json"))
         .map_err(|_| "stato del dispositivo mancante".to_string())?;
     let device = am_auth::adi::State::from_json(&state).map_err(|e| e.to_string())?;
     let mut sign_in = am_auth::SignIn::new(email, password)
@@ -1431,16 +1441,6 @@ async fn login_client(
         }
     }
     Ok(sign_in)
-}
-
-/// Path of the GrandSlam device state used for sign-in.
-///
-/// The provisioning step writes `grandslam.json`; older setups only have `device.json`.
-pub(crate) fn auth_device_path() -> std::path::PathBuf {
-    let data = am_config::Paths::resolve()
-        .map(|paths| paths.data_dir)
-        .unwrap_or_default();
-    data.join("auth_device.json")
 }
 
 /// `Space` between blocks.

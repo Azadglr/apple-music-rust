@@ -3,7 +3,7 @@
 Aggiornato: 2026-12-14. Questo file ÃƒÂ¨ il registro onesto dello stato: cosa ÃƒÂ¨ finito,
 cosa ÃƒÂ¨ in corso, cosa manca, cosa ÃƒÂ¨ rotto e cosa non ÃƒÂ¨ verificabile senza un account.
 
-> **Nota:** la parte più recente è «Aggiornamento 2026-12-14 (quarta parte)» in fondo. Le citazioni storiche di Hiro, wrapper o del limite dei primi 15 secondi sono superate.
+> **Nota:** la parte più recente è «Aggiornamento 2026-12-14 (settima parte): provisioning ADI nativo» in fondo. Le citazioni storiche di Hiro, wrapper, del limite dei primi 15 secondi e dello stato dispositivo preconfezionato sono superate.
 
 ## Come ÃƒÂ¨ stato costruito
 
@@ -215,11 +215,11 @@ Limiti noti di questo giro:
 - Il 2FA non è stato richiesto in una delle prove perché il dispositivo era già considerato fidato; il percorso codice/2FA resta attivo.
 - Lo storefront di catalogo viene ricavato dallo header Store (`143450-2,31` → `it`) subito dopo il login; l'`AppleClient` viene ricreato se l'account appartiene a uno storefront diverso da quello configurato, quindi un altro Apple ID non richiede di impostare a mano il paese prima del primo accesso.
 
-## Build portabile di test (device seed)
+## Build portabile di test (device seed) — storico
 
-- Feature `bundled-device-state` in `am-app`: incorpora `seed/auth_device.json` e `seed/store_device.json` (cartella esclusa da git) e li scrive nella cartella dati al primo avvio solo se mancano entrambi. Nessuna sessione o token di account viene incorporata.
-- Build usata per il test su un altro PC: `RUSTFLAGS="-C target-feature=+crt-static"` e `CARGO_TARGET_DIR=target-portable`, `cargo build -p am-app --release --features bundled-device-state`; l'exe risultante non importa `VCRUNTIME140.dll` né le DLL UCRT.
-- Il meccanismo è solo per prove private: l'exe contiene l'identità dispositivo del PC di origine. Il provisioning ADI nativo per un dispositivo nuovo resta un lavoro aperto.
+La feature `bundled-device-state` e la cartella `seed/` sono state rimosse dopo
+l'implementazione del provisioning ADI nativo. Le build v1/v2 già prodotte restano
+artefatti privati obsoleti e non vanno più usate per collaudare un PC nuovo.
 
 ## Aggiornamento 2026-12-14 (sesta parte): login Store via PET Android
 
@@ -228,3 +228,48 @@ Limiti noti di questo giro:
 - La richiesta del bag usa lo User-Agent Android del profilo store: senza, Apple restituisce il bag Windows (`/auth/v1/native/fast`) e il suffisso musicale manca. Se lo Store risponde `SetUserAndReset` con un altro `x-set-apple-store-front`, il login ritenta una volta con quello storefront.
 - Gli errori Store ora riportano `failureType`, `errorCode`, `action` e `status`, oltre al messaggio Apple.
 - Verifica reale: con la build portabile v2 (stesso seed dispositivo, altro PC e altro Apple ID) il login dalla UI è riuscito. La v2 include il nuovo canale Store Android via PET oltre a classico e fast; senza il log del PC di test non è registrato quale dei tre canali abbia effettivamente risposto.
+
+## Aggiornamento 2026-12-14 (settima parte): provisioning ADI nativo
+
+Lo stato dispositivo non è più un prerequisito: al primo accesso l'app lo crea da sé,
+in Rust, senza Hiro, Python o seed.
+
+Implementato:
+
+- `am-auth::adi_provisioning`: parser delle tabelle request/end, decodifica delle
+  matrici e delle chiavi di risposta (con verifica dello schedule AES-128), chiave e
+  payload PTM autenticati, digest hardware e sessione Store/GrandSlam. Le tabelle e gli
+  algoritmi di adjust sono un port generato da Hiro; i vettori di parità stanno in
+  `testdata/adi_provisioning_vector.json`.
+- `am-auth::identity`: identità Store generata per installazione (`android_id` casuale,
+  GUID a 111 caratteri, store GUID a 12 caratteri, device id, user-agent/client-info
+  Android). Il primo segmento del GUID usa un digest strutturale del progetto, non il
+  digest del device-key-engine: i client KBSync/SBSync non fanno parte di questa app.
+- `am-auth::provision`: client HTTPS dedicato (GSA lookup, bag Store, start/finish),
+  costruzione dei profili Windows (208 byte) e Store (272 byte), scrittura di
+  `auth_device.json`, `store_device.json` e `identity.json`; `ensure_device_state`
+  provisiona solo i file mancanti e non li sovrascrive.
+- UI e CLI chiamano il provisioning prima di `SignIn`; `FpsKeySource` carica i profili
+  quando servono, quindi l'app si avvia anche su una cartella dati vuota.
+- Rimossi la feature `bundled-device-state`, `seed.rs` e le istruzioni relative al seed.
+
+Verifica eseguita:
+
+- `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo fmt --all --check`.
+- Provisioning live da directory vuota: profili Windows e Store creati e parsabili,
+  stato Store (272) e GrandSlam (208) coerenti; `identity.json` generato.
+- Con il profilo Windows nativo una richiesta GSA con credenziali finte arriva al
+  controllo account (`ec=-20970`), non a un rifiuto del dispositivo; con il profilo
+  Store nativo il login classico con credenziali finte risponde `errorCode=-20101`
+  (credenziali), non un errore di dispositivo.
+- La prova completa con un account reale su un PC/cartella dati puliti è ancora da fare:
+  serve la password dell'account e va eseguita dalla UI.
+
+Note:
+
+- ogni installazione nuova su un PC può occupare un ulteriore slot dispositivo
+  dell'account;
+- i moduli `am-auth` derivano da Hiro (AGPL-3.0-only): vedi
+  `LICENSE-THIRD-PARTY.md` e `crates/am-auth/LICENSE-hiro` prima di distribuire un
+  binario.

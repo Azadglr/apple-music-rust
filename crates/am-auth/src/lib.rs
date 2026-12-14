@@ -8,12 +8,17 @@
 //! player uses.
 
 pub mod adi;
+mod adi_provisioning;
+mod adi_provisioning_adjust;
+mod adi_provisioning_tables;
 pub mod adi_tables;
 pub mod adi_windows_tables;
 mod fastauth;
 pub mod fps;
 mod gsa;
 mod http;
+pub mod identity;
+pub mod provision;
 pub mod sap;
 mod sap_tables;
 pub mod session;

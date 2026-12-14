@@ -8,7 +8,8 @@ audio lo consente, automix con analisi BPM/tonalità, interfaccia Iced.
 > con uscita bit-perfect verificata su 24-bit/48 kHz e 24-bit/192 kHz. FairPlay è gestito
 > interamente in Rust: il client costruisce l'SPC v2, richiede il CKC al servizio FPS di
 > Apple, lo scarta con la chiave di sessione e decifra i campioni `cbcs`; non serve
-> Python, né un servizio di chiavi esterno.
+> Python, né un servizio di chiavi esterno. Anche il provisioning ADI del dispositivo
+> avviene in Rust al primo accesso, senza file dispositivo preconfezionati.
 
 ## Perché esiste
 
@@ -24,6 +25,9 @@ I dettagli, le fonti e i limiti sono in [docs/FEASIBILITY.md](docs/FEASIBILITY.m
 
 - **Apple Music**: accesso con developer token + `media-user-token`, ricerca, album,
   artisti, playlist, libreria, preferiti, testi sincronizzati.
+- **Dispositivo automatico**: al primo accesso il client crea da sé i profili ADI
+  Windows e Store, con entropia hardware, selector e nonce nuovi; nessun seed e nessun
+  passaggio Python.
 - **FairPlay nativo**: SPC v2 e CKC gestiti in Rust, firma SAP della sessione Store,
   chiavi per traccia richieste al servizio FPS di Apple e decifratura `cbcs`
   (AES-128-CBC con sottocampioni) campione per campione.
@@ -45,9 +49,6 @@ I dettagli, le fonti e i limiti sono in [docs/FEASIBILITY.md](docs/FEASIBILITY.m
 
 ## Cosa non fa (ancora)
 
-- Il provisioning ADI di un nuovo dispositivo non è ancora incluso: l'app usa uno stato
-  già provisionato (`auth_device.json`, `store_device.json`, `identity.json`) nella
-  cartella dati. Login e riproduzione non dipendono più da Python.
 - L'accesso con il solo cookie `media-user-token` consente il catalogo ma non la
   riproduzione: il servizio FPS richiede la sessione Store ottenuta con email e password.
 - Nessun download offline persistente dei brani Apple.
@@ -61,7 +62,7 @@ I dettagli, le fonti e i limiti sono in [docs/FEASIBILITY.md](docs/FEASIBILITY.m
 - Rust stabile ≥ 1.82.
 - Windows 10/11 con MSVC, oppure Linux con `libasound2-dev` e `pkg-config`.
 - Account Apple Music con abbonamento attivo.
-- Uno stato dispositivo ADI già provisionato nella cartella dati (vedi sopra).
+- Connessione a internet al primo accesso, per il provisioning del dispositivo.
 
 ## Compilare
 
@@ -89,20 +90,13 @@ launcher `avvia.cmd` non richiede cargo.
 Configurazione: `%APPDATA%\apple-music-rust\AppleMusicRust\config.toml`
 (Windows) o `~/.config/apple-music-rust/config.toml` (Linux).
 
-### Build di test per un altro PC
-
-Per provare l'app su un altro computer senza copiare a mano lo stato dispositivo,
-esiste una build privata che incorpora i due profili ADI provisionati. I file vanno
-messi in `seed/` (escluso da git) e la build si fa con
-`cargo build -p am-app --release --features bundled-device-state`: al primo avvio
-l'exe li scrive nella cartella dati solo se mancano entrambi. Non contiene sessione,
-token o password di account. **Non distribuire** un exe così: contiene l'identità
-dispositivo; per la distribuzione serve il provisioning ADI nativo, ancora mancante.
-
 ## Accedere all'account
 
-Serve un abbonamento attivo e uno stato dispositivo ADI provisionato. L'accesso
-consigliato usa email e password Apple ID (SRP, con codice a due fattori se richiesto).
+Serve un abbonamento attivo. L'accesso consigliato usa email e password Apple ID
+(SRP, con codice a due fattori se richiesto). Al primo accesso il client provisiona da
+sé i profili dispositivo (`auth_device.json`, `store_device.json`) e l'identità locale
+(`identity.json`), poi salva la sessione. Al primo utilizzo su un PC nuovo l'account può
+occupare un ulteriore slot dispositivo.
 
 Da terminale:
 
@@ -139,6 +133,7 @@ crates/
   am-analysis    DSP offline: BPM, tonalità, energia, loudness, struttura
   am-automix     pianificazione transizioni, WSOLA
   am-applemusic  token, client API, manifest, chiavi FPS, streaming+decifratura, testi
+  am-auth        SRP, GSA/ADI, provisioning nativo, FPS
   am-catalog     facciata neutra su Apple e libreria locale
   am-local       scansione e import
   am-meta        tag e artwork
@@ -160,8 +155,12 @@ cargo fmt --all --check
 
 ## Licenza
 
-MIT OR Apache-2.0. Il crate `am-fps` è un port in Rust di parti di
-[kotone](https://pypi.org/project/kotone/) (MIT, WorldObservationLog); il testo della
-licenza originale è in `crates/am-fps/LICENSE-kotone`.
+MIT OR Apache-2.0 per il codice del progetto. Il crate `am-fps` è un port in Rust di
+parti di [kotone](https://pypi.org/project/kotone/) (MIT, WorldObservationLog); il testo
+della licenza originale è in `crates/am-fps/LICENSE-kotone`. Il protocollo ADI e il
+provisioning in `am-auth` derivano dal codice di
+[hiro](https://github.com/WorldObservationLog/hiro) (AGPL-3.0-only): prima di
+distribuire un binario che include queste parti vanno rispettati gli obblighi AGPL.
+Dettagli in [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md).
 
 Apple Music è un marchio di Apple Inc. Questo progetto non è affiliato ad Apple.

@@ -16,7 +16,7 @@ Data dello studio: 2026-12-14. Ambito: app desktop nativa Rust, Windows 10/11 e 
 > **Aggiornamento 2026-12-14.** La sezione 4 e le parti su Temari e sul servizio
 > `wrapper` sono storiche. Il percorso effettivamente implementato è FairPlay Streaming
 > standard (SPC v2 → CKC → AES-128-CBC `cbcs`) in `am-fps`, senza wrapper né Python;
-> dettagli e verifiche in `DEVELOPMENT.md`, quarta parte.
+> dettagli e verifiche in `DEVELOPMENT.md`, quarta e settima parte.
 
 ---
 
@@ -321,10 +321,11 @@ resta verificato solo a 48 kHz: le rese 88.2–192 kHz non sono ancora state pro
 
 | Componente | Licenza | Uso |
 |---|---|---|
-| Temari | MIT | vendorizzato in `crates/am-fairplay`, avviso conservato |
+| hiro | AGPL-3.0-only | porte e riuso di protocolli ADI/SAP/login/provisioning in `crates/am-auth`, avviso in `LICENSE-THIRD-PARTY.md` |
+| kotone | MIT | port di FairPlay Streaming in `crates/am-fps`, avviso in `crates/am-fps/LICENSE-kotone` |
 | AppleMusicDecrypt | AGPL-3.0 | solo riferimento architetturale (nessun codice copiato) |
 | Sidra | Blue Oak 1.0.0 | solo riferimento UX |
-| Progetto | MIT OR Apache-2.0 | — |
+| Progetto | MIT OR Apache-2.0 | codice originale; i moduli derivati da hiro restano AGPL-3.0-only |
 
 ---
 

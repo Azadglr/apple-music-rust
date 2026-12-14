@@ -1,17 +1,29 @@
-# Vendored code
+# Third-party and derived code
 
-## Temari — `crates/am-fairplay`
+## hiro — parts of `crates/am-auth`
 
-- Upstream: https://github.com/WorldObservationLog/Temari
-- License: MIT (full text in `crates/am-fairplay/LICENSE-temari`)
-- What was taken: the whole library, minus the C ABI module, which we do not need.
-- What was changed: crate name, module visibility, a typed error for template parsing,
-  a base64 encoder for tests, and `Debug` derives.
+- Upstream: <https://github.com/WorldObservationLog/hiro>
+- License: **AGPL-3.0-only**; the full text is in `crates/am-auth/LICENSE-hiro`.
+- What was taken: the Apple device protocol code that this project ports to Rust,
+  including ADI/Anisette state and Windows device parameters, the SAP setup handshake,
+  Store/GrandSlam authentication, and the ADI provisioning tables, hardware-digest
+  adjustment/mixer and provisioning sessions. The port keeps the reference constants
+  and packet layouts.
+- What was changed: Rust types and error handling, our own HTTP/plist layer, the
+  `identity.json`/profile layout and the first-run provisioning flow. The provisioning
+  vectors in `testdata/adi_provisioning_vector.json` were generated from the reference
+  implementation and are used as a parity check.
+- What this means: these modules remain under AGPL-3.0-only. The MIT OR Apache-2.0
+  grant of the project applies to original code, not to the hiro-derived portions. A
+  binary or source distribution that combines the hiro-derived modules with the rest
+  of the project must comply with AGPL-3.0.
 
-## Preshare context — `assets/prefetch_template.json`
+## kotone — `crates/am-fps`
 
-Captured from the wrapper key service; content-independent FairPlay preshare context.
-It is data, not code, and is redistributed as part of the build.
+- Upstream: <https://pypi.org/project/kotone/>
+- License: MIT (full text in `crates/am-fps/LICENSE-kotone`)
+- What was taken: the FairPlay Streaming SPC v2 / CKC / `cbcs` algorithms, ported to
+  Rust and split into the modules listed in `crates/am-fps/src/lib.rs`.
 
 ## References (no code copied)
 
@@ -19,6 +31,8 @@ It is data, not code, and is redistributed as part of the build.
 |---|---|---|
 | AppleMusicDecrypt | AGPL-3.0 | architecture, manifest grammar, protocol details |
 | Sidra | Blue Oak 1.0.0 | UX and desktop behaviour |
+| Temari | MIT | early FairPlay analysis (now historical) |
+| wrapper | AGPL-3.0 | early FairPlay context investigation (now historical) |
 
 The licence text of AppleMusicDecrypt is kept in `docs/APPLEMUSICDECRYPT-LICENSE.txt`
 for reference even though no source was copied.

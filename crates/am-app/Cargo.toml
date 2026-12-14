@@ -7,15 +7,6 @@ license.workspace = true
 repository.workspace = true
 description = "Application binary."
 
-[features]
-# Test-only: embeds the two provisioned ADI profiles from the repository's
-# (gitignored) seed/ directory so a fresh Windows profile can sign in. Never
-# distribute a binary built with this feature.
-bundled-device-state = []
-
-[dev-dependencies]
-tempfile.workspace = true
-
 [[bin]]
 name = "apple-music-rust"
 path = "src/main.rs"

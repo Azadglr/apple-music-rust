@@ -28,35 +28,19 @@ pub trait KeySource: Send + Sync {
 /// cached next to the session.
 pub struct FpsKeySource {
     http: Client,
-    store_device: am_auth::adi::State,
-    windows_device: Option<am_auth::adi::State>,
     session: SessionStore,
     cert_path: PathBuf,
     cert: tokio::sync::OnceCell<Vec<u8>>,
 }
 
 impl FpsKeySource {
-    pub fn new(
-        http: Client,
-        store_device: am_auth::adi::State,
-        session: SessionStore,
-        cert_path: PathBuf,
-    ) -> Self {
+    pub fn new(http: Client, session: SessionStore, cert_path: PathBuf) -> Self {
         Self {
             http,
-            store_device,
-            windows_device: None,
             session,
             cert_path,
             cert: tokio::sync::OnceCell::new(),
         }
-    }
-
-    /// Adds the Windows GrandSlam ADI state used by sessions minted through the
-    /// Windows fast Store login.
-    pub fn with_windows_device(mut self, device: am_auth::adi::State) -> Self {
-        self.windows_device = Some(device);
-        self
     }
 
     async fn certificate(&self) -> Result<Vec<u8>> {
@@ -92,11 +76,23 @@ impl KeySource for FpsKeySource {
         let store = session.store.as_ref().ok_or_else(|| {
             AppleError::KeySource("sessione store assente: accedi con email e password".into())
         })?;
+        let data_dir = self.session.path().parent().ok_or_else(|| {
+            AppleError::KeySource("cartella dati della sessione sconosciuta".into())
+        })?;
+        let store_text =
+            std::fs::read_to_string(data_dir.join("store_device.json")).map_err(|_| {
+                AppleError::KeySource("stato dispositivo store mancante: accedi".into())
+            })?;
+        let store_device = am_auth::adi::State::from_json(&store_text)
+            .map_err(|error| AppleError::KeySource(format!("stato store non valido: {error}")))?;
+        let windows_device = std::fs::read_to_string(data_dir.join("auth_device.json"))
+            .ok()
+            .and_then(|text| am_auth::adi::State::from_json(&text).ok());
         let cert = self.certificate().await?;
         am_auth::fps::fetch_content_key(
             &self.http,
-            &self.store_device,
-            self.windows_device.as_ref(),
+            &store_device,
+            windows_device.as_ref(),
             store,
             &cert,
             adam_id,
@@ -119,16 +115,6 @@ mod tests {
     fn key_source_describes_itself() {
         let source = FpsKeySource::new(
             Client::new(),
-            am_auth::adi::State {
-                profile_data: Vec::new(),
-                secondary: Vec::new(),
-                encrypted_seed: Vec::new(),
-                routing_info: None,
-                local_user_hash: None,
-                device_id: None,
-                guid: None,
-                user_agent: None,
-            },
             SessionStore::new(PathBuf::from("missing.json")),
             PathBuf::from("cert.der"),
         );

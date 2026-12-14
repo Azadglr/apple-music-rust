@@ -27,8 +27,6 @@ use am_ui::Services;
 use anyhow::{bail, Context, Result};
 use tracing_subscriber::EnvFilter;
 
-mod seed;
-
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Hooks stdout/stderr back onto the parent terminal for a windowed build.
@@ -93,9 +91,6 @@ fn main() -> Result<()> {
         .ensure()
         .context("cannot create the configuration directories")?;
     init_logging(&paths)?;
-    if seed::seed_device_state(&paths.data_dir).context("preparazione dello stato dispositivo")? {
-        tracing::info!("stato dispositivo ADI inizializzato dalla build di test");
-    }
 
     let (mut config, warnings) = Config::load(&paths.config_file);
     for warning in &warnings {
@@ -349,33 +344,15 @@ fn build_client(config: &Config, storefront: Storefront) -> Result<am_applemusic
     Ok(am_applemusic::AppleClient::new(client_config)?)
 }
 
-/// Picks the key source, preferring the configured service.
 fn build_key_source(
     session: &am_applemusic::SessionStore,
 ) -> Result<Arc<dyn am_applemusic::KeySource>> {
     let paths = am_config::Paths::resolve()?;
-    let device_path = paths.data_dir.join("store_device.json");
-    let device_text = std::fs::read_to_string(&device_path).with_context(|| {
-        format!(
-            "stato dispositivo store mancante in {}",
-            device_path.display()
-        )
-    })?;
-    let device = am_auth::adi::State::from_json(&device_text)
-        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    let mut source = am_applemusic::FpsKeySource::new(
+    Ok(Arc::new(am_applemusic::FpsKeySource::new(
         reqwest::Client::new(),
-        device,
         session.clone(),
         paths.data_dir.join("fps_cert.der"),
-    );
-    let windows_path = paths.data_dir.join("auth_device.json");
-    if let Ok(text) = std::fs::read_to_string(&windows_path) {
-        if let Ok(state) = am_auth::adi::State::from_json(&text) {
-            source = source.with_windows_device(state);
-        }
-    }
-    Ok(Arc::new(source))
+    )))
 }
 
 // -- account commands -----------------------------------------------------
@@ -817,6 +794,19 @@ async fn login_with_password(
     email: &str,
     password: String,
 ) -> Result<()> {
+    let data_dir = store
+        .path()
+        .parent()
+        .context("cartella dati della sessione sconosciuta")?;
+    let report = am_auth::provision::ensure_device_state(data_dir)
+        .await
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    if report.windows_provisioned || report.store_provisioned {
+        println!(
+            "Dispositivo ADI preparato (Windows={}, Store={}).",
+            report.windows_provisioned, report.store_provisioned
+        );
+    }
     let state_path = auth_device_path();
     let state_text = std::fs::read_to_string(&state_path).with_context(|| {
         format!(

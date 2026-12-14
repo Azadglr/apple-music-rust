@@ -20,8 +20,6 @@ async fn main() -> anyhow::Result<()> {
         PathBuf::from(std::env::var("APPDATA")?).join("apple-music-rust/AppleMusicRust/data");
     let store = SessionStore::new(data.join("session.json"));
     let session = store.load().expect("login first");
-    let device =
-        am_auth::adi::State::from_json(&std::fs::read_to_string(data.join("store_device.json"))?)?;
     let client = am_applemusic::AppleClient::new(am_applemusic::ClientConfig {
         storefront: am_core::Storefront::new(
             session.storefront.clone().unwrap_or_else(|| "it".into()),
@@ -32,7 +30,6 @@ async fn main() -> anyhow::Result<()> {
     client.sign_in().await?;
     let keys: Arc<dyn KeySource> = Arc::new(FpsKeySource::new(
         client.http_client(),
-        device,
         store,
         data.join("fps_cert.der"),
     ));

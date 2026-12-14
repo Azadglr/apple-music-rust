@@ -783,8 +783,7 @@ async fn media_token(
         })
 }
 
-#[allow(dead_code)]
-fn utc_stamp(seconds: u64) -> String {
+pub(crate) fn utc_stamp(seconds: u64) -> String {
     let days = seconds / 86_400;
     let rest = seconds % 86_400;
     let (year, month, day) = civil_from_days(days as i64);
