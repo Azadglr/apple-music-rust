@@ -286,11 +286,13 @@ Verifica eseguita:
   nessun file dispositivo creato all'avvio. Conferma che il caricamento differito dei
   profili in `FpsKeySource` non blocca più il primo avvio.
 - Prova UI reale dopo il reset: al primo invio del login il log dell'app ha registrato
-  `profili ADI preparati windows=true store=true` e sono comparsi `auth_device.json`,
-  `store_device.json` e `identity.json`. Al momento dell'osservazione la sessione non
-  era ancora stata salvata (login/2FA non concluso).
-- La prova completa con un account reale su un PC/cartella dati puliti è ancora da fare:
-  serve la password dell'account e va eseguita dalla UI.
+  `profili ADI preparati windows=true store=true`; sono comparsi `auth_device.json`,
+  `store_device.json` e `identity.json` e, a login concluso, `session.json`.
+- Verifica della sessione appena creata: `--whoami` risponde credenziali valide,
+  storefront `it`; la sessione Store contiene lo stesso GUID del nuovo
+  `store_device.json`, coerente con `identity.json`, con storefront Store
+  `143450-2,31`; `--probe 1488408568 --seconds 3` dà ALAC 44100/24, FairPlay nativo e
+  esito OK. Il collaudo con un account reale da cartella dati vuota è quindi riuscito.
 
 Note:
 

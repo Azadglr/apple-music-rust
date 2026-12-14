@@ -9,7 +9,8 @@ audio lo consente, automix con analisi BPM/tonalità, interfaccia Iced.
 > interamente in Rust: il client costruisce l'SPC v2, richiede il CKC al servizio FPS di
 > Apple, lo scarta con la chiave di sessione e decifra i campioni `cbcs`; non serve
 > Python, né un servizio di chiavi esterno. Anche il provisioning ADI del dispositivo
-> avviene in Rust al primo accesso, senza file dispositivo preconfezionati.
+> avviene in Rust al primo accesso, senza file dispositivo preconfezionati: il
+> percorso è stato verificato da cartella dati vuota con un account reale.
 
 ## Perché esiste
 
