@@ -79,7 +79,13 @@ pub async fn exchange(
         use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
         request.insert(CONTENT_TYPE, HeaderValue::from_static("application/x-apple-plist"));
         request.insert(ACCEPT, HeaderValue::from_static("*/*"));
-        request.insert(USER_AGENT, HeaderValue::from_static("iCloud/7.4"));
+        request.insert(
+            USER_AGENT,
+            HeaderValue::from_static(
+                "AMPLibraryAgent/1.7 (Windows 10.0.26300 x64; x64) \
+Chromium/158.0.4370.45 build/156 (dt:2)",
+            ),
+        );
         request.insert(
             "X-Apple-Client-Application",
             HeaderValue::from_static("com.apple.AMPLibraryAgent"),
@@ -97,13 +103,10 @@ pub async fn exchange(
         if let Some(value) = state.local_user_hash.clone().filter(|v| !v.is_empty()) {
             put(&mut request, "X-Apple-I-MD-LU", value);
         }
-        if let Some(value) = state.device_id.clone().filter(|v| !v.is_empty()) {
-            put(&mut request, "X-Mme-Device-Id", value);
-        }
         put(&mut request, "X-Apple-I-Client-Time", utc_stamp(now));
         put(&mut request, "X-Apple-I-TimeZone", "UTC".into());
         put(&mut request, "X-Apple-Locale", "en_US".into());
-        put(&mut request, "X-Apple-Tz", "3600".into());
+        put(&mut request, "X-Apple-Tz", "28800".into());
         put(&mut request, "X-DSID", dsid.to_string());
         // The store channel needs its own device headers alongside the account ones.
         put(&mut request, "X-Apple-AMD", crate::adi::otp_header(store, now)?);
@@ -113,13 +116,13 @@ pub async fn exchange(
 
     let payload = body(email, guid, pet);
     // Apple only accepts the store login when it carries a SAP signature.
-    let signature = {
-        const CERT: &str = "https://s.mzstatic.com/sap/setupCert.plist";
-        const SETUP: &str = "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy";
-        let session = crate::sap::open(http, CERT, SETUP).await?;
-        session.sign(payload.as_bytes())?
-    };
-    {
+    if std::env::var_os("AM_NO_SAP").is_none() {
+        let signature = {
+            const CERT: &str = "https://s.mzstatic.com/sap/setupCert.plist";
+            const SETUP: &str = "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy";
+            let session = crate::sap::open(http, CERT, SETUP).await?;
+            session.sign(payload.as_bytes())?
+        };
         use base64::Engine as _;
         let encoded = base64::engine::general_purpose::STANDARD.encode(&signature);
         if let Ok(value) = reqwest::header::HeaderValue::from_str(&encoded) {
@@ -145,6 +148,11 @@ pub async fn exchange(
         .await?;
     let status = response.status().as_u16();
     let text = response.text().await?;
+    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
+        let mut path = std::path::PathBuf::from(&target);
+        path.set_extension("store-resp");
+        let _ = std::fs::write(path, &text);
+    }
     if status != 200 {
         return Err(AuthError::Unexpected(
             status,
@@ -156,10 +164,10 @@ pub async fn exchange(
         .or_else(|| field(&text, "music-user-token"))
         .or_else(|| field(&text, "passwordToken"))
         .ok_or_else(|| {
-            AuthError::Unexpected(
-                200,
-                format!("store senza token: {}", text.chars().take(200).collect::<String>()),
-            )
+            let reason = field(&text, "customerMessage")
+                .or_else(|| field(&text, "message"))
+                .unwrap_or_else(|| text.chars().take(160).collect::<String>());
+            AuthError::Unexpected(200, format!("store senza token: {reason}"))
         })?;
     Ok(StoreToken {
         token,

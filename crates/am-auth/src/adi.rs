@@ -514,6 +514,8 @@ pub struct State {
     pub routing_info: Option<String>,
     pub local_user_hash: Option<String>,
     pub device_id: Option<String>,
+    /// Windows machine guid in dotted form, as the store login expects.
+    pub guid: Option<String>,
     pub user_agent: Option<String>,
 }
 
@@ -586,6 +588,7 @@ impl State {
             routing_info: text_of(&value, "routing_info"),
             local_user_hash: text_of(&value, "local_user_hash"),
             device_id: text_of(&value, "device_id"),
+            guid: text_of(&value, "guid"),
             user_agent: text_of(&value, "user_agent"),
         })
     }
