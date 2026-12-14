@@ -104,6 +104,7 @@ pub enum Message {
     SearchChanged(String),
     SearchSubmitted,
     SearchDone(Result<SearchResults, String>),
+    QualitiesLoaded(Vec<(String, QualityTier)>),
     RefreshLibrary,
     LibraryLoaded(Box<LibrarySnapshot>),
     OpenAlbum(String),
@@ -151,6 +152,7 @@ pub enum Message {
     Scanned(Result<String, String>),
     ImportFolder,
     FolderPicked(Option<PathBuf>),
+    FolderChanged(String),
     ArtworkLoaded {
         url: String,
         bytes: Vec<u8>,
@@ -226,6 +228,9 @@ pub struct App {
     wrapper_input: String,
     account_busy: bool,
     account_note: Option<String>,
+    folder_input: String,
+    /// Measured tier per track id, filled in the background after a search.
+    quality_hint: HashMap<String, QualityTier>,
 }
 
 impl App {
@@ -265,6 +270,8 @@ impl App {
             wrapper_input: config.apple_music.wrapper_url.clone().unwrap_or_default(),
             account_busy: false,
             account_note: None,
+            folder_input: String::new(),
+            quality_hint: HashMap::new(),
         };
         (
             app,
@@ -315,9 +322,25 @@ impl App {
                 );
             }
             Message::SearchDone(result) => match result {
-                Ok(results) => self.results = Some(results),
+                Ok(results) => {
+                    let ids: Vec<String> = results
+                        .tracks
+                        .iter()
+                        .take(40)
+                        .map(|t| t.id.0.clone())
+                        .collect();
+                    self.results = Some(results);
+                    return self.probe_qualities(ids);
+                }
                 Err(e) => self.error = Some(e),
             },
+            Message::QualitiesLoaded(rows) => {
+                for (id, tier) in rows {
+                    if tier != QualityTier::Unknown {
+                        self.quality_hint.insert(id, tier);
+                    }
+                }
+            }
             Message::RefreshLibrary => {
                 let catalog = self.services.catalog.clone_refs();
                 let db = self.services.catalog.db().clone();
@@ -544,8 +567,15 @@ impl App {
                 }
                 Err(e) => self.error = Some(e),
             },
+            Message::FolderChanged(value) => self.folder_input = value,
             Message::ImportFolder => {
-                return Task::perform(async move { rfd_like_pick().await }, Message::FolderPicked)
+                let path = self.folder_input.trim().to_string();
+                if path.is_empty() {
+                    self.status =
+                        Some("incolla il percorso di una cartella nelle impostazioni".into());
+                    return Task::none();
+                }
+                return Task::done(Message::FolderPicked(Some(PathBuf::from(path))));
             }
             Message::FolderPicked(Some(path)) => {
                 let db = self.services.catalog.db().clone();
@@ -770,6 +800,43 @@ impl App {
         Task::batch([art, load])
     }
 
+    /// Resolves the real quality of `ids` in the background, a few at a time.
+    ///
+    /// Search results start with no measured quality: badges only appear once Apple's
+    /// manifest has actually been read, never from a guess.
+    fn probe_qualities(&mut self, ids: Vec<String>) -> Task<Message> {
+        let Some(client) = self.services.apple.read().clone() else {
+            return Task::none();
+        };
+        let pending: Vec<String> = ids
+            .into_iter()
+            .filter(|id| !self.quality_hint.contains_key(id))
+            .collect();
+        if pending.is_empty() {
+            return Task::none();
+        }
+        let concurrency = 6;
+        Task::perform(
+            async move {
+                use futures_util::stream::StreamExt;
+                let results = futures_util::stream::iter(pending.into_iter().map(move |id| {
+                    let client = client.clone();
+                    async move {
+                        let qualities = am_applemusic::account::available_qualities(&client, &id)
+                            .await
+                            .unwrap_or_default();
+                        (id, QualityTier::from_source(qualities.first()))
+                    }
+                }))
+                .buffer_unordered(concurrency)
+                .collect::<Vec<_>>()
+                .await;
+                results
+            },
+            Message::QualitiesLoaded,
+        )
+    }
+
     /// Starts loading artwork in the background; already-cached urls are skipped.
     fn load_artwork(&mut self, artwork: Option<&Artwork>) -> Task<Message> {
         let Some(artwork) = artwork else {
@@ -797,6 +864,22 @@ impl App {
 
     fn tier(&self) -> QualityTier {
         QualityTier::from_source(self.path.source.as_ref())
+    }
+
+    /// Tier to badge a track with: the measured one, or the hint read from its manifest.
+    pub(crate) fn tier_of(&self, track: &Track) -> QualityTier {
+        let measured = track.tier();
+        if measured != QualityTier::Unknown {
+            return measured;
+        }
+        self.quality_hint
+            .get(track.id.as_str())
+            .copied()
+            .unwrap_or(QualityTier::Unknown)
+    }
+
+    pub(crate) fn folder_input(&self) -> &str {
+        &self.folder_input
     }
 
     // -- view ------------------------------------------------------------
@@ -894,12 +977,6 @@ async fn load_library(catalog: Catalog, _db: am_db::Db) -> LibrarySnapshot {
         playlists: Vec::new(),
         local_folders: Vec::new(),
     }
-}
-
-async fn rfd_like_pick() -> Option<PathBuf> {
-    // The dialog itself is opened by the host shell; when unavailable the caller can
-    // paste a path. Keeping this as an async point means the UI never blocks.
-    None
 }
 
 /// Starts the UI. `services` is shared with the app shell.

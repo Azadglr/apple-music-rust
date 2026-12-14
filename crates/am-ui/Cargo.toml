@@ -20,6 +20,7 @@ am-applemusic.workspace = true
 am-platform.workspace = true
 am-output.workspace = true
 anyhow.workspace = true
+futures-util.workspace = true
 iced.workspace = true
 image.workspace = true
 parking_lot.workspace = true

@@ -46,6 +46,8 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 | Resampling di percorso quando il dispositivo ha un altro rate | ✅ | `am-audio::resample` test sinc 440 Hz |
 | Ricerca catalogo con la sessione salvata | ✅ | `--search "my eyes"` → 10 brani, primo = il brano della sonda |
 | Schermata Account nella UI | ✅ compilata e avviabile | `cargo run -p am-app` |
+| Badge di qualità nei risultati di ricerca (misurata dal manifest) | ✅ | `--scan` usa la stessa sonda |
+| Hi-Res 24-bit/192 kHz: decifratura, decodifica, bit-perfect | ✅ **provato** | `--probe` e `--play --exclusive` su id 268443097 (192000 Hz/24 bit, RMS −7.8 dBFS) |
 
 ## In corso
 
@@ -66,7 +68,7 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 | Gestione errori device con retry automatico | oggi solo segnalazione |
 | Riproduzione dalla coda Apple con automix reale | il piano esiste, il rendering del time-stretch nel motore no |
 | Impostazioni per lingua/testi | fissate in configurazione |
-| Verifica con account reale e sonda su un brano | richiede il cookie dell'utente |
+| Wrapper reale | nessuno disponibile: finora basta il preshare |
 
 ## Problemi noti
 

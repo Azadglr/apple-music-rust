@@ -112,20 +112,26 @@ fn main() -> Result<()> {
             .clone();
         return runtime.block_on(search(&config, &session_store, &term));
     }
+    if let Some(index) = args.iter().position(|a| a == "--scan") {
+        let term = args.get(index + 1).context("--scan needs a term")?.clone();
+        return runtime.block_on(scan(&config, &session_store, &term));
+    }
 
     tracing::info!(version = VERSION, os = std::env::consts::OS, "starting");
 
     let db = runtime.block_on(Db::open(&paths.data_dir.join("library.sqlite")))?;
 
-    let storefront = config
-        .apple_music
-        .storefront
-        .clone()
+    let session = session_store.load();
+    // The account decides the storefront, so search and playback stay in the right one.
+    let storefront = session
+        .as_ref()
+        .and_then(|s| s.storefront.clone())
+        .or_else(|| config.apple_music.storefront.clone())
         .map(Storefront::new)
         .unwrap_or_default();
+    config.apple_music.storefront = Some(storefront.0.clone());
 
-    // Restore a saved session, refreshing the token if it is close to expiry.
-    let session = session_store.load();
+    // Restore the saved session, refreshing the token if it is close to expiry.
     let apple = match build_client(&config, storefront.clone()) {
         Ok(client) => {
             if let Some(session) = &session {
@@ -261,7 +267,7 @@ async fn login(
 
     let info = am_applemusic::account::validate(&client)
         .await
-        .context("l'account non Ã¨ valido")?;
+        .context("l'account non è valido")?;
     let mut session = am_applemusic::Session::new(cookie, client.credentials().developer_token);
     session.storefront = Some(info.storefront.clone());
     session.wrapper_url = config.apple_music.wrapper_url.clone();
@@ -327,7 +333,7 @@ async fn probe(
     }
     let key_source = build_key_source(config, Some(&session))?;
 
-    println!("Sonda su {} ({:.1}s)â€¦", song_id, seconds);
+    println!("Sonda su {} ({:.1}s)…", song_id, seconds);
     let report = am_applemusic::account::probe(&client, key_source.as_ref(), song_id, seconds)
         .await
         .context("sonda fallita")?;
@@ -346,7 +352,7 @@ async fn probe(
 
 /// Plays a resolved track through the real engine for `seconds` and reports progress.
 ///
-/// Unlike `probe`, this exercises the sink, the decoder threads and the path report â€”
+/// Unlike `probe`, this exercises the sink, the decoder threads and the path report —
 /// the same code the UI drives.
 async fn play_headless(
     config: &Config,
@@ -440,7 +446,7 @@ async fn play_headless(
     }
     engine.shutdown();
     if last == 0 {
-        bail!("la riproduzione non Ã¨ avanzata");
+        bail!("la riproduzione non è avanzata");
     }
     println!(
         "OK: riproduzione avanzata fino a {:.1}s",
@@ -472,15 +478,69 @@ async fn search(config: &Config, store: &am_applemusic::SessionStore, term: &str
     println!("{} brani, {} album per «{term}»", songs.len(), albums.len());
     for song in songs.iter().take(5) {
         println!(
-            "  {} â€” {}  (id {})",
+            "  {} — {}  (id {})",
             song.attributes.name, song.attributes.artist_name, song.id
         );
     }
     for album in albums.iter().take(5) {
         println!(
-            "  album: {} â€” {}",
+            "  album: {} — {}",
             album.attributes.name, album.attributes.artist_name
         );
+    }
+    Ok(())
+}
+
+/// Prints the real available quality of the first results for a term.
+///
+/// The point is to answer "is this lossless?" without downloading anything, and to
+/// find Hi-Res material when a search does not obviously contain any.
+async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) -> Result<()> {
+    let Some(session) = store.load() else {
+        bail!("nessuna sessione salvata: esegui --login");
+    };
+    let client = build_client(
+        config,
+        session
+            .storefront
+            .clone()
+            .map(Storefront::new)
+            .unwrap_or_default(),
+    )?;
+    client.set_credentials(session.credentials());
+    if session.needs_refresh(TOKEN_SKEW) {
+        client.sign_in().await?;
+    }
+
+    let results = client.search(term, "songs", 12).await?;
+    let songs = results.songs.map(|list| list.data).unwrap_or_default();
+    if songs.is_empty() {
+        println!("nessun risultato per «{term}»");
+        return Ok(());
+    }
+    println!("Qualità dichiarata dalle rese, per «{term}»:");
+    for song in &songs {
+        match am_applemusic::account::available_qualities(&client, &song.id).await {
+            Ok(qualities) if !qualities.is_empty() => {
+                let best = qualities.first().copied();
+                let label = match best {
+                    Some(q) if q.is_high_res() => "HI-RES",
+                    Some(q) if q.is_lossless() => "lossless",
+                    Some(_) => "lossy",
+                    None => "?",
+                };
+                println!(
+                    "  [{label}] {} — {} | {} Hz/{} bit | id {}",
+                    song.attributes.name,
+                    song.attributes.artist_name,
+                    best.map(|q| q.sample_rate).unwrap_or(0),
+                    best.and_then(|q| q.bit_depth()).unwrap_or(0),
+                    song.id
+                );
+            }
+            Ok(_) => println!("  [?] {} — nessuna resa", song.attributes.name),
+            Err(e) => println!("  [!] {} — {e}", song.attributes.name),
+        }
     }
     Ok(())
 }
@@ -540,6 +600,7 @@ OPZIONI:
     --cookie <valore>   valore del cookie media-user-token
     --cookie-file <f>   file cookies.txt in formato Netscape
     --whoami            verifica la sessione salvata
+    --scan <testo>      mostra la qualità reale dei primi risultati
     --search <testo>    cerca nel catalogo con la sessione salvata
     --probe <id>        prova il percorso lossless su un brano
     --play <id>         riproduce un brano sul motore reale per N secondi

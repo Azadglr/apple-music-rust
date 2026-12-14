@@ -146,7 +146,7 @@ pub fn track_row<'a>(app: &App, track: &'a Track, index: usize) -> Element<'a, M
                     .style(theme::dim),
             ]
             .width(Length::Fill),
-            badge(track.tier()),
+            badge(app.tier_of(track)),
             hgap(12),
             text(am_platform::format_duration(track.duration_ms))
                 .size(11)
@@ -559,6 +559,11 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                 "Estensioni: {}",
                 config.library.extensions.join(", ")
             )),
+            gap(8),
+            text_input("/music/cartella", app.folder_input())
+                .on_input(Message::FolderChanged)
+                .on_submit(Message::ImportFolder)
+                .padding(8),
             gap(8),
             row![
                 button(text("Importa cartella"))

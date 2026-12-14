@@ -304,6 +304,7 @@ dependencies = [
  "am-output",
  "am-platform",
  "anyhow",
+ "futures-util",
  "iced",
  "image 0.25.10",
  "parking_lot 0.12.5",

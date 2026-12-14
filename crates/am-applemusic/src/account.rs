@@ -70,9 +70,12 @@ impl ProbeReport {
 
     pub fn summary(&self) -> String {
         format!(
-            "{} → {} | {} byte in {:.1}s | {} frame | RMS {:.1} dBFS | picco {:.1} dBFS | {}",
+            "{} {} Hz/{} bit → {} {} Hz | {} byte in {:.1}s | {} frame | RMS {:.1} dBFS | picco {:.1} dBFS | {}",
             self.declared.codec.as_str(),
+            self.declared.sample_rate,
+            self.declared.bit_depth().unwrap_or(0),
             self.decoded.codec.as_str(),
+            self.decoded.sample_rate,
             self.bytes_downloaded,
             self.elapsed.as_secs_f32(),
             self.frames_decoded,
@@ -177,6 +180,26 @@ fn to_db(value: f32) -> f32 {
     }
 }
 
+/// Qualities a track really advertises, best first, without downloading audio.
+///
+/// One metadata call plus one manifest fetch: cheap enough to run for a whole result
+/// page, so the UI can badge tracks before anything is played.
+pub async fn available_qualities(
+    client: &AppleClient,
+    song_id: &str,
+) -> Result<Vec<SourceQuality>> {
+    let song = client.song(song_id).await?;
+    let Some(master_url) = song
+        .attributes
+        .extended_asset_urls
+        .and_then(|u| u.enhanced_hls)
+    else {
+        return Ok(Vec::new());
+    };
+    let master = manifest::parse_master(&client.get_text(&master_url).await?);
+    Ok(manifest::all_qualities(&master))
+}
+
 /// Rough bytes per second of decoded audio, used to bound a probe download.
 fn decoded_estimate(quality: &SourceQuality) -> u32 {
     let depth = quality.sample_kind.bytes() as u32;
@@ -224,7 +247,8 @@ mod tests {
     #[test]
     fn summary_names_both_codecs() {
         let text = report(-18.0, true).summary();
-        assert!(text.contains("alac → alac"));
+        assert!(text.contains("alac 96000 Hz"), "{text}");
+        assert!(text.contains("alac 96000 Hz"), "{text}");
         assert!(text.contains("formato conservato"));
     }
 
