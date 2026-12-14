@@ -45,6 +45,7 @@ fn multiply(mut a: u8, mut b: u8) -> u8 {
     product
 }
 
+#[allow(dead_code)]
 fn expand_key(key: &[u8]) -> [[u8; 4]; 44] {
     let mut schedule = [[0u8; 4]; 44];
     for index in 0..4 {
@@ -69,12 +70,14 @@ fn expand_key(key: &[u8]) -> [[u8; 4]; 44] {
     schedule
 }
 
+#[allow(dead_code)]
 fn add_round_key(state: &mut [u8; 16], key: &[u8; 4]) {
     for byte in 0..4 {
         state[byte] ^= key[byte];
     }
 }
 
+#[allow(dead_code)]
 fn sub_shift(state: &mut [u8; 16], inverse: bool) {
     let mut copy = [0u8; 16];
     for column in 0..4 {
@@ -120,33 +123,21 @@ fn mix_columns(state: &mut [u8; 16], inverse: bool) {
 }
 
 fn block_encrypt(key: &[u8], block: &[u8]) -> [u8; 16] {
-    let schedule = expand_key(key);
-    let mut state = [0u8; 16];
-    state.copy_from_slice(&block[..16]);
-    add_round_key(&mut state, &schedule[0]);
-    for round in 1..10 {
-        sub_shift(&mut state, false);
-        mix_columns(&mut state, false);
-        add_round_key(&mut state, &schedule[round]);
-    }
-    sub_shift(&mut state, false);
-    add_round_key(&mut state, &schedule[10]);
-    state
+    use aes::cipher::{BlockEncrypt, KeyInit};
+    let cipher = aes::Aes128::new_from_slice(key).expect("aes key");
+    let mut buffer = [0u8; 16];
+    buffer.copy_from_slice(&block[..16]);
+    cipher.encrypt_block((&mut buffer).into());
+    buffer
 }
 
 fn block_decrypt(key: &[u8], block: &[u8]) -> [u8; 16] {
-    let schedule = expand_key(key);
-    let mut state = [0u8; 16];
-    state.copy_from_slice(&block[..16]);
-    add_round_key(&mut state, &schedule[10]);
-    for round in (1..10).rev() {
-        sub_shift(&mut state, true);
-        add_round_key(&mut state, &schedule[round]);
-        mix_columns(&mut state, true);
-    }
-    sub_shift(&mut state, true);
-    add_round_key(&mut state, &schedule[0]);
-    state
+    use aes::cipher::{BlockDecrypt, KeyInit};
+    let cipher = aes::Aes128::new_from_slice(key).expect("aes key");
+    let mut buffer = [0u8; 16];
+    buffer.copy_from_slice(&block[..16]);
+    cipher.decrypt_block((&mut buffer).into());
+    buffer
 }
 
 // -- RSA-OAEP and the initial packet --------------------------------------------------
@@ -251,7 +242,7 @@ fn assemble_initial_request(
 
 // -- certificate container -------------------------------------------------------------
 
-fn split_chain(data: &[u8]) -> Result<(Vec<&[u8]>, usize), AuthError> {
+pub fn split_chain(data: &[u8]) -> Result<(Vec<&[u8]>, usize), AuthError> {
     if data.len() < 6 || data[0] != 1 {
         return Err(bad("certificate container"));
     }
@@ -277,7 +268,7 @@ fn split_chain(data: &[u8]) -> Result<(Vec<&[u8]>, usize), AuthError> {
 }
 
 /// Pulls the modulus and serial out of the leaf DER certificate.
-fn certificate_parameters(container: &[u8]) -> Result<(Vec<u8>, [u8; 8]), AuthError> {
+pub fn certificate_parameters(container: &[u8]) -> Result<(Vec<u8>, [u8; 8]), AuthError> {
     let (chain, _) = split_chain(container)?;
     let leaf = chain.last().ok_or_else(|| bad("empty chain"))?;
     let modulus = rsa_modulus(leaf).ok_or_else(|| bad("no RSA key"))?;
@@ -307,12 +298,27 @@ fn rsa_modulus(der: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn certificate_serial(der: &[u8]) -> Option<[u8; 8]> {
-    // Serial is the INTEGER right after the outer SEQUENCE's version/TBSCertificate start.
-    let position = find(der, &[0x02])?;
-    let (length, header) = read_length(&der[position + 1..])?;
-    let value = der.get(position + 1 + header..position + 1 + header + length)?;
-    let mut out = [0u8; 8];
+    // Certificate = SEQUENCE { tbsCertificate SEQUENCE { [0] version, serialNumber, ... } }
+    // so the serial is the first INTEGER *after* the version inside the inner sequence.
+    let mut rest = der.get(1..)?;
+    let (_, header) = read_length(rest)?;
+    rest = rest.get(header..)?;
+    if rest.first() != Some(&0x30) {
+        return None;
+    }
+    let (_, inner) = read_length(rest.get(1..)?)?;
+    rest = rest.get(1 + inner..)?;
+    if rest.first() == Some(&0xa0) {
+        let (length, skip) = read_length(rest.get(1..)?)?;
+        rest = rest.get(1 + skip + length..)?;
+    }
+    if rest.first() != Some(&0x02) {
+        return None;
+    }
+    let (length, header) = read_length(rest.get(1..)?)?;
+    let value = rest.get(1 + header..1 + header + length)?;
     let trimmed: Vec<u8> = value.iter().copied().skip_while(|b| *b == 0).collect();
+    let mut out = [0u8; 8];
     let start = 8usize.saturating_sub(trimmed.len());
     out[start..].copy_from_slice(&trimmed[trimmed.len().saturating_sub(8)..]);
     Some(out)
@@ -390,18 +396,24 @@ fn decode_material(data: &[u8], parameters: &Material) -> Result<Vec<u8>, AuthEr
     if data.len() != MATERIAL_LEN {
         return Err(bad("material length"));
     }
+    // Pass one unmasks and stages the whole buffer, advancing the key stream; pass two
+    // taps the same stream block by block and decrypts. The state carries over.
     let mask = t::KEY_MATERIAL_MASK;
     let mut stream = KeyStream::new();
     let mut staged = vec![0u8; MATERIAL_LEN];
     for index in 0..MATERIAL_LEN {
         staged[index] = stream.step(data[index] ^ mask[index % mask.len()]);
     }
+    // The block pass restarts from the initial state.
+    stream = KeyStream::new();
     let mut out = vec![0u8; MATERIAL_LEN];
     let mut previous = parameters.iv;
     for offset in (0..MATERIAL_LEN).step_by(16) {
         let mut ciphertext = [0u8; 16];
         for byte in 0..16 {
-            ciphertext[byte] = staged[offset + byte] ^ parameters.input_mask[byte];
+            let tap = staged[offset + byte] ^ (stream.first as u8);
+            stream.step(tap);
+            ciphertext[byte] = tap ^ parameters.input_mask[byte];
         }
         let plaintext = block_decrypt(&parameters.key, &ciphertext);
         for byte in 0..16 {
@@ -732,6 +744,82 @@ pub struct Session {
     blob: Vec<u8>,
 }
 
+/// Builds the 354 byte initial packet from a certificate and fixed entropy.
+///
+/// Split out so the packet can be compared with a known good implementation.
+pub fn request_packet(
+    modulus: &[u8],
+    identifier: &[u8],
+    entropy: &[u8; 104],
+) -> Result<Vec<u8>, AuthError> {
+    let loader: [u8; 16] = entropy[56..72].try_into().unwrap();
+    let nonce: [u8; 16] = entropy[72..88].try_into().unwrap();
+    let iv = &entropy[88..104];
+    let oaep = oaep_encode(&entropy[..36], &entropy[36..56])?;
+    let rsa = rsa_public(&oaep, modulus);
+    let ciphertext = encrypt_initial_payload(
+        &loader,
+        &nonce,
+        &t::PAYLOAD_PADDING[..11],
+        &entropy[..16],
+        iv,
+    );
+    Ok(assemble_initial_request(
+        identifier,
+        &rsa,
+        iv,
+        &ciphertext,
+        &entropy[16..36],
+    ))
+}
+
+/// Decodes a setup reply into `(mac, profile key)`. Exposed for byte-level checks.
+pub fn decode_reply(reply: &[u8], entropy: &[u8; 104]) -> Result<([u8; 16], [u8; 16]), AuthError> {
+    if reply.len() != REPLY_LEN {
+        return Err(bad("reply length"));
+    }
+    let loader: [u8; 16] = entropy[56..72].try_into().unwrap();
+    let parameters = Material {
+        key: loader,
+        iv: reply[1..17].try_into().unwrap(),
+        input_mask: t::DECODER_CONSTANTS[0..16].try_into().unwrap(),
+        output_mask: t::DECODER_CONSTANTS[16..32].try_into().unwrap(),
+    };
+    let material = decode_material(&reply[21..21 + MATERIAL_LEN], &parameters)?;
+    let fields = parse_fields(&material, &t::DECODER_CONSTANTS[32..48])?;
+    let pool = pair_sums(&fields.large[1], &t::DECODER_CONSTANTS[596..596 + 2304])?;
+    let mac = recover_mac(&fields.large[1], &pool, &mac_parameters())?;
+    Ok((mac, fields.small[2]))
+}
+
+/// Decoded key material, for byte-level comparisons.
+pub fn debug_material(reply: &[u8], entropy: &[u8; 104]) -> Result<Vec<u8>, AuthError> {
+    let loader: [u8; 16] = entropy[56..72].try_into().unwrap();
+    let parameters = Material {
+        key: loader,
+        iv: reply[1..17].try_into().unwrap(),
+        input_mask: t::DECODER_CONSTANTS[0..16].try_into().unwrap(),
+        output_mask: t::DECODER_CONSTANTS[16..32].try_into().unwrap(),
+    };
+    decode_material(&reply[21..21 + MATERIAL_LEN], &parameters)
+}
+
+/// First staged bytes, for key-stream comparisons.
+pub fn debug_staged(reply: &[u8]) -> Vec<u8> {
+    let mask = t::KEY_MATERIAL_MASK;
+    let mut stream = KeyStream::new();
+    let mut out = Vec::new();
+    for index in 0..16 {
+        out.push(stream.step(reply[21 + index] ^ mask[index % mask.len()]));
+    }
+    out
+}
+
+/// Single block decryption, for comparisons.
+pub fn debug_decrypt(key: &[u8], block: &[u8]) -> [u8; 16] {
+    block_decrypt(key, block)
+}
+
 /// Runs the setup exchange against the given certificate and setup endpoints.
 pub async fn open(
     http: &reqwest::Client,
@@ -748,28 +836,15 @@ pub async fn open(
         plist_bytes(&body, "sign-sap-setup-cert").ok_or_else(|| bad("certificate payload"))?;
     let (modulus, identifier) = certificate_parameters(&certificate)?;
 
-    let mut entropy = vec![0u8; 104];
+    let mut entropy = [0u8; 104];
     rand::thread_rng().fill_bytes(&mut entropy);
-    let loader: [u8; 16] = entropy[56..72].try_into().unwrap();
-    let nonce: [u8; 16] = entropy[72..88].try_into().unwrap();
-    let iv = &entropy[88..104];
-    let authentication = &entropy[16..36];
-
-    let mut profile_entropy = vec![0u8; 33];
+    let mut profile_entropy = [0u8; 33];
     rand::thread_rng().fill_bytes(&mut profile_entropy);
     let profile_len = 16 + profile_entropy[32] as usize % 17;
     let profile = profile_entropy[..profile_len].to_vec();
-
-    let oaep = oaep_encode(&entropy[..36], &entropy[36..56])?;
-    let rsa = rsa_public(&oaep, &modulus);
-    let ciphertext = encrypt_initial_payload(
-        &loader,
-        &nonce,
-        &t::PAYLOAD_PADDING[..11],
-        &entropy[..16],
-        iv,
-    );
-    let packet = assemble_initial_request(&identifier, &rsa, iv, &ciphertext, authentication);
+    let packet = request_packet(&modulus, &identifier, &entropy)?;
+    let loader: [u8; 16] = entropy[56..72].try_into().unwrap();
+    let nonce: [u8; 16] = entropy[72..88].try_into().unwrap();
 
     let mut encoded = Vec::new();
     base64_encode(&packet, &mut encoded);
@@ -853,4 +928,24 @@ fn plist_bytes(body: &str, key: &str) -> Option<Vec<u8>> {
     base64::engine::general_purpose::STANDARD
         .decode(rest[start..end].trim())
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aes_matches_the_fips_vector() {
+        let key: Vec<u8> = (0..16).collect();
+        let block: Vec<u8> = (0..16).map(|b| b * 0x11).collect();
+        let ciphertext = block_encrypt(&key, &block);
+        assert_eq!(
+            ciphertext,
+            [
+                0x69, 0xc4, 0xe0, 0xd8, 0x6a, 0x7b, 0x04, 0x30, 0xd8, 0xcd, 0xb7, 0x80, 0x70, 0xb4,
+                0xc5, 0x5a
+            ]
+        );
+        assert_eq!(block_decrypt(&key, &ciphertext), block.as_slice());
+    }
 }

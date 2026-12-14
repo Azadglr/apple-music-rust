@@ -9,7 +9,7 @@
 
 mod fastauth;
 mod http;
-mod sap;
+pub mod sap;
 mod sap_tables;
 mod srp;
 mod token;
@@ -108,6 +108,9 @@ impl SignIn {
             .send()
             .await?;
         let status = response.status().as_u16();
+        // The SAP retry is tied to this attempt: echo the session headers back.
+        let attempt_session = header(response.headers(), "x-apple-id-session-id");
+        let attempt_scnt = header(response.headers(), "scnt");
         let bytes = response.bytes().await?;
         if status != 200 {
             return Err(interpret(status, &String::from_utf8_lossy(&bytes)));
@@ -116,7 +119,13 @@ impl SignIn {
         // Apple wants this device registered first: run the SAP handshake and retry the
         // very same body with its signature in the header.
         if answer.action().is_some_and(|action| action.contains("SP")) {
-            answer = self.register_device(body.as_bytes()).await?;
+            answer = self
+                .register_device(
+                    body.as_bytes(),
+                    attempt_session.clone(),
+                    attempt_scnt.clone(),
+                )
+                .await?;
         }
         if answer.allowed() && answer.dsid().is_some() {
             let dsid = answer.dsid().unwrap_or_default();
@@ -139,22 +148,32 @@ impl SignIn {
     }
 
     /// SAP setup, then the retried sign-in carrying the signature.
-    async fn register_device(&self, body: &[u8]) -> Result<fastauth::Answer, AuthError> {
+    async fn register_device(
+        &self,
+        body: &[u8],
+        session_id: Option<String>,
+        scnt: Option<String>,
+    ) -> Result<fastauth::Answer, AuthError> {
         const CERT: &str = "https://s.mzstatic.com/sap/setupCert.plist";
         const SETUP: &str = "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy";
         let session = sap::open(&self.http, CERT, SETUP).await?;
         let signature = session.sign(body)?;
         use base64::Engine as _;
         let encoded = base64::engine::general_purpose::STANDARD.encode(&signature);
-        let response = self
+        let mut request = self
             .http
             .post(fastauth::URL)
             .headers(fastauth::headers()?)
             .header("X-Apple-ActionSignature", encoded)
             .header("X-Apple-Client-Application", "com.apple.AMPLibraryAgent")
-            .body(body.to_vec())
-            .send()
-            .await?;
+            .body(body.to_vec());
+        if let Some(value) = session_id {
+            request = request.header("X-Apple-ID-Session-Id", value);
+        }
+        if let Some(value) = scnt {
+            request = request.header("scnt", value);
+        }
+        let response = request.send().await?;
         let status = response.status().as_u16();
         let bytes = response.bytes().await?;
         if status != 200 {

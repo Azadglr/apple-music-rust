@@ -38,8 +38,12 @@ fn client_info() -> String {
 
 #[allow(dead_code)]
 pub fn client() -> Result<reqwest::Client, AuthError> {
+    // Cookies matter: the SAP setup hands out session cookies that the signed retry has
+    // to carry back.
+    let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
     reqwest::Client::builder()
         .user_agent(USER_AGENT_VALUE)
+        .cookie_provider(jar)
         .build()
         .map_err(|e| AuthError::Transport(e.to_string()))
 }
