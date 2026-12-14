@@ -73,6 +73,77 @@ pub struct SignedIn {
     pub store_warning: Option<String>,
 }
 
+/// Maps a store channel storefront header to the two-letter catalog storefront.
+///
+/// Apple returns values such as `143450-2,31` (Italy) from the account/store
+/// channel while the catalog API expects `it`. This keeps a fresh install from
+/// depending on the storefront already present in the local configuration.
+pub fn catalog_storefront(storefront: Option<&str>) -> Option<String> {
+    const REGIONS: &[(&str, &str)] = &[
+        ("143441", "us"),
+        ("143442", "fr"),
+        ("143443", "de"),
+        ("143444", "gb"),
+        ("143445", "at"),
+        ("143446", "be"),
+        ("143447", "fi"),
+        ("143448", "gr"),
+        ("143449", "ie"),
+        ("143450", "it"),
+        ("143451", "lu"),
+        ("143452", "nl"),
+        ("143453", "pt"),
+        ("143454", "es"),
+        ("143455", "ca"),
+        ("143456", "se"),
+        ("143457", "no"),
+        ("143458", "dk"),
+        ("143459", "ch"),
+        ("143460", "au"),
+        ("143461", "nz"),
+        ("143462", "jp"),
+        ("143463", "hk"),
+        ("143464", "sg"),
+        ("143465", "cn"),
+        ("143466", "kr"),
+        ("143467", "in"),
+        ("143468", "mx"),
+        ("143469", "ru"),
+        ("143470", "tw"),
+        ("143471", "vn"),
+        ("143472", "za"),
+        ("143473", "my"),
+        ("143474", "ph"),
+        ("143475", "th"),
+        ("143476", "id"),
+        ("143478", "pl"),
+        ("143479", "sa"),
+        ("143480", "tr"),
+        ("143481", "ae"),
+        ("143482", "hu"),
+        ("143483", "cl"),
+        ("143489", "cz"),
+        ("143491", "il"),
+        ("143492", "ua"),
+        ("143501", "co"),
+        ("143503", "br"),
+        ("143505", "ar"),
+        ("143507", "pe"),
+        ("143515", "mo"),
+        ("143516", "eg"),
+        ("143561", "ng"),
+    ];
+    let raw = storefront?.trim();
+    if raw.len() == 2 && raw.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Some(raw.to_ascii_lowercase());
+    }
+    let id: String = raw.chars().take_while(|c| c.is_ascii_digit()).collect();
+    REGIONS
+        .iter()
+        .find(|(region, _)| *region == id)
+        .map(|(_, country)| (*country).to_string())
+}
+
 /// Client for one Apple ID sign-in attempt.
 pub struct SignIn {
     email: String,
@@ -448,4 +519,24 @@ pub async fn token_probe(
 ) -> Result<String, AuthError> {
     let login = token::exchange(http, email, guid, pet, dsid, assertion, state, store, now).await?;
     Ok(login.token.token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storefront_headers_map_to_catalog_codes() {
+        assert_eq!(
+            catalog_storefront(Some("143450-2,31")).as_deref(),
+            Some("it")
+        );
+        assert_eq!(
+            catalog_storefront(Some("143441-1,29")).as_deref(),
+            Some("us")
+        );
+        assert_eq!(catalog_storefront(Some("it")).as_deref(), Some("it"));
+        assert_eq!(catalog_storefront(Some("999999-1,31")), None);
+        assert_eq!(catalog_storefront(None), None);
+    }
 }

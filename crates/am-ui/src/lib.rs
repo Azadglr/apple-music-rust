@@ -721,7 +721,7 @@ impl App {
                     async move {
                         let client_config = am_applemusic::ClientConfig {
                             storefront: storefront.clone(),
-                            language,
+                            language: language.clone(),
                             ..Default::default()
                         };
                         let client = am_applemusic::AppleClient::new(client_config)
@@ -731,6 +731,22 @@ impl App {
                         let info = am_applemusic::account::validate(&client)
                             .await
                             .map_err(|e| e.to_string())?;
+                        // The account can belong to a different storefront than the
+                        // configured one; rebuild the client so catalog requests and
+                        // the account cookie use the storefront Apple just reported.
+                        let client = if info.storefront != storefront.0 {
+                            let rebuilt =
+                                am_applemusic::AppleClient::new(am_applemusic::ClientConfig {
+                                    storefront: am_core::Storefront::new(info.storefront.clone()),
+                                    language,
+                                    ..Default::default()
+                                })
+                                .map_err(|e| e.to_string())?;
+                            rebuilt.set_credentials(client.credentials());
+                            rebuilt
+                        } else {
+                            client
+                        };
 
                         let mut session = am_applemusic::Session::new(
                             cookie,
@@ -814,6 +830,11 @@ impl App {
                         self.login_password.clear();
                         self.login_code.clear();
                         self.pending_2fa = None;
+                        if let Some(country) =
+                            am_auth::catalog_storefront(signed.storefront.as_deref())
+                        {
+                            *self.services.storefront.lock() = am_core::Storefront::new(country);
+                        }
                         if let Some(warning) = &signed.store_warning {
                             tracing::warn!(%warning, "login Store con ripiego");
                         }

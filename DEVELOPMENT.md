@@ -213,6 +213,7 @@ Limiti noti di questo giro:
 - Il canale Store classico Android (`POST /auth/v1/native` con SAP Android e cookie jar dedicato) ora funziona ed è il percorso principale del login. La sessione che produce usa il GUID dello store device e il percorso FPS già verificato.
 - Il fast Store Windows (`/auth/v1/native/fast` con PET) supera il login Store ma `createMusicToken` per quella sessione restituisce `{"music_token":null}`. Resta come fallback secondario: non blocca il login normale e va completato lato Windows solo se il canale classico dovesse fallire per qualche account.
 - Il 2FA non è stato richiesto in una delle prove perché il dispositivo era già considerato fidato; il percorso codice/2FA resta attivo.
+- Lo storefront di catalogo viene ricavato dallo header Store (`143450-2,31` → `it`) subito dopo il login; l'`AppleClient` viene ricreato se l'account appartiene a uno storefront diverso da quello configurato, quindi un altro Apple ID non richiede di impostare a mano il paese prima del primo accesso.
 
 ## Build portabile di test (device seed)
 

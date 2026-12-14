@@ -872,7 +872,11 @@ async fn login_with_password(
     };
     let previous_store = store.load().and_then(|session| session.store);
     let mut session = am_applemusic::Session::new(signed.media_user_token, "pending");
-    session.storefront = signed.storefront.clone();
+    session.storefront = signed
+        .storefront
+        .as_deref()
+        .and_then(|value| am_auth::catalog_storefront(Some(value)))
+        .or_else(|| signed.storefront.clone());
     session.store = signed.store.clone().or(previous_store);
     if let Some(warning) = &signed.store_warning {
         println!("Avviso: {warning}");
@@ -897,11 +901,14 @@ async fn login_with_password(
                     .map(|duration| duration.as_secs())
             });
             match am_applemusic::account::validate(&client).await {
-                Ok(info) => println!(
-                    "Account: {} (storefront {})",
-                    info.display_name.unwrap_or_default(),
-                    info.storefront
-                ),
+                Ok(info) => {
+                    session.storefront = Some(info.storefront.clone());
+                    println!(
+                        "Account: {} (storefront {})",
+                        info.display_name.unwrap_or_default(),
+                        info.storefront
+                    );
+                }
                 Err(error) => println!("token salvato, verifica account non riuscita: {error}"),
             }
         }
