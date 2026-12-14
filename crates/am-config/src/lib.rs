@@ -212,6 +212,8 @@ pub struct UiConfig {
     pub dark: bool,
     pub scale: f32,
     pub show_diagnostics: bool,
+    /// Live playback statistics under the player.
+    pub debug: bool,
     /// Column widths in the track list, persisted between runs.
     pub row_height: f32,
 }
@@ -222,6 +224,7 @@ impl Default for UiConfig {
             dark: true,
             scale: 1.0,
             show_diagnostics: false,
+            debug: false,
             row_height: 36.0,
         }
     }

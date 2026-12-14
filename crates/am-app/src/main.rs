@@ -1,4 +1,5 @@
 //! Application entry point.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 //!
 //! Owns process-level concerns only: arguments, logging, the Tokio runtime, path
 //! preparation, and the wiring of services into the UI. Any logic worth testing lives
@@ -27,11 +28,53 @@ use anyhow::{bail, Context, Result};
 use tracing_subscriber::EnvFilter;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Hooks stdout/stderr back onto the parent terminal for a windowed build.
+#[cfg(windows)]
+fn attach_console() {
+    use windows::Win32::System::Console::{
+        AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_ERROR_HANDLE,
+        STD_OUTPUT_HANDLE,
+    };
+    unsafe {
+        // Launched with a piped stdout (IDE, CI, shell capture): the handles are already
+        // valid, nothing to attach.
+        if let Ok(handle) = GetStdHandle(STD_OUTPUT_HANDLE) {
+            if !handle.is_invalid() && !handle.0.is_null() {
+                return;
+            }
+        }
+        if AttachConsole(ATTACH_PARENT_PROCESS).is_err() {
+            return;
+        }
+        if let Ok(handle) = std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+            let raw = std::os::windows::io::AsRawHandle::as_raw_handle(&handle);
+            let _ = SetStdHandle(
+                STD_OUTPUT_HANDLE,
+                windows::Win32::Foundation::HANDLE(raw as _),
+            );
+            let _ = SetStdHandle(
+                STD_ERROR_HANDLE,
+                windows::Win32::Foundation::HANDLE(raw as _),
+            );
+            // The handle must outlive main; leaking one handle is harmless here.
+            std::mem::forget(handle);
+        }
+        let _ = GetStdHandle(STD_OUTPUT_HANDLE);
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_console() {}
 /// Refresh the developer token this long before it expires.
 const TOKEN_SKEW: Duration = Duration::from_secs(600);
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // A windowed build has no console of its own; borrow the parent one for CLI runs.
+    if !args.is_empty() {
+        attach_console();
+    }
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("apple-music-rust {VERSION}");
         return Ok(());
@@ -255,6 +298,7 @@ fn main() -> Result<()> {
         device: config.audio.device.clone(),
         buffer_frames: config.audio.buffer_frames,
         volume: config.audio.volume,
+        debug: config.ui.debug,
         allow_fallback: config.audio.exclusive_fallback,
     };
     let (engine, events) = Engine::spawn(engine_config).context("cannot start the audio engine")?;
@@ -453,7 +497,7 @@ async fn probe(
 
 /// Plays a resolved track through the real engine for `seconds` and reports progress.
 ///
-/// Unlike `probe`, this exercises the sink, the decoder threads and the path report â€”
+/// Unlike `probe`, this exercises the sink, the decoder threads and the path report ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â
 /// the same code the UI drives.
 async fn play_headless(
     config: &Config,
@@ -508,6 +552,7 @@ async fn play_headless(
         device: config.audio.device.clone(),
         buffer_frames: config.audio.buffer_frames,
         volume: config.audio.volume,
+        debug: config.ui.debug,
         allow_fallback: config.audio.exclusive_fallback,
     };
     let (engine, events) = Engine::spawn(engine_config).context("motore audio")?;
@@ -550,12 +595,25 @@ async fn play_headless(
                     println!("trasporto: {transport:?}")
                 }
                 am_audio::Event::TrackEnded => println!("brano terminato"),
+                am_audio::Event::Stats {
+                    quality,
+                    sink_format,
+                    bit_perfect,
+                    underruns,
+                    frames_written,
+                    ..
+                } => println!(
+                    "stats: sorgente {} {} Hz/{} bit | uscita {sink_format:?} | bit_perfect={bit_perfect} | frame={frames_written} | underrun={underruns}",
+                    quality.codec.as_str(),
+                    quality.sample_rate,
+                    quality.bit_depth().unwrap_or(0)
+                ),
             }
         }
     }
     engine.shutdown();
     if last == 0 {
-        bail!("la riproduzione non Ã¨ avanzata");
+        bail!("la riproduzione non ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¨ avanzata");
     }
     println!(
         "OK: riproduzione avanzata fino a {:.1}s",
@@ -585,19 +643,19 @@ async fn search(config: &Config, store: &am_applemusic::SessionStore, term: &str
     let songs = results.songs.map(|list| list.data).unwrap_or_default();
     let albums = results.albums.map(|list| list.data).unwrap_or_default();
     println!(
-        "{} brani, {} album per Â«{term}Â»",
+        "{} brani, {} album per ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â«{term}ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â»",
         songs.len(),
         albums.len()
     );
     for song in songs.iter().take(5) {
         println!(
-            "  {} â€” {}  (id {})",
+            "  {} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {}  (id {})",
             song.attributes.name, song.attributes.artist_name, song.id
         );
     }
     for album in albums.iter().take(5) {
         println!(
-            "  album: {} â€” {}",
+            "  album: {} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {}",
             album.attributes.name, album.attributes.artist_name
         );
     }
@@ -628,10 +686,10 @@ async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) 
     let results = client.search(term, "songs", 12).await?;
     let songs = results.songs.map(|list| list.data).unwrap_or_default();
     if songs.is_empty() {
-        println!("nessun risultato per Â«{term}Â»");
+        println!("nessun risultato per ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â«{term}ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â»");
         return Ok(());
     }
-    println!("QualitÃ  dichiarata dalle rese, per Â«{term}Â»:");
+    println!("QualitÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â  dichiarata dalle rese, per ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â«{term}ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â»:");
     for song in &songs {
         match am_applemusic::account::available_qualities(&client, &song.id).await {
             Ok(qualities) if !qualities.is_empty() => {
@@ -643,7 +701,7 @@ async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) 
                     None => "?",
                 };
                 println!(
-                    "  [{label}] {} â€” {} | {} Hz/{} bit | id {}",
+                    "  [{label}] {} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {} | {} Hz/{} bit | id {}",
                     song.attributes.name,
                     song.attributes.artist_name,
                     best.map(|q| q.sample_rate).unwrap_or(0),
@@ -651,8 +709,14 @@ async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) 
                     song.id
                 );
             }
-            Ok(_) => println!("  [?] {} â€” nessuna resa", song.attributes.name),
-            Err(e) => println!("  [!] {} â€” {e}", song.attributes.name),
+            Ok(_) => println!(
+                "  [?] {} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â nessuna resa",
+                song.attributes.name
+            ),
+            Err(e) => println!(
+                "  [!] {} ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â {e}",
+                song.attributes.name
+            ),
         }
     }
     Ok(())
@@ -670,6 +734,7 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
         device: config.audio.device.clone(),
         buffer_frames: config.audio.buffer_frames,
         volume: config.audio.volume,
+        debug: config.ui.debug,
         allow_fallback: config.audio.exclusive_fallback,
     };
     let (engine, events) = Engine::spawn(engine_config).context("motore audio")?;
@@ -703,7 +768,7 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
     }
     let wall = first.map(|f| f.elapsed().as_millis() as u64).unwrap_or(1);
     println!(
-        "avanzato {last} ms → {:.2}x",
+        "avanzato {last} ms ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ {:.2}x",
         last as f64 / wall.max(1) as f64
     );
     engine.shutdown();
@@ -766,7 +831,7 @@ OPZIONI:
     --cookie-file <f>   file cookies.txt in formato Netscape
     --whoami            verifica la sessione salvata
     --devices           elenca le uscite audio con i formati dichiarati
-    --scan <testo>      mostra la qualitÃ  reale dei primi risultati
+    --scan <testo>      mostra la qualitÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â  reale dei primi risultati
     --search <testo>    cerca nel catalogo con la sessione salvata
     --probe <id>        prova il percorso lossless su un brano
     --play <id>         riproduce un brano sul motore reale per N secondi

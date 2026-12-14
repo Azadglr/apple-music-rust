@@ -3,7 +3,7 @@
 //! ## Boundaries
 //!
 //! The UI owns no playback state of its own: transport, position and path verdict all
-//! arrive from `am-audio` events and are rendered as they come. That is deliberate —
+//! arrive from `am-audio` events and are rendered as they come. That is deliberate â€”
 //! the interface can never show "playing" while the engine is stopped, or a bit-perfect
 //! badge the engine did not confirm.
 //!
@@ -57,7 +57,18 @@ impl SourceSlot {
     }
 }
 
-/// Everything the UI needs from the rest of the app.
+/// Live numbers shown by the debug panel.
+#[derive(Debug, Clone)]
+pub struct LiveStats {
+    pub source: am_core::SourceQuality,
+    pub sink: Option<am_output::DeviceFormat>,
+    pub bit_perfect: bool,
+    pub ring_bytes: u64,
+    pub consumed_frames: u64,
+    pub underruns: u64,
+    pub frames_written: u64,
+}
+
 pub struct Services {
     pub catalog: Catalog,
     pub engine: Arc<Engine>,
@@ -133,6 +144,7 @@ pub enum Message {
     Seek(f32),
     SeekReleased,
     SetVolume(f32),
+    ToggleDebug,
     ToggleShuffle,
     CycleRepeat,
     ToggleAutomix,
@@ -214,6 +226,8 @@ pub struct App {
     duration_ms: Option<u64>,
     scrubbing: Option<f32>,
     volume: f32,
+    debug: bool,
+    stats: Option<LiveStats>,
     shuffle: bool,
     repeat: Repeat,
     automix: bool,
@@ -256,6 +270,8 @@ impl App {
             duration_ms: None,
             scrubbing: None,
             volume: config.audio.volume,
+            debug: config.ui.debug,
+            stats: None,
             shuffle: false,
             repeat: Repeat::Off,
             automix: config.automix.enabled,
@@ -460,15 +476,17 @@ impl App {
             }
             Message::Seek(ms) => {
                 self.scrubbing = None;
+                self.position_ms = f32_to_ms(ms);
                 self.services
                     .engine
                     .seek(Duration::from_millis(f32_to_ms(ms)));
             }
             Message::SeekReleased => {
                 if let Some(ms) = self.scrubbing.take() {
-                    self.services
-                        .engine
-                        .seek(Duration::from_millis(f32_to_ms(ms)));
+                    let target = Duration::from_millis(f32_to_ms(ms));
+                    // Show the new point immediately; the engine confirms it right after.
+                    self.position_ms = f32_to_ms(ms);
+                    self.services.engine.seek(target);
                 }
             }
             Message::ScrubberMoved(ms) => self.scrubbing = Some(ms),
@@ -476,6 +494,15 @@ impl App {
                 self.volume = value;
                 self.services.engine.set_volume(value);
                 self.services.config.lock().audio.volume = value;
+            }
+            Message::ToggleDebug => {
+                self.debug = !self.debug;
+                let on = self.debug;
+                self.services.config.lock().ui.debug = on;
+                self.services.engine.set_debug(on);
+                if !on {
+                    self.stats = None;
+                }
             }
             Message::ToggleShuffle => self.shuffle = !self.shuffle,
             Message::CycleRepeat => {
@@ -640,7 +667,7 @@ impl App {
                 let store = self.services.session.clone();
                 let language = config.apple_music.language.clone();
                 self.account_busy = true;
-                self.account_note = Some("accesso in corso…".into());
+                self.account_note = Some("accesso in corsoâ€¦".into());
                 return Task::perform(
                     async move {
                         let client_config = am_applemusic::ClientConfig {
@@ -688,7 +715,7 @@ impl App {
                         *self.services.storefront.lock() =
                             am_core::Storefront::new(payload.storefront.clone());
                         self.account_note =
-                            Some(format!("connesso · storefront {}", payload.storefront));
+                            Some(format!("connesso Â· storefront {}", payload.storefront));
                         self.status = Some("Account connesso".into());
                         self.cookie_input.clear();
                         if !self.wrapper_input.trim().is_empty() {
@@ -760,6 +787,25 @@ impl App {
                 self.path = path;
                 self.path.source = Some(quality);
             }
+            Event::Stats {
+                quality,
+                sink_format,
+                bit_perfect,
+                ring_bytes,
+                consumed_frames,
+                underruns,
+                frames_written,
+            } => {
+                self.stats = Some(LiveStats {
+                    source: quality,
+                    sink: sink_format,
+                    bit_perfect,
+                    ring_bytes,
+                    consumed_frames,
+                    underruns,
+                    frames_written,
+                });
+            }
             Event::TrackEnded => match self.repeat {
                 Repeat::One => {
                     if let Some(track) = self.now.clone() {
@@ -810,7 +856,7 @@ impl App {
         let keys = self.services.key_source.clone();
         let hiro = self.hiro_engine();
         let Some(apple) = apple else {
-            self.error = Some("Apple Music non è connesso".into());
+            self.error = Some("Apple Music non Ã¨ connesso".into());
             return Task::none();
         };
         let slot = SourceSlot::new();
@@ -960,6 +1006,16 @@ impl App {
 
     pub(crate) fn engine_name(&self) -> String {
         self.services.config.lock().apple_music.engine.clone()
+    }
+
+    /// Debug panel on or off.
+    pub(crate) fn debug(&self) -> bool {
+        self.debug
+    }
+
+    /// Latest live numbers, when the debug panel is on.
+    pub(crate) fn stats(&self) -> Option<&LiveStats> {
+        self.stats.as_ref()
     }
 
     // -- view ------------------------------------------------------------

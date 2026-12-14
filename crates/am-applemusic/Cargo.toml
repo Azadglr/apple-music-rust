@@ -39,3 +39,7 @@ name = "dump"
 
 [[example]]
 name = "sample"
+
+[[example]]
+name = "searchjson"
+

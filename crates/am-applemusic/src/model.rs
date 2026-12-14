@@ -142,12 +142,35 @@ pub struct PlaylistResource {
 #[serde(default)]
 pub struct PlaylistAttributes {
     pub name: String,
-    pub description: Option<String>,
+    pub description: Option<Description>,
     pub artwork: Option<ArtworkUrl>,
     #[serde(rename = "trackCount")]
     pub track_count: Option<u32>,
     #[serde(default)]
     pub tracks: ResourceList<SongResource>,
+}
+
+/// Apple sends editorial copy either as plain text or as `{short, standard}`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum Description {
+    Plain(String),
+    Structured {
+        short: Option<String>,
+        standard: Option<String>,
+    },
+}
+
+impl Description {
+    /// The longest text available.
+    pub fn text(&self) -> &str {
+        match self {
+            Description::Plain(text) => text,
+            Description::Structured { standard, short } => {
+                standard.as_deref().or(short.as_deref()).unwrap_or_default()
+            }
+        }
+    }
 }
 
 /// `{ "data": [...] }` envelope used for every listing endpoint.

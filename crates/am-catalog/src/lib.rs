@@ -205,7 +205,11 @@ impl Catalog {
                     .map(|p| am_core::Playlist {
                         id: Id::new(p.id.clone()),
                         name: p.attributes.name.clone(),
-                        description: p.attributes.description.clone(),
+                        description: p
+                            .attributes
+                            .description
+                            .as_ref()
+                            .map(|d| d.text().to_string()),
                         artwork: p.attributes.artwork.as_ref().map(|a| a.to_artwork()),
                         track_count: p.attributes.track_count,
                     })
@@ -241,7 +245,11 @@ impl Catalog {
         let playlist = am_core::Playlist {
             id: Id::new(resource.id.clone()),
             name: resource.attributes.name.clone(),
-            description: resource.attributes.description.clone(),
+            description: resource
+                .attributes
+                .description
+                .as_ref()
+                .map(|d| d.text().to_string()),
             artwork: resource.attributes.artwork.as_ref().map(|a| a.to_artwork()),
             track_count: resource.attributes.track_count,
         };

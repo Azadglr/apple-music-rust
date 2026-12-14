@@ -267,6 +267,31 @@ impl AppleClient {
     }
 
     /// Full-text search across the configured storefront.
+    /// Raw search body, for diagnosing parse errors.
+    pub async fn search_json(&self, term: &str, kinds: &str, limit: u32) -> Result<String> {
+        let sf = self.config.storefront.0.clone();
+        let url = self.url(&format!("/v1/catalog/{sf}/search"));
+        let headers = self.headers(false)?;
+        let resp = self
+            .http
+            .request(Method::GET, &url)
+            .headers(headers)
+            .query(&[
+                ("term", term),
+                ("types", kinds),
+                ("limit", &limit.to_string()),
+                ("l", self.config.language.as_str()),
+            ])
+            .send()
+            .await?;
+        Ok(resp.text().await?)
+    }
+
+    /// Parses a search body.
+    pub fn parse_search(&self, body: &str) -> Result<crate::model::SearchResponseBody> {
+        Ok(serde_json::from_str::<SearchResponse>(body)?.body())
+    }
+
     pub async fn search(
         &self,
         term: &str,

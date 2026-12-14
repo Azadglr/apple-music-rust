@@ -56,6 +56,16 @@ pub enum Event {
     TrackEnded,
     /// Non-fatal problem worth surfacing.
     Warning(String),
+    /// Live numbers for the diagnostics panel.
+    Stats {
+        quality: SourceQuality,
+        sink_format: Option<DeviceFormat>,
+        bit_perfect: bool,
+        ring_bytes: u64,
+        consumed_frames: u64,
+        underruns: u64,
+        frames_written: u64,
+    },
     Error(String),
 }
 
@@ -66,6 +76,8 @@ pub struct EngineConfig {
     pub device: Option<String>,
     pub buffer_frames: u32,
     pub volume: f32,
+    /// Emit [`Event::Stats`] on every tick.
+    pub debug: bool,
     /// Open shared mode when the exclusive attempt fails.
     pub allow_fallback: bool,
 }
@@ -78,6 +90,7 @@ impl Default for EngineConfig {
             buffer_frames: 2048,
             volume: 1.0,
             allow_fallback: true,
+            debug: false,
         }
     }
 }
@@ -90,6 +103,7 @@ enum Command {
     Stop,
     Seek(Duration),
     SetVolume(f32),
+    SetDebug(bool),
     Queue(std::path::PathBuf),
     QueueSource(Box<dyn TrackSource>),
     Crossfade(u64),
@@ -147,6 +161,11 @@ impl Engine {
 
     pub fn set_volume(&self, volume: f32) {
         let _ = self.tx.send(Command::SetVolume(volume));
+    }
+
+    /// Turns the [`Event::Stats`] stream on or off.
+    pub fn set_debug(&self, on: bool) {
+        let _ = self.tx.send(Command::SetDebug(on));
     }
 
     pub fn queue_file(&self, path: impl Into<std::path::PathBuf>) {
@@ -449,7 +468,10 @@ impl Packer for MixerPacker {
                 + frames as u64;
             let ms = start.elapsed().as_millis().max(1);
             if ms % 1000 < 30 {
-                eprintln!("ask/s ÃƒÂ¢Ã¢â‚¬Â°Ã‹â€  {}", total as u128 * 1000 / ms);
+                eprintln!(
+                    "ask/s ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â°Ãƒâ€¹Ã¢â‚¬Â  {}",
+                    total as u128 * 1000 / ms
+                );
             }
             let ring = mixer.a.as_ref().map(|d| d.ring.len()).unwrap_or(0);
             let finished = mixer
@@ -626,6 +648,7 @@ fn control_loop(config: EngineConfig, rx: Receiver<Command>, events: Sender<Even
                 ctl.mixer.lock().volume = v;
                 ctl.config.volume = v;
             }
+            Ok(Command::SetDebug(on)) => ctl.config.debug = on,
             Ok(Command::Play) => {
                 if let Some(sink) = ctl.sink.as_mut() {
                     let _ = sink.start();
@@ -661,8 +684,20 @@ fn control_loop(config: EngineConfig, rx: Receiver<Command>, events: Sender<Even
                 load_deck(source, &mut ctl, &events, autoplay)
             }
             Ok(Command::Seek(to)) => {
-                let m = ctl.mixer.lock();
-                if let Some(deck) = m.a.as_ref() {
+                let target_frames = {
+                    let m = ctl.mixer.lock();
+                    m.a.as_ref().map(|deck| {
+                        let frames =
+                            (to.as_secs_f64() * f64::from(deck.quality.sample_rate)) as u64;
+                        (deck.clone(), frames)
+                    })
+                };
+                if let Some((deck, frames)) = target_frames {
+                    // Drop what is queued and move the cursor now, so the position and the
+                    // audio agree immediately instead of after the ring drains.
+                    deck.ring.clear();
+                    deck.consumed.store(frames, Ordering::Relaxed);
+                    deck.finished.store(false, Ordering::Relaxed);
                     *deck.seek_request.lock() = Some(to);
                 }
             }
@@ -738,6 +773,20 @@ fn report_position(ctl: &mut Control, events: &Sender<Event>) {
         position_ms,
         duration_ms,
     });
+    if ctl.config.debug {
+        let _ = events.send(Event::Stats {
+            quality: deck.quality,
+            sink_format: ctl.sink.as_ref().map(|sink| sink.format()),
+            bit_perfect: ctl.sink.as_ref().is_some_and(|sink| {
+                let caps = sink.caps();
+                caps.format_matches_source && caps.path_untouched
+            }) && ctl.config.mode == OpenMode::Exclusive,
+            ring_bytes: deck.ring.len() as u64,
+            consumed_frames: deck.consumed.load(Ordering::Relaxed),
+            underruns: ctl.sink.as_ref().map(|s| s.underruns()).unwrap_or(0),
+            frames_written: ctl.sink.as_ref().map(|s| s.frames_written()).unwrap_or(0),
+        });
+    }
 }
 
 fn buffer_capacity(config: &EngineConfig) -> usize {

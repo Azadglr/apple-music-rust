@@ -61,6 +61,7 @@ fn main() -> anyhow::Result<()> {
         buffer_frames: 2048,
         volume: 1.0,
         allow_fallback: true,
+        debug: false,
     })?;
     engine.load_file(&wav, true);
 
@@ -90,7 +91,7 @@ fn main() -> anyhow::Result<()> {
     }
     let wall = first.map(|f| f.elapsed().as_millis() as u64).unwrap_or(0);
     println!(
-        "avanzato {} ms in {} ms di orologio Ã¢â€ â€™ {:.2}x",
+        "avanzato {} ms in {} ms di orologio ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ {:.2}x",
         last,
         wall,
         last as f64 / wall.max(1) as f64
