@@ -62,6 +62,39 @@ fn field(text: &str, key: &str) -> Option<String> {
     }
 }
 
+
+/// Reads a `<key>` value from a plist bag, accepting both string and integer.
+fn bag_value(text: &str, key: &str) -> Option<String> {
+    let marker = format!("<key>{key}</key>");
+    let rest = text.split(&marker).nth(1)?;
+    let trimmed = rest.trim_start();
+    for tag in ["string", "integer"] {
+        let open = format!("<{tag}>");
+        let close = format!("</{tag}>");
+        if let Some(value) = trimmed.strip_prefix(&open) {
+            let end = value.find(&close)?;
+            let raw = value[..end].trim();
+            if !raw.is_empty() {
+                return Some(raw.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// The `X-Apple-Store-Front` string, built from the store URL bag.
+async fn storefront_of(http: &reqwest::Client) -> Option<String> {
+    let response = http
+        .get("https://init.itunes.apple.com/bag.xml?ix=6&os=windows")
+        .send()
+        .await
+        .ok()?;
+    let text = response.text().await.ok()?;
+    let id = bag_value(&text, "storeFrontId")?;
+    let suffix = bag_value(&text, "storefront-header-suffix").unwrap_or_default();
+    Some(format!("{id}{suffix}"))
+}
+
 /// Performs the store login and pulls the media token out of the answer.
 #[allow(clippy::too_many_arguments)]
 pub async fn exchange(
@@ -170,7 +203,10 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
                 .unwrap_or_else(|| text.chars().take(160).collect::<String>());
             AuthError::Unexpected(200, format!("store senza token: {reason}"))
         })?;
-    let storefront = field(&text, "storefront");
+    let storefront = match field(&text, "storefront") {
+        Some(value) => Some(value),
+        None => storefront_of(http).await,
+    };
     // The token above is the store password token; Apple Music needs the media token.
     let media = media_token(
         http,
