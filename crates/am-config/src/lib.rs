@@ -473,7 +473,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(
             &path,
-            "[apple_music]\nengine = \"hiro\"\nkey_source = \"wrapper\"\nwrapper_url = \"http://x\"\nlanguage = \"it\"\n",
+            "[apple_music]\nengine = \"legacy\"\nkey_source = \"legacy\"\nwrapper_url = \"http://x\"\nlanguage = \"it\"\n",
         )
         .expect("write");
         let cfg = Config::load_strict(&path).expect("legacy config loads");
