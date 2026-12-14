@@ -238,13 +238,14 @@ async fn media_token(
     dsid: &str,
     assertion: &str,
     storefront: Option<&str>,
-    state: &crate::adi::State,
+    _state: &crate::adi::State,
     store: &crate::adi::State,
     now: u64,
 ) -> Result<String, AuthError> {
+    let play_guid = store.guid.clone().filter(|v| !v.is_empty()).unwrap_or_else(|| guid.to_string());
     let body = format!(
         "{{\"guid\":\"{}\",\"assertion\":\"{}\",\"tcc-acceptance-date\":\"{}\"}}",
-        escape(guid),
+        escape(&play_guid),
         escape(assertion),
         now * 1000
     );
@@ -276,17 +277,13 @@ async fn media_token(
         }
         put(&mut request, "X-Apple-AMD", crate::adi::otp_header(store, now)?);
         put(&mut request, "X-Apple-AMD-M", crate::adi::machine_header(store));
-        put(&mut request, "X-Apple-I-MD", crate::adi::otp_header(state, now)?);
-        put(&mut request, "X-Apple-I-MD-M", crate::adi::machine_header(state));
-        if let Some(value) = state.local_user_hash.clone().filter(|v| !v.is_empty()) {
-            put(&mut request, "X-Apple-I-MD-LU", value);
-        }
-        if let Some(value) = state.routing_info.clone().filter(|v| !v.is_empty()) {
-            put(&mut request, "X-Apple-I-MD-RINFO", value);
-        }
-        put(&mut request, "X-Apple-I-Client-Time", utc_stamp(now));
-        put(&mut request, "X-Apple-I-TimeZone", "UTC".into());
-        put(&mut request, "X-Apple-Locale", "en_US".into());
+        put(&mut request, "Accept-Language", "en-US".into());
+        let agent = store
+            .user_agent
+            .clone()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "Music/6.0 Android/14 model/Pixel 8 Pro build/UQ1A.240205.004 (dt:66)".into());
+        put(&mut request, "User-Agent", agent);
     }
     let response = http
         .post(CREATE_MUSIC_TOKEN)
