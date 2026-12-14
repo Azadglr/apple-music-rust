@@ -352,10 +352,12 @@ async fn media_token(
         for (name, value) in &request {
             let value = value.to_str().unwrap_or("?");
             if name.as_str().eq_ignore_ascii_case("cookie") {
-                dump.push_str(&format!(
-                    "{name}: <{} cookie>\n",
-                    value.split(';').count()
-                ));
+                let names: Vec<&str> = value
+                    .split(';')
+                    .filter_map(|part| part.split('=').next())
+                    .map(|part| part.trim())
+                    .collect();
+                dump.push_str(&format!("{name}: <cookie {}>\n", names.join(",")));
             } else {
                 dump.push_str(&format!("{name}: {value}\n"));
             }
