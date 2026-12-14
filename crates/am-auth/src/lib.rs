@@ -9,6 +9,8 @@
 
 mod fastauth;
 mod http;
+mod sap;
+mod sap_tables;
 mod srp;
 mod token;
 
@@ -102,7 +104,7 @@ impl SignIn {
             .http
             .post(fastauth::URL)
             .headers(fastauth::headers()?)
-            .body(body)
+            .body(body.clone())
             .send()
             .await?;
         let status = response.status().as_u16();
@@ -110,7 +112,12 @@ impl SignIn {
         if status != 200 {
             return Err(interpret(status, &String::from_utf8_lossy(&bytes)));
         }
-        let answer = fastauth::Answer::parse(&bytes)?;
+        let mut answer = fastauth::Answer::parse(&bytes)?;
+        // Apple wants this device registered first: run the SAP handshake and retry the
+        // very same body with its signature in the header.
+        if answer.action().is_some_and(|action| action.contains("SP")) {
+            answer = self.register_device(body.as_bytes()).await?;
+        }
         if answer.allowed() && answer.dsid().is_some() {
             let dsid = answer.dsid().unwrap_or_default();
             let signed = self.finish_with_dsid(dsid, answer.display_name()).await?;
@@ -129,6 +136,31 @@ impl SignIn {
             return Ok(Outcome::TwoFactor(pending));
         }
         Err(AuthError::BadCredentials)
+    }
+
+    /// SAP setup, then the retried sign-in carrying the signature.
+    async fn register_device(&self, body: &[u8]) -> Result<fastauth::Answer, AuthError> {
+        const CERT: &str = "https://s.mzstatic.com/sap/setupCert.plist";
+        const SETUP: &str = "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy";
+        let session = sap::open(&self.http, CERT, SETUP).await?;
+        let signature = session.sign(body)?;
+        use base64::Engine as _;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&signature);
+        let response = self
+            .http
+            .post(fastauth::URL)
+            .headers(fastauth::headers()?)
+            .header("X-Apple-ActionSignature", encoded)
+            .header("X-Apple-Client-Application", "com.apple.AMPLibraryAgent")
+            .body(body.to_vec())
+            .send()
+            .await?;
+        let status = response.status().as_u16();
+        let bytes = response.bytes().await?;
+        if status != 200 {
+            return Err(interpret(status, &String::from_utf8_lossy(&bytes)));
+        }
+        fastauth::Answer::parse(&bytes)
     }
 
     /// Submits the six digit code and finishes the sign-in.

@@ -1,10 +1,14 @@
-[package]
+﻿[package]
 name = "am-auth"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 description = "Apple ID sign-in (SRP-6a + 2FA) and media-user-token exchange."
+
+[dev-dependencies]
+anyhow.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [dependencies]
 am-core.workspace = true
@@ -16,6 +20,14 @@ reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+sha1 = "0.10"
+hmac = "0.12"
 thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true
+
+
+
+[[example]]
+name = "sap_probe"
+
