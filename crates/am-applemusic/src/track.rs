@@ -26,7 +26,7 @@ use crate::manifest;
 /// A downloaded Apple track: a temporary clear file plus the measured quality.
 pub struct AppleTrackSource {
     file: FileTrackSource,
-    _temp: Option<tempfile::NamedTempFile>,
+    _temp: Option<tempfile::TempPath>,
     label: String,
     quality: SourceQuality,
     duration: Option<Duration>,
@@ -57,7 +57,7 @@ impl AppleTrackSource {
         if let Some(engine) = hiro {
             if !crate::hiro::state_ready(&engine.state_dir) {
                 return Err(AppleError::KeySource(
-                    "hiro non Ã¨ inizializzato: esegui device new e login".into(),
+                    "hiro non ÃƒÂ¨ inizializzato: esegui device new e login".into(),
                 ));
             }
             let url = song
@@ -77,18 +77,24 @@ impl AppleTrackSource {
             let temp = tempfile::Builder::new()
                 .prefix("apple-")
                 .suffix(".m4a")
-                .tempfile()?;
+                .tempfile()?
+                .into_temp_path();
+            // Hiro writes the file itself, and on Windows it cannot replace one we hold
+            // open, so the pre-created path is removed first.
+            std::fs::remove_file(&temp).ok();
             crate::hiro::download(
                 engine,
                 &url,
                 &crate::hiro::quality_argument(&declared),
-                temp.path(),
+                temp.as_ref() as &std::path::Path,
             )
             .await?;
-            let bytes = std::fs::metadata(temp.path()).map(|m| m.len()).unwrap_or(0);
+            let bytes = std::fs::metadata(temp.as_ref() as &std::path::Path)
+                .map(|m| m.len())
+                .unwrap_or(0);
             return Ok(Self {
                 file: FileTrackSource::open_with_hint(
-                    temp.path(),
+                    temp.as_ref() as &std::path::Path,
                     Some(SourceHint::from_quality(&declared)),
                 )?,
                 _temp: Some(temp),
@@ -110,7 +116,8 @@ impl AppleTrackSource {
         let temp = tempfile::Builder::new()
             .prefix("apple-")
             .suffix(".m4a")
-            .tempfile()?;
+            .tempfile()?
+            .into_temp_path();
         let http = client.http_client();
         let job = FetchJob {
             http,
@@ -121,11 +128,11 @@ impl AppleTrackSource {
             max_bytes,
             prefer_high_res,
         };
-        let report = fetch_track(&job, temp.path(), on_progress).await?;
+        let report = fetch_track(&job, temp.as_ref() as &std::path::Path, on_progress).await?;
         let label = format!("apple:{}", song_id);
         Ok(Self {
             file: FileTrackSource::open_with_hint(
-                temp.path(),
+                temp.as_ref() as &std::path::Path,
                 Some(SourceHint::from_quality(&report.quality)),
             )?,
             _temp: Some(temp),

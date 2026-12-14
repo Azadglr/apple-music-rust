@@ -137,6 +137,17 @@ fn main() -> Result<()> {
     config.apple_music.storefront = Some(storefront.0.clone());
 
     // Restore the saved session, refreshing the token if it is close to expiry.
+    // `auto` picks Hiro when it is provisioned, because without a key service the native
+    // path only decrypts the first fragment of each track.
+    let hiro_state = paths.data_dir.join("hiro");
+    if config.apple_music.engine == "auto" || config.apple_music.engine.is_empty() {
+        config.apple_music.engine = if am_applemusic::hiro::state_ready(&hiro_state) {
+            "hiro".to_string()
+        } else {
+            "native".to_string()
+        };
+    }
+
     let apple = match build_client(&config, storefront.clone()) {
         Ok(client) => {
             if let Some(session) = &session {
@@ -284,7 +295,7 @@ async fn login(
 
     let info = am_applemusic::account::validate(&client)
         .await
-        .context("l'account non Ã¨ valido")?;
+        .context("l'account non valido")?;
     let mut session = am_applemusic::Session::new(cookie, client.credentials().developer_token);
     session.storefront = Some(info.storefront.clone());
     session.wrapper_url = config.apple_music.wrapper_url.clone();
@@ -350,7 +361,7 @@ async fn probe(
     }
     let key_source = build_key_source(config, Some(&session))?;
 
-    println!("Sonda su {} ({:.1}s)â€¦", song_id, seconds);
+    println!("Sonda su {} ({:.1}s)...", song_id, seconds);
     let hiro = engine_from_config(config, store);
     let report = am_applemusic::account::probe(
         &client,
@@ -416,7 +427,7 @@ async fn play_headless(
     .context("risoluzione del brano fallita")?;
     let quality = am_audio::TrackSource::quality(&source);
     println!(
-        "sorgente: {} Hz Ã‚Â· {} ch Ã‚Â· {:?}",
+        "sorgente: {} Hz / {} ch / {:?}",
         quality.sample_rate,
         quality.channels.count(),
         quality.codec

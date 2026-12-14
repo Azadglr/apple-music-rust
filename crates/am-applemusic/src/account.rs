@@ -177,7 +177,11 @@ pub async fn probe(
         rms_dbfs: to_db(rms),
         peak_dbfs: to_db(peak),
         elapsed: started.elapsed(),
-        key_source: keys.describe(),
+        key_source: if hiro.is_some() {
+            "hiro".to_string()
+        } else {
+            keys.describe()
+        },
         partial,
     })
 }

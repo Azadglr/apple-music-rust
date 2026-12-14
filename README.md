@@ -4,10 +4,11 @@ Client desktop nativo per Apple Music, scritto in Rust, per Windows e Linux.
 Lossless e Hi-Res Lossless fino a 24-bit/192 kHz, uscita bit-perfect quando il percorso
 audio lo consente, automix con analisi BPM/tonalità, interfaccia Iced.
 
-> Stato: **alpha verificata parzialmente**. Il percorso Apple funziona fino all'uscita
-> bit-perfect (provato anche a 24-bit/192 kHz), ma **richiede un servizio di chiavi**
-> per suonare oltre i primi ~15 s di ogni brano: senza, il contesto preshare incorporato
-> copre solo il primo frammento. Vedi [docs/WRAPPER.md](docs/WRAPPER.md).
+> Stato: **alpha funzionante**. Brano intero, lossless e Hi-Res, con uscita bit-perfect:
+> verificato su 24-bit/48 kHz e 24-bit/192 kHz. Il motore predefinito è **Hiro** (Python,
+> nessun privilegio) perché le chiavi FairPlay sono per traccia; il motore nativo resta
+> disponibile, con copertura limitata al primo frammento se non c'è un servizio di chiavi.
+> Vedi [docs/WRAPPER.md](docs/WRAPPER.md).
 
 ## Perché esiste
 

@@ -49,7 +49,9 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 | Resampling di percorso quando il dispositivo ha un altro rate | ✅ | `am-audio::resample` test sinc 440 Hz |
 | Ricerca catalogo con la sessione salvata | ✅ | `--search "my eyes"` → 10 brani, primo = il brano della sonda |
 | Schermata Account nella UI | ✅ compilata e avviabile | `cargo run -p am-app` |
-| Motore esterno Hiro (handshake FairPlay in Python, senza admin) | ✅ codice e installazione; login utente richiesto | `--engine hiro` |
+| Motore Hiro: brano intero, 24/48 e 24/192 | ✅ **verificato** | `--probe --engine hiro` su 566322365 e 268443097 |
+| File Hiro corretto anche a fine brano | ✅ | ffmpeg: nessun errore, ZCR 0,052 a 4:00 |
+| Bit-perfect tramite Hiro | ✅ | `--play --engine hiro --exclusive` → `bit_perfect=true` |
 | Slider volume progressivo (step 0.01, 140 px) e seek a rilascio | ✅ | UI |
 | Scrub della barra di avanzamento senza conflitto con gli eventi di posizione | ✅ | UI |
 | Scorciatoie: spazio, n/p, ←/→ ±5 s, +/− volume | ✅ | UI |

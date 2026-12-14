@@ -121,7 +121,7 @@ impl Default for AppleMusicConfig {
     fn default() -> Self {
         Self {
             storefront: None,
-            engine: "native".to_string(),
+            engine: "auto".to_string(),
             language: "en-US".to_string(),
             key_source: "wrapper".to_string(),
             wrapper_url: None,
