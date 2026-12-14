@@ -63,6 +63,7 @@ fn field(text: &str, key: &str) -> Option<String> {
 }
 
 /// Performs the store login and pulls the media token out of the answer.
+#[allow(clippy::too_many_arguments)]
 pub async fn exchange(
     http: &reqwest::Client,
     email: &str,

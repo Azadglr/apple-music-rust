@@ -321,6 +321,7 @@ fn now_seconds() -> u64 {
 }
 
 /// Runs the store exchange, for diagnostics.
+#[allow(clippy::too_many_arguments)]
 pub async fn token_probe(
     http: &reqwest::Client,
     email: &str,
