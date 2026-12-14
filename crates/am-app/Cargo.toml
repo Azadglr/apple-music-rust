@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "am-app"
 version.workspace = true
 edition.workspace = true
@@ -6,6 +6,15 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Application binary."
+
+[features]
+# Test-only: embeds the two provisioned ADI profiles from the repository's
+# (gitignored) seed/ directory so a fresh Windows profile can sign in. Never
+# distribute a binary built with this feature.
+bundled-device-state = []
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [[bin]]
 name = "apple-music-rust"
@@ -34,4 +43,3 @@ windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_System_Console",
 ] }
-

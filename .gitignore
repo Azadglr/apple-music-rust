@@ -18,3 +18,5 @@
 
 # packaging output
 /dist
+/seed
+/target-portable

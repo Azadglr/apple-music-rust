@@ -213,3 +213,9 @@ Limiti noti di questo giro:
 - Il canale Store classico Android (`POST /auth/v1/native` con SAP Android e cookie jar dedicato) ora funziona ed è il percorso principale del login. La sessione che produce usa il GUID dello store device e il percorso FPS già verificato.
 - Il fast Store Windows (`/auth/v1/native/fast` con PET) supera il login Store ma `createMusicToken` per quella sessione restituisce `{"music_token":null}`. Resta come fallback secondario: non blocca il login normale e va completato lato Windows solo se il canale classico dovesse fallire per qualche account.
 - Il 2FA non è stato richiesto in una delle prove perché il dispositivo era già considerato fidato; il percorso codice/2FA resta attivo.
+
+## Build portabile di test (device seed)
+
+- Feature `bundled-device-state` in `am-app`: incorpora `seed/auth_device.json` e `seed/store_device.json` (cartella esclusa da git) e li scrive nella cartella dati al primo avvio solo se mancano entrambi. Nessuna sessione o token di account viene incorporata.
+- Build usata per il test su un altro PC: `RUSTFLAGS="-C target-feature=+crt-static"` e `CARGO_TARGET_DIR=target-portable`, `cargo build -p am-app --release --features bundled-device-state`; l'exe risultante non importa `VCRUNTIME140.dll` né le DLL UCRT.
+- Il meccanismo è solo per prove private: l'exe contiene l'identità dispositivo del PC di origine. Il provisioning ADI nativo per un dispositivo nuovo resta un lavoro aperto.

@@ -27,6 +27,8 @@ use am_ui::Services;
 use anyhow::{bail, Context, Result};
 use tracing_subscriber::EnvFilter;
 
+mod seed;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Hooks stdout/stderr back onto the parent terminal for a windowed build.
@@ -91,6 +93,9 @@ fn main() -> Result<()> {
         .ensure()
         .context("cannot create the configuration directories")?;
     init_logging(&paths)?;
+    if seed::seed_device_state(&paths.data_dir).context("preparazione dello stato dispositivo")? {
+        tracing::info!("stato dispositivo ADI inizializzato dalla build di test");
+    }
 
     let (mut config, warnings) = Config::load(&paths.config_file);
     for warning in &warnings {

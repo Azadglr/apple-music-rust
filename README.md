@@ -89,6 +89,16 @@ launcher `avvia.cmd` non richiede cargo.
 Configurazione: `%APPDATA%\apple-music-rust\AppleMusicRust\config.toml`
 (Windows) o `~/.config/apple-music-rust/config.toml` (Linux).
 
+### Build di test per un altro PC
+
+Per provare l'app su un altro computer senza copiare a mano lo stato dispositivo,
+esiste una build privata che incorpora i due profili ADI provisionati. I file vanno
+messi in `seed/` (escluso da git) e la build si fa con
+`cargo build -p am-app --release --features bundled-device-state`: al primo avvio
+l'exe li scrive nella cartella dati solo se mancano entrambi. Non contiene sessione,
+token o password di account. **Non distribuire** un exe così: contiene l'identità
+dispositivo; per la distribuzione serve il provisioning ADI nativo, ancora mancante.
+
 ## Accedere all'account
 
 Serve un abbonamento attivo e uno stato dispositivo ADI provisionato. L'accesso
