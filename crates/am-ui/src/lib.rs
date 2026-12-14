@@ -3,7 +3,7 @@
 //! ## Boundaries
 //!
 //! The UI owns no playback state of its own: transport, position and path verdict all
-//! arrive from `am-audio` events and are rendered as they come. That is deliberate â€”
+//! arrive from `am-audio` events and are rendered as they come. That is deliberate Ã¢â‚¬â€
 //! the interface can never show "playing" while the engine is stopped, or a bit-perfect
 //! badge the engine did not confirm.
 //!
@@ -667,7 +667,7 @@ impl App {
                 let store = self.services.session.clone();
                 let language = config.apple_music.language.clone();
                 self.account_busy = true;
-                self.account_note = Some("accesso in corsoâ€¦".into());
+                self.account_note = Some("accesso in corsoÃ¢â‚¬Â¦".into());
                 return Task::perform(
                     async move {
                         let client_config = am_applemusic::ClientConfig {
@@ -715,7 +715,7 @@ impl App {
                         *self.services.storefront.lock() =
                             am_core::Storefront::new(payload.storefront.clone());
                         self.account_note =
-                            Some(format!("connesso Â· storefront {}", payload.storefront));
+                            Some(format!("connesso Ã‚Â· storefront {}", payload.storefront));
                         self.status = Some("Account connesso".into());
                         self.cookie_input.clear();
                         if !self.wrapper_input.trim().is_empty() {
@@ -795,6 +795,7 @@ impl App {
                 consumed_frames,
                 underruns,
                 frames_written,
+                volume: _volume,
             } => {
                 self.stats = Some(LiveStats {
                     source: quality,
@@ -856,7 +857,7 @@ impl App {
         let keys = self.services.key_source.clone();
         let hiro = self.hiro_engine();
         let Some(apple) = apple else {
-            self.error = Some("Apple Music non Ã¨ connesso".into());
+            self.error = Some("Apple Music non ÃƒÂ¨ connesso".into());
             return Task::none();
         };
         let slot = SourceSlot::new();

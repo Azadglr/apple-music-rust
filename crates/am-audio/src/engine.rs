@@ -65,6 +65,7 @@ pub enum Event {
         consumed_frames: u64,
         underruns: u64,
         frames_written: u64,
+        volume: f32,
     },
     Error(String),
 }
@@ -785,6 +786,7 @@ fn report_position(ctl: &mut Control, events: &Sender<Event>) {
             consumed_frames: deck.consumed.load(Ordering::Relaxed),
             underruns: ctl.sink.as_ref().map(|s| s.underruns()).unwrap_or(0),
             frames_written: ctl.sink.as_ref().map(|s| s.frames_written()).unwrap_or(0),
+            volume: m.volume,
         });
     }
 }
