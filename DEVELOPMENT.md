@@ -266,6 +266,11 @@ Verifica eseguita:
   controllo account (`ec=-20970`), non a un rifiuto del dispositivo; con il profilo
   Store nativo il login classico con credenziali finte risponde `errorCode=-20101`
   (credenziali), non un errore di dispositivo.
+- Test del binario in un profilo Windows pulito e isolato (cartelle
+  `USERPROFILE`/`APPDATA`/`LOCALAPPDATA` temporanee): `--login-password` con
+  credenziali finte ha stampato `Dispositivo ADI preparato (Windows=true, Store=true)`,
+  creato `auth_device.json`, `store_device.json` e `identity.json`, e poi si è fermato
+  solo sul rifiuto credenziali di GSA.
 - Confronto con la vecchia build v2: la v2 contiene tutti i 18 campi del profilo
   dispositivo (GUID, device id, hash locali e stato ADI); la build nativa non contiene
   nessuno dei campi identificativi, solo stringhe generiche condivise (`extra_data`
