@@ -290,33 +290,39 @@ fn main() -> Result<()> {
         }
     }
 
-    let apple = match build_client(&config, storefront.clone()) {
-        Ok(client) => {
-            if let Some(session) = &session {
-                client.set_credentials(session.credentials());
-                if session.needs_refresh(TOKEN_SKEW) {
-                    match runtime.block_on(client.sign_in()) {
-                        Ok(()) => {
-                            let mut refreshed = session.clone();
-                            refreshed.developer_token = client.credentials().developer_token;
-                            refreshed.expires_at = client
-                                .credentials()
-                                .expires_at
-                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map(|d| d.as_secs());
-                            if let Err(e) = session_store.save(&refreshed) {
-                                tracing::warn!(%e, "cannot persist the refreshed session");
+    // Without a stored session there is nobody to talk to: do not pretend to be signed
+    // in just because a client object could be built.
+    let apple = if session.is_none() {
+        None
+    } else {
+        match build_client(&config, storefront.clone()) {
+            Ok(client) => {
+                if let Some(session) = &session {
+                    client.set_credentials(session.credentials());
+                    if session.needs_refresh(TOKEN_SKEW) {
+                        match runtime.block_on(client.sign_in()) {
+                            Ok(()) => {
+                                let mut refreshed = session.clone();
+                                refreshed.developer_token = client.credentials().developer_token;
+                                refreshed.expires_at = client
+                                    .credentials()
+                                    .expires_at
+                                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                    .map(|d| d.as_secs());
+                                if let Err(e) = session_store.save(&refreshed) {
+                                    tracing::warn!(%e, "cannot persist the refreshed session");
+                                }
                             }
+                            Err(e) => tracing::warn!(%e, "token refresh failed"),
                         }
-                        Err(e) => tracing::warn!(%e, "token refresh failed"),
                     }
                 }
+                Some(Arc::new(client))
             }
-            Some(Arc::new(client))
-        }
-        Err(e) => {
-            tracing::warn!(%e, "cannot build the Apple client");
-            None
+            Err(e) => {
+                tracing::warn!(%e, "cannot build the Apple client");
+                None
+            }
         }
     };
 

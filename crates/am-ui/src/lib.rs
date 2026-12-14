@@ -1407,7 +1407,7 @@ impl App {
     }
 
     pub(crate) fn connected(&self) -> bool {
-        self.services.apple.read().is_some()
+        self.services.apple.read().is_some() && self.services.session.load().is_some()
     }
 }
 
