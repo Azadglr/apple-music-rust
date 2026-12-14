@@ -137,47 +137,42 @@ async fn exchange_inner(
     store: &crate::adi::State,
     now: u64,
 ) -> Result<StoreToken, AuthError> {
+    // The store channel speaks only through the store device: same guid, same AMD,
+    // same storefront. Mixing the Windows anisette here mints a token Apple will not
+    // accept on createMusicToken.
+    let storefront = storefront_of(http).await;
     let mut request = reqwest::header::HeaderMap::new();
     {
         use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
         request.insert(CONTENT_TYPE, HeaderValue::from_static("application/x-apple-plist"));
         request.insert(ACCEPT, HeaderValue::from_static("*/*"));
         request.insert(
-            USER_AGENT,
-            HeaderValue::from_static(
-                "AMPLibraryAgent/1.7 (Windows 10.0.26300 x64; x64) \
-Chromium/158.0.4370.45 build/156 (dt:2)",
-            ),
+            "Accept-Language",
+            HeaderValue::from_static("en-US"),
         );
-        request.insert(
-            "X-Apple-Client-Application",
-            HeaderValue::from_static("com.apple.AMPLibraryAgent"),
-        );
+        let agent = store
+            .user_agent
+            .clone()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| {
+                "Music/6.0 Android/14 model/Pixel 8 Pro build/UQ1A.240205.004 (dt:66)".to_string()
+            });
+        if let Ok(value) = HeaderValue::from_str(&agent) {
+            request.insert(USER_AGENT, value);
+        }
         let put = |map: &mut reqwest::header::HeaderMap, name: &'static str, value: String| {
             if let Ok(value) = HeaderValue::from_str(&value) {
                 map.insert(name, value);
             }
         };
-        put(&mut request, "X-Apple-I-MD", crate::adi::otp_header(state, now)?);
-        put(&mut request, "X-Apple-I-MD-M", crate::adi::machine_header(state));
-        if let Some(value) = state.routing_info.clone().filter(|v| !v.is_empty()) {
-            put(&mut request, "X-Apple-I-MD-RINFO", value);
+        if let Some(value) = storefront.clone() {
+            put(&mut request, "X-Apple-Store-Front", value);
         }
-        if let Some(value) = state.local_user_hash.clone().filter(|v| !v.is_empty()) {
-            put(&mut request, "X-Apple-I-MD-LU", value);
-        }
-        put(&mut request, "X-Apple-I-Client-Time", utc_stamp(now));
-        put(&mut request, "X-Apple-I-TimeZone", "UTC".into());
-        put(&mut request, "X-Apple-Locale", "en_US".into());
-        put(&mut request, "X-Apple-Tz", "28800".into());
-        put(&mut request, "X-DSID", dsid.to_string());
-        // The store channel needs its own device headers alongside the account ones.
         put(&mut request, "X-Apple-AMD", crate::adi::otp_header(store, now)?);
         put(&mut request, "X-Apple-AMD-M", crate::adi::machine_header(store));
-        put(&mut request, "Accept-Language", "en-US".into());
+        put(&mut request, "X-DSID", dsid.to_string());
     }
 
-    // pet is the account password here: the store channel signs the request with SAP.
     let payload = body(email, pet, guid);
     // Apple only accepts the store login when it carries a SAP signature.
     if std::env::var_os("AM_NO_SAP").is_none() {
@@ -248,11 +243,9 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
                 .unwrap_or_else(|| text.chars().take(160).collect::<String>());
             AuthError::Unexpected(200, format!("store senza token: {reason}"))
         })?;
-    let storefront = response_storefront.or_else(|| field(&text, "storefront"));
-    let storefront = match storefront {
-        Some(value) => Some(value),
-        None => storefront_of(http).await,
-    };
+    let response_storefront = response_storefront
+        .or_else(|| field(&text, "storefront"))
+        .or(storefront.clone());
     // The token above is the store password token; Apple Music needs the media token.
     let media = media_token(
         http,
@@ -261,7 +254,7 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
         &token,
         account_dsid.as_deref().unwrap_or(dsid),
         assertion,
-        storefront.as_deref(),
+        response_storefront.as_deref(),
         state,
         store,
         now,
@@ -397,6 +390,7 @@ async fn media_token(
         })
 }
 
+#[allow(dead_code)]
 fn utc_stamp(seconds: u64) -> String {
     let days = seconds / 86_400;
     let rest = seconds % 86_400;
@@ -409,6 +403,7 @@ fn utc_stamp(seconds: u64) -> String {
     )
 }
 
+#[allow(dead_code)]
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
