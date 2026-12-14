@@ -4,7 +4,7 @@ use crate::AuthError;
 
 use reqwest::cookie::CookieStore as _;
 
-const FAST: &str = "https://auth.itunes.apple.com/auth/v1/native/fast";
+const FAST: &str = "https://auth.itunes.apple.com/auth/v1/native";
 
 fn escape(value: &str) -> String {
     value
@@ -59,29 +59,22 @@ fn field(text: &str, key: &str) -> Option<String> {
 }
 
 
-/// Reads a `<key>` value from a plist bag, accepting both string and integer.
+/// Reads a value from the store bag, which arrives as JSON.
 fn bag_value(text: &str, key: &str) -> Option<String> {
-    let marker = format!("<key>{key}</key>");
-    let rest = text.split(&marker).nth(1)?;
-    let trimmed = rest.trim_start();
-    for tag in ["string", "integer"] {
-        let open = format!("<{tag}>");
-        let close = format!("</{tag}>");
-        if let Some(value) = trimmed.strip_prefix(&open) {
-            let end = value.find(&close)?;
-            let raw = value[..end].trim();
-            if !raw.is_empty() {
-                return Some(raw.to_string());
-            }
-        }
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let bag = value.get("urlBag").unwrap_or(&value);
+    let found = bag.get(key)?;
+    match found {
+        serde_json::Value::String(text) => Some(text.clone()),
+        serde_json::Value::Number(number) => Some(number.to_string()),
+        _ => None,
     }
-    None
 }
 
 /// The `X-Apple-Store-Front` string, built from the store URL bag.
 async fn storefront_of(http: &reqwest::Client) -> Option<String> {
     let response = http
-        .get("https://init.itunes.apple.com/bag.xml?ix=6&os=windows")
+        .get("https://init.itunes.apple.com/bag.xml?ix=6&format=json&locale=it-IT")
         .send()
         .await
         .ok()?;
@@ -89,6 +82,33 @@ async fn storefront_of(http: &reqwest::Client) -> Option<String> {
     let id = bag_value(&text, "storeFrontId")?;
     let suffix = bag_value(&text, "storefront-header-suffix").unwrap_or_default();
     Some(format!("{id}{suffix}"))
+}
+
+/// Reads a value out of either a JSON or a plist answer.
+fn any_field(text: &str, key: &str) -> Option<String> {
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text) {
+        fn walk(value: &serde_json::Value, key: &str) -> Option<String> {
+            match value {
+                serde_json::Value::Object(map) => {
+                    if let Some(found) = map.get(key) {
+                        if let Some(text) = found.as_str() {
+                            return Some(text.to_string());
+                        }
+                        if let Some(number) = found.as_i64() {
+                            return Some(number.to_string());
+                        }
+                    }
+                    map.values().find_map(|child| walk(child, key))
+                }
+                serde_json::Value::Array(items) => items.iter().find_map(|child| walk(child, key)),
+                _ => None,
+            }
+        }
+        if let Some(found) = walk(&value, key) {
+            return Some(found);
+        }
+    }
+    field(text, key)
 }
 
 /// Performs the store login and pulls the media token out of the answer.
@@ -170,7 +190,6 @@ async fn exchange_inner(
         }
         put(&mut request, "X-Apple-AMD", crate::adi::otp_header(store, now)?);
         put(&mut request, "X-Apple-AMD-M", crate::adi::machine_header(store));
-        put(&mut request, "X-DSID", dsid.to_string());
     }
 
     let payload = body(email, pet, guid);
@@ -232,19 +251,19 @@ async fn exchange_inner(
             format!("store: {}", text.chars().take(160).collect::<String>()),
         ));
     }
-    let account_dsid = field(&text, "dsPersonId");
-    let token = field(&text, "media-user-token")
+    let account_dsid = any_field(&text, "dsPersonId");
+    let token = any_field(&text, "media-user-token")
         .or_else(|| field(&text, "mediaUserToken"))
         .or_else(|| field(&text, "music-user-token"))
-        .or_else(|| field(&text, "passwordToken"))
+        .or_else(|| any_field(&text, "passwordToken"))
         .ok_or_else(|| {
-            let reason = field(&text, "customerMessage")
+            let reason = any_field(&text, "customerMessage")
                 .or_else(|| field(&text, "message"))
                 .unwrap_or_else(|| text.chars().take(160).collect::<String>());
             AuthError::Unexpected(200, format!("store senza token: {reason}"))
         })?;
     let response_storefront = response_storefront
-        .or_else(|| field(&text, "storefront"))
+        .or_else(|| any_field(&text, "storefront"))
         .or(storefront.clone());
     // The token above is the store password token; Apple Music needs the media token.
     let media = media_token(
