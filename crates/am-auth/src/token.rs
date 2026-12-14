@@ -209,9 +209,7 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
                 .unwrap_or_else(|| text.chars().take(160).collect::<String>());
             AuthError::Unexpected(200, format!("store senza token: {reason}"))
         })?;
-    let storefront = response_storefront
-        .or_else(|| field(&text, "storefront"))
-        .or_else(|| None);
+    let storefront = response_storefront.or_else(|| field(&text, "storefront"));
     let storefront = match storefront {
         Some(value) => Some(value),
         None => storefront_of(http).await,
