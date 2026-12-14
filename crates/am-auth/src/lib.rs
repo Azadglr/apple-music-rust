@@ -74,6 +74,7 @@ pub struct SignIn {
     #[allow(dead_code)]
     state: Option<srp::Client>,
     device: Option<crate::adi::State>,
+    store_device: Option<crate::adi::State>,
 }
 
 #[allow(dead_code)]
@@ -89,6 +90,12 @@ struct InitResponse {
 }
 
 impl SignIn {
+    /// Device state of the store channel, needed for its `AMD` headers.
+    pub fn with_store_device(mut self, store: crate::adi::State) -> Self {
+        self.store_device = Some(store);
+        self
+    }
+
     pub fn with_device(mut self, device: crate::adi::State) -> Self {
         self.device = Some(device);
         self
@@ -101,6 +108,7 @@ impl SignIn {
             http: http::client()?,
             state: None,
             device: None,
+            store_device: None,
         })
     }
 
@@ -136,9 +144,10 @@ impl SignIn {
                 code_sent: true,
             }));
         }
-        if session.dsid.is_none() {
-            return Err(AuthError::Unexpected(200, "sessione senza dsid".into()));
-        }
+        let dsid = session
+            .dsid
+            .clone()
+            .ok_or_else(|| AuthError::Unexpected(200, "sessione senza dsid".into()))?;
         let pet = session
             .pet
             .clone()
@@ -148,7 +157,9 @@ impl SignIn {
             .clone()
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string().to_uppercase());
-        let signed = self.finish(pet, guid, answer.string("fn")).await?;
+        let signed = self
+            .finish(pet, dsid, guid, answer.string("fn"))
+            .await?;
         Ok(Outcome::Done(signed))
     }
 
@@ -192,6 +203,7 @@ impl SignIn {
     async fn finish(
         &self,
         pet: String,
+        dsid: String,
         guid: String,
         display_name: Option<String>,
     ) -> Result<SignedIn, AuthError> {
@@ -204,7 +216,9 @@ impl SignIn {
             &self.email,
             &guid,
             &pet,
+            &dsid,
             &device,
+            self.store_device.as_ref().unwrap_or(&device),
             now_seconds(),
         )
         .await?;
@@ -304,4 +318,19 @@ fn now_seconds() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or(0)
+}
+
+/// Runs the store exchange, for diagnostics.
+pub async fn token_probe(
+    http: &reqwest::Client,
+    email: &str,
+    guid: &str,
+    pet: &str,
+    dsid: &str,
+    state: &adi::State,
+    store: &adi::State,
+    now: u64,
+) -> Result<String, AuthError> {
+    let token = token::exchange(http, email, guid, pet, dsid, state, store, now).await?;
+    Ok(token.token)
 }

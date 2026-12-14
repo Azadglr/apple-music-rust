@@ -860,9 +860,18 @@ async fn login_with_password(
     })?;
     let device = am_auth::adi::State::from_json(&state_text)
         .map_err(|e| anyhow::anyhow!("stato dispositivo non valido: {e}"))?;
-    let sign_in = am_auth::SignIn::new(email, password)
+    let mut sign_in = am_auth::SignIn::new(email, password)
         .map_err(|e| anyhow::anyhow!(e.to_string()))?
         .with_device(device);
+    // The store channel signs its requests with its own device, when that state exists.
+    if let Ok(paths) = am_config::Paths::resolve() {
+        let store_path = paths.data_dir.join("hiro/device.json");
+        if let Ok(text) = std::fs::read_to_string(&store_path) {
+            if let Ok(store) = am_auth::adi::State::from_json(&text) {
+                sign_in = sign_in.with_store_device(store);
+            }
+        }
+    }
     let outcome = sign_in
         .begin()
         .await

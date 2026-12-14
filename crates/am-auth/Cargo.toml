@@ -39,3 +39,6 @@ name = "sap_probe"
 [[example]]
 name = "adi_probe"
 
+
+[[example]]
+name = "store_probe"

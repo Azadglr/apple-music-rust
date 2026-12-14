@@ -17,26 +17,35 @@ pub struct StoreToken {
     pub storefront: Option<String>,
 }
 
-/// The store login payload: the PET token goes in the password field.
+/// The store login payload.
+///
+/// Formatted the way Apple's own serialiser writes it: the signature covers these exact
+/// bytes, so the layout is part of the contract.
 fn body(email: &str, guid: &str, pet: &str) -> String {
-    format!(
+    let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-<plist version=\"1.0\"><dict>\
-<key>appleId</key><string>{}</string>\
-<key>createSession</key><true/>\
-<key>credentialSource</key><integer>5</integer>\
-<key>deviceOffersCheck</key><string>true</string>\
-<key>guid</key><string>{}</string>\
-<key>isSilentAuthentication</key><false/>\
-<key>password</key><string>{}</string>\
-<key>passwordSettings</key><dict><key>free</key><string>always</string>\
-<key>paid</key><string>always</string></dict>\
-<key>rmp</key><string>0</string>\
-</dict></plist>",
-        escape(email),
-        escape(guid),
-        escape(pet)
-    )
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n<dict>\n",
+    );
+    fn entry(out: &mut String, key: &str, value: &str, tag: &str) {
+        out.push_str(&format!("\t<key>{key}</key>\n\t<{tag}>{value}</{tag}>\n"));
+    }
+    entry(&mut out, "appleId", &escape(email), "string");
+    out.push_str("\t<key>createSession</key>\n\t<true/>\n");
+    entry(&mut out, "credentialSource", "5", "integer");
+    entry(&mut out, "deviceOffersCheck", "true", "string");
+    entry(&mut out, "guid", &escape(guid), "string");
+    out.push_str("\t<key>isSilentAuthentication</key>\n\t<false/>\n");
+    entry(&mut out, "password", &escape(pet), "string");
+    out.push_str(
+        "\t<key>passwordSettings</key>\n\t<dict>\n\
+\t\t<key>free</key>\n\t\t<string>always</string>\n\
+\t\t<key>paid</key>\n\t\t<string>always</string>\n\t</dict>\n",
+    );
+    entry(&mut out, "rmp", "0", "string");
+    out.push_str("</dict>\n</plist>\n");
+    out
 }
 
 /// Reads a `<key>name</key>` string out of a plist answer.
@@ -59,7 +68,9 @@ pub async fn exchange(
     email: &str,
     guid: &str,
     pet: &str,
+    dsid: &str,
     state: &crate::adi::State,
+    store: &crate::adi::State,
     now: u64,
 ) -> Result<StoreToken, AuthError> {
     let mut request = reqwest::header::HeaderMap::new();
@@ -91,7 +102,12 @@ pub async fn exchange(
         put(&mut request, "X-Apple-I-Client-Time", utc_stamp(now));
         put(&mut request, "X-Apple-I-TimeZone", "UTC".into());
         put(&mut request, "X-Apple-Locale", "en_US".into());
-        put(&mut request, "X-Apple-Tz", "0".into());
+        put(&mut request, "X-Apple-Tz", "3600".into());
+        put(&mut request, "X-DSID", dsid.to_string());
+        // The store channel needs its own device headers alongside the account ones.
+        put(&mut request, "X-Apple-AMD", crate::adi::otp_header(store, now)?);
+        put(&mut request, "X-Apple-AMD-M", crate::adi::machine_header(store));
+        put(&mut request, "Accept-Language", "en-US".into());
     }
 
     let payload = body(email, guid, pet);
@@ -108,6 +124,17 @@ pub async fn exchange(
         if let Ok(value) = reqwest::header::HeaderValue::from_str(&encoded) {
             request.insert("X-Apple-ActionSignature", value);
         }
+    }
+    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
+        let mut path = std::path::PathBuf::from(&target);
+        path.set_extension("store");
+        let mut listing = String::new();
+        for (name, value) in &request {
+            listing.push_str(&format!("{name}: {}\n", value.to_str().unwrap_or("?")));
+        }
+        listing.push_str("\n--- corpo ---\n");
+        listing.push_str(&payload);
+        let _ = std::fs::write(path, listing);
     }
     let response = http
         .post(FAST)
