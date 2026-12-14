@@ -35,6 +35,7 @@ pub mod client;
 pub mod error;
 pub mod fetch;
 pub mod fmp4;
+pub mod hiro;
 pub mod key_source;
 pub mod lyrics;
 pub mod manifest;

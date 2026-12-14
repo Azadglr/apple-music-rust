@@ -62,8 +62,9 @@ impl Resampler {
                 break;
             }
             let frac = (self.position - base as f64) as f32;
-            // Cutoff follows the ratio, so downsampling low-passes instead of aliasing.
-            let scale = (self.ratio as f32).min(1.0);
+            // Cutoff is relative to the source Nyquist: full band when upsampling, and
+            // src/dst when downsampling so the extra band is filtered instead of aliased.
+            let scale = (1.0 / self.ratio as f32).min(1.0);
 
             for channel in 0..self.channels {
                 let mut acc = 0f32;

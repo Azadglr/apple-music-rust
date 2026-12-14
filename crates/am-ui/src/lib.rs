@@ -165,6 +165,7 @@ pub enum Message {
     ConnectAccount,
     AccountConnected(Box<ConnectedAccount>),
     DisconnectAccount,
+    SetEngine(String),
     KeysPressed(Vec<String>),
     DismissStatus,
 }
@@ -457,10 +458,12 @@ impl App {
                     return self.play(previous);
                 }
             }
-            Message::Seek(ms) => self
-                .services
-                .engine
-                .seek(Duration::from_millis(f32_to_ms(ms))),
+            Message::Seek(ms) => {
+                self.scrubbing = None;
+                self.services
+                    .engine
+                    .seek(Duration::from_millis(f32_to_ms(ms)));
+            }
             Message::SeekReleased => {
                 if let Some(ms) = self.scrubbing.take() {
                     self.services
@@ -696,6 +699,13 @@ impl App {
                 self.account_note = Some("disconnesso".into());
                 self.status = Some("Sessione rimossa".into());
             }
+            Message::SetEngine(engine) => {
+                self.services.config.lock().apple_music.engine = engine.clone();
+                self.status = Some(match engine.as_str() {
+                    "hiro" => "Motore Hiro attivo".into(),
+                    _ => "Motore nativo attivo".into(),
+                });
+            }
             Message::KeysPressed(keys) => {
                 for key in keys {
                     match key.as_str() {
@@ -703,6 +713,24 @@ impl App {
                         "n" => return Task::done(Message::Next),
                         "p" => return Task::done(Message::Previous),
                         "escape" => return Task::done(Message::Back),
+                        "+" => {
+                            let volume = (self.volume + 0.05).min(1.0);
+                            return Task::done(Message::SetVolume(volume));
+                        }
+                        "-" => {
+                            let volume = (self.volume - 0.05).max(0.0);
+                            return Task::done(Message::SetVolume(volume));
+                        }
+                        "left" => {
+                            let target = self.position_ms().saturating_sub(5_000);
+                            return Task::done(Message::Seek(target as f32));
+                        }
+                        "right" => {
+                            let duration = self.duration_ms().unwrap_or(0);
+                            let target =
+                                (self.position_ms() + 5_000).min(duration.saturating_sub(1));
+                            return Task::done(Message::Seek(target as f32));
+                        }
                         _ => {}
                     }
                 }
@@ -775,6 +803,7 @@ impl App {
         }
         let apple = self.services.apple.read().clone();
         let keys = self.services.key_source.clone();
+        let hiro = self.hiro_engine();
         let Some(apple) = apple else {
             self.error = Some("Apple Music non è connesso".into());
             return Task::none();
@@ -790,6 +819,7 @@ impl App {
                     None,
                     true,
                     None,
+                    hiro.as_ref(),
                     |_, _| {},
                 )
                 .await;
@@ -896,6 +926,22 @@ impl App {
         &self.folder_input
     }
 
+    /// The external engine selected in the configuration, when enabled.
+    pub(crate) fn hiro_engine(&self) -> Option<am_applemusic::hiro::HiroEngine> {
+        let engine = self.services.config.lock().apple_music.engine.clone();
+        if engine != "hiro" {
+            return None;
+        }
+        Some(am_applemusic::hiro::HiroEngine::new(
+            "python",
+            self.services.paths.data_dir.join("hiro"),
+        ))
+    }
+
+    pub(crate) fn engine_name(&self) -> String {
+        self.services.config.lock().apple_music.engine.clone()
+    }
+
     // -- view ------------------------------------------------------------
 
     fn view(&self) -> Element<'_, Message> {
@@ -956,6 +1002,8 @@ impl App {
                 Some(Message::KeysPressed(vec![match key {
                     Key::Named(iced::keyboard::key::Named::Space) => "space".into(),
                     Key::Named(iced::keyboard::key::Named::Escape) => "escape".into(),
+                    Key::Named(iced::keyboard::key::Named::ArrowLeft) => "left".into(),
+                    Key::Named(iced::keyboard::key::Named::ArrowRight) => "right".into(),
                     Key::Character(c) => c.to_lowercase(),
                     _ => return None,
                 }]))

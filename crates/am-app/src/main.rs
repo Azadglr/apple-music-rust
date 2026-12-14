@@ -56,6 +56,11 @@ fn main() -> Result<()> {
             config.apple_music.storefront = Some(value.clone());
         }
     }
+    if let Some(index) = args.iter().position(|a| a == "--engine") {
+        if let Some(value) = args.get(index + 1) {
+            config.apple_music.engine = value.clone();
+        }
+    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -206,6 +211,18 @@ fn build_client(config: &Config, storefront: Storefront) -> Result<am_applemusic
     Ok(am_applemusic::AppleClient::new(client_config)?)
 }
 
+/// External engine, when the configuration selects it.
+fn engine_from_config(
+    config: &Config,
+    _store: &am_applemusic::SessionStore,
+) -> Option<am_applemusic::hiro::HiroEngine> {
+    if config.apple_music.engine != "hiro" {
+        return None;
+    }
+    let state = am_config::Paths::resolve().ok()?.data_dir.join("hiro");
+    Some(am_applemusic::hiro::HiroEngine::new("python", state))
+}
+
 /// Picks the key source, preferring the configured service.
 fn build_key_source(
     config: &Config,
@@ -267,7 +284,7 @@ async fn login(
 
     let info = am_applemusic::account::validate(&client)
         .await
-        .context("l'account non è valido")?;
+        .context("l'account non Ã¨ valido")?;
     let mut session = am_applemusic::Session::new(cookie, client.credentials().developer_token);
     session.storefront = Some(info.storefront.clone());
     session.wrapper_url = config.apple_music.wrapper_url.clone();
@@ -333,10 +350,17 @@ async fn probe(
     }
     let key_source = build_key_source(config, Some(&session))?;
 
-    println!("Sonda su {} ({:.1}s)…", song_id, seconds);
-    let report = am_applemusic::account::probe(&client, key_source.as_ref(), song_id, seconds)
-        .await
-        .context("sonda fallita")?;
+    println!("Sonda su {} ({:.1}s)â€¦", song_id, seconds);
+    let hiro = engine_from_config(config, store);
+    let report = am_applemusic::account::probe(
+        &client,
+        key_source.as_ref(),
+        song_id,
+        seconds,
+        hiro.as_ref(),
+    )
+    .await
+    .context("sonda fallita")?;
     println!("{}", report.summary());
     println!("chiavi: {}", report.key_source);
     println!(
@@ -352,7 +376,7 @@ async fn probe(
 
 /// Plays a resolved track through the real engine for `seconds` and reports progress.
 ///
-/// Unlike `probe`, this exercises the sink, the decoder threads and the path report —
+/// Unlike `probe`, this exercises the sink, the decoder threads and the path report â€”
 /// the same code the UI drives.
 async fn play_headless(
     config: &Config,
@@ -385,13 +409,14 @@ async fn play_headless(
         None,
         true,
         None,
+        engine_from_config(config, store).as_ref(),
         |_, _| {},
     )
     .await
     .context("risoluzione del brano fallita")?;
     let quality = am_audio::TrackSource::quality(&source);
     println!(
-        "sorgente: {} Hz Â· {} ch Â· {:?}",
+        "sorgente: {} Hz Ã‚Â· {} ch Ã‚Â· {:?}",
         quality.sample_rate,
         quality.channels.count(),
         quality.codec
@@ -446,7 +471,7 @@ async fn play_headless(
     }
     engine.shutdown();
     if last == 0 {
-        bail!("la riproduzione non è avanzata");
+        bail!("la riproduzione non Ã¨ avanzata");
     }
     println!(
         "OK: riproduzione avanzata fino a {:.1}s",
@@ -475,16 +500,20 @@ async fn search(config: &Config, store: &am_applemusic::SessionStore, term: &str
     let results = client.search(term, "songs,albums", 10).await?;
     let songs = results.songs.map(|list| list.data).unwrap_or_default();
     let albums = results.albums.map(|list| list.data).unwrap_or_default();
-    println!("{} brani, {} album per «{term}»", songs.len(), albums.len());
+    println!(
+        "{} brani, {} album per Â«{term}Â»",
+        songs.len(),
+        albums.len()
+    );
     for song in songs.iter().take(5) {
         println!(
-            "  {} — {}  (id {})",
+            "  {} â€” {}  (id {})",
             song.attributes.name, song.attributes.artist_name, song.id
         );
     }
     for album in albums.iter().take(5) {
         println!(
-            "  album: {} — {}",
+            "  album: {} â€” {}",
             album.attributes.name, album.attributes.artist_name
         );
     }
@@ -515,10 +544,10 @@ async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) 
     let results = client.search(term, "songs", 12).await?;
     let songs = results.songs.map(|list| list.data).unwrap_or_default();
     if songs.is_empty() {
-        println!("nessun risultato per «{term}»");
+        println!("nessun risultato per Â«{term}Â»");
         return Ok(());
     }
-    println!("Qualità dichiarata dalle rese, per «{term}»:");
+    println!("QualitÃ  dichiarata dalle rese, per Â«{term}Â»:");
     for song in &songs {
         match am_applemusic::account::available_qualities(&client, &song.id).await {
             Ok(qualities) if !qualities.is_empty() => {
@@ -530,7 +559,7 @@ async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) 
                     None => "?",
                 };
                 println!(
-                    "  [{label}] {} — {} | {} Hz/{} bit | id {}",
+                    "  [{label}] {} â€” {} | {} Hz/{} bit | id {}",
                     song.attributes.name,
                     song.attributes.artist_name,
                     best.map(|q| q.sample_rate).unwrap_or(0),
@@ -538,8 +567,8 @@ async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) 
                     song.id
                 );
             }
-            Ok(_) => println!("  [?] {} — nessuna resa", song.attributes.name),
-            Err(e) => println!("  [!] {} — {e}", song.attributes.name),
+            Ok(_) => println!("  [?] {} â€” nessuna resa", song.attributes.name),
+            Err(e) => println!("  [!] {} â€” {e}", song.attributes.name),
         }
     }
     Ok(())
@@ -600,13 +629,14 @@ OPZIONI:
     --cookie <valore>   valore del cookie media-user-token
     --cookie-file <f>   file cookies.txt in formato Netscape
     --whoami            verifica la sessione salvata
-    --scan <testo>      mostra la qualità reale dei primi risultati
+    --scan <testo>      mostra la qualitÃ  reale dei primi risultati
     --search <testo>    cerca nel catalogo con la sessione salvata
     --probe <id>        prova il percorso lossless su un brano
     --play <id>         riproduce un brano sul motore reale per N secondi
     --exclusive         con --play forza l'accesso esclusivo
     --seconds <n>       secondi da decodificare nella sonda (default 2)
     --storefront <XX>   forza lo storefront (due lettere, es. it)
+    --engine <nome>     motore audio: native (default) oppure hiro
     --version, -V       stampa la versione
     --help, -h          mostra questo testo
 

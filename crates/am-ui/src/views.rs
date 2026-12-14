@@ -622,6 +622,22 @@ pub fn account(app: &App) -> Element<'_, Message> {
     };
 
     let form = column![
+        text("Motore di riproduzione").size(13),
+        gap(4),
+        row![
+            button(text("nativo"))
+                .on_press(Message::SetEngine("native".into()))
+                .style(if app.engine_name() == "native" { theme::primary } else { theme::flat })
+                .padding([6, 12]),
+            hgap(8),
+            button(text("Hiro (Python)"))
+                .on_press(Message::SetEngine("hiro".into()))
+                .style(if app.engine_name() == "hiro" { theme::primary } else { theme::flat })
+                .padding([6, 12]),
+        ],
+        gap(4),
+        caption("Il motore nativo copre solo il primo frammento senza un servizio di chiavi; Hiro richiede Python e un login una volta sola."),
+        gap(12),
         text("Cookie media-user-token").size(13),
         gap(4),
         text_input("incolla qui il valore del cookie", app.cookie_input())
@@ -953,8 +969,11 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
                 .size(10)
                 .style(theme::dim),
             hgap(6),
-            slider(0.0..=duration, position, Message::Seek)
+            // Dragging only moves a local cursor; the engine seek happens on release, so
+            // the thumb does not fight the position events while the drag is in progress.
+            slider(0.0..=duration, position, Message::ScrubberMoved)
                 .on_release(Message::SeekReleased)
+                .step(0.5)
                 .width(Length::Fill),
             hgap(6),
             text(am_platform::format_duration(app.duration_ms()))
@@ -979,7 +998,9 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
             .on_press(Message::ToggleAutomix)
             .style(theme::flat)
             .padding(6),
-        slider(0.0..=1.0, app.volume(), Message::SetVolume).width(Length::Fixed(90.0)),
+        slider(0.0..=1.0, app.volume(), Message::SetVolume)
+            .step(0.01)
+            .width(Length::Fixed(140.0)),
         button(text("◱"))
             .on_press(Message::Navigate(Screen::FullPlayer))
             .style(theme::flat)

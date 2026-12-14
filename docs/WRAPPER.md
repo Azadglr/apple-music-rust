@@ -1,5 +1,9 @@
 # Servizio di chiavi (`wrapper`)
 
+> **Scorciatoia senza privilegi.** Se non puoi (o non vuoi) installare Docker/WSL, usa il
+> motore **Hiro**: è Python puro, non richiede admin e fa lui l'handshake.
+> Vedi [Motore Hiro](#motore-hiro) in fondo.
+
 ## Perché serve
 
 FairPlay cifra ogni campione con una chiave che dipende dal **brano**, non solo dal
@@ -65,5 +69,33 @@ Senza il messaggio «ATTENZIONE», il contesto copre tutto il brano.
 
 ## Se non hai Docker
 
-Restano utilizzabili: catalogo, ricerca, preferiti, libreria locale, automix e la
-riproduzione dei primi ~15 s di ogni brano. Il resto richiede il servizio.
+Passa al motore Hiro (sotto) oppure accetta la copertura parziale: catalogo, ricerca,
+preferiti, libreria locale e automix restano utilizzabili, ma di ogni brano senti solo i
+primi ~15 s corretti.
+
+## Motore Hiro
+
+[Hiro](https://github.com/SyngUp/Hiro) è un client Python puro (nessuna VM, nessun
+binario nativo) che esegue lui il handshake FairPlay e scrive il file lossless. L'app lo
+usa come motore esterno: catalogo, qualità misurata, motore audio, bit-perfect e automix
+restano i nostri.
+
+```bash
+python -m pip install "git+https://github.com/SyngUp/Hiro.git"
+python -m hiro doctor                       # deve risultare tutto disponibile
+python -m hiro device new --username <email>
+python -m hiro login --email <email>        # password e codice 2FA, una volta sola
+```
+
+Lo stato va tenuto nella directory dell'app, così l'app lo trova:
+
+```bash
+# Windows
+python -m hiro device new --state "%APPDATA%\apple-music-rust\AppleMusicRust\data\hiro" --username <email>
+python -m hiro login  --state "%APPDATA%\apple-music-rust\AppleMusicRust\data\hiro" --email <email>
+```
+
+Poi in app: **Account → Motore di riproduzione → Hiro**, oppure `--engine hiro`.
+
+Limite noto: Hiro scarica l'intero brano prima di restituirlo, quindi la riproduzione
+parte dopo qualche secondo; la sonda `--probe --engine hiro` verifica il file prodotto.

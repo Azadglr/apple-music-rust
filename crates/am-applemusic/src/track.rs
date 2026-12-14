@@ -39,6 +39,7 @@ impl AppleTrackSource {
     ///
     /// `preferred` forces a rendition, `None` takes the best one. Progress is
     /// reported through `on_progress` so the UI stays responsive during a long fetch.
+    #[allow(clippy::too_many_arguments)]
     pub async fn open(
         client: &AppleClient,
         song_id: &str,
@@ -46,10 +47,59 @@ impl AppleTrackSource {
         preferred: Option<SourceQuality>,
         prefer_high_res: bool,
         max_bytes: Option<u64>,
+        hiro: Option<&crate::hiro::HiroEngine>,
         on_progress: impl FnMut(u64, Option<u64>),
     ) -> Result<Self> {
         // 1. Metadata, and the only field we care about: the manifest url.
         let song = client.song(song_id).await?;
+
+        // Optional path: let Hiro do the handshake and write the file.
+        if let Some(engine) = hiro {
+            if !crate::hiro::state_ready(&engine.state_dir) {
+                return Err(AppleError::KeySource(
+                    "hiro non Ã¨ inizializzato: esegui device new e login".into(),
+                ));
+            }
+            let url = song
+                .attributes
+                .url
+                .clone()
+                .unwrap_or_else(|| format!("https://music.apple.com/song/{song_id}"));
+            let declared = match preferred {
+                Some(q) => q,
+                None => {
+                    let available = crate::account::available_qualities(client, song_id).await?;
+                    *available
+                        .first()
+                        .ok_or_else(|| AppleError::NoRendition(song_id.to_string()))?
+                }
+            };
+            let temp = tempfile::Builder::new()
+                .prefix("apple-")
+                .suffix(".m4a")
+                .tempfile()?;
+            crate::hiro::download(
+                engine,
+                &url,
+                &crate::hiro::quality_argument(&declared),
+                temp.path(),
+            )
+            .await?;
+            let bytes = std::fs::metadata(temp.path()).map(|m| m.len()).unwrap_or(0);
+            return Ok(Self {
+                file: FileTrackSource::open_with_hint(
+                    temp.path(),
+                    Some(SourceHint::from_quality(&declared)),
+                )?,
+                _temp: Some(temp),
+                label: format!("hiro:{}", song_id),
+                quality: declared,
+                duration: None,
+                bytes,
+                preshare_partial: false,
+            });
+        }
+
         let master_url = song
             .attributes
             .extended_asset_urls

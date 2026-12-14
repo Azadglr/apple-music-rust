@@ -102,6 +102,7 @@ pub async fn probe(
     keys: &dyn KeySource,
     song_id: &str,
     seconds: f64,
+    hiro: Option<&crate::hiro::HiroEngine>,
 ) -> Result<ProbeReport> {
     let started = Instant::now();
 
@@ -134,6 +135,7 @@ pub async fn probe(
         Some(declared),
         true,
         Some(bound),
+        hiro,
         |_, _| {},
     )
     .await?;

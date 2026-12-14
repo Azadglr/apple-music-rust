@@ -101,6 +101,8 @@ impl AudioConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct AppleMusicConfig {
     pub storefront: Option<String>,
+    /// Which engine resolves the audio: `native` (HLS + FairPlay) or `hiro`.
+    pub engine: String,
     /// Language for catalog metadata (`l=` parameter).
     pub language: String,
     /// Where key templates come from.
@@ -119,6 +121,7 @@ impl Default for AppleMusicConfig {
     fn default() -> Self {
         Self {
             storefront: None,
+            engine: "native".to_string(),
             language: "en-US".to_string(),
             key_source: "wrapper".to_string(),
             wrapper_url: None,
