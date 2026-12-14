@@ -326,9 +326,9 @@ impl SignIn {
             .clone()
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| guid.clone());
-        // The Android store channel is the one used by the playback path, so it
-        // comes first. The Windows fast exchange remains as a fallback for
-        // accounts where that channel refuses the password token.
+        // Prefer the Android store channels: they produce the store session that
+        // createMusicToken and the FairPlay endpoint accept. The known-good paths
+        // are tried in order; the Windows fast flow remains a last fallback.
         let (token, store, store_warning) = match token::exchange_with_jar(
             &store_http,
             &store_jar,
@@ -346,11 +346,11 @@ impl SignIn {
             Ok(login) => (login.token, Some(login.store), None),
             Err(store_error) => {
                 let store_note = store_error.to_string();
-                match token::fast_exchange_with_jar(
+                match token::pet_android_exchange_with_jar(
                     &store_http,
                     &store_jar,
                     &self.email,
-                    &guid,
+                    &store_guid,
                     &pet,
                     &dsid,
                     &assertion,
@@ -361,43 +361,62 @@ impl SignIn {
                 .await
                 {
                     Ok(login) => (login.token, Some(login.store), None),
-                    Err(fast_error) => {
-                        let fast_note = fast_error.to_string();
-                        match self.store_session.clone() {
-                            Some(session) => {
-                                let token = token::media_from_store_credentials(
-                                    &store_http,
-                                    &store_jar,
-                                    &session,
-                                    &assertion,
-                                    &device,
-                                    store_state,
-                                    now,
-                                )
-                                .await
-                                .map_err(|fallback_error| {
-                                    AuthError::Unexpected(
-                                        200,
-                                        format!(
-                                            "login Store fallito: classico={store_note}; veloce={fast_note}; sessione salvata={fallback_error}"
-                                        ),
-                                    )
-                                })?;
-                                (
-                                    token,
-                                    Some(session),
-                                    Some(format!(
-                                        "login Store non riuscito, usata la sessione salvata: classico={store_note}; veloce={fast_note}"
-                                    )),
-                                )
-                            }
-                            None => {
-                                return Err(AuthError::Unexpected(
-                                    200,
-                                    format!(
-                                        "login Store: classico={store_note}; veloce={fast_note}"
-                                    ),
-                                ))
+                    Err(pet_error) => {
+                        let pet_note = pet_error.to_string();
+                        match token::fast_exchange_with_jar(
+                            &store_http,
+                            &store_jar,
+                            &self.email,
+                            &guid,
+                            &pet,
+                            &dsid,
+                            &assertion,
+                            &device,
+                            store_state,
+                            now,
+                        )
+                        .await
+                        {
+                            Ok(login) => (login.token, Some(login.store), None),
+                            Err(fast_error) => {
+                                let fast_note = fast_error.to_string();
+                                match self.store_session.clone() {
+                                    Some(session) => {
+                                        let token = token::media_from_store_credentials(
+                                            &store_http,
+                                            &store_jar,
+                                            &session,
+                                            &assertion,
+                                            &device,
+                                            store_state,
+                                            now,
+                                        )
+                                        .await
+                                        .map_err(|fallback_error| {
+                                            AuthError::Unexpected(
+                                                200,
+                                                format!(
+                                                    "login Store fallito: classico={store_note}; pet={pet_note}; veloce={fast_note}; sessione salvata={fallback_error}"
+                                                ),
+                                            )
+                                        })?;
+                                        (
+                                            token,
+                                            Some(session),
+                                            Some(format!(
+                                                "login Store non riuscito, usata la sessione salvata: classico={store_note}; pet={pet_note}; veloce={fast_note}"
+                                            )),
+                                        )
+                                    }
+                                    None => {
+                                        return Err(AuthError::Unexpected(
+                                            200,
+                                            format!(
+                                                "login Store: classico={store_note}; pet={pet_note}; veloce={fast_note}"
+                                            ),
+                                        ))
+                                    }
+                                }
                             }
                         }
                     }

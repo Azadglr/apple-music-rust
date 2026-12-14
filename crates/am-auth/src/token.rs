@@ -10,6 +10,33 @@ const FAST: &str = "https://auth.itunes.apple.com/auth/v1/native";
 const FAST_NATIVE: &str = "https://auth.itunes.apple.com/auth/v1/native/fast";
 pub(crate) const WINDOWS_AGENT: &str = "AMPLibraryAgent/1.7 (Windows 10.0.26300 x64; x64) \
 Chromium/158.0.4370.45 build/156 (dt:2)";
+const ANDROID_AGENT: &str = "Music/6.0 Android/14 model/Pixel 8 Pro build/UQ1A.240205.004 (dt:66)";
+
+fn store_agent(store: &crate::adi::State) -> String {
+    store
+        .user_agent
+        .clone()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| ANDROID_AGENT.to_string())
+}
+
+fn brief(value: Option<String>) -> String {
+    let value = value.unwrap_or_default();
+    let value = value.trim();
+    if value.is_empty() {
+        "-".to_string()
+    } else {
+        value.chars().take(80).collect()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StoreAuthMode {
+    /// Account password, the classic Android store login.
+    Password,
+    /// GrandSlam PET, still on the Android store channel.
+    AndroidPet,
+}
 
 fn escape(value: &str) -> String {
     value
@@ -45,6 +72,39 @@ fn body(email: &str, password: &str, guid: &str) -> String {
     entry(&mut out, "password", &escape(password), "string");
     entry(&mut out, "rmp", "0", "string");
     entry(&mut out, "why", "signIn", "string");
+    out.push_str("</dict>\n</plist>\n");
+    out
+}
+
+/// Android store login carrying a GrandSlam PET instead of the account password.
+///
+/// The PET is already two-factor verified. Apple still returns the store
+/// `passwordToken` that `createMusicToken` and FairPlay need.
+fn pet_body(email: &str, pet: &str, guid: &str) -> String {
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n<dict>\n",
+    );
+    out.push_str("\t<key>attempt</key>\n\t<string>1</string>\n");
+    out.push_str(&format!(
+        "\t<key>appleId</key>\n\t<string>{}</string>\n",
+        escape(email)
+    ));
+    out.push_str("\t<key>createSession</key>\n\t<string>true</string>\n");
+    out.push_str("\t<key>credentialSource</key>\n\t<integer>5</integer>\n");
+    out.push_str(&format!(
+        "\t<key>guid</key>\n\t<string>{}</string>\n",
+        escape(guid)
+    ));
+    out.push_str("\t<key>isSilentAuthentication</key>\n\t<false/>\n");
+    out.push_str(&format!(
+        "\t<key>password</key>\n\t<string>{}</string>\n",
+        escape(pet)
+    ));
+    out.push_str("\t<key>rmp</key>\n\t<string>0</string>\n");
+    out.push_str("\t<key>why</key>\n\t<string>signIn</string>\n");
     out.push_str("</dict>\n</plist>\n");
     out
 }
@@ -111,9 +171,10 @@ fn bag_value(text: &str, key: &str) -> Option<String> {
 }
 
 /// The `X-Apple-Store-Front` string, built from the store URL bag.
-async fn storefront_of(http: &reqwest::Client) -> Option<String> {
+async fn storefront_of(http: &reqwest::Client, store: &crate::adi::State) -> Option<String> {
     let response = http
         .get("https://init.itunes.apple.com/bag.xml?ix=6&format=json&locale=it-IT")
+        .header("User-Agent", store_agent(store))
         .send()
         .await
         .ok()?;
@@ -164,7 +225,17 @@ pub async fn exchange(
     now: u64,
 ) -> Result<StoreLogin, AuthError> {
     exchange_inner(
-        http, None, email, guid, pet, dsid, assertion, state, store, now,
+        http,
+        None,
+        email,
+        guid,
+        pet,
+        dsid,
+        assertion,
+        state,
+        store,
+        now,
+        StoreAuthMode::Password,
     )
     .await
 }
@@ -194,6 +265,37 @@ pub async fn exchange_with_jar(
         state,
         store,
         now,
+        StoreAuthMode::Password,
+    )
+    .await
+}
+
+/// Android store login using the two-factor-verified GrandSlam PET.
+#[allow(clippy::too_many_arguments)]
+pub async fn pet_android_exchange_with_jar(
+    http: &reqwest::Client,
+    jar: &reqwest::cookie::Jar,
+    email: &str,
+    guid: &str,
+    pet: &str,
+    dsid: &str,
+    assertion: &str,
+    state: &crate::adi::State,
+    store: &crate::adi::State,
+    now: u64,
+) -> Result<StoreLogin, AuthError> {
+    exchange_inner(
+        http,
+        Some(jar),
+        email,
+        guid,
+        pet,
+        dsid,
+        assertion,
+        state,
+        store,
+        now,
+        StoreAuthMode::AndroidPet,
     )
     .await
 }
@@ -368,123 +470,154 @@ async fn exchange_inner(
     jar: Option<&reqwest::cookie::Jar>,
     email: &str,
     guid: &str,
-    pet: &str,
+    credential: &str,
     dsid: &str,
     assertion: &str,
     state: &crate::adi::State,
     store: &crate::adi::State,
     now: u64,
+    mode: StoreAuthMode,
 ) -> Result<StoreLogin, AuthError> {
-    // The store channel speaks only through the store device: same guid, same AMD,
-    // same storefront. Mixing the Windows anisette here mints a token Apple will not
-    // accept on createMusicToken.
-    let storefront = storefront_of(http).await;
-    let mut request = reqwest::header::HeaderMap::new();
-    {
-        use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
-        request.insert(
-            CONTENT_TYPE,
-            HeaderValue::from_static("application/x-apple-plist"),
-        );
-        request.insert(ACCEPT, HeaderValue::from_static("*/*"));
-        request.insert("Accept-Language", HeaderValue::from_static("en-US"));
-        let agent = store
-            .user_agent
-            .clone()
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| {
-                "Music/6.0 Android/14 model/Pixel 8 Pro build/UQ1A.240205.004 (dt:66)".to_string()
-            });
-        if let Ok(value) = HeaderValue::from_str(&agent) {
-            request.insert(USER_AGENT, value);
-        }
-        let put = |map: &mut reqwest::header::HeaderMap, name: &'static str, value: String| {
-            if let Ok(value) = HeaderValue::from_str(&value) {
-                map.insert(name, value);
-            }
-        };
-        if let Some(value) = storefront.clone() {
-            put(&mut request, "X-Apple-Store-Front", value);
-        }
-        put(
-            &mut request,
-            "X-Apple-AMD",
-            crate::adi::otp_header(store, now)?,
-        );
-        put(
-            &mut request,
-            "X-Apple-AMD-M",
-            crate::adi::machine_header(store),
-        );
-    }
-
-    let payload = body(email, pet, guid);
+    // The store channel speaks only through the store device: same guid, same AMD.
+    // The bag must be requested with the store client's Android user agent; Apple
+    // serves a different bag to Windows agents.
+    let payload = match mode {
+        StoreAuthMode::Password => body(email, credential, guid),
+        StoreAuthMode::AndroidPet => pet_body(email, credential, guid),
+    };
+    let mut storefront = storefront_of(http, store).await;
     // Apple only accepts the store login when it carries a SAP signature.
-    if std::env::var_os("AM_NO_SAP").is_none() {
-        let agent = store
-            .user_agent
-            .clone()
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| {
-                "Music/6.0 Android/14 model/Pixel 8 Pro build/UQ1A.240205.004 (dt:66)".to_string()
-            });
+    let signature = if std::env::var_os("AM_NO_SAP").is_none() {
         let sap_headers = vec![
-            ("User-Agent".to_string(), agent),
+            ("User-Agent".to_string(), store_agent(store)),
             ("Accept-Language".to_string(), "en-US".to_string()),
         ];
-        let signature = {
-            const CERT: &str = "https://s.mzstatic.com/sap/setupCert.plist";
-            const SETUP: &str = "https://fpinit.itunes.apple.com/v1/signSapSetup";
-            let session = crate::sap::open_platform(
-                http,
-                CERT,
-                SETUP,
-                crate::sap::Platform::Android,
-                &sap_headers,
-            )
-            .await?;
-            session.sign(payload.as_bytes())?
-        };
-        use base64::Engine as _;
-        let encoded = base64::engine::general_purpose::STANDARD.encode(&signature);
-        if let Ok(value) = reqwest::header::HeaderValue::from_str(&encoded) {
-            request.insert("X-Apple-ActionSignature", value);
-        }
-    }
-    let response = http
-        .post(FAST)
-        .headers(request)
-        .body(payload)
-        .send()
+        const CERT: &str = "https://s.mzstatic.com/sap/setupCert.plist";
+        const SETUP: &str = "https://fpinit.itunes.apple.com/v1/signSapSetup";
+        let session = crate::sap::open_platform(
+            http,
+            CERT,
+            SETUP,
+            crate::sap::Platform::Android,
+            &sap_headers,
+        )
         .await?;
-    let status = response.status().as_u16();
-    let response_storefront = response
-        .headers()
-        .get("x-set-apple-store-front")
-        .or_else(|| response.headers().get("x-apple-store-front"))
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.to_string());
-    let text = response.text().await?;
-    if status != 200 {
+        Some(session.sign(payload.as_bytes())?)
+    } else {
+        None
+    };
+
+    let mut switched_storefront = false;
+    let (text, response_storefront, token) = loop {
+        let mut request = reqwest::header::HeaderMap::new();
+        {
+            use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
+            request.insert(
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/x-apple-plist"),
+            );
+            request.insert(ACCEPT, HeaderValue::from_static("*/*"));
+            request.insert("Accept-Language", HeaderValue::from_static("en-US"));
+            let agent = store_agent(store);
+            if let Ok(value) = HeaderValue::from_str(&agent) {
+                request.insert(USER_AGENT, value);
+            }
+            let put = |map: &mut reqwest::header::HeaderMap, name: &'static str, value: String| {
+                if let Ok(value) = HeaderValue::from_str(&value) {
+                    map.insert(name, value);
+                }
+            };
+            if let Some(value) = storefront.clone() {
+                put(&mut request, "X-Apple-Store-Front", value);
+            }
+            put(
+                &mut request,
+                "X-Apple-AMD",
+                crate::adi::otp_header(store, now)?,
+            );
+            put(
+                &mut request,
+                "X-Apple-AMD-M",
+                crate::adi::machine_header(store),
+            );
+            if mode == StoreAuthMode::AndroidPet {
+                put(&mut request, "X-DSID", dsid.to_string());
+            }
+        }
+        if let Some(signature) = &signature {
+            use base64::Engine as _;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(signature);
+            if let Ok(value) = reqwest::header::HeaderValue::from_str(&encoded) {
+                request.insert("X-Apple-ActionSignature", value);
+            }
+        }
+        let response = http
+            .post(FAST)
+            .headers(request)
+            .body(payload.clone())
+            .send()
+            .await?;
+        let status = response.status().as_u16();
+        let next_storefront = response
+            .headers()
+            .get("x-set-apple-store-front")
+            .or_else(|| response.headers().get("x-apple-store-front"))
+            .and_then(|value| value.to_str().ok())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        let text = response.text().await?;
+        if status != 200 {
+            return Err(AuthError::Unexpected(
+                status,
+                format!("store: {}", text.chars().take(160).collect::<String>()),
+            ));
+        }
+        if let Some(token) = any_field(&text, "media-user-token")
+            .or_else(|| field(&text, "mediaUserToken"))
+            .or_else(|| field(&text, "music-user-token"))
+            .or_else(|| any_field(&text, "passwordToken"))
+        {
+            let response_storefront = next_storefront
+                .or_else(|| any_field(&text, "storefront"))
+                .or_else(|| storefront.clone());
+            break (text, response_storefront, token);
+        }
+        let action = any_field(&text, "kind");
+        let failure = any_field(&text, "failureType").unwrap_or_default();
+        let error_code = any_field(&text, "errorCode").unwrap_or_default();
+        // A first cross-storefront login may answer SetUserAndReset with the
+        // account's real storefront and no token. Retry once with that header.
+        if !switched_storefront
+            && action.as_deref() == Some("SetUserAndReset")
+            && failure.trim().is_empty()
+            && error_code.trim().is_empty()
+        {
+            if let Some(next) = next_storefront {
+                if storefront.as_deref().map(str::trim) != Some(next.as_str()) {
+                    storefront = Some(next);
+                    switched_storefront = true;
+                    continue;
+                }
+            }
+        }
+        let reason = any_field(&text, "customerMessage")
+            .or_else(|| any_field(&text, "message"))
+            .unwrap_or_else(|| text.chars().take(160).collect::<String>());
+        let details = format!(
+            "failure={} errorCode={} action={} status={}",
+            brief(any_field(&text, "failureType")),
+            brief(any_field(&text, "errorCode")),
+            brief(action),
+            brief(any_field(&text, "status")),
+        );
         return Err(AuthError::Unexpected(
-            status,
-            format!("store: {}", text.chars().take(160).collect::<String>()),
+            200,
+            format!("store senza token: {reason} [{details}]"),
         ));
-    }
+    };
+
     let account_dsid = any_field(&text, "dsPersonId");
-    let token = any_field(&text, "media-user-token")
-        .or_else(|| field(&text, "mediaUserToken"))
-        .or_else(|| field(&text, "music-user-token"))
-        .or_else(|| any_field(&text, "passwordToken"))
-        .ok_or_else(|| {
-            let reason = any_field(&text, "customerMessage")
-                .or_else(|| field(&text, "message"))
-                .unwrap_or_else(|| text.chars().take(160).collect::<String>());
-            AuthError::Unexpected(200, format!("store senza token: {reason}"))
-        })?;
-    let response_storefront = response_storefront
-        .or_else(|| any_field(&text, "storefront"))
-        .or(storefront.clone());
     let resolved_dsid = account_dsid.as_deref().unwrap_or(dsid).to_string();
     // The token above is the store password token; Apple Music needs the media token.
     let media = media_token(
@@ -747,4 +880,19 @@ pub async fn media_from_store_credentials(
         token: media,
         storefront: Some(session.storefront.clone()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pet_login_payload_is_android_style() {
+        let body = pet_body("user@example.invalid", "PET-TOKEN", "STORE-GUID");
+        assert!(body.contains("<key>credentialSource</key>\n\t<integer>5</integer>"));
+        assert!(body.contains("<key>isSilentAuthentication</key>\n\t<false/>"));
+        assert!(body.contains("<key>password</key>\n\t<string>PET-TOKEN</string>"));
+        assert!(body.contains("<key>appleId</key>"));
+        assert!(body.contains("<key>why</key>\n\t<string>signIn</string>"));
+    }
 }

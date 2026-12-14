@@ -220,3 +220,10 @@ Limiti noti di questo giro:
 - Feature `bundled-device-state` in `am-app`: incorpora `seed/auth_device.json` e `seed/store_device.json` (cartella esclusa da git) e li scrive nella cartella dati al primo avvio solo se mancano entrambi. Nessuna sessione o token di account viene incorporata.
 - Build usata per il test su un altro PC: `RUSTFLAGS="-C target-feature=+crt-static"` e `CARGO_TARGET_DIR=target-portable`, `cargo build -p am-app --release --features bundled-device-state`; l'exe risultante non importa `VCRUNTIME140.dll` né le DLL UCRT.
 - Il meccanismo è solo per prove private: l'exe contiene l'identità dispositivo del PC di origine. Il provisioning ADI nativo per un dispositivo nuovo resta un lavoro aperto.
+
+## Aggiornamento 2026-12-14 (sesta parte): login Store via PET Android
+
+- Prova su un altro PC con un altro Apple ID: SRP/2FA GrandSlam riusciti, ma il login Store classico ha risposto `Check the account information you entered and try again` e il fast Windows ha restituito `{"music_token":null}`. Il problema non era il dispositivo incorporato ma il canale Store usato per gli account con 2FA.
+- Aggiunto il percorso Store Android con PET (`/auth/v1/native`, `credentialSource=5`, `X-DSID`, firma SAP Android): è il flusso del riferimento `deprecated/pet_login.py`. Ordine di login: classico → PET Android → fast Windows → sessione salvata come ultimo ripiego.
+- La richiesta del bag usa lo User-Agent Android del profilo store: senza, Apple restituisce il bag Windows (`/auth/v1/native/fast`) e il suffisso musicale manca. Se lo Store risponde `SetUserAndReset` con un altro `x-set-apple-store-front`, il login ritenta una volta con quello storefront.
+- Gli errori Store ora riportano `failureType`, `errorCode`, `action` e `status`, oltre al messaggio Apple.
