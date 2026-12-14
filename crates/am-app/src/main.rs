@@ -156,6 +156,19 @@ fn main() -> Result<()> {
             exclusive,
         ));
     }
+    if let Some(index) = args.iter().position(|a| a == "--play-file") {
+        let path = args
+            .get(index + 1)
+            .context("--play-file needs a path")?
+            .clone();
+        let seconds = args
+            .iter()
+            .position(|a| a == "--seconds")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(6.0);
+        return runtime.block_on(play_file(&config, &path, seconds));
+    }
     if let Some(index) = args.iter().position(|a| a == "--search") {
         let term = args
             .get(index + 1)
@@ -498,6 +511,13 @@ async fn play_headless(
         allow_fallback: config.audio.exclusive_fallback,
     };
     let (engine, events) = Engine::spawn(engine_config).context("motore audio")?;
+    println!(
+        "config: mode={:?} device={:?} buffer={} volume={}",
+        config.audio.output_mode,
+        config.audio.device,
+        config.audio.buffer_frames,
+        config.audio.volume
+    );
     engine.load(Box::new(source), true);
 
     let deadline = std::time::Instant::now() + Duration::from_secs_f64(seconds);
@@ -638,6 +658,58 @@ async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) 
     Ok(())
 }
 
+/// Plays a local file through the same engine the UI uses, reporting the sink and the
+/// real advance rate.
+async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
+    let engine_config = EngineConfig {
+        mode: if config.audio.output_mode == OutputMode::Exclusive {
+            am_output::OpenMode::Exclusive
+        } else {
+            am_output::OpenMode::Shared
+        },
+        device: config.audio.device.clone(),
+        buffer_frames: config.audio.buffer_frames,
+        volume: config.audio.volume,
+        allow_fallback: config.audio.exclusive_fallback,
+    };
+    let (engine, events) = Engine::spawn(engine_config).context("motore audio")?;
+    engine.load_file(path, true);
+
+    let start = std::time::Instant::now();
+    let mut first: Option<std::time::Instant> = None;
+    let mut last = 0u64;
+    while start.elapsed().as_secs_f64() < seconds {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        while let Ok(event) = events.try_recv() {
+            match event {
+                am_audio::Event::Prepared { path, .. } => {
+                    println!(
+                        "sink: {:?} bit_perfect={}",
+                        path.sink_format,
+                        path.is_bit_perfect()
+                    )
+                }
+                am_audio::Event::Position { position_ms, .. } => {
+                    last = position_ms;
+                    if first.is_none() && last > 0 {
+                        first = Some(std::time::Instant::now());
+                    }
+                }
+                am_audio::Event::Warning(w) => println!("avviso: {w}"),
+                am_audio::Event::Error(e) => println!("errore: {e}"),
+                _ => {}
+            }
+        }
+    }
+    let wall = first.map(|f| f.elapsed().as_millis() as u64).unwrap_or(1);
+    println!(
+        "avanzato {last} ms → {:.2}x",
+        last as f64 / wall.max(1) as f64
+    );
+    engine.shutdown();
+    Ok(())
+}
+
 fn cookie_argument(args: &[String]) -> Result<Option<String>> {
     if let Ok(value) = std::env::var("AM_COOKIE") {
         if !value.trim().is_empty() {
@@ -698,6 +770,7 @@ OPZIONI:
     --search <testo>    cerca nel catalogo con la sessione salvata
     --probe <id>        prova il percorso lossless su un brano
     --play <id>         riproduce un brano sul motore reale per N secondi
+    --play-file <path>  come --play ma su un file locale
     --exclusive         con --play forza l'accesso esclusivo
     --seconds <n>       secondi da decodificare nella sonda (default 2)
     --storefront <XX>   forza lo storefront (due lettere, es. it)

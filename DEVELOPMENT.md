@@ -62,6 +62,8 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 | Nomi leggibili dei dispositivi (property store) | ✅ | `--devices` |
 | Esclusiva con ripiego al formato di mix del dispositivo | ✅ parziale: apre e suona, ma converte | su FiiO K11 l'esclusiva rifiuta S16/S24/S32 nativi |
 | `format_matches_source` onesto (prima sempre vero) | ✅ | `bit_perfect=false` quando converte |
+| Kit di verifica fuori linea: `rendercheck` scrive l'uscita del packer in un WAV | ✅ | confronto RMS canale per canale con la sorgente |
+| Resampler a guadagno unitario verificato (−24,084 dB in ingresso e in uscita) | ✅ | tono 1 kHz, 48→48 e 48→192 |
 | Badge di qualità nei risultati di ricerca (misurata dal manifest) | ✅ | `--scan` usa la stessa sonda |
 | Hi-Res 24-bit/192 kHz: decifratura, decodifica, bit-perfect | ✅ **provato** (primo frammento) | `--probe` e `--play --exclusive` su id 268443097 |
 

@@ -42,8 +42,14 @@ fn main() -> anyhow::Result<()> {
     let device = std::env::args().nth(1).filter(|a| !a.is_empty());
     let exclusive = std::env::args().nth(2).is_some_and(|a| a == "exclusive");
     let dir = tempfile::tempdir()?;
-    let wav = dir.path().join("tone.wav");
-    write_wav(&wav);
+    let wav = match device.as_deref().and_then(|_| std::env::args().nth(3)) {
+        Some(path) => std::path::PathBuf::from(path),
+        None => {
+            let wav = dir.path().join("tone.wav");
+            write_wav(&wav);
+            wav
+        }
+    };
 
     let (engine, events) = Engine::spawn(EngineConfig {
         mode: if exclusive {

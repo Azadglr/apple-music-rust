@@ -179,8 +179,8 @@ impl Drop for Engine {
 }
 
 /// A decoder feeding one ring.
-struct Deck {
-    ring: Arc<RingBuffer>,
+pub struct Deck {
+    pub ring: Arc<RingBuffer>,
     finished: Arc<AtomicBool>,
     /// Frames the packer has consumed.
     consumed: Arc<AtomicU64>,
@@ -194,7 +194,7 @@ struct Deck {
 }
 
 impl Deck {
-    fn start(mut source: Box<dyn TrackSource>, capacity: usize) -> Arc<Deck> {
+    pub fn start(mut source: Box<dyn TrackSource>, capacity: usize) -> Arc<Deck> {
         let quality = source.quality();
         let duration = source.duration();
         let label = source.describe();
@@ -307,8 +307,8 @@ struct Fade {
 
 /// Two-deck mixer; the [`Packer`] handed to the sink.
 pub struct Mixer {
-    a: Option<Arc<Deck>>,
-    b: Option<Arc<Deck>>,
+    pub a: Option<Arc<Deck>>,
+    pub b: Option<Arc<Deck>>,
     fade: Option<Fade>,
     volume: f32,
     scratch_a: Vec<u8>,
@@ -412,7 +412,8 @@ pub struct MixerPacker {
 }
 
 impl MixerPacker {
-    fn new(
+    #[allow(clippy::new_ret_no_self)]
+    pub fn new(
         mixer: Arc<Mutex<Mixer>>,
         requested: am_output::DeviceFormat,
     ) -> (Self, Arc<Mutex<am_output::DeviceFormat>>) {
@@ -448,7 +449,7 @@ impl Packer for MixerPacker {
                 + frames as u64;
             let ms = start.elapsed().as_millis().max(1);
             if ms % 1000 < 30 {
-                eprintln!("ask/s ≈ {}", total as u128 * 1000 / ms);
+                eprintln!("ask/s ÃƒÂ¢Ã¢â‚¬Â°Ã‹â€  {}", total as u128 * 1000 / ms);
             }
             let ring = mixer.a.as_ref().map(|d| d.ring.len()).unwrap_or(0);
             let finished = mixer
@@ -509,9 +510,9 @@ impl Packer for MixerPacker {
         };
 
         let ratio = f64::from(src_rate) / f64::from(sink.sample_rate.max(1));
-        // Pull only what the produced frames need: a fixed pad makes the source cursor
-        // run ahead of the audio and the position drifts fast.
-        let needed = ((frames as f64 * ratio).ceil() as usize).saturating_add(1);
+        // The kernel needs `HALF` frames of context beyond the read point, otherwise
+        // `produce` stops short and every callback underruns.
+        let needed = ((frames as f64 * ratio).ceil() as usize).saturating_add(32);
         let fb = deck.frame_bytes();
         let mut scratch = vec![0u8; needed * fb];
         let got = if mixer.fade.is_some() && mixer.b.is_some() {
@@ -528,6 +529,9 @@ impl Packer for MixerPacker {
             .produce(&mut converted, frames, bridge.src_kind);
 
         // `pull` counted input frames; what actually plays is the output. Re-account so the
+        if std::env::var_os("AM_DEBUG_FILL").is_some() {
+            eprintln!("bridge got={got} produced={produced} of {frames}");
+        }
         // position tracks the audio instead of the resampler's backlog.
         let audible = (produced as f64 * ratio).round() as i64;
         let delta = audible - got as i64;

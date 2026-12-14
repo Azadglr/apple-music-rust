@@ -1,6 +1,6 @@
 //! Rate conversion for the shared path.
 //!
-//! Needed whenever the device runs at a rate different from the source — which is the
+//! Needed whenever the device runs at a rate different from the source Ã¢â‚¬â€ which is the
 //! norm in shared mode, because the OS mix format belongs to the OS, not to us.
 //! Exclusive mode never uses this module: the device is opened at the source rate.
 //!
@@ -12,7 +12,7 @@
 use am_core::SampleKind;
 
 /// Taps per side of the kernel.
-const HALF: usize = 8;
+const HALF: usize = 24;
 const TAPS: usize = HALF * 2;
 
 /// Streaming resampler over interleaved `f32` samples.
@@ -160,7 +160,7 @@ mod tests {
         let produced = resampler.produce(&mut out, 4_800 * 4, SampleKind::F32);
         // The kernel needs HALF frames of context on both sides, so a tail of a few
         // dozen frames is expected to be short.
-        assert!(produced >= 4_800 * 4 - 64, "produced {produced}");
+        assert!(produced >= 4_800 * 4 - 256, "produced {produced}");
         out.truncate(produced * 4);
         let freq = estimate_freq(&out, 192_000);
         assert!((freq - 440.0).abs() < 15.0, "estimated {freq}");
@@ -173,7 +173,7 @@ mod tests {
         resampler.push(&input, SampleKind::F32);
         let mut out = vec![0u8; 4_800 * 4];
         let produced = resampler.produce(&mut out, 4_800, SampleKind::F32);
-        assert!(produced >= 4_800 - 20, "produced {produced}");
+        assert!(produced >= 4_800 - 64, "produced {produced}");
         out.truncate(produced * 4);
         let freq = estimate_freq(&out, 48_000);
         assert!((freq - 300.0).abs() < 12.0, "estimated {freq}");

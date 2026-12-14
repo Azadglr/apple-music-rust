@@ -149,6 +149,7 @@ name = "am-audio"
 version = "0.1.0"
 dependencies = [
  "am-core",
+ "am-local",
  "am-output",
  "anyhow",
  "hound",
