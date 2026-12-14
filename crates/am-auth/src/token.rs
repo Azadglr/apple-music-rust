@@ -177,7 +177,8 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
         put(&mut request, "Accept-Language", "en-US".into());
     }
 
-    let payload = body(email, guid, pet);
+    // pet is the account password here: the store channel signs the request with SAP.
+    let payload = body(email, pet, guid);
     // Apple only accepts the store login when it carries a SAP signature.
     if std::env::var_os("AM_NO_SAP").is_none() {
         let signature = {
