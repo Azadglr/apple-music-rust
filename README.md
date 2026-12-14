@@ -69,14 +69,30 @@ Eseguire:
 Configurazione: `%APPDATA%\apple-music-rust\AppleMusicRust\config.toml`
 (Windows) o `~/.config/apple-music-rust/config.toml` (Linux).
 
-## Configurare l'accesso Apple
+## Accedere all'account
 
-1. Apri `config.toml` e imposta `[apple_music] storefront = "it"` (o il tuo paese) e
-   `wrapper_url = "http://127.0.0.1:12340"`.
-2. Accedi a `music.apple.com` nel browser, esporta i cookie in formato Netscape
-   (`cookies.txt`) e l'app importa `media-user-token`.
-3. Il developer token viene ricavato dal bundle web all'avvio e rinnovato prima della
-   scadenza.
+Serve un abbonamento attivo e un servizio di chiavi (`wrapper`) raggiungibile. Il
+cookie `media-user-token` si ottiene dal browser già autenticato su `music.apple.com`.
+
+Da terminale:
+
+```bash
+# da un export Netscape
+apple-music-rust --login --cookie-file cookies.txt
+# oppure incollando il solo valore
+apple-music-rust --login
+
+apple-music-rust --whoami            # verifica la sessione
+apple-music-rust --probe <id-brano>  # prova il percorso lossless e misura il PCM
+```
+
+Da interfaccia: **Account** nella barra laterale, incolla il cookie, imposta l'URL del
+wrapper, premi Connetti.
+
+La sessione è salvata in `session.json` nella directory dati con permessi del solo
+proprietario. Il developer token viene ricavato dal bundle web e rinnovato prima della
+scadenza. `--probe` scarica un secondo di audio, lo decifra, lo decodifica e riporta
+formato misurato, RMS e picco: è la verifica end-to-end del percorso.
 
 ## Struttura
 

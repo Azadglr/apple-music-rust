@@ -3,8 +3,19 @@
 //! Owns process-level concerns only: arguments, logging, the Tokio runtime, path
 //! preparation, and the wiring of services into the UI. Any logic worth testing lives
 //! in a crate.
+//!
+//! ## Account commands
+//!
+//! The sign-in path is available headless so it can be checked without the UI:
+//!
+//! ```text
+//! apple-music-rust --login [--cookie <value> | --cookie-file <path>]
+//! apple-music-rust --whoami
+//! apple-music-rust --probe <song-id> [--seconds 2]
+//! ```
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use am_audio::{Engine, EngineConfig};
 use am_catalog::Catalog;
@@ -12,10 +23,12 @@ use am_config::{Config, OutputMode, Paths};
 use am_core::Storefront;
 use am_db::Db;
 use am_ui::Services;
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use tracing_subscriber::EnvFilter;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Refresh the developer token this long before it expires.
+const TOKEN_SKEW: Duration = Duration::from_secs(600);
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,7 +45,6 @@ fn main() -> Result<()> {
     paths
         .ensure()
         .context("cannot create the configuration directories")?;
-
     init_logging(&paths)?;
 
     let (mut config, warnings) = Config::load(&paths.config_file);
@@ -45,15 +57,36 @@ fn main() -> Result<()> {
         }
     }
 
-    tracing::info!(version = VERSION, os = std::env::consts::OS, "starting");
-
-    // The Apple client uses `reqwest`, so a runtime must exist for the whole session.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .context("cannot start the async runtime")?;
     let _guard = runtime.enter();
+
+    let session_store = am_applemusic::SessionStore::new(paths.data_dir.join("session.json"));
+
+    if args.iter().any(|a| a == "--login") {
+        return runtime.block_on(login(&args, &config, &session_store));
+    }
+    if args.iter().any(|a| a == "--whoami") {
+        return runtime.block_on(whoami(&session_store));
+    }
+    if let Some(index) = args.iter().position(|a| a == "--probe") {
+        let id = args
+            .get(index + 1)
+            .context("--probe needs a song id")?
+            .clone();
+        let seconds = args
+            .iter()
+            .position(|a| a == "--seconds")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(2.0);
+        return runtime.block_on(probe(&config, &session_store, &id, seconds));
+    }
+
+    tracing::info!(version = VERSION, os = std::env::consts::OS, "starting");
 
     let db = runtime.block_on(Db::open(&paths.data_dir.join("library.sqlite")))?;
 
@@ -64,29 +97,39 @@ fn main() -> Result<()> {
         .map(Storefront::new)
         .unwrap_or_default();
 
-    let client_config = am_applemusic::ClientConfig {
-        storefront,
-        language: config.apple_music.language.clone(),
-        ..Default::default()
-    };
-    let apple = am_applemusic::AppleClient::new(client_config)
-        .ok()
-        .map(Arc::new);
-
-    let key_source: Arc<dyn am_applemusic::KeySource> = match config.apple_music.wrapper_url.clone()
-    {
-        Some(url) if !url.is_empty() => Arc::new(am_applemusic::WrapperKeySource::new(
-            url,
-            reqwest::Client::new(),
-        )),
-        _ => {
-            tracing::info!("no wrapper configured, using the embedded preshare context");
-            Arc::new(
-                am_applemusic::EmbeddedKeySource::embedded_binary()
-                    .context("embedded key context")?,
-            )
+    // Restore a saved session, refreshing the token if it is close to expiry.
+    let session = session_store.load();
+    let apple = match build_client(&config, storefront.clone()) {
+        Ok(client) => {
+            if let Some(session) = &session {
+                client.set_credentials(session.credentials());
+                if session.needs_refresh(TOKEN_SKEW) {
+                    match runtime.block_on(client.sign_in()) {
+                        Ok(()) => {
+                            let mut refreshed = session.clone();
+                            refreshed.developer_token = client.credentials().developer_token;
+                            refreshed.expires_at = client
+                                .credentials()
+                                .expires_at
+                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs());
+                            if let Err(e) = session_store.save(&refreshed) {
+                                tracing::warn!(%e, "cannot persist the refreshed session");
+                            }
+                        }
+                        Err(e) => tracing::warn!(%e, "token refresh failed"),
+                    }
+                }
+            }
+            Some(Arc::new(client))
+        }
+        Err(e) => {
+            tracing::warn!(%e, "cannot build the Apple client");
+            None
         }
     };
+
+    let key_source = build_key_source(&config, session.as_ref())?;
 
     let engine_config = EngineConfig {
         mode: if config.audio.output_mode == OutputMode::Exclusive {
@@ -96,25 +139,208 @@ fn main() -> Result<()> {
         },
         device: config.audio.device.clone(),
         buffer_frames: config.audio.buffer_frames,
-        volume: 1.0,
+        volume: config.audio.volume,
         allow_fallback: config.audio.exclusive_fallback,
     };
     let (engine, events) = Engine::spawn(engine_config).context("cannot start the audio engine")?;
 
+    let apple_slot = Arc::new(parking_lot::RwLock::new(apple));
+
     let services = Arc::new(Services {
-        catalog: Catalog::new(db, apple),
+        catalog: Catalog::with_shared(db, apple_slot.clone()),
         engine: engine.clone(),
         events: parking_lot::Mutex::new(events),
-        config: parking_lot::Mutex::new(config.clone()),
+        config: parking_lot::Mutex::new(config),
         paths,
         platform: am_platform::PlatformInfo::current(),
         key_source,
-        apple: parking_lot::Mutex::new(None),
+        apple: apple_slot,
+        session: session_store,
+        storefront: parking_lot::Mutex::new(storefront),
     });
 
     let result = am_ui::run(services);
     engine.shutdown();
     result.map_err(|e| anyhow::anyhow!("ui: {e}"))
+}
+
+fn build_client(config: &Config, storefront: Storefront) -> Result<am_applemusic::AppleClient> {
+    let client_config = am_applemusic::ClientConfig {
+        storefront,
+        language: config.apple_music.language.clone(),
+        ..Default::default()
+    };
+    Ok(am_applemusic::AppleClient::new(client_config)?)
+}
+
+/// Picks the key source, preferring the configured service.
+fn build_key_source(
+    config: &Config,
+    session: Option<&am_applemusic::Session>,
+) -> Result<Arc<dyn am_applemusic::KeySource>> {
+    let url = config
+        .apple_music
+        .wrapper_url
+        .clone()
+        .or_else(|| session.and_then(|s| s.wrapper_url.clone()))
+        .filter(|u| !u.is_empty());
+    match url {
+        Some(url) => Ok(Arc::new(am_applemusic::WrapperKeySource::new(
+            url,
+            reqwest::Client::new(),
+        ))),
+        None => {
+            tracing::info!("no wrapper configured, using the embedded preshare context");
+            Ok(Arc::new(
+                am_applemusic::EmbeddedKeySource::embedded_binary()
+                    .context("embedded key context")?,
+            ))
+        }
+    }
+}
+
+// -- account commands -----------------------------------------------------
+
+async fn login(
+    args: &[String],
+    config: &Config,
+    store: &am_applemusic::SessionStore,
+) -> Result<()> {
+    let cookie = match cookie_argument(args)? {
+        Some(value) => value,
+        None => {
+            println!("Incolla il valore del cookie `media-user-token` e premi Invio:");
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            line.trim().to_string()
+        }
+    };
+    if cookie.is_empty() {
+        bail!("nessun cookie fornito");
+    }
+
+    let storefront = config
+        .apple_music
+        .storefront
+        .clone()
+        .map(Storefront::new)
+        .unwrap_or_default();
+    let client = build_client(config, storefront)?;
+    client
+        .sign_in()
+        .await
+        .context("impossibile ottenere il developer token")?;
+    client.set_user_token(cookie.clone());
+
+    let info = am_applemusic::account::validate(&client)
+        .await
+        .context("l'account non è valido")?;
+    let mut session = am_applemusic::Session::new(cookie, client.credentials().developer_token);
+    session.storefront = Some(info.storefront.clone());
+    session.wrapper_url = config.apple_music.wrapper_url.clone();
+    store.save(&session)?;
+
+    println!("Accesso riuscito. Storefront: {}", info.storefront);
+    println!("Sessione salvata in {}", store.path().display());
+    if session.wrapper_url.is_none() {
+        println!("Nessun wrapper configurato: le chiavi useranno il contesto preshare.");
+    }
+    println!("Prova il percorso con: apple-music-rust --probe <id-brano>");
+    Ok(())
+}
+
+async fn whoami(store: &am_applemusic::SessionStore) -> Result<()> {
+    let Some(session) = store.load() else {
+        bail!("nessuna sessione salvata: esegui --login");
+    };
+    println!("Sessione: {}", session.redacted());
+    let config = Config::default();
+    let client = build_client(
+        &config,
+        session
+            .storefront
+            .clone()
+            .map(Storefront::new)
+            .unwrap_or_default(),
+    )?;
+    client.set_credentials(session.credentials());
+    if session.needs_refresh(TOKEN_SKEW) {
+        client
+            .sign_in()
+            .await
+            .context("refresh del token fallito")?;
+    }
+    match am_applemusic::account::validate(&client).await {
+        Ok(info) => println!("Credenziali valide. Storefront: {}", info.storefront),
+        Err(e) => println!("Credenziali non valide: {e}"),
+    }
+    Ok(())
+}
+
+async fn probe(
+    config: &Config,
+    store: &am_applemusic::SessionStore,
+    song_id: &str,
+    seconds: f64,
+) -> Result<()> {
+    let Some(session) = store.load() else {
+        bail!("nessuna sessione salvata: esegui --login");
+    };
+    let client = build_client(
+        config,
+        session
+            .storefront
+            .clone()
+            .map(Storefront::new)
+            .unwrap_or_default(),
+    )?;
+    client.set_credentials(session.credentials());
+    if session.needs_refresh(TOKEN_SKEW) {
+        client.sign_in().await?;
+    }
+    let key_source = build_key_source(config, Some(&session))?;
+
+    println!("Sonda su {} ({:.1}s)…", song_id, seconds);
+    let report = am_applemusic::account::probe(&client, key_source.as_ref(), song_id, seconds)
+        .await
+        .context("sonda fallita")?;
+    println!("{}", report.summary());
+    println!("chiavi: {}", report.key_source);
+    println!(
+        "esito: {}",
+        if report.passes() {
+            "OK"
+        } else {
+            "DA VERIFICARE"
+        }
+    );
+    Ok(())
+}
+
+fn cookie_argument(args: &[String]) -> Result<Option<String>> {
+    if let Ok(value) = std::env::var("AM_COOKIE") {
+        if !value.trim().is_empty() {
+            return Ok(Some(value.trim().to_string()));
+        }
+    }
+    if let Some(index) = args.iter().position(|a| a == "--cookie") {
+        return Ok(args.get(index + 1).cloned());
+    }
+    if let Some(index) = args.iter().position(|a| a == "--cookie-file") {
+        let path = args.get(index + 1).context("--cookie-file needs a path")?;
+        let text = std::fs::read_to_string(path).with_context(|| format!("cannot read {path}"))?;
+        return Ok(am_applemusic::auth::user_token_from_netscape(&text)
+            .or_else(|| am_applemusic::auth::user_token_from_cookie(&text)));
+    }
+    for candidate in ["cookies.txt", "music.apple.com_cookies.txt"] {
+        if std::path::Path::new(candidate).is_file() {
+            let text = std::fs::read_to_string(candidate)?;
+            if let Some(token) = am_applemusic::auth::user_token_from_netscape(&text) {
+                return Ok(Some(token));
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn init_logging(paths: &Paths) -> Result<()> {
@@ -141,6 +367,13 @@ USO:
     apple-music-rust [OPZIONI]
 
 OPZIONI:
+    --login             salva una sessione (cookie letto da --cookie, --cookie-file,
+                        AM_COOKIE, cookies.txt o stdin)
+    --cookie <valore>   valore del cookie media-user-token
+    --cookie-file <f>   file cookies.txt in formato Netscape
+    --whoami            verifica la sessione salvata
+    --probe <id>        prova il percorso lossless su un brano
+    --seconds <n>       secondi da decodificare nella sonda (default 2)
     --storefront <XX>   forza lo storefront (due lettere, es. it)
     --version, -V       stampa la versione
     --help, -h          mostra questo testo

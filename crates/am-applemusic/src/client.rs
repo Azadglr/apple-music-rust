@@ -68,6 +68,15 @@ pub struct AppleClient {
     config: ClientConfig,
 }
 
+impl std::fmt::Debug for AppleClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppleClient")
+            .field("host", &self.config.host)
+            .field("storefront", &self.config.storefront)
+            .finish()
+    }
+}
+
 impl AppleClient {
     pub fn new(mut config: ClientConfig) -> Result<Self> {
         if config.max_retries == 0 {
@@ -240,6 +249,22 @@ impl AppleClient {
     }
 
     // -- catalog ---------------------------------------------------------
+
+    /// Fetches a text resource (manifest) with the browser headers.
+    pub async fn get_text(&self, url: &str) -> Result<String> {
+        let response = self
+            .http
+            .get(url)
+            .headers(self.headers(false)?)
+            .send()
+            .await?;
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let body = response.text().await.unwrap_or_default();
+            return Err(AppleError::Rejected { status, body });
+        }
+        Ok(response.text().await?)
+    }
 
     /// Full-text search across the configured storefront.
     pub async fn search(&self, term: &str, kinds: &str, limit: u32) -> Result<SearchResponse> {

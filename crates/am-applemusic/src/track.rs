@@ -30,6 +30,7 @@ pub struct AppleTrackSource {
     label: String,
     quality: SourceQuality,
     duration: Option<Duration>,
+    bytes: u64,
 }
 
 impl AppleTrackSource {
@@ -43,6 +44,7 @@ impl AppleTrackSource {
         keys: &dyn KeySource,
         preferred: Option<SourceQuality>,
         prefer_high_res: bool,
+        max_bytes: Option<u64>,
         on_progress: impl FnMut(u64, Option<u64>),
     ) -> Result<Self> {
         // 1. Metadata, and the only field we care about: the manifest url.
@@ -61,7 +63,7 @@ impl AppleTrackSource {
             master_url,
             quality: preferred,
             keys,
-            max_bytes: None,
+            max_bytes,
             prefer_high_res,
         };
         let report = fetch_track(&job, temp.path(), on_progress).await?;
@@ -72,7 +74,13 @@ impl AppleTrackSource {
             label,
             quality: report.quality,
             duration: None,
+            bytes: report.bytes,
         })
+    }
+
+    /// Bytes of the decrypted file, for diagnostics.
+    pub fn downloaded_bytes(&self) -> u64 {
+        self.bytes
     }
 }
 

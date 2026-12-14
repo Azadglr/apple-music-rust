@@ -38,6 +38,8 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 | UI: navigazione, player, coda, testi, impostazioni, diagnostica | ✅ compilata e avviata | `cargo build` |
 | CI Windows + Linux (fmt, clippy, test) | ✅ | `.github/workflows/ci.yml` |
 | Percorso completo locale: import → database → catalogo → motore → riproduzione | ✅ | `am-tests` |
+| Login account: cookie, validazione, sessione su disco, schermata Account | ✅ | `--login` provato fino alla validazione |
+| Sonda end-to-end: decifratura, decodifica, formato misurato, RMS | ✅ codice, pronta | `--probe` |
 
 ## In corso
 
@@ -56,7 +58,7 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 | Gestione errori device con retry automatico | oggi solo segnalazione |
 | Riproduzione dalla coda Apple con automix reale | il piano esiste, il rendering del time-stretch nel motore no |
 | Impostazioni per lingua/testi | fissate in configurazione |
-| Onboarding guidato per cookie e wrapper | solo documentazione |
+| Verifica con account reale e sonda su un brano | richiede il cookie dell'utente |
 
 ## Problemi noti
 

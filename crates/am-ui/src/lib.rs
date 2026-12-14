@@ -66,7 +66,10 @@ pub struct Services {
     pub paths: Paths,
     pub platform: PlatformInfo,
     pub key_source: Arc<dyn am_applemusic::KeySource>,
-    pub apple: Mutex<Option<Arc<am_applemusic::AppleClient>>>,
+    /// Shared with the catalog, so connecting an account is visible everywhere.
+    pub apple: Arc<parking_lot::RwLock<Option<Arc<am_applemusic::AppleClient>>>>,
+    pub session: am_applemusic::SessionStore,
+    pub storefront: Mutex<am_core::Storefront>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +86,7 @@ pub enum Screen {
     Settings,
     Devices,
     Diagnostics,
+    Account,
     FullPlayer,
 }
 
@@ -152,8 +156,31 @@ pub enum Message {
         bytes: Vec<u8>,
     },
     OpenAccount,
+    CookieChanged(String),
+    WrapperChanged(String),
+    ConnectAccount,
+    AccountConnected(Box<ConnectedAccount>),
+    DisconnectAccount,
     KeysPressed(Vec<String>),
     DismissStatus,
+}
+
+/// Payload of a successful sign-in.
+#[derive(Debug, Clone)]
+pub struct ConnectedAccount {
+    pub client: Option<Arc<am_applemusic::AppleClient>>,
+    pub storefront: String,
+    pub failure: Option<String>,
+}
+
+impl ConnectedAccount {
+    fn failed(reason: String) -> Self {
+        Self {
+            client: None,
+            storefront: String::new(),
+            failure: Some(reason),
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -195,6 +222,10 @@ pub struct App {
     status: Option<String>,
     error: Option<String>,
     progress: Option<(u64, Option<u64>)>,
+    cookie_input: String,
+    wrapper_input: String,
+    account_busy: bool,
+    account_note: Option<String>,
 }
 
 impl App {
@@ -230,6 +261,10 @@ impl App {
             status: None,
             error: None,
             progress: None,
+            cookie_input: String::new(),
+            wrapper_input: config.apple_music.wrapper_url.clone().unwrap_or_default(),
+            account_busy: false,
+            account_note: None,
         };
         (
             app,
@@ -539,8 +574,85 @@ impl App {
                 self.artwork.insert(url, image::Handle::from_bytes(bytes));
             }
             Message::OpenAccount => {
-                self.status =
-                    Some("Accesso: incolla il cookie media-user-token nelle impostazioni".into());
+                return self.navigate(Screen::Account);
+            }
+            Message::CookieChanged(value) => self.cookie_input = value,
+            Message::WrapperChanged(value) => self.wrapper_input = value,
+            Message::ConnectAccount => {
+                let cookie = self.cookie_input.trim().to_string();
+                if cookie.is_empty() {
+                    self.error = Some("incolla il valore del cookie media-user-token".into());
+                    return Task::none();
+                }
+                let wrapper = self.wrapper_input.trim().to_string();
+                let config = self.config();
+                let storefront = self.services.storefront.lock().clone();
+                let store = self.services.session.clone();
+                let language = config.apple_music.language.clone();
+                self.account_busy = true;
+                self.account_note = Some("accesso in corso…".into());
+                return Task::perform(
+                    async move {
+                        let client_config = am_applemusic::ClientConfig {
+                            storefront: storefront.clone(),
+                            language,
+                            ..Default::default()
+                        };
+                        let client = am_applemusic::AppleClient::new(client_config)
+                            .map_err(|e| e.to_string())?;
+                        client.sign_in().await.map_err(|e| e.to_string())?;
+                        client.set_user_token(cookie.clone());
+                        let info = am_applemusic::account::validate(&client)
+                            .await
+                            .map_err(|e| e.to_string())?;
+
+                        let mut session = am_applemusic::Session::new(
+                            cookie,
+                            client.credentials().developer_token,
+                        );
+                        session.storefront = Some(info.storefront.clone());
+                        session.wrapper_url = (!wrapper.is_empty()).then_some(wrapper);
+                        store.save(&session).map_err(|e| e.to_string())?;
+
+                        Ok::<Box<ConnectedAccount>, String>(Box::new(ConnectedAccount {
+                            client: Some(Arc::new(client)),
+                            storefront: info.storefront,
+                            failure: None,
+                        }))
+                    },
+                    |result| match result {
+                        Ok(account) => Message::AccountConnected(account),
+                        Err(e) => Message::AccountConnected(Box::new(ConnectedAccount::failed(e))),
+                    },
+                );
+            }
+            Message::AccountConnected(payload) => {
+                self.account_busy = false;
+                match payload.failure.clone() {
+                    Some(reason) => {
+                        self.account_note = None;
+                        self.error = Some(format!("accesso non riuscito: {reason}"));
+                    }
+                    None => {
+                        *self.services.apple.write() = payload.client.clone();
+                        *self.services.storefront.lock() =
+                            am_core::Storefront::new(payload.storefront.clone());
+                        self.account_note =
+                            Some(format!("connesso · storefront {}", payload.storefront));
+                        self.status = Some("Account connesso".into());
+                        self.cookie_input.clear();
+                        if !self.wrapper_input.trim().is_empty() {
+                            self.services.config.lock().apple_music.wrapper_url =
+                                Some(self.wrapper_input.trim().to_string());
+                        }
+                    }
+                }
+            }
+            Message::DisconnectAccount => {
+                *self.services.apple.write() = None;
+                let _ = self.services.session.clear();
+                self.account_note = Some("disconnesso".into());
+                self.status = Some("Sessione rimossa".into());
             }
             Message::KeysPressed(keys) => {
                 for key in keys {
@@ -619,7 +731,7 @@ impl App {
             );
             return Task::batch([art, load]);
         }
-        let apple = self.services.apple.lock().clone();
+        let apple = self.services.apple.read().clone();
         let keys = self.services.key_source.clone();
         let Some(apple) = apple else {
             self.error = Some("Apple Music non è connesso".into());
@@ -635,6 +747,7 @@ impl App {
                     keys.as_ref(),
                     None,
                     true,
+                    None,
                     |_, _| {},
                 )
                 .await;
@@ -702,6 +815,7 @@ impl App {
             Screen::Settings => views::settings(self),
             Screen::Devices => views::devices(self),
             Screen::Diagnostics => views::diagnostics(self),
+            Screen::Account => views::account(self),
             Screen::FullPlayer => views::full_player(self),
         };
 
@@ -899,6 +1013,26 @@ impl App {
 
     pub(crate) fn history_len(&self) -> usize {
         self.history.len()
+    }
+
+    pub(crate) fn cookie_input(&self) -> &str {
+        &self.cookie_input
+    }
+
+    pub(crate) fn wrapper_input(&self) -> &str {
+        &self.wrapper_input
+    }
+
+    pub(crate) fn account_busy(&self) -> bool {
+        self.account_busy
+    }
+
+    pub(crate) fn account_note(&self) -> Option<&str> {
+        self.account_note.as_deref()
+    }
+
+    pub(crate) fn connected(&self) -> bool {
+        self.services.apple.read().is_some()
     }
 }
 

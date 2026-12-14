@@ -15,6 +15,7 @@ use std::sync::Arc;
 use am_applemusic::AppleClient;
 use am_core::{Album, Id, QualityTier, Track};
 use am_db::{Db, DbError, LocalTrack};
+use parking_lot::RwLock;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -49,16 +50,33 @@ pub struct SearchResults {
 #[derive(Clone)]
 pub struct Catalog {
     db: Db,
-    apple: Option<Arc<AppleClient>>,
+    apple: Arc<RwLock<Option<Arc<AppleClient>>>>,
 }
 
 impl Catalog {
     pub fn new(db: Db, apple: Option<Arc<AppleClient>>) -> Self {
+        Self {
+            db,
+            apple: Arc::new(RwLock::new(apple)),
+        }
+    }
+
+    /// Builds a catalog over a shared client slot, so connecting later is visible here.
+    pub fn with_shared(db: Db, apple: Arc<RwLock<Option<Arc<AppleClient>>>>) -> Self {
         Self { db, apple }
     }
 
+    /// The shared client slot.
+    pub fn client_slot(&self) -> Arc<RwLock<Option<Arc<AppleClient>>>> {
+        self.apple.clone()
+    }
+
+    fn apple(&self) -> Option<Arc<AppleClient>> {
+        self.apple.read().clone()
+    }
+
     pub fn has_apple(&self) -> bool {
-        self.apple.is_some()
+        self.apple.read().is_some()
     }
 
     /// Cheap handle clone for `Task::perform` closures.
@@ -152,7 +170,7 @@ impl Catalog {
             }
         }
 
-        if let Some(apple) = &self.apple {
+        if let Some(apple) = self.apple() {
             let response = apple
                 .search(term, "songs,albums,artists,playlists", limit)
                 .await?;
@@ -200,7 +218,7 @@ impl Catalog {
 
     /// Apple album details as domain albums plus tracks with measured qualities.
     pub async fn apple_album(&self, id: &str) -> Result<(Album, Vec<Track>), CatalogError> {
-        let apple = self.apple.as_ref().ok_or(CatalogError::NotConnected)?;
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         let resource = apple.album(id).await?;
         let album = resource.to_album();
         let tracks = resource
@@ -218,7 +236,7 @@ impl Catalog {
         &self,
         id: &str,
     ) -> Result<(am_core::Playlist, Vec<Track>), CatalogError> {
-        let apple = self.apple.as_ref().ok_or(CatalogError::NotConnected)?;
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         let resource = apple.playlist(id).await?;
         let playlist = am_core::Playlist {
             id: Id::new(resource.id.clone()),
@@ -267,7 +285,7 @@ impl Catalog {
 
     /// Timed lyrics for an Apple song, as LRC text.
     pub async fn lyrics(&self, song_id: &str) -> Result<String, CatalogError> {
-        let apple = self.apple.as_ref().ok_or(CatalogError::NotConnected)?;
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         let body = apple.lyrics(song_id).await?;
         if let Some(ttml) = body.ttml {
             let lines = am_applemusic::lyrics::parse_ttml(&ttml);

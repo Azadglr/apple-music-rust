@@ -49,6 +49,7 @@ pub fn sidebar(app: &App) -> Element<'_, Message> {
         sidebar_item("Libreria", "▤", Screen::Library, &current),
         sidebar_item("Coda", "≡", Screen::Queue, &current),
         sidebar_item("Testi", "♪", Screen::Lyrics, &current),
+        sidebar_item("Account", "◉", Screen::Account, &current),
     ]
     .spacing(2);
 
@@ -587,6 +588,86 @@ pub fn settings(app: &App) -> Element<'_, Message> {
             .on_press(Message::SaveConfig)
             .style(theme::primary)
             .padding([8, 14]),
+        button(text("Account Apple Music"))
+            .on_press(Message::Navigate(Screen::Account))
+            .style(theme::flat)
+            .padding([8, 14]),
+    ])
+}
+
+pub fn account(app: &App) -> Element<'_, Message> {
+    let status: Element<'_, Message> = if app.connected() {
+        row![
+            text("Connesso").size(14).style(theme::accent),
+            hgap(10),
+            button(text("Disconnetti"))
+                .on_press(Message::DisconnectAccount)
+                .style(theme::flat)
+                .padding([6, 12]),
+        ]
+        .align_y(Alignment::Center)
+        .into()
+    } else {
+        caption("Non connesso")
+    };
+
+    let note: Element<'_, Message> = match app.account_note() {
+        Some(text_value) => caption(text_value.to_string()),
+        None => Space::with_height(Length::Fixed(0.0)).into(),
+    };
+
+    let form = column![
+        text("Cookie media-user-token").size(13),
+        gap(4),
+        text_input("incolla qui il valore del cookie", app.cookie_input())
+            .on_input(Message::CookieChanged)
+            .on_submit(Message::ConnectAccount)
+            .padding(9),
+        gap(10),
+        text("Servizio di chiavi (wrapper)").size(13),
+        gap(4),
+        text_input("http://127.0.0.1:12340", app.wrapper_input())
+            .on_input(Message::WrapperChanged)
+            .padding(9),
+        gap(12),
+        button(text(if app.account_busy() {
+            "Accesso in corso…"
+        } else {
+            "Connetti"
+        }))
+        .on_press(Message::ConnectAccount)
+        .style(theme::primary)
+        .padding([9, 18]),
+    ]
+    .spacing(2);
+
+    let help = column![
+        text("Come ottenere il cookie").size(14),
+        gap(6),
+        caption("1. Accedi a music.apple.com nel browser, con lo stesso account dell'abbonamento."),
+        caption("2. Esporta i cookie del dominio .music.apple.com in formato Netscape (cookies.txt)."),
+        caption("3. Da terminale: apple-music-rust --login --cookie-file cookies.txt"),
+        caption("   oppure incolla qui il solo valore di media-user-token."),
+        gap(10),
+        caption("Il token di sviluppo viene ricavato dal bundle web e rinnovato automaticamente."),
+        caption("Il cookie serve per libreria, preferiti e per la riproduzione legata all'account."),
+        gap(10),
+        caption("Il wrapper è il servizio che esegue l'handshake FairPlay per ogni brano."),
+        caption("Senza wrapper l'app usa il contesto preshare incorporato: può bastare, ma non è garantito."),
+    ]
+    .spacing(2);
+
+    scroll(column![
+        heading("Account Apple Music"),
+        gap(8),
+        status,
+        note,
+        gap(16),
+        form,
+        gap(20),
+        rule(),
+        gap(12),
+        help
     ])
 }
 
