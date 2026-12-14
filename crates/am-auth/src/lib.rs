@@ -7,6 +7,7 @@
 //! Nothing here is Apple-official; the parameters and endpoints are the ones the web
 //! player uses.
 
+mod fastauth;
 mod http;
 mod srp;
 mod token;
@@ -66,6 +67,7 @@ pub struct SignIn {
     state: Option<srp::Client>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 struct InitResponse {
     iteration: u32,
@@ -87,76 +89,46 @@ impl SignIn {
         })
     }
 
-    /// Password step: returns either the finished sign-in or the 2FA challenge.
+    /// Password step against the iTunes endpoint the Windows client uses.
+    ///
+    /// `idmsa.apple.com` answers 503 to a client without anisette; this endpoint does not.
     pub async fn begin(mut self) -> Result<Outcome, AuthError> {
-        let client = srp::Client::new(&self.email, &self.password);
-        let a = client.public_value();
+        let guid = uuid::Uuid::new_v4()
+            .to_string()
+            .to_uppercase()
+            .replace('-', "");
+        let body = fastauth::payload(&self.email, &self.password, &guid);
         let response = self
             .http
-            .post(http::SIGNIN_INIT)
-            .headers(http::headers()?)
-            .json(&serde_json::json!({
-                "a": a,
-                "accountName": self.email,
-                "protocols": ["s2k", "s2k_fo"],
-                "hashName": "SHA256",
-            }))
+            .post(fastauth::URL)
+            .headers(fastauth::headers()?)
+            .body(body)
             .send()
             .await?;
         let status = response.status().as_u16();
-        let body = response.text().await?;
+        let bytes = response.bytes().await?;
         if status != 200 {
-            return Err(interpret(status, &body));
+            return Err(interpret(status, &String::from_utf8_lossy(&bytes)));
         }
-        let init: InitResponse = serde_json::from_str(&body)
-            .map_err(|e| AuthError::Unexpected(status, format!("{e}: {body}")))?;
-        let salt = decode(&init.salt)?;
-        let server_public = decode(&init.b)?;
-        let protocol = init.protocol.clone().unwrap_or_else(|| "s2k".into());
-        let proof = client.proof(
-            &salt,
-            &server_public,
-            init.iteration,
-            &protocol,
-            init.c.as_deref(),
-        )?;
-
-        self.state = Some(client);
-        let response = self
-            .http
-            .post(http::SIGNIN_COMPLETE)
-            .headers(http::headers()?)
-            .json(&serde_json::json!({
-                "accountName": self.email,
-                "c": proof.client_public,
-                "m1": proof.client_proof,
-                "m2": proof.server_proof,
-                "rememberMe": true,
-            }))
-            .send()
-            .await?;
-        let status = response.status().as_u16();
-        let session_id = header(response.headers(), "x-apple-id-session-id");
-        let scnt = header(response.headers(), "scnt");
-        let body = response.text().await?;
-
-        match status {
-            200 | 201 => Ok(Outcome::Done(self.finish(body).await?)),
-            409 => {
-                let (session_id, scnt) = (
-                    session_id.ok_or(AuthError::TwoFactorRequired)?,
-                    scnt.unwrap_or_default(),
-                );
-                Ok(Outcome::TwoFactor(PendingTwoFactor {
-                    session_id,
-                    scnt,
-                    options: two_factor_options(&body),
-                }))
-            }
-            401 | 400 => Err(AuthError::BadCredentials),
-            403 => Err(AuthError::AccountLocked(summary(&body))),
-            other => Err(interpret(other, &body)),
+        let answer = fastauth::Answer::parse(&bytes)?;
+        if answer.allowed() && answer.dsid().is_some() {
+            let dsid = answer.dsid().unwrap_or_default();
+            let signed = self.finish_with_dsid(dsid, answer.display_name()).await?;
+            return Ok(Outcome::Done(signed));
         }
+        if let Some(action) = answer.action() {
+            return Ok(Outcome::NeedsSetup(action));
+        }
+        if answer.needs_two_factor() {
+            let pending = PendingTwoFactor {
+                session_id: answer.session_id().unwrap_or_default(),
+                scnt: answer.scnt().unwrap_or_default(),
+                options: vec!["trusteddevice".into()],
+            };
+            self.state = None;
+            return Ok(Outcome::TwoFactor(pending));
+        }
+        Err(AuthError::BadCredentials)
     }
 
     /// Submits the six digit code and finishes the sign-in.
@@ -184,6 +156,19 @@ impl SignIn {
     }
 
     /// Turns a successful auth answer into a media-user-token.
+    async fn finish_with_dsid(
+        self,
+        dsid: String,
+        display_name: Option<String>,
+    ) -> Result<SignedIn, AuthError> {
+        let token = token::exchange(&self.http, &dsid, &self.email).await?;
+        Ok(SignedIn {
+            media_user_token: token.token,
+            storefront: token.storefront,
+            display_name,
+        })
+    }
+
     async fn finish(self, body: String) -> Result<SignedIn, AuthError> {
         let value: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
         let dsid = value
@@ -214,9 +199,12 @@ impl SignIn {
 #[derive(Debug, Clone)]
 pub enum Outcome {
     TwoFactor(PendingTwoFactor),
+    /// Apple wants the device-setup handshake before it will finish.
+    NeedsSetup(String),
     Done(SignedIn),
 }
 
+#[allow(dead_code)]
 fn decode(value: &str) -> Result<Vec<u8>, AuthError> {
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD
@@ -224,6 +212,7 @@ fn decode(value: &str) -> Result<Vec<u8>, AuthError> {
         .map_err(|e| AuthError::Unexpected(200, format!("base64: {e}")))
 }
 
+#[allow(dead_code)]
 fn header(headers: &reqwest::header::HeaderMap, name: &str) -> Option<String> {
     headers
         .get(name)
@@ -231,6 +220,7 @@ fn header(headers: &reqwest::header::HeaderMap, name: &str) -> Option<String> {
         .map(|s| s.to_string())
 }
 
+#[allow(dead_code)]
 fn two_factor_options(body: &str) -> Vec<String> {
     let value: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
     value

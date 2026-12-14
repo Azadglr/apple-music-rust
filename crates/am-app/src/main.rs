@@ -853,6 +853,10 @@ async fn login_with_password(
         .map_err(|e| anyhow::anyhow!(e.to_string()))?;
     let signed = match outcome {
         am_auth::Outcome::Done(signed) => signed,
+        am_auth::Outcome::NeedsSetup(step) => {
+            println!("Apple chiede un passaggio di configurazione: {step}");
+            return Ok(());
+        }
         am_auth::Outcome::TwoFactor(pending) => {
             println!("serve il codice a due fattori (6 cifre)");
             let code = rpassword_prompt("codice: ")?;

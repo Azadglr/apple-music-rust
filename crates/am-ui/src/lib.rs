@@ -831,6 +831,12 @@ impl App {
                         self.cookie_input = signed.media_user_token;
                         return Task::done(Message::ConnectAccount);
                     }
+                    Ok(am_auth::Outcome::NeedsSetup(step)) => {
+                        self.pending_2fa = None;
+                        self.error = Some(format!(
+                            "Apple chiede un passaggio di configurazione del dispositivo ({step})"
+                        ));
+                    }
                     Ok(am_auth::Outcome::TwoFactor(pending)) => {
                         self.pending_2fa = Some(pending);
                         self.status = Some("inserisci il codice a due fattori".into());

@@ -1,3 +1,5 @@
+#![allow(dead_code)]
+
 //! SRP-6a client for Apple's web sign-in.
 
 use num_bigint::BigUint;
