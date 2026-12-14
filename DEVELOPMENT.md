@@ -277,6 +277,10 @@ Verifica eseguita:
   a zeri e lo user-agent Android di default).
 - `--probe 1488408568 --seconds 3` con la nuova build e i profili esistenti: ALAC
   44100/24, FairPlay nativo, esito OK.
+- Avvio della UI dopo il reset completo di sessione e profili (cartella dati con solo
+  configurazione/libreria): finestra `Apple Music Rust` aperta e chiusa normalmente,
+  nessun file dispositivo creato all'avvio. Conferma che il caricamento differito dei
+  profili in `FpsKeySource` non blocca più il primo avvio.
 - La prova completa con un account reale su un PC/cartella dati puliti è ancora da fare:
   serve la password dell'account e va eseguita dalla UI.
 
