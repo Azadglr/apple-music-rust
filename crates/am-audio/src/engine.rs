@@ -467,6 +467,8 @@ impl MixerPacker {
 /// Rate/channel bridge used when the device does not match the source.
 struct Bridge {
     resampler: crate::resample::Resampler,
+    src_rate: u32,
+    dst_rate: u32,
     src_kind: am_core::SampleKind,
     src_channels: usize,
     dst_channels: usize,
@@ -524,7 +526,9 @@ impl Packer for MixerPacker {
         let dst_channels = usize::from(sink.channels).max(1);
 
         let stale = self.bridge.as_ref().is_none_or(|b| {
-            b.src_kind != deck.quality.sample_kind
+            b.src_rate != src_rate
+                || b.dst_rate != sink.sample_rate.max(1)
+                || b.src_kind != deck.quality.sample_kind
                 || b.src_channels != src_channels
                 || b.dst_channels != dst_channels
         });
@@ -535,6 +539,8 @@ impl Packer for MixerPacker {
                     sink.sample_rate.max(1),
                     deck.quality.channels.count(),
                 ),
+                src_rate,
+                dst_rate: sink.sample_rate.max(1),
                 src_kind: deck.quality.sample_kind,
                 src_channels,
                 dst_channels,
@@ -545,9 +551,10 @@ impl Packer for MixerPacker {
         };
 
         let ratio = f64::from(src_rate) / f64::from(sink.sample_rate.max(1));
-        // The kernel needs `HALF` frames of context beyond the read point, otherwise
-        // `produce` stops short and every callback underruns.
-        let needed = ((frames as f64 * ratio).ceil() as usize).saturating_add(32);
+        // Ask the resampler how many source frames to pull. It carries the fractional
+        // remainder and the kernel's initial look-ahead, so the history stays bounded
+        // instead of growing by a fixed pad on every callback.
+        let needed = bridge.resampler.input_frames_to_pull(frames);
         let fb = deck.frame_bytes();
         let mut scratch = vec![0u8; needed * fb];
         let got = if mixer.fade.is_some() && mixer.b.is_some() {
@@ -555,6 +562,9 @@ impl Packer for MixerPacker {
         } else {
             mixer.pull(&mut scratch, needed)
         };
+        if got < needed {
+            bridge.resampler.refund_input(needed.saturating_sub(got));
+        }
         bridge.resampler.push(&scratch[..got * fb], bridge.src_kind);
 
         let width = bridge.src_kind.bytes();
@@ -1022,6 +1032,11 @@ mod tests {
                 ),
             }
         }
+
+        fn with_rate(mut self, sample_rate: u32) -> Self {
+            self.quality.sample_rate = sample_rate;
+            self
+        }
     }
 
     impl TrackSource for PatternSource {
@@ -1186,5 +1201,62 @@ mod tests {
             "right channel lost: {right_ok}/{}",
             frames.len()
         );
+    }
+
+    #[test]
+    fn bridge_rebuilds_when_the_source_rate_changes() {
+        let data = vec![0u8; 4_000 * 4]; // 4000 stereo S16 frames
+        let first = Deck::start(Box::new(PatternSource::new(data.clone())), 1 << 18);
+        wait_for_fill(&first, data.len());
+        let mixer = Arc::new(Mutex::new(Mixer::new(1.0)));
+        mixer.lock().a = Some(first);
+        let sink = am_output::DeviceFormat::new(am_core::SampleKind::S16, 48_000, 2);
+        let (mut packer, _slot) = MixerPacker::new(mixer.clone(), sink);
+        let mut out = vec![0u8; 480 * 4];
+        packer.fill(&mut out, 480);
+        assert_eq!(
+            packer.bridge.as_ref().map(|bridge| bridge.src_rate),
+            Some(44_100)
+        );
+
+        let second = Deck::start(
+            Box::new(PatternSource::new(data.clone()).with_rate(192_000)),
+            1 << 18,
+        );
+        wait_for_fill(&second, data.len());
+        mixer.lock().a = Some(second);
+        packer.fill(&mut out, 480);
+        assert_eq!(
+            packer.bridge.as_ref().map(|bridge| bridge.src_rate),
+            Some(192_000)
+        );
+        assert_eq!(
+            packer.bridge.as_ref().map(|bridge| bridge.dst_rate),
+            Some(48_000)
+        );
+    }
+
+    #[test]
+    fn bridge_history_stays_bounded_during_playback() {
+        // 65 536 stereo S16 frames, enough for 400 callbacks at 44.1k -> 192k.
+        let data = vec![0u8; 65_536 * 4];
+        let deck = Deck::start(Box::new(PatternSource::new(data.clone())), 1 << 18);
+        wait_for_fill(&deck, data.len());
+        let mixer = Arc::new(Mutex::new(Mixer::new(1.0)));
+        mixer.lock().a = Some(deck);
+        let sink = am_output::DeviceFormat::new(am_core::SampleKind::S16, 192_000, 2);
+        let (mut packer, _slot) = MixerPacker::new(mixer, sink);
+        let mut out = vec![0u8; 480 * 4];
+        for index in 0..400 {
+            let produced = packer.fill(&mut out, 480);
+            assert_eq!(produced, 480, "callback {index} produced {produced}");
+        }
+        let history = packer
+            .bridge
+            .as_ref()
+            .expect("bridge")
+            .resampler
+            .history_frames();
+        assert!(history <= 512, "resampler retained {history} source frames");
     }
 }

@@ -31,6 +31,7 @@ pub struct AppleTrackSource {
     bytes: Arc<AtomicU64>,
     plan: Arc<crate::stream::StreamPlan>,
     runtime: tokio::runtime::Handle,
+    worker: Option<crate::stream::WorkerGuard>,
 }
 
 impl AppleTrackSource {
@@ -59,6 +60,7 @@ impl AppleTrackSource {
             bytes: handle.bytes,
             plan: handle.plan,
             runtime,
+            worker: Some(handle.worker),
         })
     }
 
@@ -88,6 +90,10 @@ impl TrackSource for AppleTrackSource {
     fn seek(&mut self, to: Duration) -> am_audio::error::Result<()> {
         let plan = self.plan.clone();
         let (index, offset) = plan.seek_position(to);
+        // Stop prefetching from the old position before opening the new one.
+        if let Some(worker) = self.worker.take() {
+            worker.abort();
+        }
         let runtime = self.runtime.clone();
         let mut reopened = runtime
             .block_on(async move { plan.reopen(index).await })
@@ -111,6 +117,7 @@ impl TrackSource for AppleTrackSource {
 
         self.file = reopened.source;
         self.bytes = reopened.bytes;
+        self.worker = Some(reopened.worker);
         Ok(())
     }
 

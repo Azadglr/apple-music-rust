@@ -35,6 +35,24 @@ pub struct StreamHandle {
     pub source: FileTrackSource,
     pub bytes: Arc<AtomicU64>,
     pub plan: Arc<StreamPlan>,
+    pub(crate) worker: WorkerGuard,
+}
+
+/// Aborts the stream worker when the source that owns it is dropped.
+pub(crate) struct WorkerGuard {
+    handle: tokio::task::AbortHandle,
+}
+
+impl WorkerGuard {
+    pub(crate) fn abort(&self) {
+        self.handle.abort();
+    }
+}
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
 }
 
 enum StreamItem {
@@ -70,7 +88,9 @@ impl Read for MediaStream {
                 buffer[..take].copy_from_slice(&self.pending[self.offset..self.offset + take]);
                 self.offset += take;
                 if self.offset >= self.pending.len() {
-                    self.pending.clear();
+                    // Drop the consumed segment allocation instead of retaining its
+                    // capacity until the next segment arrives.
+                    self.pending = Vec::new();
                     self.offset = 0;
                 }
                 return Ok(take);
@@ -156,7 +176,10 @@ impl StreamPlan {
         start_index: usize,
         max_bytes: Option<u64>,
     ) -> Result<StreamHandle> {
-        let (sender, receiver) = mpsc::channel(3);
+        // One queued segment plus the one currently being decoded is enough: Apple's
+        // segments are 7-15 seconds long, while a segment download/decrypt takes a
+        // fraction of that. Keeping the queue shallow bounds memory even for Hi-Res.
+        let (sender, receiver) = mpsc::channel(1);
         let bytes = Arc::new(AtomicU64::new(0));
         let initial = self.init.len() as u64;
         bytes.store(initial, Ordering::Relaxed);
@@ -173,7 +196,10 @@ impl StreamPlan {
             max_bytes,
             key_cache: HashMap::new(),
         };
-        tokio::spawn(worker.run());
+        let worker = tokio::spawn(worker.run());
+        let worker = WorkerGuard {
+            handle: worker.abort_handle(),
+        };
         let hint = SourceHint::from_quality(&self.quality);
         let label = format!("apple:{}", self.adam_id);
         let duration = Some(self.duration);
@@ -192,6 +218,7 @@ impl StreamPlan {
             source,
             bytes,
             plan: self.clone(),
+            worker,
         })
     }
 }
@@ -231,13 +258,29 @@ impl Worker {
                 None => None,
             };
             let clear = match key {
-                Some(key) => match fetch::decrypt_segment(&raw, &key, &plan.tencs) {
-                    Ok(decrypted) => decrypted.bytes,
-                    Err(error) => {
-                        let _ = self.sender.send(StreamItem::Error(error.to_string())).await;
-                        return;
+                Some(key) => {
+                    // Sample decryption is CPU-bound; keep it off the two Tokio worker
+                    // threads that also serve auth, manifests and the UI.
+                    let tencs = plan.tencs.clone();
+                    match tokio::task::spawn_blocking(move || {
+                        fetch::decrypt_segment(&raw, &key, &tencs)
+                    })
+                    .await
+                    {
+                        Ok(Ok(decrypted)) => decrypted.bytes,
+                        Ok(Err(error)) => {
+                            let _ = self.sender.send(StreamItem::Error(error.to_string())).await;
+                            return;
+                        }
+                        Err(error) => {
+                            let _ = self
+                                .sender
+                                .send(StreamItem::Error(format!("decrypt task: {error}")))
+                                .await;
+                            return;
+                        }
                     }
-                },
+                }
                 None => raw.to_vec(),
             };
             self.written += clear.len() as u64;
@@ -338,6 +381,11 @@ mod tests {
         let mut buffer = [0u8; 8];
         assert_eq!(stream.read(&mut buffer).unwrap(), 3);
         assert_eq!(&buffer[..3], &[1, 2, 3]);
+        assert_eq!(
+            stream.pending.capacity(),
+            0,
+            "a consumed segment must release its allocation"
+        );
         assert_eq!(stream.read(&mut buffer).unwrap(), 0);
     }
 

@@ -3,7 +3,7 @@
 Aggiornato: 2026-12-14. Questo file ÃƒÂ¨ il registro onesto dello stato: cosa ÃƒÂ¨ finito,
 cosa ÃƒÂ¨ in corso, cosa manca, cosa ÃƒÂ¨ rotto e cosa non ÃƒÂ¨ verificabile senza un account.
 
-> **Nota:** la parte più recente è «Aggiornamento 2026-12-14 (settima parte): provisioning ADI nativo» in fondo. Le citazioni storiche di Hiro, wrapper, del limite dei primi 15 secondi e dello stato dispositivo preconfezionato sono superate.
+> **Nota:** la parte più recente è «Aggiornamento 2026-12-14 (ottava parte): seek, RAM e Hi-Res» in fondo. Le citazioni storiche di Hiro, wrapper, del limite dei primi 15 secondi e dello stato dispositivo preconfezionato sono superate.
 
 ## Come ÃƒÂ¨ stato costruito
 
@@ -301,3 +301,53 @@ Note:
 - i moduli `am-auth` derivano da Hiro (AGPL-3.0-only): vedi
   `LICENSE-THIRD-PARTY.md` e `crates/am-auth/LICENSE-hiro` prima di distribuire un
   binario.
+
+## Aggiornamento 2026-12-14 (ottava parte): seek, RAM e Hi-Res
+
+Sintomi segnalati: il seek diventava via via più lento fino a decine di secondi, la RAM
+saliva durante l'ascolto, e i brani Hi-Res mostravano `alac 1 Hz/24 bit` e non
+partivano.
+
+Cause e correzioni:
+
+- **Resampler**: nel percorso condiviso il bridge 44.1→192 kHz chiedeva
+  `frames * ratio + 32` frame sorgente a ogni callback. Il padding di 32 frame veniva
+  aggiunto **ogni volta**, quindi la cronologia del resampler cresceva di 32 frame per
+  callback; il seek non la azzerava e l'audio nuovo restava accodato dietro secondi di
+  audio già letto. Inoltre questo spiega il crescere della RAM. Ora `Resampler` ha un
+  input scheduler con credito frazionario e un look-ahead iniziale fisso (64 frame):
+  richiede in media esattamente `output * ratio` frame, e la cronologia resta limitata.
+  Il bridge viene ricostruito se cambia il sample rate della sorgente o dell'uscita.
+- **Hi-Res**: per l'ALAC 24/192 Apple mette `1` nel campo sample-rate dello sample
+  entry (il rate reale 192000 sta nel cookie ALAC e nel timescale di `mdhd`). Symphonia
+  riportava quindi 1 Hz, l'engine apriva un sink a 1 Hz e il resampler produceva una
+  cronologia enormemente crescente. `FileTrackSource` ora usa l'hint del manifest
+  (codec corrispondente) quando il rate del container è implausibile, e lo propaga
+  anche al decoder e alla durata calcolata.
+- **Streaming**: ogni worker ora ha un abort handle (viene fermato a seek e alla
+  chiusura); la coda tiene un solo segmento in attesa invece di tre; il `Vec` del
+  segmento consumato viene rilasciato; la decifratura FairPlay gira su
+  `spawn_blocking` invece di occupare i due worker Tokio dell'app.
+
+Verifica eseguita:
+
+- `cargo test --workspace`, clippy e fmt verdi.
+- Test resampler: cronologia limitata su 44.1→48, 192→48, 8→48 e 48→44.1 kHz, con
+  dimensioni di callback variabili; il vecchio padding faceva crescere la cronologia
+  oltre 4096 frame sorgente.
+- Test engine: `bridge_history_stays_bounded_during_playback` (400 callback 44.1→192
+  kHz), `bridge_rebuilds_when_the_source_rate_changes`,
+  `implausible_container_rate_falls_back_to_the_matching_hint`.
+- `--probe 268443097 --seconds 5`: `alac 192000 Hz/24 bit → alac 192000 Hz`,
+  formato conservato, FairPlay nativo, esito OK.
+- `--probe 1488408568 --seconds 5`: ALAC 44100/24, FairPlay nativo, esito OK.
+- Prova del motore reale con uscita mutata (volume 0) sul dispositivo predefinito
+  (sink condiviso 192 kHz): sorgente 44.1→192, `underrun=0` durante la riproduzione
+  stabile, memoria stabile; Hi-Res ora riporta sorgente 192 kHz.
+- Prova di seek ripetuti sul sorgente: tempi tipicamente sotto il secondo, con picchi
+  intorno a 1,8 s in debug su Hi-Res, e memoria che non cresce più.
+
+Limite noto: un seek lontano deve ancora scaricare e decifrare il segmento HLS che
+contiene il punto (i segmenti Apple durano circa 7-15 s). Il collo di bottiglia è la
+rete, non più la coda del resampler; per ridurlo ancora servirebbe un seek a livello di
+campione dentro il singolo `moof`/`mdat`.

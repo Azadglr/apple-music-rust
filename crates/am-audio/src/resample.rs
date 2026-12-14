@@ -23,7 +23,13 @@ pub struct Resampler {
     history: Vec<f32>,
     /// Fractional read position, in frames, relative to `history`.
     position: f64,
+    /// Fractional source frames still to request for the next callbacks, plus the
+    /// initial look-ahead needed by the kernel.
+    input_credit: f64,
 }
+
+/// Source frames requested up front to satisfy the kernel's look-ahead window.
+const INPUT_LOOKAHEAD: usize = HALF * 2 + 16;
 
 impl Resampler {
     pub fn new(src_rate: u32, dst_rate: u32, channels: u8) -> Self {
@@ -33,12 +39,36 @@ impl Resampler {
             channels,
             history: Vec::new(),
             position: HALF as f64,
+            input_credit: INPUT_LOOKAHEAD as f64,
         }
     }
 
     /// Whether conversion is a no-op.
     pub fn is_identity(&self) -> bool {
         (self.ratio - 1.0).abs() < 1e-9
+    }
+
+    /// Source frames to pull for `output_frames` device frames.
+    ///
+    /// The fractional remainder is carried between callbacks so the resampler consumes
+    /// exactly its ratio on average instead of accumulating look-ahead every callback
+    /// (which used to grow the history for the whole playback).
+    pub(crate) fn input_frames_to_pull(&mut self, output_frames: usize) -> usize {
+        self.input_credit += output_frames as f64 * self.ratio;
+        let frames = self.input_credit.floor() as usize;
+        self.input_credit -= frames as f64;
+        frames
+    }
+
+    /// Returns source frames that could not be pulled from the deck this callback.
+    pub(crate) fn refund_input(&mut self, missing: usize) {
+        self.input_credit += missing as f64;
+    }
+
+    /// Source frames currently buffered (past context plus look-ahead).
+    #[cfg(test)]
+    pub(crate) fn history_frames(&self) -> usize {
+        self.history.len() / self.channels
     }
 
     /// Appends source frames.
@@ -213,5 +243,36 @@ mod tests {
         resampler.push(&tone(440.0, 4, 48_000), SampleKind::F32);
         let mut out = vec![0u8; 64];
         assert_eq!(resampler.produce(&mut out, 16, SampleKind::F32), 0);
+    }
+
+    #[test]
+    fn input_scheduler_keeps_history_bounded_across_callback_sizes() {
+        let patterns = [
+            (44_100, 48_000),
+            (192_000, 48_000),
+            (8_000, 48_000),
+            (48_000, 44_100),
+        ];
+        let sizes = [480usize, 512, 960, 1024, 2048];
+        for (src, dst) in patterns {
+            let channels = 2usize;
+            let mut resampler = Resampler::new(src, dst, 2);
+            for (index, requested) in sizes.iter().copied().cycle().take(500).enumerate() {
+                let needed = resampler.input_frames_to_pull(requested);
+                let input = vec![0u8; needed * channels * 4];
+                resampler.push(&input, SampleKind::F32);
+                let mut output = vec![0u8; requested * channels * 4];
+                let produced = resampler.produce(&mut output, requested, SampleKind::F32);
+                assert_eq!(
+                    produced, requested,
+                    "{src}->{dst} callback {index} produced {produced} of {requested}"
+                );
+                let history = resampler.history_frames();
+                assert!(
+                    history <= 512,
+                    "{src}->{dst} retained {history} source frames"
+                );
+            }
+        }
     }
 }

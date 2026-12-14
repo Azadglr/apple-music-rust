@@ -44,8 +44,8 @@ pub trait TrackSource: Send + 'static {
 
 /// Format detail the container does not always state (`ALAC` leaves the width implicit).
 ///
-/// A hint is trusted only for fields the probe reported as missing, and only when the
-/// probed codec matches, so it can never silently override header data.
+/// A hint is trusted for fields the probe reported as missing or implausible, and only
+/// when the probed codec matches, so it never overrides valid header data.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SourceHint {
     pub codec: Codec,
@@ -137,7 +137,7 @@ impl FileTrackSource {
             .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
             .ok_or_else(|| EngineError::UnsupportedFormat(label.clone()))?;
         let track_id = track.id;
-        let codec_params = track.codec_params.clone();
+        let mut codec_params = track.codec_params.clone();
 
         let codec = codec_from_symphonia(codec_params.codec)
             .ok_or_else(|| EngineError::UnsupportedFormat(label.clone()))?;
@@ -154,10 +154,11 @@ impl FileTrackSource {
                 },
             },
         };
-        let sample_rate = codec_params
-            .sample_rate
-            .or(source_hint.map(|h| h.sample_rate))
-            .unwrap_or(44_100);
+        let sample_rate = resolve_sample_rate(codec_params.sample_rate, source_hint);
+        // Apple's Hi-Res ALAC init segments use a placeholder 1 in the sample-entry
+        // rate (the real rate lives in the ALAC cookie/mdhd). Keep the decoder and the
+        // measured quality on the same, usable rate.
+        codec_params.sample_rate = Some(sample_rate);
         let channels = codec_params
             .channels
             .map(|c| match c.count() {
@@ -169,12 +170,9 @@ impl FileTrackSource {
             // Lossless codecs are mono or stereo; assume stereo rather than refuse the file.
             .unwrap_or(ChannelLayout::Stereo);
 
-        let computed_duration = match (codec_params.n_frames, codec_params.sample_rate) {
-            (Some(frames), Some(rate)) if rate > 0 => {
-                Some(Duration::from_secs_f64(frames as f64 / f64::from(rate)))
-            }
-            _ => None,
-        };
+        let computed_duration = codec_params
+            .n_frames
+            .map(|frames| Duration::from_secs_f64(frames as f64 / f64::from(sample_rate)));
         let duration = duration.or(computed_duration);
 
         let decoder = symphonia::default::get_codecs()
@@ -192,6 +190,22 @@ impl FileTrackSource {
             scratch: Vec::new(),
         })
     }
+}
+
+/// Chooses the sample rate to report and give the decoder.
+///
+/// Container-facing fields can be missing or use a placeholder (Apple Hi-Res ALAC
+/// writes `1` in the sample-entry rate because the real rate does not fit the 16.16
+/// field). A matching source hint is therefore allowed to replace an implausible
+/// value; when the container value is valid, it still wins.
+fn resolve_sample_rate(reported: Option<u32>, hint: Option<SourceHint>) -> u32 {
+    fn plausible(rate: u32) -> bool {
+        (8_000..=768_000).contains(&rate)
+    }
+    reported
+        .filter(|rate| plausible(*rate))
+        .or_else(|| hint.map(|h| h.sample_rate).filter(|rate| plausible(*rate)))
+        .unwrap_or(44_100)
 }
 
 impl TrackSource for FileTrackSource {
@@ -489,5 +503,22 @@ mod tests {
         let path = dir.path().join("junk.bin");
         std::fs::write(&path, b"not audio at all").expect("write");
         assert!(FileTrackSource::open(&path).is_err());
+    }
+
+    #[test]
+    fn implausible_container_rate_falls_back_to_the_matching_hint() {
+        let hint = SourceHint {
+            codec: Codec::Alac,
+            sample_kind: SampleKind::S24,
+            sample_rate: 192_000,
+            channels: ChannelLayout::Stereo,
+        };
+        // Apple's Hi-Res ALAC init has a placeholder 1 Hz in the sample entry.
+        assert_eq!(resolve_sample_rate(Some(1), Some(hint)), 192_000);
+        assert_eq!(resolve_sample_rate(Some(0), Some(hint)), 192_000);
+        assert_eq!(resolve_sample_rate(None, Some(hint)), 192_000);
+        // A valid container value still wins over the hint.
+        assert_eq!(resolve_sample_rate(Some(44_100), Some(hint)), 44_100);
+        assert_eq!(resolve_sample_rate(Some(1), None), 44_100);
     }
 }
