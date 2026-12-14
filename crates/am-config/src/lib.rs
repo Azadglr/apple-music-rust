@@ -1,0 +1,461 @@
+//! Application configuration.
+//!
+//! One rule governs this crate: **every user-visible knob is a typed value with a
+//! documented default**, never a `toml::Value` looked up by string. Unknown keys in
+//! the file are reported, not silently ignored, so a typo cannot turn into a
+//! mysteriously ignored setting.
+//!
+//! The file is optional. A missing or corrupt file yields defaults plus a warning;
+//! the app is always startable.
+
+use std::path::{Path, PathBuf};
+
+use am_core::{CoreError, SampleKind};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+/// Output path selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OutputMode {
+    /// Let the OS mixer convert. Works everywhere, never bit-perfect.
+    #[default]
+    Shared,
+    /// Claim the device in exclusive mode and match its format per track.
+    Exclusive,
+}
+
+impl OutputMode {
+    pub const fn is_exclusive(self) -> bool {
+        matches!(self, OutputMode::Exclusive)
+    }
+}
+
+/// Playback behaviour that is mutually exclusive with bit-perfect output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlaybackMode {
+    /// Untouched sample path: no DSP, no volume, no crossfade.
+    #[default]
+    PureLossless,
+    /// Transitions between tracks are computed and applied by the automix engine.
+    Automix,
+}
+
+impl PlaybackMode {
+    pub const fn is_pure(self) -> bool {
+        matches!(self, PlaybackMode::PureLossless)
+    }
+}
+
+/// Audio section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AudioConfig {
+    pub output_mode: OutputMode,
+    pub mode: PlaybackMode,
+    /// Digital gain, applied only when it is not exactly 1.0.
+    pub volume: f32,
+    /// Preferred device by stable name. `None` follows the OS default.
+    pub device: Option<String>,
+    /// Frames the decoder keeps ahead of the output thread.
+    pub buffer_frames: u32,
+    /// Allow formats different from the device's native one (forces conversion).
+    pub allow_conversion: bool,
+    /// Tolerate sealing the device when another app holds it.
+    pub exclusive_fallback: bool,
+    /// Preferred ceiling for source selection, lowest acceptable tier.
+    pub minimum_tier: Option<String>,
+    /// Resume playback of the queue on start.
+    pub resume_last_queue: bool,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            output_mode: OutputMode::Shared,
+            mode: PlaybackMode::PureLossless,
+            volume: 1.0,
+            device: None,
+            buffer_frames: 2048,
+            allow_conversion: true,
+            exclusive_fallback: true,
+            minimum_tier: None,
+            resume_last_queue: true,
+        }
+    }
+}
+
+impl AudioConfig {
+    /// Clamps the buffer to a sane range and reports whether it changed.
+    pub fn normalized(mut self) -> (Self, bool) {
+        let before = self.buffer_frames;
+        self.buffer_frames = self.buffer_frames.clamp(64, 65_536);
+        let changed = before != self.buffer_frames;
+        (self, changed)
+    }
+}
+
+/// Apple Music section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AppleMusicConfig {
+    pub storefront: Option<String>,
+    /// Language for catalog metadata (`l=` parameter).
+    pub language: String,
+    /// Where key templates come from.
+    pub key_source: String,
+    /// Base url of the key source when `key_source = "wrapper"`.
+    pub wrapper_url: Option<String>,
+    /// Download concurrency for parallel byte ranges.
+    pub download_concurrency: u8,
+    /// Refresh the developer token this many seconds before expiry.
+    pub token_refresh_skew: u64,
+    /// Prefer the highest advertised tier instead of a user ceiling.
+    pub prefer_high_res: bool,
+}
+
+impl Default for AppleMusicConfig {
+    fn default() -> Self {
+        Self {
+            storefront: None,
+            language: "en-US".to_string(),
+            key_source: "wrapper".to_string(),
+            wrapper_url: None,
+            download_concurrency: 4,
+            token_refresh_skew: 600,
+            prefer_high_res: true,
+        }
+    }
+}
+
+/// Automix section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AutomixConfig {
+    pub enabled: bool,
+    pub profile: String,
+    /// Length of the overlap in seconds.
+    pub crossfade_secs: f32,
+    /// Follow the next track's tempo instead of stretching.
+    pub beat_match: bool,
+    /// Maximum tempo change accepted, as a fraction (0.06 = 6%).
+    pub max_tempo_delta: f32,
+    /// Only mix tracks whose keys are compatible.
+    pub harmonic_only: bool,
+    /// Analyse in the background as soon as a track is queued.
+    pub prefetch_analysis: bool,
+}
+
+impl Default for AutomixConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            profile: "intelligent".to_string(),
+            crossfade_secs: 6.0,
+            beat_match: true,
+            max_tempo_delta: 0.06,
+            harmonic_only: false,
+            prefetch_analysis: true,
+        }
+    }
+}
+
+impl AutomixConfig {
+    pub fn crossfade_ms(&self) -> u64 {
+        (self.crossfade_secs.clamp(0.0, 30.0) * 1000.0) as u64
+    }
+}
+
+/// Library section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LibraryConfig {
+    pub folders: Vec<PathBuf>,
+    pub watch: bool,
+    pub extensions: Vec<String>,
+    /// Skip files smaller than this.
+    pub min_file_bytes: u64,
+    /// Preferred bit depth for imported PCM files.
+    pub import_sample_kind: SampleKind,
+}
+
+impl Default for LibraryConfig {
+    fn default() -> Self {
+        Self {
+            folders: Vec::new(),
+            watch: false,
+            extensions: vec![
+                "flac".into(),
+                "alac".into(),
+                "m4a".into(),
+                "mp3".into(),
+                "aac".into(),
+                "wav".into(),
+                "aiff".into(),
+                "ogg".into(),
+                "opus".into(),
+            ],
+            min_file_bytes: 4096,
+            import_sample_kind: SampleKind::S16,
+        }
+    }
+}
+
+/// Interface section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UiConfig {
+    pub dark: bool,
+    pub scale: f32,
+    pub show_diagnostics: bool,
+    /// Column widths in the track list, persisted between runs.
+    pub row_height: f32,
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            scale: 1.0,
+            show_diagnostics: false,
+            row_height: 36.0,
+        }
+    }
+}
+
+/// Whole configuration document.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub audio: AudioConfig,
+    pub apple_music: AppleMusicConfig,
+    pub automix: AutomixConfig,
+    pub library: LibraryConfig,
+    pub ui: UiConfig,
+    /// Paths that were unknown in the loaded file.
+    #[serde(skip)]
+    pub warnings: Vec<String>,
+}
+
+/// Paths derived from the platform config directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paths {
+    pub config_file: PathBuf,
+    pub data_dir: PathBuf,
+    pub cache_dir: PathBuf,
+    pub log_dir: PathBuf,
+    pub artwork_cache: PathBuf,
+    pub token_cache: PathBuf,
+}
+
+impl Paths {
+    /// Resolves the platform paths, or falls back to a `.` directory when the
+    /// platform has no config dir (rare) .
+    pub fn resolve() -> Result<Self, ConfigError> {
+        let dirs = directories::ProjectDirs::from("dev", "apple-music-rust", "AppleMusicRust")
+            .ok_or(ConfigError::NoHome)?;
+        let config_file = dirs.config_dir().join("config.toml");
+        let data_dir = dirs.data_dir().to_path_buf();
+        let cache_dir = dirs.cache_dir().to_path_buf();
+        Ok(Self {
+            log_dir: data_dir.join("logs"),
+            artwork_cache: cache_dir.join("artwork"),
+            token_cache: data_dir.join("tokens"),
+            config_file,
+            data_dir,
+            cache_dir,
+        })
+    }
+
+    /// Creates every directory the app writes to.
+    pub fn ensure(&self) -> std::io::Result<()> {
+        for d in [
+            &self.data_dir,
+            &self.cache_dir,
+            &self.log_dir,
+            &self.artwork_cache,
+            &self.token_cache,
+        ] {
+            std::fs::create_dir_all(d)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("cannot determine a config directory for this user")]
+    NoHome,
+    #[error("cannot read {path}: {source}")]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("cannot parse {path}: {source}")]
+    Parse {
+        path: PathBuf,
+        source: Box<toml::de::Error>,
+    },
+    #[error("cannot serialise {path}: {source}")]
+    Serialize {
+        path: PathBuf,
+        source: toml::ser::Error,
+    },
+    #[error("cannot write {path}: {source}")]
+    Write {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+}
+
+impl Config {
+    /// Loads the document, or returns defaults plus a warning when it is absent.
+    pub fn load(path: &Path) -> (Self, Vec<String>) {
+        match std::fs::read_to_string(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+                Self::default(),
+                vec![format!("{} does not exist yet", path.display())],
+            ),
+            Err(e) => (
+                Self::default(),
+                vec![format!("cannot read {}: {e}", path.display())],
+            ),
+            Ok(text) => match toml::from_str::<Config>(&text) {
+                Ok(mut cfg) => {
+                    let (audio, clamped) = cfg.audio.clone().normalized();
+                    if clamped {
+                        cfg.warnings.push("buffer_frames clamped".into());
+                    }
+                    cfg.audio = audio;
+                    (cfg, Vec::new())
+                }
+                Err(e) => (
+                    Self::default(),
+                    vec![format!("invalid {}: {e}", path.display())],
+                ),
+            },
+        }
+    }
+
+    /// Loads and reports hard errors (unlike [`Config::load`]).
+    pub fn load_strict(path: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let mut cfg: Config = toml::from_str(&text).map_err(|source| ConfigError::Parse {
+            path: path.to_path_buf(),
+            source: Box::new(source),
+        })?;
+        cfg.audio = cfg.audio.normalized().0;
+        Ok(cfg)
+    }
+
+    /// Serialises with a header banner and writes atomically.
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| ConfigError::Write {
+                path: parent.to_path_buf(),
+                source,
+            })?;
+        }
+        let body = toml::to_string_pretty(self).map_err(|e| ConfigError::Serialize {
+            path: path.to_path_buf(),
+            source: e,
+        })?;
+        let text =
+            format!("# apple-music-rust configuration\n# edits are picked up on restart\n\n{body}");
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text).map_err(|source| ConfigError::Write {
+            path: tmp.clone(),
+            source,
+        })?;
+        std::fs::rename(&tmp, path).map_err(|source| ConfigError::Write {
+            path: path.to_path_buf(),
+            source,
+        })
+    }
+}
+
+/// Validates that an exclusive-mode request can be honoured.
+pub fn exclusive_possible(mode: OutputMode, device_supports: bool) -> bool {
+    match mode {
+        OutputMode::Shared => true,
+        OutputMode::Exclusive => device_supports,
+    }
+}
+
+/// Converts a sample kind to the `cpal` sample type name used in [`SampleKind`].
+pub fn sample_kind_label(kind: SampleKind) -> &'static str {
+    match kind {
+        SampleKind::U8 => "u8",
+        SampleKind::S16 => "i16",
+        SampleKind::S24 => "i24",
+        SampleKind::S32 => "i32",
+        SampleKind::F32 => "f32",
+        SampleKind::F64 => "f64",
+    }
+}
+
+/// Rejects a storefront that is not two ascii letters.
+pub fn validate_storefront(value: &str) -> Result<(), CoreError> {
+    if value.len() == 2 && value.chars().all(|c| c.is_ascii_alphabetic()) {
+        Ok(())
+    } else {
+        Err(CoreError::BadStorefront(value.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_sane() {
+        let cfg = Config::default();
+        assert!(!cfg.audio.clone().normalized().1);
+        assert!(cfg.automix.enabled);
+        assert_eq!(cfg.audio.output_mode, OutputMode::Shared);
+    }
+
+    #[test]
+    fn buffer_is_clamped_and_reported() {
+        let mut cfg = Config::default();
+        cfg.audio.buffer_frames = 10;
+        let (fixed, changed) = cfg.audio.normalized();
+        assert!(changed);
+        assert_eq!(fixed.buffer_frames, 64);
+    }
+
+    #[test]
+    fn unknown_keys_are_rejected_by_deny_unknown() {
+        let err = toml::from_str::<Config>("[audio]\nbogus = 1\n");
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn round_trips_through_toml() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let mut cfg = Config::default();
+        cfg.audio.mode = PlaybackMode::Automix;
+        cfg.save(&path).expect("save");
+        let loaded = Config::load_strict(&path).expect("load");
+        assert_eq!(loaded.audio.mode, PlaybackMode::Automix);
+    }
+
+    #[test]
+    fn missing_file_yields_defaults_and_warning() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (cfg, warnings) = Config::load(&dir.path().join("nope.toml"));
+        assert_eq!(cfg, Config::default());
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn storefront_validation() {
+        assert!(validate_storefront("it").is_ok());
+        assert!(validate_storefront("ita").is_err());
+    }
+}

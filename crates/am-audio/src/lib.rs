@@ -1,0 +1,56 @@
+//! Audio engine.
+//!
+//! Layering, from the bottom up:
+//!
+//! | Module | Role |
+//! |---|---|
+//! | [`ring`] | lock-free byte ring between decoder and output callback |
+//! | [`source`] | decoders (today: files; Apple Music lives in `am-applemusic`) |
+//! | [`gain`] | volume and crossfade arithmetic |
+//! | [`diagnostics`] | why a path is or is not bit-perfect |
+//! | [`engine`] | decks, transport, control loop |
+//!
+//! The engine depends on `am-output` for the sink but not on any provider: a
+//! decoded source is anything that implements [`source::TrackSource`].
+
+pub mod diagnostics;
+pub mod engine;
+pub mod error;
+pub mod gain;
+pub mod ring;
+pub mod source;
+
+pub use diagnostics::{Limitation, PathReport};
+pub use engine::{Engine, EngineConfig, Event, Transport};
+pub use error::{EngineError, Result};
+pub use source::TrackSource;
+
+/// Parses a `mm:ss` or `h:mm:ss` timestamp into a duration.
+pub fn parse_timestamp(text: &str) -> Option<std::time::Duration> {
+    let mut total = 0u64;
+    let mut parts = 0usize;
+    for part in text.trim().split(':') {
+        let value: u64 = part.trim().parse().ok()?;
+        total = total.checked_mul(60)?.checked_add(value)?;
+        parts += 1;
+        if parts > 3 {
+            return None;
+        }
+    }
+    (parts > 0).then(|| std::time::Duration::from_secs(total))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn timestamps_parse_and_reject_garbage() {
+        assert_eq!(parse_timestamp("90"), Some(Duration::from_secs(90)));
+        assert_eq!(parse_timestamp("1:30"), Some(Duration::from_secs(90)));
+        assert_eq!(parse_timestamp("1:02:03"), Some(Duration::from_secs(3723)));
+        assert_eq!(parse_timestamp("abc"), None);
+        assert_eq!(parse_timestamp("1:2:3:4"), None);
+    }
+}

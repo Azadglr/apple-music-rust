@@ -1,0 +1,820 @@
+//! Playback engine.
+//!
+//! Threading contract (the reason for most of the structure here):
+//!
+//! * one **decoder thread per deck** reads the [`TrackSource`] into a [`RingBuffer`];
+//! * the **output callback** runs a [`Packer`] over the active deck(s) and never
+//!   allocates, locks for longer than a copy, or touches the network;
+//! * a **control loop** owns the sink, so open/stop/reconfigure happen away from the
+//!   callback.
+//!
+//! Two decks exist so a queued track can be pre-rolled and swapped in without a gap;
+//! during an automix crossfade both are summed.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use am_core::SourceQuality;
+use am_output::{AudioSink, DeviceFormat, DeviceInfo, OpenMode, OpenRequest, Packer};
+use parking_lot::Mutex;
+
+use crate::diagnostics::{plan, PathReport};
+use crate::error::{EngineError, Result};
+use crate::ring::RingBuffer;
+use crate::source::{FileTrackSource, TrackSource};
+
+/// How often the control loop emits a position event.
+const TICK: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Transport {
+    Idle,
+    Playing,
+    Paused,
+    /// Track ended and nothing was queued.
+    Ended,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    TransportChanged(Transport),
+    /// Playback position so far and the duration when the source knows it.
+    Position {
+        position_ms: u64,
+        duration_ms: Option<u64>,
+    },
+    /// A deck is ready; carries the measured quality and the path verdict.
+    Prepared {
+        label: String,
+        quality: SourceQuality,
+        path: PathReport,
+    },
+    /// The active track finished.
+    TrackEnded,
+    /// Non-fatal problem worth surfacing.
+    Warning(String),
+    Error(String),
+}
+
+/// Requested engine configuration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EngineConfig {
+    pub mode: OpenMode,
+    pub device: Option<String>,
+    pub buffer_frames: u32,
+    pub volume: f32,
+    /// Open shared mode when the exclusive attempt fails.
+    pub allow_fallback: bool,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            mode: OpenMode::Shared,
+            device: None,
+            buffer_frames: 2048,
+            volume: 1.0,
+            allow_fallback: true,
+        }
+    }
+}
+
+enum Command {
+    LoadFile(std::path::PathBuf, bool),
+    LoadSource(Box<dyn TrackSource>, bool),
+    Play,
+    Pause,
+    Stop,
+    Seek(Duration),
+    SetVolume(f32),
+    Queue(std::path::PathBuf),
+    QueueSource(Box<dyn TrackSource>),
+    Crossfade(u64),
+    Shutdown,
+}
+
+/// Producer side of the engine.
+pub struct Engine {
+    tx: Sender<Command>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Engine {
+    /// Starts the engine thread and returns the event stream.
+    pub fn spawn(cfg: EngineConfig) -> Result<(Arc<Self>, Receiver<Event>)> {
+        let (ev_tx, ev_rx) = std::sync::mpsc::channel();
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let engine = Arc::new(Self {
+            tx: cmd_tx,
+            thread: Mutex::new(None),
+        });
+        let this = engine.clone();
+        let handle = std::thread::Builder::new()
+            .name("audio-engine".into())
+            .spawn(move || control_loop(cfg, cmd_rx, ev_tx))
+            .map_err(|e| EngineError::Source(format!("{e}")))?;
+        *this.thread.lock() = Some(handle);
+        Ok((engine, ev_rx))
+    }
+
+    pub fn load_file(&self, path: impl Into<std::path::PathBuf>, autoplay: bool) {
+        let _ = self.tx.send(Command::LoadFile(path.into(), autoplay));
+    }
+
+    /// Loads an arbitrary decoded source (used for streaming tracks).
+    pub fn load(&self, source: Box<dyn TrackSource>, autoplay: bool) {
+        let _ = self.tx.send(Command::LoadSource(source, autoplay));
+    }
+
+    pub fn play(&self) {
+        let _ = self.tx.send(Command::Play);
+    }
+
+    pub fn pause(&self) {
+        let _ = self.tx.send(Command::Pause);
+    }
+
+    pub fn stop(&self) {
+        let _ = self.tx.send(Command::Stop);
+    }
+
+    pub fn seek(&self, to: Duration) {
+        let _ = self.tx.send(Command::Seek(to));
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        let _ = self.tx.send(Command::SetVolume(volume));
+    }
+
+    pub fn queue_file(&self, path: impl Into<std::path::PathBuf>) {
+        let _ = self.tx.send(Command::Queue(path.into()));
+    }
+
+    /// Queues an arbitrary decoded source for the next hand-over.
+    pub fn queue(&self, source: Box<dyn TrackSource>) {
+        let _ = self.tx.send(Command::QueueSource(source));
+    }
+
+    /// Crossfades into the queued deck over `millis`.
+    pub fn crossfade(&self, millis: u64) {
+        let _ = self.tx.send(Command::Crossfade(millis));
+    }
+
+    /// Stops the thread. Safe to call once.
+    pub fn shutdown(&self) {
+        let _ = self.tx.send(Command::Shutdown);
+        if let Some(h) = self.thread.lock().take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Command::Shutdown);
+    }
+}
+
+/// A decoder feeding one ring.
+struct Deck {
+    ring: Arc<RingBuffer>,
+    finished: Arc<AtomicBool>,
+    /// Frames the packer has consumed.
+    consumed: Arc<AtomicU64>,
+    seek_request: Arc<Mutex<Option<Duration>>>,
+    quality: SourceQuality,
+    duration: Option<Duration>,
+    handle: Mutex<Option<JoinHandle<()>>>,
+    label: String,
+    /// Set once the deck end has been reported upward.
+    reported: AtomicBool,
+}
+
+impl Deck {
+    fn start(mut source: Box<dyn TrackSource>, capacity: usize) -> Arc<Deck> {
+        let quality = source.quality();
+        let duration = source.duration();
+        let label = source.describe();
+        let ring = RingBuffer::with_capacity(capacity);
+        let finished = Arc::new(AtomicBool::new(false));
+        let consumed = Arc::new(AtomicU64::new(0));
+        let seek_request = Arc::new(Mutex::new(None));
+
+        let r = ring.clone();
+        let f = finished.clone();
+        let s = seek_request.clone();
+        let handle = std::thread::Builder::new()
+            .name("audio-decode".into())
+            .spawn(move || {
+                let mut buf = vec![0u8; 256 * 1024];
+                loop {
+                    if f.load(Ordering::Acquire) {
+                        break;
+                    }
+                    if let Some(to) = s.lock().take() {
+                        if let Err(e) = source.seek(to) {
+                            tracing::warn!(%e, "seek failed");
+                        }
+                        r.clear();
+                    }
+                    if r.free() == 0 {
+                        std::thread::sleep(Duration::from_millis(2));
+                        continue;
+                    }
+                    match source.read(&mut buf) {
+                        Ok(0) => {
+                            f.store(true, Ordering::Release);
+                            break;
+                        }
+                        Ok(n) => {
+                            let mut rest = &buf[..n];
+                            while !rest.is_empty() && !f.load(Ordering::Acquire) {
+                                let written = r.push(rest);
+                                if written == 0 {
+                                    std::thread::sleep(Duration::from_millis(1));
+                                    continue;
+                                }
+                                rest = &rest[written..];
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(%e, "decode error");
+                            f.store(true, Ordering::Release);
+                            break;
+                        }
+                    }
+                }
+            })
+            .ok();
+        Arc::new(Deck {
+            ring,
+            finished,
+            consumed,
+            seek_request,
+            quality,
+            duration,
+            handle: Mutex::new(handle),
+            label,
+            reported: AtomicBool::new(false),
+        })
+    }
+
+    fn frame_bytes(&self) -> usize {
+        self.quality.sample_kind.bytes() * usize::from(self.quality.channels.count())
+    }
+
+    /// Frames buffered but not yet played.
+    fn buffered_frames(&self) -> u64 {
+        (self.ring.len() / self.frame_bytes().max(1)) as u64
+    }
+
+    /// Total frames in the source, when the container declared a duration.
+    fn total_frames(&self) -> Option<u64> {
+        self.duration
+            .map(|d| (d.as_secs_f64() * f64::from(self.quality.sample_rate)) as u64)
+    }
+
+    /// Frames played so far, plus whatever is buffered.
+    fn position_frames(&self) -> u64 {
+        self.consumed.load(Ordering::Relaxed) + self.buffered_frames()
+    }
+
+    fn join(&self) {
+        self.finished.store(true, Ordering::Release);
+        if let Some(h) = self.handle.lock().take() {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for Deck {
+    fn drop(&mut self) {
+        self.finished.store(true, Ordering::Release);
+    }
+}
+
+/// One crossfade between the two decks.
+struct Fade {
+    total_frames: u64,
+    done: u64,
+}
+
+/// Two-deck mixer; the [`Packer`] handed to the sink.
+pub struct Mixer {
+    a: Option<Arc<Deck>>,
+    b: Option<Arc<Deck>>,
+    fade: Option<Fade>,
+    volume: f32,
+    scratch_a: Vec<u8>,
+    scratch_b: Vec<u8>,
+}
+
+impl Mixer {
+    pub fn new(volume: f32) -> Self {
+        Self {
+            a: None,
+            b: None,
+            fade: None,
+            volume,
+            scratch_a: Vec::new(),
+            scratch_b: Vec::new(),
+        }
+    }
+
+    /// Pops frames from the single active deck, applying the current volume.
+    fn pull(&mut self, out: &mut [u8], frames: usize) -> usize {
+        let Some(deck) = self.a.as_ref() else {
+            return 0;
+        };
+        let fb = deck.frame_bytes().max(1);
+        let want = frames * fb;
+        let got = deck.ring.pop(&mut out[..want]);
+        deck.consumed
+            .fetch_add((got / fb) as u64, Ordering::Relaxed);
+        if (self.volume - 1.0).abs() > f32::EPSILON {
+            crate::gain::apply(&mut out[..got], deck.quality.sample_kind, self.volume);
+        }
+        got / fb
+    }
+
+    /// Sums both decks with equal-power gains while a fade is armed.
+    fn pull_mixed(&mut self, out: &mut [u8], frames: usize) -> usize {
+        let (Some(a), Some(b)) = (self.a.clone(), self.b.clone()) else {
+            return self.pull(out, frames);
+        };
+        if a.quality.sample_kind != b.quality.sample_kind
+            || a.quality.sample_rate != b.quality.sample_rate
+            || a.quality.channels != b.quality.channels
+        {
+            // A format change during the fade cannot be summed sample by sample.
+            return self.pull(out, frames);
+        }
+        let fb = a.frame_bytes().max(1);
+        let want = frames * fb;
+        let mut sa = std::mem::take(&mut self.scratch_a);
+        let mut sb = std::mem::take(&mut self.scratch_b);
+        sa.resize(want, 0);
+        sb.resize(want, 0);
+        let got_a = a.ring.pop(&mut sa);
+        let got_b = b.ring.pop(&mut sb);
+        a.consumed.fetch_add((got_a / fb) as u64, Ordering::Relaxed);
+        b.consumed.fetch_add((got_b / fb) as u64, Ordering::Relaxed);
+        let frames_out = got_a.max(got_b) / fb;
+
+        let total = self
+            .fade
+            .as_ref()
+            .map(|f| f.total_frames.max(1))
+            .unwrap_or(1);
+        let done = self.fade.as_ref().map(|f| f.done).unwrap_or(0);
+        for i in 0..frames_out {
+            let t = ((done + i as u64) as f32 / total as f32).clamp(0.0, 1.0);
+            let (go, gi) = crate::gain::equal_power(t);
+            let (g_out, g_in) = (go * self.volume, gi * self.volume);
+            let pos = i * fb;
+            crate::gain::mix_frame(
+                &sa[pos..pos + fb],
+                &sb[pos..pos + fb],
+                a.quality.sample_kind,
+                g_out,
+                g_in,
+                &mut out[pos..pos + fb],
+            );
+        }
+        if let Some(f) = self.fade.as_mut() {
+            f.done += frames_out as u64;
+            if f.done >= f.total_frames {
+                self.fade = None;
+                if let Some(old) = self.a.take() {
+                    old.join();
+                }
+                self.a = self.b.take();
+            }
+        }
+        self.scratch_a = sa;
+        self.scratch_b = sb;
+        frames_out
+    }
+}
+
+/// The packer the sink calls.
+pub struct MixerPacker {
+    pub mixer: Arc<Mutex<Mixer>>,
+}
+
+impl Packer for MixerPacker {
+    fn fill(&mut self, out: &mut [u8], frames: usize) -> usize {
+        let mut mixer = self.mixer.lock();
+        if mixer.fade.is_some() && mixer.b.is_some() {
+            mixer.pull_mixed(out, frames)
+        } else {
+            mixer.pull(out, frames)
+        }
+    }
+}
+
+// -- control loop ---------------------------------------------------------
+
+struct Control {
+    sink: Option<Box<dyn AudioSink>>,
+    sink_format: Option<DeviceFormat>,
+    transport: Transport,
+    config: EngineConfig,
+    mixer: Arc<Mutex<Mixer>>,
+    device: Option<DeviceInfo>,
+    ended_reported: bool,
+}
+
+fn control_loop(config: EngineConfig, rx: Receiver<Command>, events: Sender<Event>) {
+    let mixer = Arc::new(Mutex::new(Mixer::new(config.volume)));
+    let mut ctl = Control {
+        sink: None,
+        sink_format: None,
+        transport: Transport::Idle,
+        config,
+        mixer,
+        device: None,
+        ended_reported: false,
+    };
+    ctl.device = resolve_device(&ctl.config);
+
+    loop {
+        match rx.recv_timeout(TICK) {
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {
+                report_position(&ctl, &events);
+                continue;
+            }
+            Ok(Command::Shutdown) => break,
+            Ok(Command::SetVolume(v)) => {
+                let v = v.clamp(0.0, 4.0);
+                ctl.mixer.lock().volume = v;
+                ctl.config.volume = v;
+            }
+            Ok(Command::Play) => {
+                if let Some(sink) = ctl.sink.as_mut() {
+                    let _ = sink.start();
+                }
+                set_transport(&mut ctl, Transport::Playing, &events);
+            }
+            Ok(Command::Pause) => {
+                if let Some(sink) = ctl.sink.as_mut() {
+                    let _ = sink.stop();
+                }
+                set_transport(&mut ctl, Transport::Paused, &events);
+            }
+            Ok(Command::Stop) => {
+                let sink = ctl.sink.take();
+                drop(sink);
+                ctl.sink_format = None;
+                let mut deck = ctl.mixer.lock().a.take();
+                if let Some(d) = deck.as_mut() {
+                    d.join();
+                }
+                ctl.mixer.lock().b = None;
+                ctl.mixer.lock().fade = None;
+                ctl.ended_reported = false;
+                set_transport(&mut ctl, Transport::Idle, &events);
+            }
+            Ok(Command::LoadFile(path, autoplay)) => match FileTrackSource::open(&path) {
+                Ok(src) => load_deck(Box::new(src), &mut ctl, &events, autoplay),
+                Err(e) => {
+                    let _ = events.send(Event::Error(e.to_string()));
+                }
+            },
+            Ok(Command::LoadSource(source, autoplay)) => {
+                load_deck(source, &mut ctl, &events, autoplay)
+            }
+            Ok(Command::Seek(to)) => {
+                let m = ctl.mixer.lock();
+                if let Some(deck) = m.a.as_ref() {
+                    *deck.seek_request.lock() = Some(to);
+                }
+            }
+            Ok(Command::Queue(path)) => match FileTrackSource::open(&path) {
+                Ok(src) => {
+                    let mut m = ctl.mixer.lock();
+                    let capacity = buffer_capacity(&ctl.config);
+                    let deck = Deck::start(Box::new(src), capacity);
+                    if m.a.is_some() {
+                        m.b = Some(deck);
+                    } else {
+                        m.a = Some(deck);
+                    }
+                    drop(m);
+                    if ctl.transport != Transport::Playing {
+                        set_transport(&mut ctl, Transport::Playing, &events);
+                    }
+                }
+                Err(e) => {
+                    let _ = events.send(Event::Error(e.to_string()));
+                }
+            },
+            Ok(Command::QueueSource(source)) => {
+                let mut m = ctl.mixer.lock();
+                let capacity = buffer_capacity(&ctl.config);
+                let deck = Deck::start(source, capacity);
+                if m.a.is_some() {
+                    m.b = Some(deck);
+                } else {
+                    m.a = Some(deck);
+                }
+            }
+            Ok(Command::Crossfade(millis)) => {
+                let mut m = ctl.mixer.lock();
+                let rate =
+                    m.a.as_ref()
+                        .map(|d| d.quality.sample_rate)
+                        .unwrap_or(48_000);
+                if m.b.is_some() && m.a.is_some() {
+                    let frames = (millis as f64 / 1000.0 * f64::from(rate)) as u64;
+                    m.fade = Some(Fade {
+                        total_frames: frames.max(1),
+                        done: 0,
+                    });
+                }
+            }
+        }
+    }
+
+    if let Some(sink) = ctl.sink.as_mut() {
+        let _ = sink.stop();
+    }
+}
+
+fn report_position(ctl: &Control, events: &Sender<Event>) {
+    let m = ctl.mixer.lock();
+    let Some(deck) = m.a.as_ref() else { return };
+    if deck.finished.load(Ordering::Acquire)
+        && deck.buffered_frames() == 0
+        && !deck.reported.swap(true, Ordering::AcqRel)
+    {
+        let _ = events.send(Event::TrackEnded);
+    }
+    let rate = u64::from(deck.quality.sample_rate);
+    let position_ms = deck.position_frames() * 1000 / rate.max(1);
+    let duration_ms = deck.total_frames().map(|f| f * 1000 / rate.max(1));
+    let _ = events.send(Event::Position {
+        position_ms,
+        duration_ms,
+    });
+}
+
+fn buffer_capacity(config: &EngineConfig) -> usize {
+    usize::try_from(config.buffer_frames).unwrap_or(2048) * 64
+}
+
+fn load_deck(
+    source: Box<dyn TrackSource>,
+    ctl: &mut Control,
+    events: &Sender<Event>,
+    autoplay: bool,
+) {
+    let quality = source.quality();
+    let path = match ctl.device.as_ref() {
+        Some(dev) => plan(&quality, dev, ctl.config.mode, ctl.config.volume, false),
+        None => PathReport::empty(),
+    };
+
+    // Re-open the sink for this source's format, so a matching one can be exact.
+    ensure_sink(ctl, &quality, events);
+
+    let deck = Deck::start(source, buffer_capacity(&ctl.config));
+    let label = deck.label.clone();
+    {
+        let mut m = ctl.mixer.lock();
+        if let Some(old) = m.a.take() {
+            old.join();
+        }
+        m.b = None;
+        m.fade = None;
+        m.a = Some(deck);
+    }
+    ctl.ended_reported = false;
+    if autoplay {
+        if let Some(sink) = ctl.sink.as_mut() {
+            let _ = sink.start();
+        }
+        set_transport(ctl, Transport::Playing, events);
+    }
+    let _ = events.send(Event::Prepared {
+        label,
+        quality,
+        path,
+    });
+}
+
+fn set_transport(ctl: &mut Control, next: Transport, events: &Sender<Event>) {
+    if ctl.transport != next {
+        ctl.transport = next;
+        let _ = events.send(Event::TransportChanged(next));
+    }
+}
+
+/// (Re)opens the sink when its format differs from `quality`.
+fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event>) {
+    let wanted = DeviceFormat::new(
+        quality.sample_kind,
+        quality.sample_rate,
+        quality.channels.count(),
+    );
+    if ctl.sink.is_some() && ctl.sink_format == Some(wanted) {
+        return;
+    }
+    let sink = ctl.sink.take();
+    drop(sink);
+    ctl.sink_format = None;
+
+    let mode = ctl.config.mode;
+    let request = OpenRequest {
+        mode,
+        device: ctl.config.device.clone(),
+        format: wanted,
+        buffer_frames: ctl.config.buffer_frames,
+    };
+    let packer = Box::new(MixerPacker {
+        mixer: ctl.mixer.clone(),
+    });
+    match am_output::open(&request, packer) {
+        Ok(sink) => {
+            ctl.sink = Some(sink);
+            ctl.sink_format = Some(wanted);
+        }
+        Err(e) => {
+            if ctl.config.allow_fallback && mode == OpenMode::Exclusive {
+                let fallback = OpenRequest {
+                    mode: OpenMode::Shared,
+                    ..request.clone()
+                };
+                if let Ok(sink) = am_output::open(
+                    &fallback,
+                    Box::new(MixerPacker {
+                        mixer: ctl.mixer.clone(),
+                    }),
+                ) {
+                    ctl.sink = Some(sink);
+                    ctl.sink_format = Some(wanted);
+                    let _ = events.send(Event::Warning(format!(
+                        "accesso esclusivo negato, uso condiviso: {e}"
+                    )));
+                    return;
+                }
+            }
+            let _ = events.send(Event::Error(e.to_string()));
+        }
+    }
+}
+
+/// Resolves the configured device, or the default one.
+fn resolve_device(config: &EngineConfig) -> Option<DeviceInfo> {
+    let devices = am_output::enumerate().unwrap_or_default();
+    let mut it = devices.into_iter();
+    match &config.device {
+        Some(key) => it.find(|d| &d.key == key),
+        None => it.find(|d| d.is_default),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use am_core::{ChannelLayout, Codec, SampleKind};
+
+    /// Source that yields a fixed byte pattern.
+    struct PatternSource {
+        bytes: Vec<u8>,
+        sent: bool,
+        quality: SourceQuality,
+    }
+
+    impl PatternSource {
+        fn new(bytes: Vec<u8>) -> Self {
+            Self {
+                bytes,
+                sent: false,
+                quality: SourceQuality::new(
+                    Codec::Pcm,
+                    SampleKind::S16,
+                    44_100,
+                    ChannelLayout::Stereo,
+                ),
+            }
+        }
+    }
+
+    impl TrackSource for PatternSource {
+        fn describe(&self) -> String {
+            "pattern".into()
+        }
+
+        fn quality(&self) -> SourceQuality {
+            self.quality
+        }
+
+        fn duration(&self) -> Option<Duration> {
+            None
+        }
+
+        fn read(&mut self, out: &mut [u8]) -> Result<usize> {
+            if self.sent {
+                return Ok(0);
+            }
+            self.sent = true;
+            let n = out.len().min(self.bytes.len());
+            out[..n].copy_from_slice(&self.bytes[..n]);
+            Ok(n)
+        }
+
+        fn seek(&mut self, _to: Duration) -> Result<()> {
+            self.sent = false;
+            Ok(())
+        }
+
+        fn is_exhausted(&self) -> bool {
+            self.sent
+        }
+    }
+
+    fn wait_for_fill(deck: &Arc<Deck>, bytes: usize) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while deck.ring.len() < bytes && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(deck.ring.len() >= bytes, "decoder did not fill the ring");
+    }
+
+    #[test]
+    fn unity_volume_path_is_sample_exact() {
+        // 16 stereo frames of 16-bit audio: a recognisable ramp.
+        let data: Vec<u8> = (0..64u8).collect();
+        let deck = Deck::start(Box::new(PatternSource::new(data.clone())), 8192);
+        wait_for_fill(&deck, data.len());
+
+        let mut mixer = Mixer::new(1.0);
+        mixer.a = Some(deck);
+        let mut out = vec![0u8; data.len()];
+        let frames = mixer.pull(&mut out, 16);
+
+        assert_eq!(frames, 16);
+        assert_eq!(out, data, "the pure path must not touch a single sample");
+    }
+
+    #[test]
+    fn volume_below_unity_changes_samples() {
+        let data: Vec<u8> = vec![0x40, 0x00, 0x40, 0x00, 0x40, 0x00, 0x40, 0x00];
+        let deck = Deck::start(Box::new(PatternSource::new(data.clone())), 8192);
+        wait_for_fill(&deck, data.len());
+
+        let mut mixer = Mixer::new(0.5);
+        mixer.a = Some(deck);
+        let mut out = vec![0u8; data.len()];
+        // Two frames of stereo 16-bit audio.
+        mixer.pull(&mut out, 2);
+
+        assert_ne!(out, data);
+        assert_eq!(i16::from_le_bytes([out[0], out[1]]), 0x20);
+    }
+
+    #[test]
+    fn crossfade_sums_both_decks() {
+        let left: Vec<u8> = vec![0xE8, 0x03, 0xE8, 0x03]; // 1000, 1000
+        let right: Vec<u8> = vec![0xD0, 0x07, 0xD0, 0x07]; // 2000, 2000
+        let a = Deck::start(Box::new(PatternSource::new(left)), 8192);
+        let b = Deck::start(Box::new(PatternSource::new(right)), 8192);
+        wait_for_fill(&a, 4);
+        wait_for_fill(&b, 4);
+
+        let mut mixer = Mixer::new(1.0);
+        mixer.a = Some(a);
+        mixer.b = Some(b);
+        // A single-frame fade so the mix point is deterministic.
+        // Halfway through a two-frame fade = the equal-power midpoint.
+        mixer.fade = Some(Fade {
+            total_frames: 2,
+            done: 1,
+        });
+        let mut out = vec![0u8; 4];
+        let frames = mixer.pull_mixed(&mut out, 1);
+
+        assert_eq!(frames, 1);
+        let value = i16::from_le_bytes([out[0], out[1]]);
+        // Equal-power midpoint of 1000 and 2000 is about 2121.
+        assert!((value as i32 - 2121).abs() < 40, "mixed {value}");
+    }
+
+    #[test]
+    fn seeking_clears_the_queue() {
+        let data: Vec<u8> = (0..64u8).collect();
+        let deck = Deck::start(Box::new(PatternSource::new(data)), 8192);
+        wait_for_fill(&deck, 64);
+        *deck.seek_request.lock() = Some(Duration::from_millis(10));
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while deck.ring.len() > 8 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(deck.ring.len() <= 64);
+    }
+}

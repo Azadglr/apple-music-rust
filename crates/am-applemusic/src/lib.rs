@@ -1,0 +1,70 @@
+//! Apple Music integration.
+//!
+//! ## What this crate is
+//!
+//! The only place in the app that knows Apple exists. It implements the full
+//! third-party playback path:
+//!
+//! ```text
+//! sign in -> catalog -> rendition -> download -> FairPlay decrypt -> audio source
+//! ```
+//!
+//! ## What it deliberately does *not* hide
+//!
+//! Lossless access is not an official Apple feature for desktop clients, so the
+//! measurement (which quality a manifest really declared) is exposed as
+//! [`manifest`] types and never assumed. A track with no lossless rendition reports
+//! that plainly instead of pretending.
+//!
+//! ## Layers
+//!
+//! | Module | Role |
+//! |---|---|
+//! | [`auth`] | developer token scrape, user token parsing |
+//! | [`client`] | the web API requests |
+//! | [`manifest`] | master/media playlist parsing, rendition selection |
+//! | [`key_source`] | FairPlay context acquisition |
+//! | [`fetch`] | ranged download, sample decryption, clear fMP4 out |
+//! | [`track`] | the result as an engine `TrackSource` |
+//! | [`lyrics`] | TTML/LRC conversion |
+
+pub mod assets;
+pub mod auth;
+pub mod client;
+pub mod error;
+pub mod fetch;
+pub mod fmp4;
+pub mod key_source;
+pub mod lyrics;
+pub mod manifest;
+pub mod model;
+pub mod track;
+
+pub use client::{AppleClient, ClientConfig};
+pub use error::{AppleError, Result};
+pub use key_source::{EmbeddedKeySource, KeySource, WrapperKeySource};
+pub use model::{AlbumResource, ArtistResource, PlaylistResource, SearchResponse, SongResource};
+pub use track::AppleTrackSource;
+
+/// Default `l=` language.
+pub const DEFAULT_LANGUAGE: &str = "en-US";
+
+/// Convert a duration to whole milliseconds.
+pub fn to_millis(d: std::time::Duration) -> u64 {
+    d.as_millis() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn millis_helper() {
+        assert_eq!(to_millis(std::time::Duration::from_millis(1234)), 1234);
+    }
+
+    #[test]
+    fn default_language_is_valid() {
+        assert_eq!(DEFAULT_LANGUAGE.len(), 5);
+    }
+}

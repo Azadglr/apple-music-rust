@@ -1,0 +1,148 @@
+//! Apple Music as an engine source.
+//!
+//! The engine has no idea where samples come from, so an Apple track is simply a
+//! [`TrackSource`] like any other. Opening one performs the full network path:
+//!
+//! ```text
+//! song id -> metadata -> enhancedHls master -> rendition -> media playlist
+//!         -> ranged download -> FairPlay sample decryption -> clear fMP4 on disk
+//! ```
+//!
+//! Everything after the fetch is local, which is why `open` can be a blocking call
+//! used directly from the decode thread.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use am_audio::source::{FileTrackSource, TrackSource};
+use am_core::{Codec, Id, SourceQuality};
+
+use crate::client::AppleClient;
+use crate::error::{AppleError, Result};
+use crate::fetch::{fetch_track, FetchJob};
+use crate::key_source::KeySource;
+use crate::manifest;
+
+/// A downloaded Apple track: a temporary clear file plus the measured quality.
+pub struct AppleTrackSource {
+    file: FileTrackSource,
+    _temp: Option<tempfile::NamedTempFile>,
+    label: String,
+    quality: SourceQuality,
+    duration: Option<Duration>,
+}
+
+impl AppleTrackSource {
+    /// Resolves `song_id` and downloads it next to a temporary file.
+    ///
+    /// `preferred` forces a rendition, `None` takes the best one. Progress is
+    /// reported through `on_progress` so the UI stays responsive during a long fetch.
+    pub async fn open(
+        client: &AppleClient,
+        song_id: &str,
+        keys: &dyn KeySource,
+        preferred: Option<SourceQuality>,
+        prefer_high_res: bool,
+        on_progress: impl FnMut(u64, Option<u64>),
+    ) -> Result<Self> {
+        // 1. Metadata, and the only field we care about: the manifest url.
+        let song = client.song(song_id).await?;
+        let master_url = song
+            .attributes
+            .extended_asset_urls
+            .and_then(|u| u.enhanced_hls)
+            .ok_or_else(|| AppleError::NoRendition(song_id.to_string()))?;
+
+        // 2. Fetch and decrypt.
+        let temp = tempfile::NamedTempFile::new()?;
+        let http = client.http_client();
+        let job = FetchJob {
+            http,
+            master_url,
+            quality: preferred,
+            keys,
+            max_bytes: None,
+            prefer_high_res,
+        };
+        let report = fetch_track(&job, temp.path(), on_progress).await?;
+        let label = format!("apple:{}", song_id);
+        Ok(Self {
+            file: FileTrackSource::open(temp.path())?,
+            _temp: Some(temp),
+            label,
+            quality: report.quality,
+            duration: None,
+        })
+    }
+}
+
+impl TrackSource for AppleTrackSource {
+    fn describe(&self) -> String {
+        self.label.clone()
+    }
+
+    fn quality(&self) -> SourceQuality {
+        self.quality
+    }
+
+    fn duration(&self) -> Option<Duration> {
+        self.duration
+    }
+
+    fn read(&mut self, out: &mut [u8]) -> am_audio::error::Result<usize> {
+        self.file
+            .read(out)
+            .map_err(|e| am_audio::error::EngineError::Source(e.to_string()))
+    }
+
+    fn seek(&mut self, to: Duration) -> am_audio::error::Result<()> {
+        self.file
+            .seek(to)
+            .map_err(|e| am_audio::error::EngineError::Source(e.to_string()))
+    }
+
+    fn is_exhausted(&self) -> bool {
+        self.file.is_exhausted()
+    }
+}
+
+/// The codec an Apple rendition decodes to.
+pub fn codec_of(quality: &SourceQuality) -> Codec {
+    quality.codec
+}
+
+/// Parses a rendition list into qualities, best first.
+pub fn qualities(master: &manifest::MasterPlaylist) -> Vec<SourceQuality> {
+    manifest::all_qualities(master)
+}
+
+/// Song entry point helper.
+pub fn song_id(id: &str) -> Id {
+    Id::new(id)
+}
+
+/// Path used by the diagnostics panel to describe the fetch target.
+pub fn describe_source(id: &str) -> PathBuf {
+    PathBuf::from(format!("apple://{id}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn id_wraps() {
+        assert_eq!(song_id("123").as_str(), "123");
+    }
+
+    #[test]
+    fn codec_reports_through() {
+        let q = SourceQuality::new(
+            Codec::Alac,
+            am_core::SampleKind::S24,
+            192_000,
+            am_core::ChannelLayout::Stereo,
+        );
+        assert_eq!(codec_of(&q), Codec::Alac);
+    }
+}

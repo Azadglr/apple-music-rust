@@ -1,0 +1,30 @@
+[package]
+name = "am-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Iced user interface."
+
+[dependencies]
+am-core.workspace = true
+am-audio.workspace = true
+am-automix.workspace = true
+am-analysis.workspace = true
+am-catalog.workspace = true
+am-config.workspace = true
+am-db.workspace = true
+am-local.workspace = true
+am-applemusic.workspace = true
+am-platform.workspace = true
+am-output.workspace = true
+anyhow.workspace = true
+iced.workspace = true
+image.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+thiserror.workspace = true

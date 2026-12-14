@@ -1,0 +1,20 @@
+/target
+**/*.rs.bk
+*.pdb
+*.ilk
+*.lib
+*.exp
+
+# local databases and caches
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+/apple-music-rust.toml
+
+# editors
+.vscode/
+.idea/
+*.swp
+
+# packaging output
+/dist

@@ -1,0 +1,20 @@
+[package]
+name = "am-local"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Local library scanning and import."
+
+[dependencies]
+am-core.workspace = true
+am-db.workspace = true
+am-meta.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+walkdir.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

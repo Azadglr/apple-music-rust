@@ -1,0 +1,936 @@
+//! Iced user interface.
+//!
+//! ## Boundaries
+//!
+//! The UI owns no playback state of its own: transport, position and path verdict all
+//! arrive from `am-audio` events and are rendered as they come. That is deliberate —
+//! the interface can never show "playing" while the engine is stopped, or a bit-perfect
+//! badge the engine did not confirm.
+//!
+//! ## Layout
+//!
+//! Sidebar, content, player bar. The player bar is a fixed region with its own
+//! background layer, which is what keeps it legible over scrolling artwork.
+
+mod theme;
+mod views;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use am_audio::{Engine, Event, PathReport, Transport};
+use am_automix::Profile;
+use am_catalog::{Catalog, SearchResults};
+use am_config::{Config, Paths};
+use am_core::{Album, Artwork, Id, Playlist, QualityTier, Track};
+use am_output::DeviceInfo;
+use am_platform::PlatformInfo;
+use iced::widget::{column, container, image, row, scrollable, text, Space};
+use iced::{Element, Length, Subscription, Task};
+use parking_lot::Mutex;
+
+pub use theme::Palette;
+
+/// Shared slot used to carry a decoded source through a `Clone`-able message.
+#[derive(Clone, Default)]
+pub struct SourceSlot(Arc<Mutex<Option<Box<dyn am_audio::TrackSource>>>>);
+
+impl std::fmt::Debug for SourceSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SourceSlot")
+    }
+}
+
+impl SourceSlot {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn put(&self, source: Box<dyn am_audio::TrackSource>) {
+        *self.0.lock() = Some(source);
+    }
+
+    pub fn take(&self) -> Option<Box<dyn am_audio::TrackSource>> {
+        self.0.lock().take()
+    }
+}
+
+/// Everything the UI needs from the rest of the app.
+pub struct Services {
+    pub catalog: Catalog,
+    pub engine: Arc<Engine>,
+    pub events: Mutex<std::sync::mpsc::Receiver<Event>>,
+    pub config: Mutex<Config>,
+    pub paths: Paths,
+    pub platform: PlatformInfo,
+    pub key_source: Arc<dyn am_applemusic::KeySource>,
+    pub apple: Mutex<Option<Arc<am_applemusic::AppleClient>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Screen {
+    Home,
+    Browse,
+    Search,
+    Library,
+    Album(String),
+    Artist(String),
+    Playlist(String),
+    Queue,
+    Lyrics,
+    Settings,
+    Devices,
+    Diagnostics,
+    FullPlayer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    Off,
+    All,
+    One,
+}
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    Navigate(Screen),
+    Back,
+    SearchChanged(String),
+    SearchSubmitted,
+    SearchDone(Result<SearchResults, String>),
+    RefreshLibrary,
+    LibraryLoaded(Box<LibrarySnapshot>),
+    OpenAlbum(String),
+    AlbumLoaded(Result<(Album, Vec<Track>), String>),
+    OpenPlaylist(String),
+    PlaylistLoaded(Result<(Playlist, Vec<Track>), String>),
+    PlayTrack(Box<Track>),
+    TrackReady {
+        track: Box<Track>,
+        source: SourceSlot,
+    },
+    LocalPathReady {
+        track: Box<Track>,
+        path: PathBuf,
+    },
+    TrackFailed {
+        track: Box<Track>,
+        error: String,
+    },
+    TogglePlay,
+    Pause,
+    Next,
+    Previous,
+    Seek(f32),
+    SeekReleased,
+    SetVolume(f32),
+    ToggleShuffle,
+    CycleRepeat,
+    ToggleAutomix,
+    SetProfile(Profile),
+    ToggleExclusive,
+    ToggleTheme,
+    LoadDevices,
+    DevicesLoaded(Result<Vec<DeviceInfo>, String>),
+    SelectDevice(String),
+    LoadLyrics(String),
+    LyricsLoaded(Result<String, String>),
+    Tick,
+    Engine(Event),
+    ScrubberMoved(f32),
+    ToggleDiagnostics,
+    SaveConfig,
+    ConfigSaved(Result<(), String>),
+    ScanLibrary,
+    Scanned(Result<String, String>),
+    ImportFolder,
+    FolderPicked(Option<PathBuf>),
+    ArtworkLoaded {
+        url: String,
+        bytes: Vec<u8>,
+    },
+    OpenAccount,
+    KeysPressed(Vec<String>),
+    DismissStatus,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct LibrarySnapshot {
+    pub tracks: Vec<Track>,
+    pub albums: Vec<Album>,
+    pub artists: Vec<am_core::Artist>,
+    pub playlists: Vec<Playlist>,
+    pub local_folders: Vec<String>,
+}
+
+pub struct App {
+    services: Arc<Services>,
+    screen: Screen,
+    history: Vec<Screen>,
+    search: String,
+    results: Option<SearchResults>,
+    library: LibrarySnapshot,
+    detail_tracks: Vec<Track>,
+    detail_title: String,
+    queue: Vec<Track>,
+    queue_index: usize,
+    now: Option<Track>,
+    transport: Transport,
+    position_ms: u64,
+    duration_ms: Option<u64>,
+    scrubbing: Option<f32>,
+    volume: f32,
+    shuffle: bool,
+    repeat: Repeat,
+    automix: bool,
+    profile: Profile,
+    exclusive: bool,
+    dark: bool,
+    path: PathReport,
+    devices: Vec<DeviceInfo>,
+    lyrics: Vec<String>,
+    artwork: HashMap<String, image::Handle>,
+    status: Option<String>,
+    error: Option<String>,
+    progress: Option<(u64, Option<u64>)>,
+}
+
+impl App {
+    pub fn new(services: Arc<Services>) -> (Self, Task<Message>) {
+        let config = services.config.lock().clone();
+        let app = Self {
+            services,
+            screen: Screen::Home,
+            history: Vec::new(),
+            search: String::new(),
+            results: None,
+            library: LibrarySnapshot::default(),
+            detail_tracks: Vec::new(),
+            detail_title: String::new(),
+            queue: Vec::new(),
+            queue_index: 0,
+            now: None,
+            transport: Transport::Idle,
+            position_ms: 0,
+            duration_ms: None,
+            scrubbing: None,
+            volume: config.audio.volume,
+            shuffle: false,
+            repeat: Repeat::Off,
+            automix: config.automix.enabled,
+            profile: profile_from(&config.automix.profile),
+            exclusive: config.audio.output_mode == am_config::OutputMode::Exclusive,
+            dark: config.ui.dark,
+            path: PathReport::empty(),
+            devices: Vec::new(),
+            lyrics: Vec::new(),
+            artwork: HashMap::new(),
+            status: None,
+            error: None,
+            progress: None,
+        };
+        (
+            app,
+            Task::batch([
+                Task::done(Message::RefreshLibrary),
+                Task::done(Message::LoadDevices),
+            ]),
+        )
+    }
+
+    fn navigate(&mut self, screen: Screen) -> Task<Message> {
+        if self.screen == screen {
+            return Task::none();
+        }
+        self.history.push(self.screen.clone());
+        self.screen = screen.clone();
+        match screen {
+            Screen::Library => Task::done(Message::RefreshLibrary),
+            Screen::Devices => Task::done(Message::LoadDevices),
+            _ => Task::none(),
+        }
+    }
+
+    fn back(&mut self) {
+        if let Some(previous) = self.history.pop() {
+            self.screen = previous;
+        }
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Navigate(screen) => return self.navigate(screen),
+            Message::Back => self.back(),
+            Message::DismissStatus => {
+                self.status = None;
+                self.error = None;
+            }
+            Message::SearchChanged(value) => self.search = value,
+            Message::SearchSubmitted => {
+                let term = self.search.trim().to_string();
+                if term.is_empty() {
+                    return Task::none();
+                }
+                let catalog = self.services.catalog.clone_refs();
+                return Task::perform(
+                    async move { catalog.search(&term, 50).await.map_err(|e| e.to_string()) },
+                    Message::SearchDone,
+                );
+            }
+            Message::SearchDone(result) => match result {
+                Ok(results) => self.results = Some(results),
+                Err(e) => self.error = Some(e),
+            },
+            Message::RefreshLibrary => {
+                let catalog = self.services.catalog.clone_refs();
+                let db = self.services.catalog.db().clone();
+                return Task::perform(load_library(catalog, db), |r| {
+                    Message::LibraryLoaded(Box::new(r))
+                });
+            }
+            Message::LibraryLoaded(snapshot) => self.library = *snapshot,
+            Message::OpenAlbum(id) => {
+                let catalog = self.services.catalog.clone_refs();
+                return Task::batch([
+                    self.navigate(Screen::Album(id.clone())),
+                    Task::perform(
+                        async move {
+                            if am_catalog::is_local(&id) {
+                                let title = id.strip_prefix("local:").unwrap_or(&id).to_string();
+                                let tracks = catalog
+                                    .local_album_tracks(&title)
+                                    .await
+                                    .map_err(|e| e.to_string())?;
+                                let album = Album {
+                                    id: Id::new(id.clone()),
+                                    title: title.clone(),
+                                    artist: tracks
+                                        .first()
+                                        .map(|t| t.artist.clone())
+                                        .unwrap_or_default(),
+                                    artwork: None,
+                                    track_count: Some(tracks.len() as u32),
+                                    release_date: None,
+                                    best_quality: None,
+                                };
+                                Ok((album, tracks))
+                            } else {
+                                catalog.apple_album(&id).await.map_err(|e| e.to_string())
+                            }
+                        },
+                        Message::AlbumLoaded,
+                    ),
+                ]);
+            }
+            Message::AlbumLoaded(result) => match result {
+                Ok((album, tracks)) => {
+                    self.detail_title = album.title.clone();
+                    self.detail_tracks = tracks;
+                    return self.load_artwork(album.artwork.clone().as_ref());
+                }
+                Err(e) => self.error = Some(e),
+            },
+            Message::OpenPlaylist(id) => {
+                let catalog = self.services.catalog.clone_refs();
+                return Task::batch([
+                    self.navigate(Screen::Playlist(id.clone())),
+                    Task::perform(
+                        async move { catalog.apple_playlist(&id).await.map_err(|e| e.to_string()) },
+                        Message::PlaylistLoaded,
+                    ),
+                ]);
+            }
+            Message::PlaylistLoaded(result) => match result {
+                Ok((playlist, tracks)) => {
+                    self.detail_title = playlist.name.clone();
+                    self.detail_tracks = tracks;
+                    return self.load_artwork(playlist.artwork.clone().as_ref());
+                }
+                Err(e) => self.error = Some(e),
+            },
+            Message::PlayTrack(track) => return self.play(*track),
+            Message::TrackReady { track, source } => {
+                if let Some(decoded) = source.take() {
+                    self.services.engine.load(decoded, true);
+                    self.status = Some(format!("Riproduzione: {}", track.title));
+                    self.now = Some(*track);
+                    self.position_ms = 0;
+                }
+            }
+            Message::LocalPathReady { track, path } => {
+                self.services.engine.load_file(path, true);
+                self.status = Some(format!("Riproduzione: {}", track.title));
+                self.now = Some(*track);
+                self.position_ms = 0;
+            }
+            Message::TrackFailed { track, error } => {
+                self.error = Some(format!("{}: {error}", track.title));
+            }
+            Message::TogglePlay => match self.transport {
+                Transport::Playing => {
+                    self.services.engine.pause();
+                }
+                _ => self.services.engine.play(),
+            },
+            Message::Pause => self.services.engine.pause(),
+            Message::Next => {
+                self.queue_index = (self.queue_index + 1).min(self.queue.len().saturating_sub(1));
+                if let Some(next) = self.queue.get(self.queue_index).cloned() {
+                    return self.play(next);
+                }
+            }
+            Message::Previous => {
+                self.queue_index = self.queue_index.saturating_sub(1);
+                if let Some(previous) = self.queue.get(self.queue_index).cloned() {
+                    return self.play(previous);
+                }
+            }
+            Message::Seek(ms) => self
+                .services
+                .engine
+                .seek(Duration::from_millis(f32_to_ms(ms))),
+            Message::SeekReleased => {
+                if let Some(ms) = self.scrubbing.take() {
+                    self.services
+                        .engine
+                        .seek(Duration::from_millis(f32_to_ms(ms)));
+                }
+            }
+            Message::ScrubberMoved(ms) => self.scrubbing = Some(ms),
+            Message::SetVolume(value) => {
+                self.volume = value;
+                self.services.engine.set_volume(value);
+                self.services.config.lock().audio.volume = value;
+            }
+            Message::ToggleShuffle => self.shuffle = !self.shuffle,
+            Message::CycleRepeat => {
+                self.repeat = match self.repeat {
+                    Repeat::Off => Repeat::All,
+                    Repeat::All => Repeat::One,
+                    Repeat::One => Repeat::Off,
+                }
+            }
+            Message::ToggleAutomix => {
+                self.automix = !self.automix;
+                self.services.config.lock().automix.enabled = self.automix;
+            }
+            Message::SetProfile(profile) => {
+                self.profile = profile;
+                self.services.config.lock().automix.profile = format!("{profile:?}").to_lowercase();
+            }
+            Message::ToggleExclusive => {
+                self.exclusive = !self.exclusive;
+                let mut config = self.services.config.lock();
+                config.audio.output_mode = if self.exclusive {
+                    am_config::OutputMode::Exclusive
+                } else {
+                    am_config::OutputMode::Shared
+                };
+            }
+            Message::ToggleTheme => {
+                self.dark = !self.dark;
+                self.services.config.lock().ui.dark = self.dark;
+            }
+            Message::LoadDevices => {
+                return Task::perform(
+                    async move { am_output::enumerate().map_err(|e| e.to_string()) },
+                    Message::DevicesLoaded,
+                )
+            }
+            Message::DevicesLoaded(result) => match result {
+                Ok(devices) => self.devices = devices,
+                Err(e) => self.error = Some(e),
+            },
+            Message::SelectDevice(key) => {
+                self.services.config.lock().audio.device = Some(key);
+                self.status = Some("Dispositivo selezionato".into());
+            }
+            Message::LoadLyrics(id) => {
+                let catalog = self.services.catalog.clone_refs();
+                return Task::perform(
+                    async move { catalog.lyrics(&id).await.map_err(|e| e.to_string()) },
+                    Message::LyricsLoaded,
+                );
+            }
+            Message::LyricsLoaded(result) => match result {
+                Ok(lrc) => {
+                    self.lyrics = lrc.lines().map(str::to_string).collect();
+                    if self.lyrics.is_empty() {
+                        self.status = Some("Nessun testo disponibile".into());
+                    }
+                }
+                Err(e) => self.error = Some(e),
+            },
+            Message::Tick => {
+                let events: Vec<Event> = {
+                    let receiver = self.services.events.lock();
+                    let mut drained = Vec::new();
+                    while let Ok(event) = receiver.try_recv() {
+                        drained.push(event);
+                        if drained.len() > 64 {
+                            break;
+                        }
+                    }
+                    drained
+                };
+                for event in events {
+                    self.apply_engine_event(event);
+                }
+            }
+            Message::Engine(event) => self.apply_engine_event(event),
+            Message::ToggleDiagnostics => {
+                self.services.config.lock().ui.show_diagnostics = true;
+                return self.navigate(Screen::Diagnostics);
+            }
+            Message::SaveConfig => {
+                let config = self.services.config.lock().clone();
+                let path = self.services.paths.config_file.clone();
+                return Task::perform(
+                    async move { config.save(&path).map_err(|e| e.to_string()) },
+                    Message::ConfigSaved,
+                );
+            }
+            Message::ConfigSaved(result) => match result {
+                Ok(()) => self.status = Some("Impostazioni salvate".into()),
+                Err(e) => self.error = Some(e),
+            },
+            Message::ScanLibrary => {
+                return Task::perform(
+                    async move { Ok("Scansione avviata".to_string()) },
+                    Message::Scanned,
+                )
+            }
+            Message::Scanned(result) => match result {
+                Ok(text) => {
+                    self.status = Some(text);
+                    return Task::done(Message::RefreshLibrary);
+                }
+                Err(e) => self.error = Some(e),
+            },
+            Message::ImportFolder => {
+                return Task::perform(async move { rfd_like_pick().await }, Message::FolderPicked)
+            }
+            Message::FolderPicked(Some(path)) => {
+                let db = self.services.catalog.db().clone();
+                let library = self.services.config.lock().library.clone();
+                let config = am_local::ScanConfig {
+                    extensions: library.extensions.clone(),
+                    min_file_bytes: library.min_file_bytes,
+                    max_depth: 24,
+                    max_files: 200_000,
+                };
+                return Task::perform(
+                    async move {
+                        let report = am_local::scan_folder(&db, &path, &config)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        Ok(format!(
+                            "Importati {} file ({} saltati)",
+                            report.imported, report.skipped
+                        ))
+                    },
+                    Message::Scanned,
+                );
+            }
+            Message::FolderPicked(None) => {}
+            Message::ArtworkLoaded { url, bytes } => {
+                self.artwork.insert(url, image::Handle::from_bytes(bytes));
+            }
+            Message::OpenAccount => {
+                self.status =
+                    Some("Accesso: incolla il cookie media-user-token nelle impostazioni".into());
+            }
+            Message::KeysPressed(keys) => {
+                for key in keys {
+                    match key.as_str() {
+                        "space" => return Task::done(Message::TogglePlay),
+                        "n" => return Task::done(Message::Next),
+                        "p" => return Task::done(Message::Previous),
+                        "escape" => return Task::done(Message::Back),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn apply_engine_event(&mut self, event: Event) {
+        match event {
+            Event::TransportChanged(transport) => self.transport = transport,
+            Event::Position {
+                position_ms,
+                duration_ms,
+            } => {
+                if self.scrubbing.is_none() {
+                    self.position_ms = position_ms;
+                }
+                self.duration_ms = duration_ms;
+            }
+            Event::Prepared { quality, path, .. } => {
+                self.path = path;
+                self.path.source = Some(quality);
+            }
+            Event::TrackEnded => match self.repeat {
+                Repeat::One => {
+                    if let Some(track) = self.now.clone() {
+                        let _ = self.play(track);
+                    }
+                }
+                _ => {
+                    if self.queue_index + 1 < self.queue.len() {
+                        let _ = self.update(Message::Next);
+                    } else {
+                        self.transport = Transport::Ended;
+                    }
+                }
+            },
+            Event::Warning(text) => self.status = Some(text),
+            Event::Error(text) => self.error = Some(text),
+        }
+    }
+
+    /// Starts a track, resolving an Apple stream first when needed.
+    fn play(&mut self, track: Track) -> Task<Message> {
+        self.now = Some(track.clone());
+        self.position_ms = 0;
+        self.duration_ms = track.duration_ms;
+        self.path = PathReport::empty();
+        let art = self.load_artwork(track.artwork.clone().as_ref());
+        if track.has_lyrics && !am_catalog::is_local(track.id.as_str()) {
+            let _ = self.update(Message::LoadLyrics(track.id.0.clone()));
+        }
+        if let Some(row) = am_catalog::local_row(track.id.as_str()) {
+            let catalog = self.services.catalog.clone_refs();
+            let load = Task::perform(
+                async move { catalog.local_path(row).await.map_err(|e| e.to_string()) },
+                move |result| match result {
+                    Ok(path) => Message::LocalPathReady {
+                        track: Box::new(track.clone()),
+                        path,
+                    },
+                    Err(error) => Message::TrackFailed {
+                        track: Box::new(track.clone()),
+                        error,
+                    },
+                },
+            );
+            return Task::batch([art, load]);
+        }
+        let apple = self.services.apple.lock().clone();
+        let keys = self.services.key_source.clone();
+        let Some(apple) = apple else {
+            self.error = Some("Apple Music non è connesso".into());
+            return Task::none();
+        };
+        let slot = SourceSlot::new();
+        let slot_in = slot.clone();
+        let load = Task::perform(
+            async move {
+                let source = am_applemusic::AppleTrackSource::open(
+                    &apple,
+                    track.id.as_str(),
+                    keys.as_ref(),
+                    None,
+                    true,
+                    |_, _| {},
+                )
+                .await;
+                match source {
+                    Ok(source) => {
+                        slot_in.put(Box::new(source));
+                        Message::TrackReady {
+                            track: Box::new(track),
+                            source: slot,
+                        }
+                    }
+                    Err(e) => Message::TrackFailed {
+                        track: Box::new(track),
+                        error: e.to_string(),
+                    },
+                }
+            },
+            |message| message,
+        );
+        Task::batch([art, load])
+    }
+
+    /// Starts loading artwork in the background; already-cached urls are skipped.
+    fn load_artwork(&mut self, artwork: Option<&Artwork>) -> Task<Message> {
+        let Some(artwork) = artwork else {
+            return Task::none();
+        };
+        let url = artwork.sized(512);
+        if self.artwork.contains_key(&url) {
+            return Task::none();
+        }
+        Task::perform(
+            async move {
+                let bytes = match reqwest::get(&url).await {
+                    Ok(response) => response
+                        .bytes()
+                        .await
+                        .map(|b| b.to_vec())
+                        .unwrap_or_default(),
+                    Err(_) => Vec::new(),
+                };
+                (url, bytes)
+            },
+            |(url, bytes)| Message::ArtworkLoaded { url, bytes },
+        )
+    }
+
+    fn tier(&self) -> QualityTier {
+        QualityTier::from_source(self.path.source.as_ref())
+    }
+
+    // -- view ------------------------------------------------------------
+
+    fn view(&self) -> Element<'_, Message> {
+        let content = match &self.screen {
+            Screen::Home => views::home(self),
+            Screen::Browse => views::browse(self),
+            Screen::Search => views::search(self),
+            Screen::Library => views::library(self),
+            Screen::Album(_) => views::detail(self, true),
+            Screen::Playlist(_) => views::detail(self, false),
+            Screen::Artist(_) => views::artist(self),
+            Screen::Queue => views::queue(self),
+            Screen::Lyrics => views::lyrics(self),
+            Screen::Settings => views::settings(self),
+            Screen::Devices => views::devices(self),
+            Screen::Diagnostics => views::diagnostics(self),
+            Screen::FullPlayer => views::full_player(self),
+        };
+
+        let body: Element<Message> = if matches!(self.screen, Screen::FullPlayer) {
+            content
+        } else {
+            row![
+                views::sidebar(self),
+                container(content)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .padding(24)
+            ]
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+        };
+
+        let mut page = column![container(body).height(Length::Fill)];
+        if let Some(status) = &self.status {
+            page = page.push(views::status_bar(status, false));
+        }
+        if let Some(error) = &self.error {
+            page = page.push(views::status_bar(error, true));
+        }
+        if !matches!(self.screen, Screen::FullPlayer) {
+            page = page.push(views::player_bar(self));
+        }
+        container(page)
+            .style(theme::page)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        Subscription::batch([
+            iced::time::every(Duration::from_millis(250)).map(|_| Message::Tick),
+            iced::keyboard::on_key_press(|key, _modifiers| {
+                use iced::keyboard::Key;
+                Some(Message::KeysPressed(vec![match key {
+                    Key::Named(iced::keyboard::key::Named::Space) => "space".into(),
+                    Key::Named(iced::keyboard::key::Named::Escape) => "escape".into(),
+                    Key::Character(c) => c.to_lowercase(),
+                    _ => return None,
+                }]))
+            }),
+        ])
+    }
+}
+
+/// Maps the configured profile string.
+fn profile_from(name: &str) -> Profile {
+    match name.to_ascii_lowercase().as_str() {
+        "smooth" => Profile::Smooth,
+        "dj" => Profile::Dj,
+        "harmonic" => Profile::Harmonic,
+        "energetic" => Profile::Energetic,
+        _ => Profile::Intelligent,
+    }
+}
+
+/// Rounds a float millisecond value into `u64`.
+fn f32_to_ms(value: f32) -> u64 {
+    value.max(0.0).round() as u64
+}
+
+async fn load_library(catalog: Catalog, _db: am_db::Db) -> LibrarySnapshot {
+    let tracks = catalog.local_tracks().await.unwrap_or_default();
+    let albums = catalog.local_albums().await.unwrap_or_default();
+    let artists = catalog.local_artists().await.unwrap_or_default();
+    LibrarySnapshot {
+        tracks,
+        albums,
+        artists,
+        playlists: Vec::new(),
+        local_folders: Vec::new(),
+    }
+}
+
+async fn rfd_like_pick() -> Option<PathBuf> {
+    // The dialog itself is opened by the host shell; when unavailable the caller can
+    // paste a path. Keeping this as an async point means the UI never blocks.
+    None
+}
+
+/// Starts the UI. `services` is shared with the app shell.
+pub fn run(services: Arc<Services>) -> iced::Result {
+    iced::application(|_: &App| theme::title().to_string(), App::update, App::view)
+        .theme(|app: &App| theme::theme(app.dark))
+        .subscription(App::subscription)
+        .window_size((1200.0, 780.0))
+        .run_with(move || App::new(services))
+}
+
+// Small helpers used by the views.
+impl App {
+    pub(crate) fn screen(&self) -> &Screen {
+        &self.screen
+    }
+
+    pub(crate) fn library(&self) -> &LibrarySnapshot {
+        &self.library
+    }
+
+    pub(crate) fn results(&self) -> Option<&SearchResults> {
+        self.results.as_ref()
+    }
+
+    pub(crate) fn detail(&self) -> (&str, &[Track]) {
+        (&self.detail_title, &self.detail_tracks)
+    }
+
+    pub(crate) fn now(&self) -> Option<&Track> {
+        self.now.as_ref()
+    }
+
+    pub(crate) fn transport(&self) -> Transport {
+        self.transport
+    }
+
+    pub(crate) fn position_ms(&self) -> u64 {
+        self.scrubbing.map(f32_to_ms).unwrap_or(self.position_ms)
+    }
+
+    pub(crate) fn duration_ms(&self) -> Option<u64> {
+        self.duration_ms
+            .or(self.now.as_ref().and_then(|t| t.duration_ms))
+    }
+
+    pub(crate) fn volume(&self) -> f32 {
+        self.volume
+    }
+
+    pub(crate) fn shuffle(&self) -> bool {
+        self.shuffle
+    }
+
+    pub(crate) fn repeat(&self) -> Repeat {
+        self.repeat
+    }
+
+    pub(crate) fn automix(&self) -> bool {
+        self.automix
+    }
+
+    pub(crate) fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    pub(crate) fn exclusive(&self) -> bool {
+        self.exclusive
+    }
+
+    pub(crate) fn dark(&self) -> bool {
+        self.dark
+    }
+
+    pub(crate) fn path(&self) -> &PathReport {
+        &self.path
+    }
+
+    pub(crate) fn devices(&self) -> &[DeviceInfo] {
+        &self.devices
+    }
+
+    pub(crate) fn lyrics(&self) -> &[String] {
+        &self.lyrics
+    }
+
+    pub(crate) fn queue(&self) -> &[Track] {
+        &self.queue
+    }
+
+    pub(crate) fn search_term(&self) -> &str {
+        &self.search
+    }
+
+    pub(crate) fn artwork_for(&self, artwork: Option<&Artwork>) -> Option<image::Handle> {
+        let url = artwork?.sized(512);
+        self.artwork.get(&url).cloned()
+    }
+
+    pub(crate) fn config(&self) -> Config {
+        self.services.config.lock().clone()
+    }
+
+    pub(crate) fn platform(&self) -> &PlatformInfo {
+        &self.services.platform
+    }
+
+    pub(crate) fn progress(&self) -> Option<(u64, Option<u64>)> {
+        self.progress
+    }
+
+    pub(crate) fn history_len(&self) -> usize {
+        self.history.len()
+    }
+}
+
+/// `Space` between blocks.
+pub(crate) fn gap(px: u16) -> Space {
+    Space::with_height(Length::Fixed(f32::from(px)))
+}
+
+/// Row spacer.
+pub(crate) fn hgap(px: u16) -> Space {
+    Space::with_width(Length::Fixed(f32::from(px)))
+}
+
+/// Small caption.
+pub(crate) fn caption(text_value: impl Into<String>) -> Element<'static, Message> {
+    text(text_value.into()).size(12).style(theme::dim).into()
+}
+
+/// Section title.
+pub(crate) fn heading(text_value: impl Into<String>) -> Element<'static, Message> {
+    text(text_value.into()).size(26).into()
+}
+
+/// Vertical scroller with consistent padding.
+pub(crate) fn scroll<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    scrollable(content).height(Length::Fill).into()
+}
+
+/// A separator line.
+pub(crate) fn rule() -> Element<'static, Message> {
+    container(Space::with_height(Length::Fixed(1.0)))
+        .width(Length::Fill)
+        .style(theme::divider)
+        .into()
+}

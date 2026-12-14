@@ -1,0 +1,44 @@
+# Esempio di configurazione. Copiare in config.toml nella directory di configurazione.
+# Ogni chiave sconosciuta è un errore: i refusi non vengono ignorati.
+
+[audio]
+# "shared" (compatibile) oppure "exclusive" (necessario per bit-perfect)
+output_mode = "shared"
+# "pure-lossless" non applica DSP; "automix" abilita le transizioni
+mode = "pure-lossless"
+volume = 1.0
+# nome stabile del dispositivo; vuoto = predefinito di sistema
+device = ""
+buffer_frames = 2048
+allow_conversion = true
+exclusive_fallback = true
+
+[apple_music]
+storefront = "it"
+language = "it-IT"
+# "wrapper" usa il servizio di chiavi; "embedded" il contesto preshare incorporato
+key_source = "wrapper"
+wrapper_url = "http://127.0.0.1:12340"
+download_concurrency = 4
+token_refresh_skew = 600
+prefer_high_res = true
+
+[automix]
+enabled = true
+profile = "intelligent"
+crossfade_secs = 6.0
+beat_match = true
+max_tempo_delta = 0.06
+harmonic_only = false
+prefetch_analysis = true
+
+[library]
+folders = []
+watch = false
+min_file_bytes = 4096
+
+[ui]
+dark = true
+scale = 1.0
+show_diagnostics = false
+row_height = 36.0

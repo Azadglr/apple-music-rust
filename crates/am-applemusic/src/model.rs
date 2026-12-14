@@ -1,0 +1,301 @@
+//! Wire models of the Apple Music web API.
+//!
+//! Only the fields the client actually uses are declared; `serde` ignores the rest.
+//! The structural point is that the *quality of a rendition* is read from the
+//! manifest, never inferred from the track: `attributes.extended_asset_urls` only
+//! gives us the entry point.
+
+use am_core::{Album, Artwork, Id, QualityTier, SourceQuality, Track};
+use serde::{Deserialize, Serialize};
+
+/// Attribute block of a song resource.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SongAttributes {
+    pub name: String,
+    #[serde(rename = "artistName")]
+    pub artist_name: String,
+    #[serde(rename = "albumName")]
+    pub album_name: String,
+    #[serde(rename = "durationInMillis")]
+    pub duration_in_millis: Option<u64>,
+    #[serde(rename = "trackNumber")]
+    pub track_number: Option<u32>,
+    #[serde(rename = "discNumber")]
+    pub disc_number: Option<u32>,
+    #[serde(rename = "genreNames")]
+    pub genre_names: Vec<String>,
+    #[serde(rename = "releaseDate")]
+    pub release_date: Option<String>,
+    #[serde(rename = "hasLyrics")]
+    pub has_lyrics: Option<bool>,
+    pub isrc: Option<String>,
+    pub artwork: Option<ArtworkUrl>,
+    #[serde(rename = "extendedAssetUrls")]
+    pub extended_asset_urls: Option<ExtendedAssetUrls>,
+    #[serde(rename = "playParams")]
+    pub play_params: Option<PlayParams>,
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ExtendedAssetUrls {
+    /// Enhanced HLS master playlist. This is the lossless one.
+    #[serde(rename = "enhancedHls")]
+    pub enhanced_hls: Option<String>,
+    /// Preview (AAC) asset.
+    pub plus: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PlayParams {
+    pub id: Option<String>,
+    pub kind: Option<String>,
+    #[serde(rename = "catalogId")]
+    pub catalog_id: Option<String>,
+    #[serde(rename = "globalId")]
+    pub global_id: Option<String>,
+    #[serde(rename = "isLibrary")]
+    pub is_library: Option<bool>,
+}
+
+/// Artwork descriptor: `url` contains `{w}`/`{h}` placeholders.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ArtworkUrl {
+    pub url: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    #[serde(rename = "bgColor")]
+    pub bg_color: Option<String>,
+}
+
+impl ArtworkUrl {
+    /// The best size Apple serves by default.
+    pub fn to_artwork(&self) -> Artwork {
+        Artwork {
+            url_template: self.url.clone(),
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct SongResource {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub attributes: SongAttributes,
+}
+
+/// Album resource (only what browsing needs).
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct AlbumResource {
+    pub id: String,
+    #[serde(default)]
+    pub attributes: AlbumAttributes,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct AlbumAttributes {
+    pub name: String,
+    #[serde(rename = "artistName")]
+    pub artist_name: String,
+    #[serde(rename = "trackCount")]
+    pub track_count: Option<u32>,
+    #[serde(rename = "releaseDate")]
+    pub release_date: Option<String>,
+    pub artwork: Option<ArtworkUrl>,
+    #[serde(default)]
+    pub tracks: ResourceList<SongResource>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct ArtistResource {
+    pub id: String,
+    #[serde(default)]
+    pub attributes: ArtistAttributes,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ArtistAttributes {
+    pub name: String,
+    pub artwork: Option<ArtworkUrl>,
+    #[serde(rename = "genreNames")]
+    pub genre_names: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct PlaylistResource {
+    pub id: String,
+    #[serde(default)]
+    pub attributes: PlaylistAttributes,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct PlaylistAttributes {
+    pub name: String,
+    pub description: Option<String>,
+    pub artwork: Option<ArtworkUrl>,
+    #[serde(rename = "trackCount")]
+    pub track_count: Option<u32>,
+    #[serde(default)]
+    pub tracks: ResourceList<SongResource>,
+}
+
+/// `{ "data": [...] }` envelope used for every listing endpoint.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ResourceList<T> {
+    #[serde(default)]
+    pub data: Vec<T>,
+    pub next: Option<String>,
+    pub href: Option<String>,
+}
+
+impl<T> Default for ResourceList<T> {
+    fn default() -> Self {
+        Self {
+            data: Vec::new(),
+            next: None,
+            href: None,
+        }
+    }
+}
+
+/// Search response: Apple nests per result type.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SearchResponse {
+    pub songs: Option<ResourceList<SongResource>>,
+    pub albums: Option<ResourceList<AlbumResource>>,
+    pub artists: Option<ResourceList<ArtistResource>>,
+    pub playlists: Option<ResourceList<PlaylistResource>>,
+}
+
+/// One lyric line.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LyricLine {
+    pub begin: Option<f64>,
+    pub end: Option<f64>,
+    pub text: String,
+}
+
+/// Lyrics payload, when the account is entitled to them.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LyricsBody {
+    pub ttml: Option<String>,
+    pub lines: Vec<LyricLine>,
+    pub language: Option<String>,
+    #[serde(rename = "hasTimeSyncedLyrics")]
+    pub has_time_synced_lyrics: Option<bool>,
+}
+
+impl SongResource {
+    /// Converts to the domain type. `qualities` is left empty: it is measured on
+    /// the manifest, not here.
+    pub fn to_track(&self) -> Track {
+        let a = &self.attributes;
+        Track {
+            id: Id::new(self.id.clone()),
+            title: a.name.clone(),
+            artist: a.artist_name.clone(),
+            album: a.album_name.clone(),
+            album_id: None,
+            artist_id: None,
+            artwork: a.artwork.as_ref().map(ArtworkUrl::to_artwork),
+            duration_ms: a.duration_in_millis,
+            disc_number: a.disc_number,
+            track_number: a.track_number,
+            qualities: Vec::new(),
+            has_lyrics: a.has_lyrics.unwrap_or(false),
+            is_favourite: false,
+        }
+    }
+}
+
+impl AlbumResource {
+    pub fn to_album(&self) -> Album {
+        let a = &self.attributes;
+        Album {
+            id: Id::new(self.id.clone()),
+            title: a.name.clone(),
+            artist: a.artist_name.clone(),
+            artwork: a.artwork.as_ref().map(ArtworkUrl::to_artwork),
+            track_count: a.track_count,
+            release_date: a.release_date.clone(),
+            best_quality: None,
+        }
+    }
+}
+
+/// Quality tier of a track, derived from its measured qualities rather than declared.
+pub fn tier_of(qualities: &[SourceQuality]) -> QualityTier {
+    QualityTier::from_source(qualities.first())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SONG: &str = r#"{
+      "id": "1440857781",
+      "type": "songs",
+      "attributes": {
+        "name": "Example",
+        "artistName": "Artist",
+        "albumName": "Album",
+        "durationInMillis": 213000,
+        "trackNumber": 3,
+        "discNumber": 1,
+        "genreNames": ["Pop"],
+        "hasLyrics": true,
+        "artwork": {"url": "https://is1.mzstatic.com/{w}x{h}bb.jpg", "width": 3000, "height": 3000},
+        "extendedAssetUrls": {"enhancedHls": "https://example/master.m3u8", "plus": "https://example/preview.m4a"}
+      }
+    }"#;
+
+    #[test]
+    fn song_deserialises_and_converts() {
+        let res: SongResource = serde_json::from_str(SONG).expect("song");
+        let track = res.to_track();
+        assert_eq!(track.title, "Example");
+        assert_eq!(track.artist, "Artist");
+        assert_eq!(track.duration_ms, Some(213_000));
+        assert!(track.has_lyrics);
+        assert_eq!(
+            track.artwork.expect("art").sized(600),
+            "https://is1.mzstatic.com/600x600bb.jpg"
+        );
+        assert!(res
+            .attributes
+            .extended_asset_urls
+            .expect("urls")
+            .enhanced_hls
+            .is_some());
+    }
+
+    #[test]
+    fn missing_fields_are_tolerated() {
+        let res: SongResource = serde_json::from_str(r#"{"id":"1"}"#).expect("song");
+        let track = res.to_track();
+        assert_eq!(track.title, "");
+        assert!(!track.has_lyrics);
+    }
+
+    #[test]
+    fn search_response_parses_partial_types() {
+        let json = r#"{"songs":{"data":[{"id":"1","attributes":{"name":"a"}}],"next":"/v1/next"}}"#;
+        let resp: SearchResponse = serde_json::from_str(json).expect("search");
+        assert_eq!(resp.songs.expect("songs").data.len(), 1);
+        assert!(resp.albums.is_none());
+    }
+}

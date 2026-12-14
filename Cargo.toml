@@ -1,0 +1,92 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/am-core",
+    "crates/am-config",
+    "crates/am-db",
+    "crates/am-fairplay",
+    "crates/am-output",
+    "crates/am-audio",
+    "crates/am-analysis",
+    "crates/am-automix",
+    "crates/am-applemusic",
+    "crates/am-catalog",
+    "crates/am-local",
+    "crates/am-meta",
+    "crates/am-platform",
+    "crates/am-ui",
+    "crates/am-app",
+    "crates/am-tests",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/example/apple-music-rust"
+
+[workspace.dependencies]
+am-core = { path = "crates/am-core" }
+am-config = { path = "crates/am-config" }
+am-db = { path = "crates/am-db" }
+am-fairplay = { path = "crates/am-fairplay" }
+am-output = { path = "crates/am-output" }
+am-audio = { path = "crates/am-audio" }
+am-analysis = { path = "crates/am-analysis" }
+am-automix = { path = "crates/am-automix" }
+am-applemusic = { path = "crates/am-applemusic" }
+am-catalog = { path = "crates/am-catalog" }
+am-local = { path = "crates/am-local" }
+am-meta = { path = "crates/am-meta" }
+am-platform = { path = "crates/am-platform" }
+am-ui = { path = "crates/am-ui" }
+
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
+cpal = "0.15"
+directories = "6"
+futures-util = "0.3"
+hound = "3.5"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+iced = { version = "0.13", features = ["tokio", "svg", "image", "advanced", "canvas"] }
+libc = "0.2"
+lofty = "0.22"
+mime_guess = "2"
+parking_lot = "0.12"
+rand = "0.8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+rusqlite = { version = "0.32", features = ["bundled", "chrono"] }
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "chrono", "macros"] }
+libsqlite3-sys = { version = "0.30", features = ["bundled"] }
+symphonia = { version = "0.5", features = ["all"] }
+tempfile = "3"
+walkdir = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

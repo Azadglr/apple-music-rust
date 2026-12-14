@@ -1,0 +1,441 @@
+//! HLS manifest parsing and rendition selection.
+//!
+//! ## The one rule
+//!
+//! A rendition's quality comes from its `EXT-X-MEDIA` group id and nothing else. The
+//! group id is the ground truth Apple publishes, so we parse it exactly and refuse to
+//! guess: an unrecognised group yields `None` instead of a plausible default.
+//!
+//! ## Key suffixes
+//!
+//! `#EXT-X-KEY` uris end in `;c<NN>` where `NN` encodes the rendition family
+//! (`c23` = ALAC, `c24` = Atmos, `c22` = AAC, `c6` = preshare). The suffix is what
+//! tells the key source which context to fetch, so it is kept with the rendition.
+
+use am_core::{ChannelLayout, Codec, SampleKind, SourceQuality};
+use regex::Regex;
+
+use crate::error::{AppleError, Result};
+
+/// Key uri suffix that identifies the rendition family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySuffix {
+    /// Content-independent preshare context.
+    Preshare,
+    /// AAC.
+    Aac,
+    /// ALAC (lossless).
+    Alac,
+    /// Atmos / downmix / binaural.
+    Spatial,
+}
+
+impl KeySuffix {
+    pub fn parse(uri: &str) -> Option<Self> {
+        let suffix = uri.rsplit_once(';')?.1;
+        Some(match suffix {
+            "c6" => KeySuffix::Preshare,
+            "c22" => KeySuffix::Aac,
+            "c23" => KeySuffix::Alac,
+            "c24" => KeySuffix::Spatial,
+            _ => return None,
+        })
+    }
+
+    /// The `;c…` text to append.
+    pub const fn text(self) -> &'static str {
+        match self {
+            KeySuffix::Preshare => "c6",
+            KeySuffix::Aac => "c22",
+            KeySuffix::Alac => "c23",
+            KeySuffix::Spatial => "c24",
+        }
+    }
+}
+
+/// One audio rendition.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rendition {
+    /// `EXT-X-MEDIA` group id, the ground truth of the quality.
+    pub group_id: String,
+    /// Media playlist url.
+    pub uri: String,
+    /// Declared average bandwidth.
+    pub bandwidth: Option<u32>,
+    /// Measured quality.
+    pub quality: SourceQuality,
+    /// Key suffix of this rendition.
+    pub key_suffix: Option<KeySuffix>,
+}
+
+/// Parses the quality out of a group id, or `None` if the id is not recognised.
+pub fn quality_from_group(group_id: &str) -> Option<SourceQuality> {
+    if let Some(caps) = Regex::new(r"^audio-alac-(stereo|mono)-(\d{4,6})-(\d{1,2})$")
+        .expect("static")
+        .captures(group_id)
+    {
+        let channels = if &caps[1] == "mono" {
+            ChannelLayout::Mono
+        } else {
+            ChannelLayout::Stereo
+        };
+        let rate: u32 = caps[2].parse().ok()?;
+        let kind = match caps[3].parse::<u32>().ok()? {
+            16 => SampleKind::S16,
+            24 => SampleKind::S24,
+            32 => SampleKind::S32,
+            _ => return None,
+        };
+        return Some(SourceQuality::new(Codec::Alac, kind, rate, channels));
+    }
+    if let Some(caps) = Regex::new(r"^audio-(atmos|ec3)-(\d{3,4})$")
+        .expect("static")
+        .captures(group_id)
+    {
+        let bitrate: u32 = caps[2].parse().ok()?;
+        let mut q = SourceQuality::new(Codec::Ec3, SampleKind::S16, 48_000, ChannelLayout::Stereo);
+        q.bitrate = Some(bitrate);
+        return Some(q);
+    }
+    if let Some(caps) = Regex::new(r"^audio-ac3-(\d{3})$")
+        .expect("static")
+        .captures(group_id)
+    {
+        let bitrate: u32 = caps[1].parse().ok()?;
+        let mut q = SourceQuality::new(Codec::Ac3, SampleKind::S16, 48_000, ChannelLayout::Stereo);
+        q.bitrate = Some(bitrate);
+        return Some(q);
+    }
+    if let Some(caps) = Regex::new(r"^audio-(stereo|mono)-(\d{1,3})(-(binaural|downmix))?$")
+        .expect("static")
+        .captures(group_id)
+    {
+        let channels = if &caps[1] == "mono" {
+            ChannelLayout::Mono
+        } else {
+            ChannelLayout::Stereo
+        };
+        let bitrate: u32 = caps[2].parse().ok()?;
+        let mut q = SourceQuality::new(Codec::Aac, SampleKind::S16, 48_000, channels);
+        q.bitrate = Some(bitrate * 1000);
+        return Some(q);
+    }
+    None
+}
+
+/// Master playlist.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MasterPlaylist {
+    pub renditions: Vec<Rendition>,
+}
+
+/// Parses every `#EXT-X-MEDIA` of a master playlist.
+pub fn parse_master(text: &str) -> MasterPlaylist {
+    let mut out = MasterPlaylist::default();
+    let mut pending_group: Option<String> = None;
+    let mut pending_bandwidth: Option<u32> = None;
+
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXT-X-MEDIA:") {
+            pending_group = attribute(rest, "GROUP-ID");
+            pending_bandwidth = attribute(rest, "BANDWIDTH").and_then(|v| v.parse().ok());
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+            let group_id = attribute(rest, "AUDIO")
+                .or_else(|| pending_group.clone())
+                .unwrap_or_default();
+            out.renditions.push(Rendition {
+                quality: quality_from_group(&group_id).unwrap_or(SourceQuality::new(
+                    Codec::Aac,
+                    SampleKind::S16,
+                    48_000,
+                    ChannelLayout::Stereo,
+                )),
+                group_id,
+                uri: String::new(),
+                bandwidth: attribute(rest, "BANDWIDTH").and_then(|v| v.parse().ok()),
+                key_suffix: pending_group.as_deref().and_then(KeySuffix::parse),
+            });
+            pending_group = None;
+            pending_bandwidth = None;
+            continue;
+        }
+        if !line.starts_with('#') {
+            if let Some(r) = out.renditions.last_mut() {
+                r.uri = line.to_string();
+            }
+        }
+    }
+    let _ = pending_bandwidth;
+    out
+}
+
+/// Reads `NAME=value` out of an attribute list, honouring quotes.
+pub fn attribute(list: &str, key: &str) -> Option<String> {
+    let needle = format!("{key}=");
+    let start = list.find(&needle)? + needle.len();
+    let rest = &list[start..];
+    if let Some(stripped) = rest.strip_prefix('"') {
+        let end = stripped.find('"')?;
+        return Some(stripped[..end].to_string());
+    }
+    let end = rest.find(',').unwrap_or(rest.len());
+    Some(rest[..end].trim().to_string())
+}
+
+/// One media segment.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    pub uri: String,
+    /// `EXT-X-BYTERANGE` as (length, offset).
+    pub range: Option<(u64, Option<u64>)>,
+    pub duration: Option<f64>,
+}
+
+/// Media playlist.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MediaPlaylist {
+    pub segments: Vec<Segment>,
+    /// `#EXT-X-KEY` uris, in order.
+    pub keys: Vec<String>,
+    /// `#EXT-X-MAP` init uri.
+    pub map: Option<String>,
+}
+
+/// Parses a media playlist.
+pub fn parse_media(text: &str) -> MediaPlaylist {
+    let mut out = MediaPlaylist::default();
+    let mut pending_range: Option<(u64, Option<u64>)> = None;
+    let mut pending_duration: Option<f64> = None;
+
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXT-X-KEY:") {
+            if let Some(uri) = attribute(rest, "URI") {
+                out.keys.push(uri);
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXT-X-MAP:") {
+            out.map = attribute(rest, "URI");
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXT-X-BYTERANGE:") {
+            let (len, off) = match rest.split_once('@') {
+                Some((l, o)) => (l.parse().unwrap_or(0), Some(o.parse().unwrap_or(0))),
+                None => (rest.parse().unwrap_or(0), None),
+            };
+            pending_range = Some((len, off));
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXTINF:") {
+            pending_duration = rest.split(',').next().and_then(|v| v.parse().ok());
+            continue;
+        }
+        if !line.starts_with('#') {
+            out.segments.push(Segment {
+                uri: line.to_string(),
+                range: pending_range.take(),
+                duration: pending_duration.take(),
+            });
+        }
+    }
+    out
+}
+
+/// Chooses the best rendition under `prefer_high_res`.
+///
+/// The ordering is: Hi-Res ALAC, ALAC, Atmos, AC3, AAC. A codec the caller does not
+/// want is still returned rather than `None` — `prefer_high_res` only reorders.
+pub fn select_rendition(master: &MasterPlaylist, prefer_high_res: bool) -> Option<&Rendition> {
+    let codec_rank = |c: Codec| match c {
+        Codec::Alac => 0u8,
+        Codec::Ec3 => 1,
+        Codec::Ac3 => 2,
+        _ => 3,
+    };
+    master
+        .renditions
+        .iter()
+        .filter(|r| !r.uri.is_empty())
+        .min_by_key(|r| {
+            let rate_key = if prefer_high_res {
+                u32::MAX - r.quality.sample_rate
+            } else {
+                r.quality.sample_rate
+            };
+            (codec_rank(r.quality.codec), rate_key)
+        })
+}
+
+/// Every distinct measured quality in the playlist, best first.
+pub fn all_qualities(master: &MasterPlaylist) -> Vec<SourceQuality> {
+    let mut q: Vec<SourceQuality> = master
+        .renditions
+        .iter()
+        .filter(|r| !r.uri.is_empty())
+        .map(|r| r.quality)
+        .collect();
+    q.sort_by_key(|s| {
+        std::cmp::Reverse((s.is_lossless(), s.sample_rate, s.bit_depth().unwrap_or(0)))
+    });
+    q.dedup();
+    q
+}
+
+/// Guards against a master playlist with no lossless rendition.
+pub fn has_lossless(master: &MasterPlaylist) -> bool {
+    master
+        .renditions
+        .iter()
+        .any(|r| r.quality.is_lossless() && !r.uri.is_empty())
+}
+
+/// Ensures the playlist declares at least one usable uri.
+pub fn validate(master: &MasterPlaylist) -> Result<()> {
+    if master.renditions.iter().all(|r| r.uri.is_empty()) {
+        return Err(AppleError::Manifest("no rendition with a uri".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alac_group_carries_rate_and_depth() {
+        let q = quality_from_group("audio-alac-stereo-192000-24").expect("quality");
+        assert_eq!(q.codec, Codec::Alac);
+        assert_eq!(q.sample_rate, 192_000);
+        assert_eq!(q.sample_kind, SampleKind::S24);
+        assert!(q.is_high_res());
+        assert!(q.is_lossless());
+
+        let cd = quality_from_group("audio-alac-stereo-44100-16").expect("quality");
+        assert_eq!(cd.sample_rate, 44_100);
+        assert!(!cd.is_high_res());
+    }
+
+    #[test]
+    fn aac_group_is_lossy() {
+        let q = quality_from_group("audio-stereo-256").expect("quality");
+        assert_eq!(q.codec, Codec::Aac);
+        assert!(!q.is_lossless());
+        assert!(!q.is_high_res());
+    }
+
+    #[test]
+    fn binaural_variant_is_recognised() {
+        let q = quality_from_group("audio-stereo-256-downmix").expect("quality");
+        assert_eq!(q.codec, Codec::Aac);
+        assert_eq!(q.sample_rate, 48_000);
+    }
+
+    #[test]
+    fn unknown_group_is_none() {
+        assert_eq!(quality_from_group("audio-weird-1"), None);
+    }
+
+    #[test]
+    fn key_suffix_round_trips() {
+        for s in [
+            KeySuffix::Preshare,
+            KeySuffix::Aac,
+            KeySuffix::Alac,
+            KeySuffix::Spatial,
+        ] {
+            assert_eq!(
+                KeySuffix::parse(&format!("skd://x/y;{}", s.text())),
+                Some(s)
+            );
+        }
+    }
+
+    #[test]
+    fn master_picks_media_uris() {
+        let master = parse_master(
+            "#EXTM3U\n\
+             #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio-alac-stereo-96000-24\",NAME=\"ALAC\"\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=2304000,AUDIO=\"audio-alac-stereo-96000-24\"\n\
+             https://cdn/variant.m3u8\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=256000,AUDIO=\"audio-stereo-256\"\n\
+             https://cdn/aac.m3u8\n",
+        );
+        assert_eq!(master.renditions.len(), 2);
+        assert_eq!(master.renditions[0].uri, "https://cdn/variant.m3u8");
+        let best = select_rendition(&master, true).expect("best");
+        assert_eq!(best.group_id, "audio-alac-stereo-96000-24");
+        assert_eq!(best.quality.codec, Codec::Alac);
+    }
+
+    #[test]
+    fn hi_res_is_preferred_only_when_asked() {
+        let master = parse_master(
+            "#EXT-X-STREAM-INF:BANDWIDTH=6000000,AUDIO=\"audio-alac-stereo-192000-24\"\nhttps://cdn/hi.m3u8\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=1200000,AUDIO=\"audio-alac-stereo-44100-16\"\nhttps://cdn/cd.m3u8\n",
+        );
+        assert_eq!(
+            select_rendition(&master, true).map(|r| r.quality.sample_rate),
+            Some(192_000)
+        );
+        assert_eq!(
+            select_rendition(&master, false).map(|r| r.quality.sample_rate),
+            Some(44_100)
+        );
+    }
+
+    #[test]
+    fn media_playlist_keeps_order_and_ranges() {
+        let text = "#EXTM3U\n\
+             #EXT-X-MAP:URI=\"https://cdn/init.mp4\"\n\
+             #EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://itunes.apple.com/p1/c23\"\n\
+             #EXTINF:4.0,\n\
+             #EXT-X-BYTERANGE:1024@0\n\
+             https://cdn/part1.mp4\n\
+             #EXTINF:4.0,\n\
+             #EXT-X-BYTERANGE:2048@1024\n\
+             https://cdn/part2.mp4\n";
+        let playlist = parse_media(text);
+        assert_eq!(
+            playlist.keys,
+            vec!["skd://itunes.apple.com/p1/c23".to_string()]
+        );
+        assert_eq!(playlist.map.as_deref(), Some("https://cdn/init.mp4"));
+        assert_eq!(playlist.segments.len(), 2);
+        assert_eq!(playlist.segments[1].range, Some((2048, Some(1024))));
+        assert_eq!(playlist.segments[1].duration, Some(4.0));
+    }
+
+    #[test]
+    fn lossless_detection() {
+        let master =
+            parse_master("#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"audio-stereo-256\"\nhttps://x\n");
+        assert!(!has_lossless(&master));
+        let master = parse_master(
+            "#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"audio-alac-stereo-48000-24\"\nhttps://x\n",
+        );
+        assert!(has_lossless(&master));
+    }
+
+    #[test]
+    fn every_quality_sorted_best_first() {
+        let master = parse_master(
+            "#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"audio-stereo-256\"\nhttps://a\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"audio-alac-stereo-192000-24\"\nhttps://b\n\
+             #EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"audio-alac-stereo-44100-16\"\nhttps://c\n",
+        );
+        let q = all_qualities(&master);
+        assert_eq!(q[0].sample_rate, 192_000);
+        assert_eq!(q[0].sample_kind, SampleKind::S24);
+        assert_eq!(q[2].codec, Codec::Aac);
+    }
+}

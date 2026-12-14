@@ -1,0 +1,391 @@
+//! Decoded sample sources.
+//!
+//! The engine never knows whether audio comes from a local file or from Apple
+//! Music: it only sees [`TrackSource`]. Implementations are expected to be cheap to
+//! *open* and to block only in [`TrackSource::read`], which runs on the decoder
+//! thread — never on the audio callback.
+//!
+//! The `FileTrackSource` here is a thin wrapper over Symphonia. Its job is to hand
+//! out samples **in the container's native sample kind**, so the engine can decide
+//! later whether the path stays bit-exact or not.
+
+use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use am_core::{ChannelLayout, Codec, SampleKind, SourceQuality};
+use symphonia::core::audio::{AudioBufferRef, Signal};
+use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
+use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
+use symphonia::core::sample::SampleFormat;
+use symphonia::core::units::Time;
+
+use crate::error::{EngineError, Result};
+
+/// A playable, decodable stream.
+pub trait TrackSource: Send + 'static {
+    /// Short description for the diagnostics panel.
+    fn describe(&self) -> String;
+    /// Measured quality of the samples this source yields.
+    fn quality(&self) -> SourceQuality;
+    /// Total duration when the container states it.
+    fn duration(&self) -> Option<Duration>;
+    /// Fills `out` with whole frames; returns bytes written.
+    fn read(&mut self, out: &mut [u8]) -> Result<usize>;
+    /// Repositions the source; the next `read` continues from `to`.
+    fn seek(&mut self, to: Duration) -> Result<()>;
+    /// Whether the source can be decoded at all (false after a fatal error).
+    fn is_exhausted(&self) -> bool;
+}
+
+/// Symphonia-backed file source.
+pub struct FileTrackSource {
+    path: PathBuf,
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn Decoder>,
+    track_id: u32,
+    quality: SourceQuality,
+    duration: Option<Duration>,
+    exhausted: bool,
+    scratch: Vec<u8>,
+}
+
+impl FileTrackSource {
+    /// Probes `path` and prepares a decoder.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref().to_path_buf();
+        let file = File::open(&path)
+            .map_err(|e| EngineError::Source(format!("{}: {e}", path.display())))?;
+        let stream = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
+
+        let mut hint = Hint::new();
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            hint.with_extension(ext);
+        }
+
+        let probed = symphonia::default::get_probe()
+            .format(
+                &hint,
+                stream,
+                &FormatOptions::default(),
+                &MetadataOptions::default(),
+            )
+            .map_err(|e| EngineError::Source(describe_probe(e)))?;
+        let format = probed.format;
+
+        let track = format
+            .tracks()
+            .iter()
+            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+            .ok_or_else(|| EngineError::UnsupportedFormat(path.display().to_string()))?;
+        let track_id = track.id;
+        let codec_params = track.codec_params.clone();
+
+        let codec = codec_from_symphonia(codec_params.codec)
+            .ok_or_else(|| EngineError::UnsupportedFormat(path.display().to_string()))?;
+        let sample_kind = sample_kind_from(&codec_params).ok_or_else(|| {
+            EngineError::UnsupportedFormat(format!(
+                "{:?} sample width",
+                codec_params.bits_per_sample
+            ))
+        })?;
+        let sample_rate = codec_params.sample_rate.unwrap_or(44_100);
+        let channels = codec_params
+            .channels
+            .map(|c| match c.count() {
+                1 => ChannelLayout::Mono,
+                2 => ChannelLayout::Stereo,
+                n => ChannelLayout::Multi(n as u8),
+            })
+            .ok_or_else(|| EngineError::UnsupportedFormat("unknown channel layout".into()))?;
+
+        let duration = match (codec_params.n_frames, codec_params.sample_rate) {
+            (Some(frames), Some(rate)) if rate > 0 => {
+                Some(Duration::from_secs_f64(frames as f64 / f64::from(rate)))
+            }
+            _ => None,
+        };
+
+        let decoder = symphonia::default::get_codecs()
+            .make(&codec_params, &DecoderOptions::default())
+            .map_err(|e| EngineError::Source(describe_probe(e)))?;
+
+        Ok(Self {
+            path,
+            format,
+            decoder,
+            track_id,
+            quality: SourceQuality::new(codec, sample_kind, sample_rate, channels),
+            duration,
+            exhausted: false,
+            scratch: Vec::new(),
+        })
+    }
+}
+
+impl TrackSource for FileTrackSource {
+    fn describe(&self) -> String {
+        self.path.display().to_string()
+    }
+
+    fn quality(&self) -> SourceQuality {
+        self.quality
+    }
+
+    fn duration(&self) -> Option<Duration> {
+        self.duration
+    }
+
+    fn read(&mut self, out: &mut [u8]) -> Result<usize> {
+        if self.exhausted {
+            return Ok(0);
+        }
+        loop {
+            let packet = match self.format.next_packet() {
+                Ok(p) => p,
+                Err(SymphoniaError::IoError(e))
+                    if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+                {
+                    self.exhausted = true;
+                    return Ok(0);
+                }
+                Err(SymphoniaError::ResetRequired) => {
+                    self.exhausted = true;
+                    return Ok(0);
+                }
+                Err(e) => return Err(EngineError::Decode(format!("{e}"))),
+            };
+            if packet.track_id() != self.track_id {
+                continue;
+            }
+            let decoded = self
+                .decoder
+                .decode(&packet)
+                .map_err(|e| EngineError::Decode(format!("{e}")))?;
+            self.scratch.clear();
+            write_samples(&decoded, self.quality.sample_kind, &mut self.scratch);
+            let n = out.len().min(self.scratch.len());
+            // Keep the remainder for the next call rather than dropping it.
+            if n < self.scratch.len() {
+                out.copy_from_slice(&self.scratch[..n]);
+                self.scratch.drain(..n);
+                return Ok(n);
+            }
+            out[..n].copy_from_slice(&self.scratch);
+            return Ok(n);
+        }
+    }
+
+    fn seek(&mut self, to: Duration) -> Result<()> {
+        let seeked = self
+            .format
+            .seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time: Time::from(to.as_secs_f64()),
+                    track_id: Some(self.track_id),
+                },
+            )
+            .map_err(|e| EngineError::Decode(format!("{e}")))?;
+        self.decoder.reset();
+        self.exhausted = false;
+        tracing::debug!(?seeked, ?to, "seeked source");
+        Ok(())
+    }
+
+    fn is_exhausted(&self) -> bool {
+        self.exhausted
+    }
+}
+
+/// Maps a Symphonia codec id to ours.
+fn codec_from_symphonia(codec: symphonia::core::codecs::CodecType) -> Option<Codec> {
+    use symphonia::core::codecs as sc;
+    if codec == sc::CODEC_TYPE_FLAC {
+        Some(Codec::Flac)
+    } else if codec == sc::CODEC_TYPE_ALAC {
+        Some(Codec::Alac)
+    } else if codec == sc::CODEC_TYPE_AAC {
+        Some(Codec::Aac)
+    } else if codec == sc::CODEC_TYPE_EAC3 {
+        Some(Codec::Ec3)
+    } else if codec == sc::CODEC_TYPE_VORBIS {
+        Some(Codec::Vorbis)
+    } else if codec == sc::CODEC_TYPE_OPUS {
+        Some(Codec::Opus)
+    } else if codec == sc::CODEC_TYPE_PCM_U8
+        || codec == sc::CODEC_TYPE_PCM_S16LE
+        || codec == sc::CODEC_TYPE_PCM_S24LE
+        || codec == sc::CODEC_TYPE_PCM_S32LE
+        || codec == sc::CODEC_TYPE_PCM_F32LE
+        || codec == sc::CODEC_TYPE_PCM_F64LE
+    {
+        Some(Codec::Pcm)
+    } else {
+        None
+    }
+}
+
+/// Sample kind from the codec parameters.
+fn sample_kind_from(params: &symphonia::core::codecs::CodecParameters) -> Option<SampleKind> {
+    if let Some(format) = params.sample_format {
+        return Some(match format {
+            SampleFormat::U8 => SampleKind::U8,
+            SampleFormat::S16 => SampleKind::S16,
+            SampleFormat::S24 => SampleKind::S24,
+            SampleFormat::S32 => SampleKind::S32,
+            SampleFormat::F32 => SampleKind::F32,
+            SampleFormat::F64 => SampleKind::F64,
+            _ => return None,
+        });
+    }
+    // Integer PCM leaves `sample_format` unset; the width is still authoritative.
+    Some(match params.bits_per_sample? {
+        8 => SampleKind::U8,
+        16 => SampleKind::S16,
+        24 => SampleKind::S24,
+        32 => SampleKind::S32,
+        _ => return None,
+    })
+}
+
+/// Serialises a decoded buffer into `out` in `kind` (already the native kind).
+fn write_samples(buf: &AudioBufferRef, kind: SampleKind, out: &mut Vec<u8>) {
+    use symphonia::core::audio::AudioBufferRef as B;
+    macro_rules! planar {
+        ($variant:ident, $ty:ty, $encode:expr) => {{
+            if let B::$variant(src) = buf {
+                let src: &symphonia::core::audio::AudioBuffer<$ty> = src;
+                out.reserve(src.frames() * src.spec().channels.count());
+                for frame in 0..src.frames() {
+                    for ch in 0..src.spec().channels.count() {
+                        $encode(src.chan(ch)[frame], out);
+                    }
+                }
+                return;
+            }
+        }};
+    }
+    planar!(U8, u8, |v: u8, out: &mut Vec<u8>| out.push(v));
+    planar!(S8, i8, |v: i8, out: &mut Vec<u8>| out.push(v as u8));
+    planar!(S16, i16, |v: i16, out: &mut Vec<u8>| out
+        .extend_from_slice(&v.to_le_bytes()));
+    planar!(
+        S24,
+        symphonia::core::sample::i24,
+        |v: symphonia::core::sample::i24, out: &mut Vec<u8>| {
+            let raw = (v.inner() as u32) << 8;
+            out.extend_from_slice(&raw.to_le_bytes()[1..4]);
+        }
+    );
+    planar!(S32, i32, |v: i32, out: &mut Vec<u8>| out
+        .extend_from_slice(&v.to_le_bytes()));
+    planar!(F32, f32, |v: f32, out: &mut Vec<u8>| out
+        .extend_from_slice(&v.to_le_bytes()));
+    planar!(F64, f64, |v: f64, out: &mut Vec<u8>| out
+        .extend_from_slice(&v.to_le_bytes()));
+    let _ = kind;
+}
+
+fn describe_probe(e: symphonia::core::errors::Error) -> String {
+    format!("{e}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Writes a short WAV and checks that read() reproduces it byte for byte.
+    fn write_wav(dir: &Path, kind: SampleKind) -> PathBuf {
+        let path = dir.join(format!("tone-{}.wav", kind.as_str()));
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: kind.bit_depth().unwrap_or(16) as u16,
+            sample_format: if kind.is_float() {
+                hound::SampleFormat::Float
+            } else {
+                hound::SampleFormat::Int
+            },
+        };
+        let mut w = hound::WavWriter::create(&path, spec).expect("wav");
+        for frame in 0..256u32 {
+            let v = (frame as f32 * 0.05).sin();
+            match kind {
+                SampleKind::S16 => {
+                    w.write_sample((v * 32_767.0) as i16).expect("sample");
+                    w.write_sample((v * 32_767.0) as i16).expect("sample");
+                }
+                SampleKind::S24 | SampleKind::S32 => {
+                    w.write_sample((v * 8_388_607.0) as i32).expect("sample");
+                    w.write_sample((v * 8_388_607.0) as i32).expect("sample");
+                }
+                SampleKind::F32 => {
+                    w.write_sample(v).expect("sample");
+                    w.write_sample(v).expect("sample");
+                }
+                _ => unreachable!(),
+            }
+        }
+        w.finalize().expect("finalize");
+        path
+    }
+
+    #[test]
+    fn reports_measured_quality_from_header() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = write_wav(dir.path(), SampleKind::S24);
+        let src = FileTrackSource::open(&path).expect("open");
+        let q = src.quality();
+        assert_eq!(q.codec, Codec::Pcm);
+        assert_eq!(q.sample_kind, SampleKind::S24);
+        assert_eq!(q.sample_rate, 48_000);
+        assert_eq!(q.channels, ChannelLayout::Stereo);
+        assert!(q.is_lossless());
+        assert!(!q.is_high_res());
+    }
+
+    #[test]
+    fn reads_all_samples() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = write_wav(dir.path(), SampleKind::S16);
+        let mut src = FileTrackSource::open(&path).expect("open");
+        let mut out = vec![0u8; 4096];
+        let mut total = 0;
+        loop {
+            let n = src.read(&mut out).expect("read");
+            if n == 0 {
+                break;
+            }
+            total += n;
+        }
+        // 256 frames * 2 channels * 2 bytes.
+        assert_eq!(total, 1024);
+        assert!(src.is_exhausted());
+    }
+
+    #[test]
+    fn seek_replays_from_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = write_wav(dir.path(), SampleKind::S16);
+        let mut src = FileTrackSource::open(&path).expect("open");
+        let mut first = [0u8; 16];
+        src.read(&mut first).expect("read");
+        src.seek(Duration::ZERO).expect("seek");
+        let mut again = [0u8; 16];
+        src.read(&mut again).expect("read");
+        assert_eq!(first, again);
+    }
+
+    #[test]
+    fn rejects_garbage() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("junk.bin");
+        std::fs::write(&path, b"not audio at all").expect("write");
+        assert!(FileTrackSource::open(&path).is_err());
+    }
+}
