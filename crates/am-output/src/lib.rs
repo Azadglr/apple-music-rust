@@ -197,6 +197,16 @@ pub fn open(
     }
 }
 
+/// Initialises COM as single-threaded on the calling thread.
+///
+/// `winit` needs the thread that owns the window to be STA; our audio threads want MTA.
+/// Calling this before the UI starts keeps both happy, and every later per-thread
+/// initialisation notices the mode is already set and leaves it alone.
+pub fn init_com_sta() {
+    #[cfg(windows)]
+    wasapi::init_com_sta();
+}
+
 /// Enumerates output devices using the best backend available on this platform.
 pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
     exclusive::enumerate_or(shared::enumerate)

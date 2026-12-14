@@ -75,6 +75,8 @@ fn main() -> Result<()> {
     if !args.is_empty() {
         attach_console();
     }
+    am_output::init_com_sta();
+
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("apple-music-rust {VERSION}");
         return Ok(());
@@ -254,12 +256,22 @@ fn main() -> Result<()> {
         } else {
             am_output::OpenMode::Shared
         };
-        let known = am_output::enumerate_for(mode)
-            .unwrap_or_default()
-            .iter()
-            .any(|d| d.key == key);
+        // Accept the stored value whether it is the key of this mode or the name of the
+        // device (the two modes use different key spaces, the name bridges them).
+        let known = [
+            mode,
+            am_output::OpenMode::Shared,
+            am_output::OpenMode::Exclusive,
+        ]
+        .iter()
+        .any(|probe| {
+            am_output::enumerate_for(*probe)
+                .unwrap_or_default()
+                .iter()
+                .any(|d| d.key == key || d.name == key)
+        });
         if !known {
-            tracing::info!(%key, "device key no longer known, falling back to the default");
+            tracing::info!(%key, "device no longer known, falling back to the default");
             config.audio.device = None;
         }
     }
@@ -735,6 +747,10 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
         debug: config.ui.debug,
         allow_fallback: config.audio.exclusive_fallback,
     };
+    println!(
+        "file-test: volume={} mode={:?}",
+        config.audio.volume, config.audio.output_mode
+    );
     let (engine, events) = Engine::spawn(engine_config).context("motore audio")?;
     engine.load_file(path, true);
 
@@ -756,9 +772,10 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
             match event {
                 am_audio::Event::Prepared { path, .. } => {
                     println!(
-                        "sink: {:?} bit_perfect={}",
+                        "sink: {:?} bit_perfect={} | {}",
                         path.sink_format,
-                        path.is_bit_perfect()
+                        path.is_bit_perfect(),
+                        path.summary()
                     )
                 }
                 am_audio::Event::Position { position_ms, .. } => {

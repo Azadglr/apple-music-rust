@@ -819,6 +819,14 @@ fn load_deck(
         None => PathReport::empty(),
     };
 
+    if std::env::var_os("AM_DEBUG_FILL").is_some() {
+        eprintln!(
+            "load_deck: volume={} mode={:?} device={:?}",
+            ctl.config.volume,
+            ctl.config.mode,
+            ctl.device.as_ref().map(|d| &d.name)
+        );
+    }
     // Re-open the sink for this source's format, so a matching one can be exact.
     ensure_sink(ctl, &quality, events);
     if let Some(sink) = ctl.sink.as_ref() {
@@ -887,7 +895,8 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
     let mode = ctl.config.mode;
     let request = OpenRequest {
         mode,
-        device: ctl.config.device.clone(),
+        // Always the mode-specific key, even when config stored a device name.
+        device: ctl.device.as_ref().map(|d| d.key.clone()),
         format: wanted,
         buffer_frames: ctl.config.buffer_frames,
         fallback: ctl.device.as_ref().and_then(|d| d.best_format()),
@@ -936,7 +945,7 @@ fn resolve_device(config: &EngineConfig) -> Option<DeviceInfo> {
     let devices = am_output::enumerate_for(config.mode).unwrap_or_default();
     let mut it = devices.into_iter();
     match &config.device {
-        Some(key) => it.find(|d| &d.key == key),
+        Some(key) => it.find(|d| &d.key == key || &d.name == key),
         None => it.find(|d| d.is_default),
     }
 }

@@ -484,6 +484,14 @@ pub fn settings(app: &App) -> Element<'_, Message> {
     let config = app.config();
     let devices = app.devices();
 
+    let volume_hint = if app.exclusive() && app.volume() < 1.0 {
+        format!(
+            "Il volume è al {:.0}%: finché resta sotto il 100% il percorso non è bit-perfect.",
+            app.volume() * 100.0
+        )
+    } else {
+        "Con l'esclusiva attiva, porta il volume al 100% per la resa bit-perfect.".to_string()
+    };
     let audio = container(
         column![
             text("Audio").size(16),
@@ -502,6 +510,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
             ]
             .align_y(Alignment::Center),
             caption("L'accesso esclusivo è l'unico percorso che può essere bit-perfect."),
+            caption(volume_hint),
             gap(8),
             row![
                 text("Modalità debug").size(13),

@@ -30,11 +30,22 @@ const WAVE_FORMAT_PCM_16: u16 = WAVE_FORMAT_PCM as u16;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
+    COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+
+/// Per-thread COM setup for enumeration and streams.
+///
+/// A thread already initialised as STA rejects MTA with `RPC_E_CHANGED_MODE`; that is
+/// fine, the apartment simply stays STA.
+macro_rules! com_ready {
+    () => {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    };
+}
 
 use super::{
     AudioSink, DeviceFormat, DeviceInfo, OpenMode, OpenRequest, OutputError, Packer, SinkCaps,
@@ -191,9 +202,7 @@ pub fn open(
     packer: Box<dyn Packer>,
 ) -> Result<Box<dyn AudioSink>, OutputError> {
     // SAFETY: process-wide COM init; the render thread re-initialises for itself.
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
+    com_ready!();
 
     let device = activate_device(request.device.as_deref())?;
     let client: IAudioClient =
@@ -467,6 +476,12 @@ fn activate_device(wanted: Option<&str>) -> Result<IMMDevice, OutputError> {
     }
 }
 
+/// Marks COM as initialised on this thread, whatever mode it ended up in.
+#[allow(unused_unsafe)]
+pub fn init_com_sta() {
+    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+}
+
 /// Stable string id of an endpoint (`{0.0.1.00000000}.{guid}`), suitable for config.
 pub fn endpoint_id(device: &IMMDevice) -> Result<String, OutputError> {
     let id = unsafe { device.GetId() }.map_err(|e| OutputError::Backend {
@@ -696,9 +711,7 @@ impl Drop for WasapiSink {
 /// Lists render endpoints.
 pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
     // Enumeration can run on any thread (UI, control loop), so COM must be up here too.
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
+    com_ready!();
     let enumerator: IMMDeviceEnumerator = unsafe {
         CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
     }
