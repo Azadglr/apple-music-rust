@@ -11,7 +11,7 @@
 //! Two decks exist so a queued track can be pre-rolled and swapped in without a gap;
 //! during an automix crossfade both are summed.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -114,6 +114,7 @@ enum Command {
 /// Producer side of the engine.
 pub struct Engine {
     tx: Sender<Command>,
+    volume: Arc<AtomicU32>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -122,14 +123,16 @@ impl Engine {
     pub fn spawn(cfg: EngineConfig) -> Result<(Arc<Self>, Receiver<Event>)> {
         let (ev_tx, ev_rx) = std::sync::mpsc::channel();
         let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
+        let volume = Arc::new(AtomicU32::new(cfg.volume.clamp(0.0, 4.0).to_bits()));
         let engine = Arc::new(Self {
             tx: cmd_tx,
+            volume: volume.clone(),
             thread: Mutex::new(None),
         });
         let this = engine.clone();
         let handle = std::thread::Builder::new()
             .name("audio-engine".into())
-            .spawn(move || control_loop(cfg, cmd_rx, ev_tx))
+            .spawn(move || control_loop(cfg, cmd_rx, ev_tx, volume))
             .map_err(|e| EngineError::Source(format!("{e}")))?;
         *this.thread.lock() = Some(handle);
         Ok((engine, ev_rx))
@@ -161,6 +164,9 @@ impl Engine {
     }
 
     pub fn set_volume(&self, volume: f32) {
+        // Stored where the sink reads it, so the change lands on the very next callback.
+        self.volume
+            .store(volume.clamp(0.0, 4.0).to_bits(), Ordering::Relaxed);
         let _ = self.tx.send(Command::SetVolume(volume));
     }
 
@@ -611,6 +617,7 @@ fn map_channels(
 struct Control {
     sink: Option<Box<dyn AudioSink>>,
     sink_format: Option<DeviceFormat>,
+    volume: Arc<AtomicU32>,
     transport: Transport,
     config: EngineConfig,
     mixer: Arc<Mutex<Mixer>>,
@@ -619,11 +626,19 @@ struct Control {
     last_sink_error: Option<String>,
 }
 
-fn control_loop(config: EngineConfig, rx: Receiver<Command>, events: Sender<Event>) {
-    let mixer = Arc::new(Mutex::new(Mixer::new(config.volume)));
+fn control_loop(
+    config: EngineConfig,
+    rx: Receiver<Command>,
+    events: Sender<Event>,
+    volume: Arc<AtomicU32>,
+) {
+    // The sink applies the gain on the frames it hands over, so the mixer stays at
+    // unity and no buffered audio keeps the old level.
+    let mixer = Arc::new(Mutex::new(Mixer::new(1.0)));
     let mut ctl = Control {
         sink: None,
         sink_format: None,
+        volume,
         transport: Transport::Idle,
         config,
         mixer,
@@ -643,7 +658,7 @@ fn control_loop(config: EngineConfig, rx: Receiver<Command>, events: Sender<Even
             Ok(Command::Shutdown) => break,
             Ok(Command::SetVolume(v)) => {
                 let v = v.clamp(0.0, 4.0);
-                ctl.mixer.lock().volume = v;
+                ctl.mixer.lock().volume = v.min(1.0) * 0.0 + 1.0;
                 ctl.config.volume = v;
             }
             Ok(Command::SetDebug(on)) => ctl.config.debug = on,
@@ -876,6 +891,7 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
         format: wanted,
         buffer_frames: ctl.config.buffer_frames,
         fallback: ctl.device.as_ref().and_then(|d| d.best_format()),
+        volume: ctl.volume.clone(),
     };
     if std::env::var_os("AM_DEBUG_FILL").is_some() {
         eprintln!(

@@ -20,6 +20,7 @@ pub mod fmt;
 pub mod shared;
 
 use std::fmt as stdfmt;
+use std::sync::Arc;
 
 use thiserror::Error;
 use tracing::warn;
@@ -129,7 +130,7 @@ pub trait AudioSink: Send {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct OpenRequest {
     pub mode: OpenMode,
     /// `None` selects the OS default device.
@@ -140,6 +141,8 @@ pub struct OpenRequest {
     pub buffer_frames: u32,
     /// Device-declared format to fall back to when exclusivity refuses the source format.
     pub fallback: Option<DeviceFormat>,
+    /// Live gain, applied on the very frames handed to the device.
+    pub volume: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl OpenRequest {
@@ -150,6 +153,7 @@ impl OpenRequest {
             format,
             buffer_frames,
             fallback: None,
+            volume: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
         }
     }
 }

@@ -994,6 +994,7 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
                 .style(theme::dim),
         ]
         .align_y(Alignment::Center),
+        stats_line(app),
     ]
     .align_x(Alignment::Center)
     .width(Length::FillPortion(4));
@@ -1143,4 +1144,28 @@ fn debug_panel(app: &App) -> Element<'_, Message> {
     .style(theme::card)
     .padding(10)
     .into()
+}
+
+/// One compact line of live numbers under the transport, when debug is on.
+fn stats_line(app: &App) -> Element<'_, Message> {
+    if !app.debug() {
+        return Space::with_height(Length::Fixed(0.0)).into();
+    }
+    let Some(stats) = app.stats() else {
+        return caption("debug: in attesa");
+    };
+    let sink = stats
+        .sink
+        .map(|s| format!("{:?} {} Hz/{} ch", s.sample_kind, s.sample_rate, s.channels))
+        .unwrap_or_else(|| "-".into());
+    caption(format!(
+        "{} {} Hz/{} bit -> {sink} | bit-perfect={} | underrun={} | buffer={} B | vol {:.2}",
+        stats.source.codec.as_str(),
+        stats.source.sample_rate,
+        stats.source.bit_depth().unwrap_or(0),
+        stats.bit_perfect,
+        stats.underruns,
+        stats.ring_bytes,
+        stats.volume
+    ))
 }

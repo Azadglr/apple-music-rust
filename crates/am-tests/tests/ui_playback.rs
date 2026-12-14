@@ -139,10 +139,58 @@ async fn ui_playback_runs_at_real_time() {
     // Real time is 1.0; allow the buffer look-ahead and scheduling jitter.
     assert!(
         advanced > elapsed * 7 / 10,
-        "advanced {advanced} ms in {elapsed} ms — too slow"
+        "advanced {advanced} ms in {elapsed} ms ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒâ€šÃ‚Â too slow"
     );
     assert!(
         advanced < elapsed * 2,
-        "advanced {advanced} ms in {elapsed} ms — too fast"
+        "advanced {advanced} ms in {elapsed} ms ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒâ€šÃ‚Â too fast"
+    );
+}
+
+/// Logging out must delete the stored session, otherwise the next start resumes it.
+#[tokio::test]
+async fn logout_removes_the_session_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let services = services(dir.path()).await;
+    let store = services.session.clone();
+    let mut session = am_applemusic::Session::new("media-token", "dev-token");
+    session.storefront = Some("it".into());
+    store.save(&session).expect("save");
+    assert!(store.load().is_some());
+
+    let (mut app, _task) = App::new(services);
+    let _ = app.dispatch(Message::DisconnectAccount);
+
+    assert!(store.load().is_none(), "la sessione ÃƒÂ¨ rimasta su disco");
+}
+/// Control messages must stay cheap while audio plays, otherwise the UI lags behind.
+#[tokio::test]
+async fn control_messages_stay_responsive() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let wav = dir.path().join("tone.wav");
+    write_stereo_wav(&wav, 48_000 * 30);
+    let services = services(dir.path()).await;
+    let (mut app, _task) = App::new(services);
+
+    let _ = app.dispatch(Message::LocalPathReady {
+        track: Box::new(local_track()),
+        path: wav.clone(),
+    });
+    for _ in 0..20 {
+        let _ = app.dispatch(Message::Tick);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let start = Instant::now();
+    for step in 0..20 {
+        let _ = app.dispatch(Message::SetVolume(1.0 - step as f32 * 0.03));
+        let _ = app.dispatch(Message::Seek(30_000.0 + step as f32 * 100.0));
+        let _ = app.dispatch(Message::Tick);
+    }
+    let average = start.elapsed() / 60;
+    println!("dispatch medio {average:?}");
+    assert!(
+        average < Duration::from_millis(20),
+        "dispatch lento: {average:?}"
     );
 }

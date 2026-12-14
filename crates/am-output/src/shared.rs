@@ -29,17 +29,18 @@ fn err_cb(err: cpal::StreamError) {
 }
 
 /// Writes `src` (in `kind`) into `dst` (a different sample type).
-pub fn write_converted<T>(src: &[u8], kind: SampleKind, dst: &mut [T])
+pub fn write_converted<T>(src: &[u8], kind: SampleKind, dst: &mut [T], gain: f32)
 where
     T: SizedSample + FromSample<f32>,
 {
     let width = kind.bytes();
     for (slot, chunk) in dst.iter_mut().zip(src.chunks_exact(width)) {
-        *slot = T::from_sample(super::fmt::to_f32(chunk, kind));
+        *slot = T::from_sample(super::fmt::to_f32(chunk, kind) * gain);
     }
 }
 
 /// Builds a typed stream whose sample type is chosen by `T`.
+#[allow(clippy::too_many_arguments)]
 fn build_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
@@ -47,6 +48,7 @@ fn build_stream<T>(
     frames: Arc<AtomicU64>,
     underruns: Arc<AtomicU64>,
     running: Arc<AtomicBool>,
+    volume: Arc<std::sync::atomic::AtomicU32>,
     mut packer: Box<dyn Packer>,
 ) -> Result<cpal::Stream, OutputError>
 where
@@ -55,6 +57,7 @@ where
     let f_cb = frames.clone();
     let u_cb = underruns.clone();
     let r_cb = running.clone();
+    let v_cb = volume.clone();
     let sample_bytes = source_kind.bytes();
     let channels = usize::from(config.channels);
     let frame_bytes = sample_bytes * channels;
@@ -72,7 +75,8 @@ where
                 if got < frames {
                     u_cb.fetch_add((frames - got) as u64, Ordering::Relaxed);
                 }
-                write_converted(&scratch[..got * frame_bytes], source_kind, data);
+                let gain = f32::from_bits(v_cb.load(Ordering::Relaxed));
+                write_converted(&scratch[..got * frame_bytes], source_kind, data, gain);
                 // Silence the frames the packer could not supply.
                 for slot in data.iter_mut().skip(got * channels) {
                     *slot = T::from_sample(0.0f32);
@@ -168,6 +172,7 @@ pub fn open(
             frames.clone(),
             underruns.clone(),
             running.clone(),
+            request.volume.clone(),
             packer,
         )?,
         SampleKind::S16 => build_stream::<i16>(
@@ -177,6 +182,7 @@ pub fn open(
             frames.clone(),
             underruns.clone(),
             running.clone(),
+            request.volume.clone(),
             packer,
         )?,
         SampleKind::S24 | SampleKind::S32 => build_stream::<i32>(
@@ -186,6 +192,7 @@ pub fn open(
             frames.clone(),
             underruns.clone(),
             running.clone(),
+            request.volume.clone(),
             packer,
         )?,
         SampleKind::F32 => build_stream::<f32>(
@@ -195,6 +202,7 @@ pub fn open(
             frames.clone(),
             underruns.clone(),
             running.clone(),
+            request.volume.clone(),
             packer,
         )?,
         SampleKind::F64 => build_stream::<f64>(
@@ -204,6 +212,7 @@ pub fn open(
             frames.clone(),
             underruns.clone(),
             running.clone(),
+            request.volume.clone(),
             packer,
         )?,
     };

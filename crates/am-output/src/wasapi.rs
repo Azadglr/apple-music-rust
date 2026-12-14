@@ -359,6 +359,8 @@ pub fn open(
         }
     }
 
+    let gain = request.volume.clone();
+    let request_source_kind = request.format.sample_kind;
     let state = Arc::new(SinkState::default());
     let worker_state = state.clone();
     let mut packer = packer;
@@ -379,12 +381,15 @@ pub fn open(
             let render =
                 unsafe { IAudioRenderClient::from_raw(render_ptr as *mut core::ffi::c_void) };
             let event = HANDLE(event_raw as *mut core::ffi::c_void);
+            let source_kind = request_source_kind;
             render_loop(
                 &client,
                 &render,
                 if event_driven { Some(event) } else { None },
                 buffer_frames,
                 &format,
+                source_kind,
+                gain,
                 worker_state,
                 &mut packer,
                 stop,
@@ -511,11 +516,15 @@ fn render_loop(
     event: Option<HANDLE>,
     buffer_frames: u32,
     format: &DeviceFormat,
+    source_kind: SampleKind,
+    volume: Arc<std::sync::atomic::AtomicU32>,
     state: Arc<SinkState>,
     packer: &mut Box<dyn Packer>,
     _stop: Arc<AtomicBool>,
 ) {
     let frame_bytes = format.frame_bytes();
+    let source_bytes = source_kind.bytes();
+    let channels = usize::from(format.channels);
     let mut scratch: Vec<u8> = Vec::new();
     // Polling fallback: wake twice per buffer instead of waiting on the event.
     let poll_delay = Duration::from_secs_f64(
@@ -555,7 +564,7 @@ fn render_loop(
             }
         };
         scratch.clear();
-        scratch.resize(available as usize * frame_bytes, 0);
+        scratch.resize(available as usize * source_bytes * channels, 0);
         let got = packer.fill(&mut scratch, available as usize);
         if got < available as usize {
             if state.underruns.load(Ordering::Relaxed) < 3 {
@@ -566,8 +575,23 @@ fn render_loop(
                 .fetch_add(u64::from(available) - got as u64, Ordering::Relaxed);
         }
         if got > 0 && !data.is_null() {
-            unsafe {
-                std::ptr::copy_nonoverlapping(scratch.as_ptr(), data, got * frame_bytes);
+            let gain = f32::from_bits(volume.load(Ordering::Relaxed));
+            let target = unsafe { std::slice::from_raw_parts_mut(data, got * frame_bytes) };
+            if source_kind == format.sample_kind && (gain - 1.0).abs() < f32::EPSILON {
+                target.copy_from_slice(&scratch[..got * frame_bytes]);
+            } else {
+                // Different sample type or digital volume: convert on the way out.
+                let mut encoded = [0u8; 8];
+                for sample in 0..got * channels {
+                    let at = sample * source_bytes;
+                    let value =
+                        super::fmt::to_f32(&scratch[at..at + source_bytes], source_kind) * gain;
+                    encoded.fill(0);
+                    let mut out = Vec::with_capacity(8);
+                    super::fmt::from_f32(value, format.sample_kind, &mut out);
+                    let to = sample * format.sample_kind.bytes();
+                    target[to..to + out.len()].copy_from_slice(&out);
+                }
             }
         }
         // The frames we asked for must all be released, so pad the tail with silence.

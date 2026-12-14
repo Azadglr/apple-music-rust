@@ -141,6 +141,13 @@ fn main() -> Result<()> {
     if args.iter().any(|a| a == "--whoami") {
         return runtime.block_on(whoami(&session_store));
     }
+    if args.iter().any(|a| a == "--logout") {
+        session_store
+            .clear()
+            .context("cancellazione della sessione")?;
+        println!("sessione rimossa: {}", session_store.path().display());
+        return Ok(());
+    }
     if args.iter().any(|a| a == "--devices") {
         let mode = if args.iter().any(|a| a == "--exclusive") {
             am_output::OpenMode::Exclusive
@@ -759,7 +766,18 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
                     if first.is_none() && last > 0 {
                         first = Some(std::time::Instant::now());
                     }
+                    let wall = first.map(|f| f.elapsed().as_millis() as i64).unwrap_or(0);
+                    println!("posizione {position_ms} ms (orologio {wall} ms)");
                 }
+                am_audio::Event::Stats {
+                    ring_bytes,
+                    underruns,
+                    frames_written,
+                    volume,
+                    ..
+                } => println!(
+                    "stats: frame={frames_written} buffer={ring_bytes} underrun={underruns} volume={volume:.2}",
+                ),
                 am_audio::Event::Warning(w) => println!("avviso: {w}"),
                 am_audio::Event::Error(e) => println!("errore: {e}"),
                 _ => {}
@@ -830,6 +848,7 @@ OPZIONI:
     --cookie <valore>   valore del cookie media-user-token
     --cookie-file <f>   file cookies.txt in formato Netscape
     --whoami            verifica la sessione salvata
+    --logout            elimina la sessione salvata
     --devices           elenca le uscite audio con i formati dichiarati
     --scan <testo>      mostra la qualità reale dei primi risultati
     --search <testo>    cerca nel catalogo con la sessione salvata

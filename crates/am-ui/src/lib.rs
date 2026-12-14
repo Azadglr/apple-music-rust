@@ -67,6 +67,7 @@ pub struct LiveStats {
     pub consumed_frames: u64,
     pub underruns: u64,
     pub frames_written: u64,
+    pub volume: f32,
 }
 
 pub struct Services {
@@ -728,7 +729,9 @@ impl App {
             Message::DisconnectAccount => {
                 *self.services.apple.write() = None;
                 let _ = self.services.session.clear();
-                self.account_note = Some("disconnesso".into());
+                // Drop every trace, otherwise the field would offer the old token back.
+                self.cookie_input.clear();
+                self.account_note = Some("disconnesso: nessuna sessione salvata".into());
                 self.status = Some("Sessione rimossa".into());
             }
             Message::SetEngine(engine) => {
@@ -795,7 +798,7 @@ impl App {
                 consumed_frames,
                 underruns,
                 frames_written,
-                volume: _volume,
+                volume,
             } => {
                 self.stats = Some(LiveStats {
                     source: quality,
@@ -805,6 +808,7 @@ impl App {
                     consumed_frames,
                     underruns,
                     frames_written,
+                    volume,
                 });
             }
             Event::TrackEnded => match self.repeat {
@@ -1073,7 +1077,7 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            iced::time::every(Duration::from_millis(250)).map(|_| Message::Tick),
+            iced::time::every(Duration::from_millis(80)).map(|_| Message::Tick),
             iced::keyboard::on_key_press(|key, _modifiers| {
                 use iced::keyboard::Key;
                 Some(Message::KeysPressed(vec![match key {
