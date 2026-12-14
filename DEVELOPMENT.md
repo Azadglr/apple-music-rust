@@ -206,3 +206,10 @@ Limiti noti di questo giro:
 - Il provisioning ADI di un nuovo dispositivo non è ancora nativo: servono file di stato già provisionati. Login e FPS non dipendono più da Python, ma la creazione di `auth_device.json`/`store_device.json` da zero resta da portare.
 - Il login fast con PET non è stato provato end-to-end con l'account reale in questo giro: il test con credenziali finte verifica headers/SAP; in mancanza, il flusso usa la sessione Store salvata. Una prova con `--login-password` reale è il primo controllo da fare.
 - La sessione con solo cookie consente il catalogo ma non la riproduzione (serve la sessione Store). La UI ora mostra solo l'accesso con password.
+
+## Aggiornamento 2026-12-14 (quinta parte): login dalla UI verificato da zero
+
+- Verifica reale fatta con `session.json` rimosso: login dalla UI con email e password, account connesso, storefront `it`, sessione Store salvata. Nessun avviso in interfaccia; `--whoami` e `--probe 1488408568 --seconds 3` riusciti (ALAC 44100/24, formato conservato, FairPlay nativo).
+- Il canale Store classico Android (`POST /auth/v1/native` con SAP Android e cookie jar dedicato) ora funziona ed è il percorso principale del login. La sessione che produce usa il GUID dello store device e il percorso FPS già verificato.
+- Il fast Store Windows (`/auth/v1/native/fast` con PET) supera il login Store ma `createMusicToken` per quella sessione restituisce `{"music_token":null}`. Resta come fallback secondario: non blocca il login normale e va completato lato Windows solo se il canale classico dovesse fallire per qualche account.
+- Il 2FA non è stato richiesto in una delle prove perché il dispositivo era già considerato fidato; il percorso codice/2FA resta attivo.
