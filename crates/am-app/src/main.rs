@@ -98,6 +98,31 @@ fn main() -> Result<()> {
     if args.iter().any(|a| a == "--whoami") {
         return runtime.block_on(whoami(&session_store));
     }
+    if args.iter().any(|a| a == "--devices") {
+        let mode = if args.iter().any(|a| a == "--exclusive") {
+            am_output::OpenMode::Exclusive
+        } else {
+            am_output::OpenMode::Shared
+        };
+        for device in am_output::enumerate_for(mode).unwrap_or_default() {
+            println!(
+                "{}{} | {} canali | {} formati | esclusiva={} | {}",
+                if device.is_default { "* " } else { "  " },
+                device.name,
+                device.max_channels,
+                device.formats.len(),
+                device.exclusive_capable,
+                device.key
+            );
+            for format in device.formats.iter().take(4) {
+                println!(
+                    "      {} Hz / {} ch / {:?}",
+                    format.sample_rate, format.channels, format.sample_kind
+                );
+            }
+        }
+        return Ok(());
+    }
     if let Some(index) = args.iter().position(|a| a == "--probe") {
         let id = args
             .get(index + 1)
@@ -158,6 +183,24 @@ fn main() -> Result<()> {
     config.apple_music.storefront = Some(storefront.0.clone());
 
     // Restore the saved session, refreshing the token if it is close to expiry.
+    // Drop a device key that the current backend no longer knows (shared and exclusive use
+    // different key spaces).
+    if let Some(key) = config.audio.device.clone() {
+        let mode = if config.audio.output_mode == OutputMode::Exclusive {
+            am_output::OpenMode::Exclusive
+        } else {
+            am_output::OpenMode::Shared
+        };
+        let known = am_output::enumerate_for(mode)
+            .unwrap_or_default()
+            .iter()
+            .any(|d| d.key == key);
+        if !known {
+            tracing::info!(%key, "device key no longer known, falling back to the default");
+            config.audio.device = None;
+        }
+    }
+
     let apple = match build_client(&config, storefront.clone()) {
         Ok(client) => {
             if let Some(session) = &session {
@@ -650,6 +693,7 @@ OPZIONI:
     --cookie <valore>   valore del cookie media-user-token
     --cookie-file <f>   file cookies.txt in formato Netscape
     --whoami            verifica la sessione salvata
+    --devices           elenca le uscite audio con i formati dichiarati
     --scan <testo>      mostra la qualitÃ  reale dei primi risultati
     --search <testo>    cerca nel catalogo con la sessione salvata
     --probe <id>        prova il percorso lossless su un brano

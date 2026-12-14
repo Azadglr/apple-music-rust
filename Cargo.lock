@@ -150,6 +150,7 @@ version = "0.1.0"
 dependencies = [
  "am-core",
  "am-output",
+ "anyhow",
  "hound",
  "parking_lot 0.12.5",
  "symphonia",
@@ -277,13 +278,17 @@ dependencies = [
 name = "am-tests"
 version = "0.1.0"
 dependencies = [
+ "am-applemusic",
  "am-audio",
  "am-catalog",
  "am-config",
  "am-core",
  "am-db",
  "am-local",
+ "am-platform",
+ "am-ui",
  "hound",
+ "parking_lot 0.12.5",
  "tempfile",
  "tokio",
 ]

@@ -277,9 +277,12 @@ impl Deck {
             .map(|d| (d.as_secs_f64() * f64::from(self.quality.sample_rate)) as u64)
     }
 
-    /// Frames played so far, plus whatever is buffered.
+    /// Frames actually handed to the device.
+    ///
+    /// The ring holds look-ahead that has not been played yet, so counting it would make
+    /// the progress bar jump ahead at every refill.
     fn position_frames(&self) -> u64 {
-        self.consumed.load(Ordering::Relaxed) + self.buffered_frames()
+        self.consumed.load(Ordering::Relaxed)
     }
 
     fn join(&self) {
@@ -440,6 +443,13 @@ impl Packer for MixerPacker {
         if std::env::var_os("AM_DEBUG_FILL").is_some() {
             static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
             let start = START.get_or_init(std::time::Instant::now);
+            static ASKED: AtomicU64 = AtomicU64::new(0);
+            let total = ASKED.fetch_add(frames as u64, std::sync::atomic::Ordering::Relaxed)
+                + frames as u64;
+            let ms = start.elapsed().as_millis().max(1);
+            if ms % 1000 < 30 {
+                eprintln!("ask/s ≈ {}", total as u128 * 1000 / ms);
+            }
             let ring = mixer.a.as_ref().map(|d| d.ring.len()).unwrap_or(0);
             let finished = mixer
                 .a
@@ -452,7 +462,8 @@ impl Packer for MixerPacker {
                 .map(|d| d.consumed.load(std::sync::atomic::Ordering::Relaxed))
                 .unwrap_or(0);
             eprintln!(
-                "fill frames={frames} ring={ring} consumed={consumed} finished={finished} ms={}",
+                "fill frames={frames} out={} ring={ring} consumed={consumed} finished={finished} ms={}",
+                out.len(),
                 start.elapsed().as_millis()
             );
         }
@@ -498,7 +509,9 @@ impl Packer for MixerPacker {
         };
 
         let ratio = f64::from(src_rate) / f64::from(sink.sample_rate.max(1));
-        let needed = ((frames as f64 * ratio).ceil() as usize).saturating_add(48);
+        // Pull only what the produced frames need: a fixed pad makes the source cursor
+        // run ahead of the audio and the position drifts fast.
+        let needed = ((frames as f64 * ratio).ceil() as usize).saturating_add(1);
         let fb = deck.frame_bytes();
         let mut scratch = vec![0u8; needed * fb];
         let got = if mixer.fade.is_some() && mixer.b.is_some() {
@@ -513,6 +526,16 @@ impl Packer for MixerPacker {
         let produced = bridge
             .resampler
             .produce(&mut converted, frames, bridge.src_kind);
+
+        // `pull` counted input frames; what actually plays is the output. Re-account so the
+        // position tracks the audio instead of the resampler's backlog.
+        let audible = (produced as f64 * ratio).round() as i64;
+        let delta = audible - got as i64;
+        let _ = deck
+            .consumed
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+                Some((value as i64 + delta).max(0) as u64)
+            });
         map_channels(
             &converted,
             produced,
@@ -800,7 +823,14 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
         device: ctl.config.device.clone(),
         format: wanted,
         buffer_frames: ctl.config.buffer_frames,
+        fallback: ctl.device.as_ref().and_then(|d| d.best_format()),
     };
+    if std::env::var_os("AM_DEBUG_FILL").is_some() {
+        eprintln!(
+            "sink request mode={:?} wanted={:?} fallback={:?}",
+            mode, wanted, request.fallback
+        );
+    }
     let (packer, sink_format) = MixerPacker::new(ctl.mixer.clone(), wanted);
     let packer = Box::new(packer);
     match am_output::open(&request, packer) {
@@ -835,7 +865,7 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
 
 /// Resolves the configured device, or the default one.
 fn resolve_device(config: &EngineConfig) -> Option<DeviceInfo> {
-    let devices = am_output::enumerate().unwrap_or_default();
+    let devices = am_output::enumerate_for(config.mode).unwrap_or_default();
     let mut it = devices.into_iter();
     match &config.device {
         Some(key) => it.find(|d| &d.key == key),
@@ -981,5 +1011,56 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(deck.ring.len() <= 64);
+    }
+
+    /// 48 kHz stereo source, 192 kHz sink: the bridge must keep channels and timing.
+    #[test]
+    fn bridge_keeps_rate_and_channels() {
+        // 40 000 frames so the kernel has enough context.
+        let mut data = Vec::with_capacity(40_000 * 4);
+        for _ in 0..40_000 {
+            data.extend_from_slice(&0x0011i16.to_le_bytes()); // left
+            data.extend_from_slice(&0x0022i16.to_le_bytes()); // right
+        }
+        let deck = Deck::start(Box::new(PatternSource::new(data)), 1 << 18);
+        wait_for_fill(&deck, 40_000 * 4);
+
+        let mixer = Arc::new(Mutex::new(Mixer::new(1.0)));
+        mixer.lock().a = Some(deck);
+        let sink = am_output::DeviceFormat::new(am_core::SampleKind::S16, 192_000, 2);
+        let (mut packer, _slot) = MixerPacker::new(mixer, sink);
+
+        // Ask for 4000 device frames: at a 4x ratio that consumes ~1000 source frames.
+        let mut out = vec![0u8; 4000 * 4];
+        let produced = packer.fill(&mut out, 4000);
+
+        assert!(produced >= 3900, "produced {produced} of 4000");
+        let frames: Vec<(i16, i16)> = out[..produced * 4]
+            .chunks_exact(4)
+            .map(|f| {
+                (
+                    i16::from_le_bytes([f[0], f[1]]),
+                    i16::from_le_bytes([f[2], f[3]]),
+                )
+            })
+            .collect();
+        let left_ok = frames
+            .iter()
+            .filter(|(l, _)| (*l - 0x11).abs() <= 2)
+            .count();
+        let right_ok = frames
+            .iter()
+            .filter(|(_, r)| (*r - 0x22).abs() <= 2)
+            .count();
+        assert!(
+            left_ok > frames.len() / 2,
+            "left channel lost: {left_ok}/{}",
+            frames.len()
+        );
+        assert!(
+            right_ok > frames.len() / 2,
+            "right channel lost: {right_ok}/{}",
+            frames.len()
+        );
     }
 }

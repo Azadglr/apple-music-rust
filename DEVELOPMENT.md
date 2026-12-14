@@ -56,6 +56,12 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 | Scrub della barra di avanzamento senza conflitto con gli eventi di posizione | ✅ | UI |
 | Scorciatoie: spazio, n/p, ←/→ ±5 s, +/− volume | ✅ | UI |
 | Resampler: cutoff corretto (upsampling a banda piena) | ✅ | test sinc |
+| Posizione = frame inviati al dispositivo (niente look-ahead) | ✅ | `devcheck` 1,02–1,05× su DAC reale |
+| Pad del resampler ridotto a 1 frame | ✅ | stessa misura |
+| Elenco dispositivi coerente con la modalità (nomi per condivisa, id per esclusiva) | ✅ | `--devices` e `--devices --exclusive` |
+| Nomi leggibili dei dispositivi (property store) | ✅ | `--devices` |
+| Esclusiva con ripiego al formato di mix del dispositivo | ✅ parziale: apre e suona, ma converte | su FiiO K11 l'esclusiva rifiuta S16/S24/S32 nativi |
+| `format_matches_source` onesto (prima sempre vero) | ✅ | `bit_perfect=false` quando converte |
 | Badge di qualità nei risultati di ricerca (misurata dal manifest) | ✅ | `--scan` usa la stessa sonda |
 | Hi-Res 24-bit/192 kHz: decifratura, decodifica, bit-perfect | ✅ **provato** (primo frammento) | `--probe` e `--play --exclusive` su id 268443097 |
 

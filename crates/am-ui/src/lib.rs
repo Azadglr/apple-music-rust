@@ -507,10 +507,15 @@ impl App {
                 self.services.config.lock().ui.dark = self.dark;
             }
             Message::LoadDevices => {
+                let mode = if self.exclusive {
+                    am_output::OpenMode::Exclusive
+                } else {
+                    am_output::OpenMode::Shared
+                };
                 return Task::perform(
-                    async move { am_output::enumerate().map_err(|e| e.to_string()) },
+                    async move { am_output::enumerate_for(mode).map_err(|e| e.to_string()) },
                     Message::DevicesLoaded,
-                )
+                );
             }
             Message::DevicesLoaded(result) => match result {
                 Ok(devices) => self.devices = devices,
@@ -908,6 +913,21 @@ impl App {
 
     fn tier(&self) -> QualityTier {
         QualityTier::from_source(self.path.source.as_ref())
+    }
+
+    /// Sends a message through the real update loop, for tests and automation.
+    pub fn dispatch(&mut self, message: Message) -> Task<Message> {
+        self.update(message)
+    }
+
+    /// Current position in milliseconds (scrub cursor included).
+    pub fn position(&self) -> u64 {
+        self.position_ms()
+    }
+
+    /// Transport state, for tests.
+    pub fn transport_state(&self) -> Transport {
+        self.transport
     }
 
     /// Tier to badge a track with: the measured one, or the hint read from its manifest.

@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "am-tests"
 version.workspace = true
 edition.workspace = true
@@ -14,6 +14,10 @@ am-catalog.workspace = true
 am-config.workspace = true
 am-db.workspace = true
 am-local.workspace = true
+am-ui.workspace = true
+am-platform.workspace = true
+am-applemusic.workspace = true
+parking_lot.workspace = true
 hound.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

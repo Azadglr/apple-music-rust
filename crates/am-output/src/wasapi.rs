@@ -6,13 +6,14 @@
 //! * the device is opened with `AUDCLNT_STREAMFLAGS_EVENTCALLBACK` and a private
 //!   event, never polled;
 //! * `Initialize` receives the *source* format, so a mismatch is reported instead
-//!   of silently converted Ã¢â‚¬â€ the caller decides;
+//!   of silently converted ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¾ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¦ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â the caller decides;
 //! * `IAudioRenderClient::GetBuffer` hands out a raw device buffer that the packer
 //!   fills; nothing is copied twice.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use am_core::SampleKind;
 use windows::core::{Interface, Result as WinResult, GUID};
@@ -26,10 +27,14 @@ use windows::Win32::Media::Audio::{
 
 /// `WAVE_FORMAT_PCM` narrowed to the `u16` width used by `WAVEFORMATEX`.
 const WAVE_FORMAT_PCM_16: u16 = WAVE_FORMAT_PCM as u16;
+use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
+use windows::Win32::System::Variant::VT_LPWSTR;
+use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 
 use super::{
     AudioSink, DeviceFormat, DeviceInfo, OpenMode, OpenRequest, OutputError, Packer, SinkCaps,
@@ -87,6 +92,83 @@ pub fn wave_format(format: &DeviceFormat) -> WinResult<WAVEFORMATEXTENSIBLE> {
     })
 }
 
+/// 24 bit packed into three byte samples, for endpoints that reject the 32 bit container.
+fn packed_24(format: &DeviceFormat) -> WAVEFORMATEXTENSIBLE {
+    let block_align = u16::from(format.channels) * 3;
+    WAVEFORMATEXTENSIBLE {
+        Format: WAVEFORMATEX {
+            wFormatTag: WAVE_FORMAT_PCM_16,
+            nChannels: u16::from(format.channels),
+            nSamplesPerSec: format.sample_rate,
+            nAvgBytesPerSec: format.sample_rate * u32::from(block_align),
+            nBlockAlign: block_align,
+            wBitsPerSample: 24,
+            cbSize: 0,
+        },
+        Samples: WAVEFORMATEXTENSIBLE_0 {
+            wValidBitsPerSample: 24,
+        },
+        dwChannelMask: channel_mask(format.channels),
+        SubFormat: SUBTYPE_PCM,
+    }
+}
+
+/// The endpoint mix format as a `DeviceFormat`, for the exclusive fallback.
+fn mix_device_format(client: &IAudioClient) -> Option<DeviceFormat> {
+    let mix = unsafe { client.GetMixFormat() }.ok()?;
+    let m = unsafe { &*mix };
+    let tag = m.wFormatTag;
+    let bits = m.wBitsPerSample;
+    let kind = if tag == WAVE_FORMAT_IEEE_FLOAT {
+        match bits {
+            64 => SampleKind::F64,
+            _ => SampleKind::F32,
+        }
+    } else {
+        match bits {
+            8 => SampleKind::U8,
+            16 => SampleKind::S16,
+            24 => SampleKind::S24,
+            32 => SampleKind::S32,
+            _ => SampleKind::S32,
+        }
+    };
+    Some(DeviceFormat::new(kind, m.nSamplesPerSec, m.nChannels as u8))
+}
+/// Tries every period shape against one format, including the alignment recovery.
+fn try_initialize(
+    client: &IAudioClient,
+    wfx: &WAVEFORMATEX,
+    combos: &[(i64, i64)],
+    sample_rate: u32,
+    attempts: &mut Vec<String>,
+) -> bool {
+    for &(duration, periodicity) in combos {
+        let init = |duration: i64| unsafe {
+            client.Initialize(
+                AUDCLNT_SHAREMODE_EXCLUSIVE,
+                AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                duration,
+                periodicity,
+                wfx,
+                None,
+            )
+        };
+        match init(duration) {
+            Ok(()) => return true,
+            Err(e) => {
+                attempts.push(format!("dur={duration} per={periodicity}: {e}"));
+                if let Ok(size) = unsafe { client.GetBufferSize() } {
+                    let aligned = (i64::from(size) * 10_000_000) / i64::from(sample_rate.max(1));
+                    if init(aligned).is_ok() {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
 /// Standard speaker masks for 1 and 2 channels, `0` otherwise (WASAPI figures the
 /// default ordering out itself for multichannel).
 fn channel_mask(channels: u8) -> u32 {
@@ -155,8 +237,6 @@ pub fn open(
             message: format!("{e}"),
         })?;
 
-    let mut initialised = false;
-    let mut attempts: Vec<String> = Vec::new();
     // Endpoints differ in which period they accept, so try the documented shapes in a
     // deterministic order and stop at the first that initialises.
     let mut combos: Vec<(i64, i64)> = Vec::new();
@@ -165,48 +245,85 @@ pub fn open(
             for multiple in [1i64, 2, 4, 8, 16] {
                 combos.push((candidate_period.saturating_mul(multiple), candidate_period));
             }
+            combos.push((candidate_period, 0));
         }
     }
     combos.push((period_100ns as i64, 0));
-    for (duration, periodicity) in combos {
-        match unsafe {
-            client.Initialize(
-                AUDCLNT_SHAREMODE_EXCLUSIVE,
-                AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                duration,
-                periodicity,
-                &wfx.Format,
-                None,
-            )
-        } {
-            Ok(()) => {
-                initialised = true;
-                break;
-            }
-            Err(e) => {
-                attempts.push(format!("dur={duration} per={periodicity}: {e}"));
-                // The documented recovery: take the aligned size the device reports and
-                // initialise again with it.
-                let Ok(size) = (unsafe { client.GetBufferSize() }) else {
-                    continue;
-                };
-                let aligned = (i64::from(size) * 10_000_000) / i64::from(format.sample_rate.max(1));
-                if unsafe {
-                    client.Initialize(
+
+    // Some DACs only take 24 bit packed, not in a 32 bit container.
+    let mut candidates = vec![wfx];
+    if format.sample_kind == SampleKind::S24 {
+        candidates.push(packed_24(&format));
+    }
+
+    let mut attempts: Vec<String> = Vec::new();
+    let mut initialised = false;
+    let mut accepted: Option<DeviceFormat> = None;
+    let mut accepted_wfx: Option<WAVEFORMATEXTENSIBLE> = None;
+    for candidate in &candidates {
+        if try_initialize(
+            &client,
+            &candidate.Format,
+            &combos,
+            format.sample_rate,
+            &mut attempts,
+        ) {
+            initialised = true;
+            accepted = Some(format);
+            accepted_wfx = Some(*candidate);
+            break;
+        }
+    }
+    // Some endpoints only accept their own mix format in exclusive mode.
+    if !initialised {
+        let mix = mix_device_format(&client);
+        if let Some(fallback) = mix.filter(|f| *f != format) {
+            if let Ok(wfx) = wave_format(&fallback) {
+                // Some drivers only enter exclusive mode for a format they have just been
+                // asked about, so probe before initialising.
+                let mut closest: *mut WAVEFORMATEX = std::ptr::null_mut();
+                let _ = unsafe {
+                    client.IsFormatSupported(
                         AUDCLNT_SHAREMODE_EXCLUSIVE,
-                        AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                        aligned,
-                        periodicity,
                         &wfx.Format,
-                        None,
+                        Some(&mut closest),
                     )
-                }
-                .is_ok()
-                {
+                };
+                if try_initialize(
+                    &client,
+                    &wfx.Format,
+                    &combos,
+                    fallback.sample_rate,
+                    &mut attempts,
+                ) {
                     initialised = true;
-                    break;
+                    accepted = Some(fallback);
+                    accepted_wfx = Some(wfx);
                 }
             }
+        }
+    }
+    let format = accepted.unwrap_or(format);
+    let wfx = accepted_wfx.unwrap_or(wfx);
+
+    // Some USB DACs reject the event-driven stream outright. Fall back to a stream without
+    // event callbacks and poll it from the render thread.
+    let event_driven = initialised;
+    if !initialised {
+        let buffer = {
+            let mut default_period: i64 = 0;
+            let _ = unsafe { client.GetDevicePeriod(Some(&mut default_period), None) };
+            default_period.max(10_000).saturating_mul(4)
+        };
+        let poll_init = unsafe {
+            client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, buffer, 0, &wfx.Format, None)
+        };
+        match poll_init {
+            Ok(()) => {
+                attempts.push("polling".into());
+                initialised = true;
+            }
+            Err(e) => attempts.push(format!("polling: {e}")),
         }
     }
 
@@ -231,13 +348,15 @@ pub fn open(
         backend: "wasapi",
         message: format!("{e}"),
     })?;
-    unsafe {
-        client
-            .SetEventHandle(event)
-            .map_err(|e| OutputError::Backend {
-                backend: "wasapi",
-                message: format!("{e}"),
-            })?;
+    if event_driven {
+        unsafe {
+            client
+                .SetEventHandle(event)
+                .map_err(|e| OutputError::Backend {
+                    backend: "wasapi",
+                    message: format!("{e}"),
+                })?;
+        }
     }
 
     let state = Arc::new(SinkState::default());
@@ -263,7 +382,7 @@ pub fn open(
             render_loop(
                 &client,
                 &render,
-                event,
+                if event_driven { Some(event) } else { None },
                 buffer_frames,
                 &format,
                 worker_state,
@@ -292,6 +411,7 @@ pub fn open(
     std::mem::forget(render);
 
     Ok(Box::new(WasapiSink {
+        source_format: request.format,
         format,
         buffer_frames,
         event,
@@ -351,6 +471,30 @@ pub fn endpoint_id(device: &IMMDevice) -> Result<String, OutputError> {
     Ok(unsafe { id.to_string() }.unwrap_or_default())
 }
 
+/// Human name of an endpoint, from its property store.
+fn friendly_name(device: &IMMDevice) -> Option<String> {
+    let store: IPropertyStore = unsafe { device.OpenPropertyStore(STGM_READ) }.ok()?;
+    let value = unsafe { store.GetValue(&PKEY_Device_FriendlyName) }.ok()?;
+    let raw = value.as_raw();
+    if unsafe { raw.Anonymous.Anonymous.vt } != VT_LPWSTR.0 {
+        return None;
+    }
+    let wide = unsafe { raw.Anonymous.Anonymous.Anonymous.pwszVal };
+    if wide.is_null() {
+        return None;
+    }
+    // The imp layer hands back a raw UTF-16 pointer; copy until the terminator.
+    let mut len = 0usize;
+    unsafe {
+        while len < 512 && *wide.add(len) != 0 {
+            len += 1;
+        }
+        let slice = std::slice::from_raw_parts(wide, len);
+        let text = String::from_utf16(slice).ok()?;
+        (!text.is_empty()).then_some(text)
+    }
+}
+
 #[derive(Default)]
 struct SinkState {
     written: AtomicU64,
@@ -364,7 +508,7 @@ struct SinkState {
 fn render_loop(
     client: &IAudioClient,
     render: &IAudioRenderClient,
-    event: HANDLE,
+    event: Option<HANDLE>,
     buffer_frames: u32,
     format: &DeviceFormat,
     state: Arc<SinkState>,
@@ -373,13 +517,22 @@ fn render_loop(
 ) {
     let frame_bytes = format.frame_bytes();
     let mut scratch: Vec<u8> = Vec::new();
+    // Polling fallback: wake twice per buffer instead of waiting on the event.
+    let poll_delay = Duration::from_secs_f64(
+        f64::from(buffer_frames) / f64::from(format.sample_rate.max(1)) / 2.0,
+    );
     loop {
         if state.stop.load(Ordering::Acquire) {
             break;
         }
-        let wait = unsafe { WaitForSingleObject(event, INFINITE) };
-        if wait != WAIT_OBJECT_0 && wait.0 != 0 {
-            continue;
+        match event {
+            Some(handle) => {
+                let wait = unsafe { WaitForSingleObject(handle, INFINITE) };
+                if wait != WAIT_OBJECT_0 && wait.0 != 0 {
+                    continue;
+                }
+            }
+            None => std::thread::sleep(poll_delay),
         }
         let padding = match unsafe { client.GetCurrentPadding() } {
             Ok(p) => p,
@@ -433,6 +586,7 @@ fn render_loop(
 }
 
 pub struct WasapiSink {
+    source_format: DeviceFormat,
     format: DeviceFormat,
     buffer_frames: u32,
     event: HANDLE,
@@ -454,7 +608,7 @@ impl AudioSink for WasapiSink {
 
     fn caps(&self) -> SinkCaps {
         SinkCaps {
-            format_matches_source: true,
+            format_matches_source: self.format == self.source_format,
             path_untouched: true,
             exclusive: true,
             open_mode: OpenMode::Exclusive,
@@ -551,9 +705,7 @@ pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
         let Ok(key) = endpoint_id(&dev) else { continue };
         out.push(DeviceInfo {
             is_default: default_id.as_deref() == Some(key.as_str()),
-            // Friendly names need the property store; the endpoint id is stable enough
-            // for selection and is what config stores.
-            name: key.clone(),
+            name: friendly_name(&dev).unwrap_or_else(|| key.clone()),
             formats: supported_formats(&dev).unwrap_or_default(),
             max_channels: 8,
             exclusive_capable: true,
@@ -595,4 +747,53 @@ fn supported_formats(device: &IMMDevice) -> Result<Vec<DeviceFormat>, OutputErro
         _ => (SampleKind::F32, 48_000, 2),
     };
     Ok(vec![DeviceFormat::new(kind, rate, channels as u8)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use am_core::SampleKind;
+
+    #[test]
+    fn twenty_four_bit_uses_a_valid_extensible_format() {
+        let format = DeviceFormat::new(SampleKind::S24, 48_000, 2);
+        let wfx = wave_format(&format).expect("format");
+        // `WAVEFORMATEX` is packed, so each field has to be copied out before comparing.
+        let tag = wfx.Format.wFormatTag;
+        let channels = wfx.Format.nChannels;
+        let rate = wfx.Format.nSamplesPerSec;
+        let bits = wfx.Format.wBitsPerSample;
+        let align = wfx.Format.nBlockAlign;
+        let bytes_per_second = wfx.Format.nAvgBytesPerSec;
+        let extra = wfx.Format.cbSize;
+        let mask = wfx.dwChannelMask;
+        let sub = wfx.SubFormat;
+        assert_eq!(tag, WAVE_FORMAT_EXTENSIBLE);
+        assert_eq!(channels, 2);
+        assert_eq!(rate, 48_000);
+        assert_eq!(bits, 32);
+        assert_eq!(align, 8);
+        assert_eq!(bytes_per_second, 48_000 * 8);
+        assert_eq!(extra, 22);
+        assert_eq!(unsafe { wfx.Samples.wValidBitsPerSample }, 24);
+        assert_eq!(mask, 3);
+        assert_eq!(sub, SUBTYPE_PCM);
+        assert_eq!(std::mem::size_of::<WAVEFORMATEXTENSIBLE>(), 40);
+    }
+
+    #[test]
+    fn floats_use_the_ieee_subtype() {
+        let wfx = wave_format(&DeviceFormat::new(SampleKind::F32, 96_000, 2)).expect("format");
+        let tag = wfx.Format.wFormatTag;
+        let sub = wfx.SubFormat;
+        assert_eq!(tag, WAVE_FORMAT_IEEE_FLOAT);
+        assert_eq!(sub, SUBTYPE_IEEE_FLOAT);
+    }
+
+    #[test]
+    fn channel_masks_cover_the_layout() {
+        assert_eq!(channel_mask(1), 0x4);
+        assert_eq!(channel_mask(2), 0x3);
+        assert_eq!(channel_mask(6), 0x3F);
+    }
 }

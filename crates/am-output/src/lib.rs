@@ -138,6 +138,8 @@ pub struct OpenRequest {
     /// device format when the two differ.
     pub format: DeviceFormat,
     pub buffer_frames: u32,
+    /// Device-declared format to fall back to when exclusivity refuses the source format.
+    pub fallback: Option<DeviceFormat>,
 }
 
 impl OpenRequest {
@@ -147,6 +149,7 @@ impl OpenRequest {
             device: None,
             format,
             buffer_frames,
+            fallback: None,
         }
     }
 }
@@ -193,6 +196,18 @@ pub fn open(
 /// Enumerates output devices using the best backend available on this platform.
 pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
     exclusive::enumerate_or(shared::enumerate)
+}
+
+/// Enumerates the devices of one mode only.
+///
+/// Keys are backend specific: shared keys are `cpal` device names, exclusive keys are
+/// WASAPI endpoint ids. Mixing them would make a selected device unresolvable, so callers
+/// must ask for the list matching the mode they will open.
+pub fn enumerate_for(mode: OpenMode) -> Result<Vec<DeviceInfo>, OutputError> {
+    match mode {
+        OpenMode::Shared => shared::enumerate(),
+        OpenMode::Exclusive => exclusive::enumerate_or(shared::enumerate),
+    }
 }
 
 pub mod exclusive {
