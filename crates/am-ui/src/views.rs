@@ -234,6 +234,13 @@ pub fn home(app: &App) -> Element<'_, Message> {
     ]
     .spacing(10);
 
+    let playlists: Element<'_, Message> = column![
+        text("Le tue playlist").size(16),
+        gap(6),
+        playlist_rows(app.playlists(), 8),
+    ]
+    .into();
+
     let automix_state = if app.automix() {
         "Automix attivo"
     } else {
@@ -253,6 +260,8 @@ pub fn home(app: &App) -> Element<'_, Message> {
             )),
             gap(16),
             stats,
+            gap(20),
+            playlists,
             gap(20),
             text("In evidenza").size(18),
             gap(8),
@@ -335,6 +344,10 @@ pub fn search(app: &App) -> Element<'_, Message> {
                 gap(14),
                 albums_header,
                 album_grid(&results.albums),
+                gap(14),
+                text("Playlist").size(16),
+                gap(6),
+                playlist_rows(&results.playlists, 10),
             ]
             .into()
         }
@@ -1177,4 +1190,44 @@ fn stats_line(app: &App) -> Element<'_, Message> {
         stats.ring_bytes,
         stats.volume
     ))
+}
+
+/// Playlist rows; shared by the home screen and search.
+fn playlist_rows(playlists: &[am_core::Playlist], limit: usize) -> Element<'_, Message> {
+    if playlists.is_empty() {
+        return caption("Nessuna playlist.");
+    }
+    column(
+        playlists
+            .iter()
+            .take(limit)
+            .map(|playlist| -> Element<'_, Message> {
+                let id = playlist.id.to_string();
+                let count = playlist
+                    .track_count
+                    .map(|n| format!("{n} brani"))
+                    .unwrap_or_default();
+                button(
+                    row![
+                        column![
+                            text(playlist.name.clone()).size(13),
+                            caption(playlist.description.clone().unwrap_or_default()),
+                        ]
+                        .spacing(2),
+                        Space::with_width(Length::Fill),
+                        caption(count),
+                    ]
+                    .align_y(Alignment::Center)
+                    .width(Length::Fill),
+                )
+                .on_press(Message::Navigate(Screen::Playlist(id)))
+                .style(theme::flat)
+                .width(Length::Fill)
+                .padding([6, 8])
+                .into()
+            })
+            .collect::<Vec<_>>(),
+    )
+    .spacing(2)
+    .into()
 }

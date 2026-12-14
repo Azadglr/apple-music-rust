@@ -236,6 +236,31 @@ impl Catalog {
     }
 
     /// Apple playlist details.
+    /// The account's own playlists, newest first as Apple returns them.
+    pub async fn library_playlists(
+        &self,
+        limit: u32,
+    ) -> Result<Vec<am_core::Playlist>, CatalogError> {
+        let Some(apple) = self.apple() else {
+            return Ok(Vec::new());
+        };
+        let resources = apple.library_playlists(limit).await?;
+        Ok(resources
+            .into_iter()
+            .map(|resource| am_core::Playlist {
+                id: Id::new(resource.id.clone()),
+                name: resource.attributes.name.clone(),
+                description: resource
+                    .attributes
+                    .description
+                    .as_ref()
+                    .map(|d| d.text().to_string()),
+                artwork: resource.attributes.artwork.as_ref().map(|a| a.to_artwork()),
+                track_count: resource.attributes.track_count,
+            })
+            .collect())
+    }
+
     pub async fn apple_playlist(
         &self,
         id: &str,

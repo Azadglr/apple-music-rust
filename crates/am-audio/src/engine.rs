@@ -105,6 +105,10 @@ enum Command {
     Seek(Duration),
     SetVolume(f32),
     SetDebug(bool),
+    Reconfigure {
+        mode: OpenMode,
+        device: Option<String>,
+    },
     Queue(std::path::PathBuf),
     QueueSource(Box<dyn TrackSource>),
     Crossfade(u64),
@@ -168,6 +172,11 @@ impl Engine {
         self.volume
             .store(volume.clamp(0.0, 4.0).to_bits(), Ordering::Relaxed);
         let _ = self.tx.send(Command::SetVolume(volume));
+    }
+
+    /// Switches output mode or device while playing.
+    pub fn reconfigure(&self, mode: am_output::OpenMode, device: Option<String>) {
+        let _ = self.tx.send(Command::Reconfigure { mode, device });
     }
 
     /// Turns the [`Event::Stats`] stream on or off.
@@ -662,6 +671,44 @@ fn control_loop(
                 ctl.config.volume = v;
             }
             Ok(Command::SetDebug(on)) => ctl.config.debug = on,
+            Ok(Command::Reconfigure { mode, device }) => {
+                ctl.config.mode = mode;
+                ctl.config.device = device.clone();
+                ctl.device = resolve_device(&ctl.config);
+                ctl.sink = None;
+                // Rebuild for whatever is loaded, so the change is audible at once.
+                let deck = ctl.mixer.lock().a.clone();
+                if let Some(deck) = deck {
+                    let quality = deck.quality;
+                    let mut path = match ctl.device.as_ref() {
+                        Some(dev) => plan(&quality, dev, mode, ctl.config.volume, false),
+                        None => PathReport::empty(),
+                    };
+                    ensure_sink(&mut ctl, &quality, &events);
+                    if let Some(sink) = ctl.sink.as_ref() {
+                        path.sink = Some(sink.describe());
+                        path.sink_format = Some(sink.format());
+                        path.caps = Some(sink.caps());
+                        if sink.caps().format_matches_source {
+                            path.limitations.retain(|l| {
+                                !matches!(
+                                    l,
+                                    crate::diagnostics::Limitation::FormatUnsupported
+                                        | crate::diagnostics::Limitation::ChannelMap
+                                )
+                            });
+                        }
+                    }
+                    if let Some(sink) = ctl.sink.as_mut() {
+                        let _ = sink.start();
+                    }
+                    let _ = events.send(Event::Prepared {
+                        label: deck.label.clone(),
+                        quality,
+                        path,
+                    });
+                }
+            }
             Ok(Command::Play) => {
                 if let Some(sink) = ctl.sink.as_mut() {
                     let _ = sink.start();
@@ -790,10 +837,10 @@ fn report_position(ctl: &mut Control, events: &Sender<Event>) {
         let _ = events.send(Event::Stats {
             quality: deck.quality,
             sink_format: ctl.sink.as_ref().map(|sink| sink.format()),
-            bit_perfect: ctl.sink.as_ref().is_some_and(|sink| {
-                let caps = sink.caps();
-                caps.format_matches_source && caps.path_untouched
-            }) && ctl.config.mode == OpenMode::Exclusive,
+            bit_perfect: ctl
+                .sink
+                .as_ref()
+                .is_some_and(|sink| sink.caps().bit_perfect()),
             ring_bytes: deck.ring.len() as u64,
             consumed_frames: deck.consumed.load(Ordering::Relaxed),
             underruns: ctl.sink.as_ref().map(|s| s.underruns()).unwrap_or(0),

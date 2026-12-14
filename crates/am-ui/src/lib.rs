@@ -117,6 +117,8 @@ pub enum Message {
     SearchSubmitted,
     SearchDone(Result<SearchResults, String>),
     QualitiesLoaded(Vec<(String, QualityTier)>),
+    LoadPlaylists,
+    PlaylistsLoaded(Result<Vec<am_core::Playlist>, String>),
     RefreshLibrary,
     LibraryLoaded(Box<LibrarySnapshot>),
     OpenAlbum(String),
@@ -216,6 +218,7 @@ pub struct App {
     history: Vec<Screen>,
     search: String,
     results: Option<SearchResults>,
+    playlists: Vec<am_core::Playlist>,
     library: LibrarySnapshot,
     detail_tracks: Vec<Track>,
     detail_title: String,
@@ -260,6 +263,7 @@ impl App {
             history: Vec::new(),
             search: String::new(),
             results: None,
+            playlists: Vec::new(),
             library: LibrarySnapshot::default(),
             detail_tracks: Vec::new(),
             detail_title: String::new(),
@@ -323,12 +327,34 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Navigate(screen) => return self.navigate(screen),
+            Message::Navigate(screen) => {
+                if matches!(screen, Screen::Home) {
+                    let task = self.navigate(screen);
+                    return Task::batch([task, Task::done(Message::LoadPlaylists)]);
+                }
+                return self.navigate(screen);
+            }
             Message::Back => self.back(),
             Message::DismissStatus => {
                 self.status = None;
                 self.error = None;
             }
+            Message::LoadPlaylists => {
+                let catalog = self.services.catalog.clone_refs();
+                return Task::perform(
+                    async move {
+                        catalog
+                            .library_playlists(50)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::PlaylistsLoaded,
+                );
+            }
+            Message::PlaylistsLoaded(result) => match result {
+                Ok(playlists) => self.playlists = playlists,
+                Err(error) => self.error = Some(error),
+            },
             Message::SearchChanged(value) => self.search = value,
             Message::SearchSubmitted => {
                 let term = self.search.trim().to_string();
@@ -523,12 +549,25 @@ impl App {
             }
             Message::ToggleExclusive => {
                 self.exclusive = !self.exclusive;
-                let mut config = self.services.config.lock();
-                config.audio.output_mode = if self.exclusive {
+                let mode = if self.exclusive {
                     am_config::OutputMode::Exclusive
                 } else {
                     am_config::OutputMode::Shared
                 };
+                let device = {
+                    let mut config = self.services.config.lock();
+                    config.audio.output_mode = mode;
+                    config.audio.device.clone()
+                };
+                // Apply on the running engine: no restart needed.
+                let open_mode = if self.exclusive {
+                    am_output::OpenMode::Exclusive
+                } else {
+                    am_output::OpenMode::Shared
+                };
+                self.services.engine.reconfigure(open_mode, device);
+                self.devices.clear();
+                return Task::done(Message::LoadDevices);
             }
             Message::ToggleTheme => {
                 self.dark = !self.dark;
@@ -550,7 +589,17 @@ impl App {
                 Err(e) => self.error = Some(e),
             },
             Message::SelectDevice(key) => {
-                self.services.config.lock().audio.device = Some(key);
+                let device = {
+                    let mut config = self.services.config.lock();
+                    config.audio.device = Some(key.clone());
+                    config.audio.device.clone()
+                };
+                let open_mode = if self.exclusive {
+                    am_output::OpenMode::Exclusive
+                } else {
+                    am_output::OpenMode::Shared
+                };
+                self.services.engine.reconfigure(open_mode, device);
                 self.status = Some("Dispositivo selezionato".into());
             }
             Message::LoadLyrics(id) => {
@@ -706,6 +755,8 @@ impl App {
             }
             Message::AccountConnected(payload) => {
                 self.account_busy = false;
+                self.playlists.clear();
+                let mut reload = Task::none();
                 match payload.failure.clone() {
                     Some(reason) => {
                         self.account_note = None;
@@ -723,8 +774,10 @@ impl App {
                             self.services.config.lock().apple_music.wrapper_url =
                                 Some(self.wrapper_input.trim().to_string());
                         }
+                        reload = Task::done(Message::LoadPlaylists);
                     }
                 }
+                return reload;
             }
             Message::DisconnectAccount => {
                 *self.services.apple.write() = None;
@@ -1014,6 +1067,10 @@ impl App {
     }
 
     /// Debug panel on or off.
+    pub(crate) fn playlists(&self) -> &[am_core::Playlist] {
+        &self.playlists
+    }
+
     pub(crate) fn debug(&self) -> bool {
         self.debug
     }

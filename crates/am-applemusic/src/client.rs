@@ -370,6 +370,20 @@ impl AppleClient {
             .ok_or_else(|| AppleError::NoRendition(id.to_string()))
     }
 
+    /// The playlists of the signed-in account.
+    pub async fn library_playlists(&self, limit: u32) -> Result<Vec<PlaylistResource>> {
+        let list: crate::model::ResourceList<PlaylistResource> = self
+            .request(
+                Method::GET,
+                "/v1/me/library/playlists",
+                &[("limit", limit.to_string())],
+                true,
+                None,
+            )
+            .await?;
+        Ok(list.data)
+    }
+
     pub async fn playlist(&self, id: &str) -> Result<PlaylistResource> {
         let sf = self.config.storefront.0.clone();
         let mut list: crate::model::ResourceList<PlaylistResource> = self
