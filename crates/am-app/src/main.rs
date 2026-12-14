@@ -876,8 +876,7 @@ async fn login_with_password(
         am_auth::Outcome::TwoFactor(pending) => {
             println!("serve il codice a due fattori (6 cifre)");
             let code = rpassword_prompt("codice: ")?;
-            am_auth::SignIn::new(email, "")
-                .map_err(|e| anyhow::anyhow!(e.to_string()))?
+            sign_in
                 .verify(pending, code.trim())
                 .await
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?

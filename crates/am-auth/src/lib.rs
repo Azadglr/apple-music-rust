@@ -105,7 +105,7 @@ impl SignIn {
     }
 
     /// Password step through GrandSlam SRP.
-    pub async fn begin(self) -> Result<Outcome, AuthError> {
+    pub async fn begin(&self) -> Result<Outcome, AuthError> {
         let device = self
             .device
             .clone()
@@ -181,7 +181,7 @@ impl SignIn {
 
     /// Exchanges the account id for the store token.
     async fn finish_with_dsid(
-        self,
+        &self,
         dsid: String,
         display_name: Option<String>,
     ) -> Result<SignedIn, AuthError> {
@@ -195,7 +195,7 @@ impl SignIn {
 
     /// Submits the six digit code and finishes the sign-in.
     pub async fn verify(
-        self,
+        &self,
         pending: PendingTwoFactor,
         code: &str,
     ) -> Result<SignedIn, AuthError> {

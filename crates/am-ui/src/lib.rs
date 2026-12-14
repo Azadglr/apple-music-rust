@@ -860,6 +860,7 @@ impl App {
                     return Task::none();
                 };
                 let email = self.login_email.trim().to_string();
+                let password = self.login_password.clone();
                 let code = self.login_code.trim().to_string();
                 if code.is_empty() {
                     return Task::none();
@@ -867,8 +868,14 @@ impl App {
                 self.account_busy = true;
                 return Task::perform(
                     async move {
-                        let client = am_auth::SignIn::new(email, "").map_err(|e| e.to_string())?;
+                        let client = am_auth::SignIn::new(email, password)
+                            .map_err(|e| e.to_string())?;
+                        let state = std::fs::read_to_string(auth_device_path())
+                            .map_err(|_| "stato del dispositivo mancante".to_string())?;
+                        let device =
+                            am_auth::adi::State::from_json(&state).map_err(|e| e.to_string())?;
                         client
+                            .with_device(device)
                             .verify(pending, &code)
                             .await
                             .map(am_auth::Outcome::Done)
