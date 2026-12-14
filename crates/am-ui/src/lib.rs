@@ -812,16 +812,13 @@ impl App {
                     return Task::none();
                 }
                 self.account_busy = true;
+                let data_dir = self.services.paths.data_dir.clone();
+                let storefront = self.services.storefront.lock().clone();
+                let language = self.config().apple_music.language;
                 return Task::perform(
                     async move {
-                        let client =
-                            am_auth::SignIn::new(email, password).map_err(|e| e.to_string())?;
-                        let state = std::fs::read_to_string(auth_device_path())
-                            .map_err(|_| "stato del dispositivo mancante".to_string())?;
-                        let device =
-                            am_auth::adi::State::from_json(&state).map_err(|e| e.to_string())?;
-                        client
-                            .with_device(device)
+                        login_client(email, password, data_dir, storefront, language)
+                            .await?
                             .begin()
                             .await
                             .map_err(|e| e.to_string())
@@ -866,16 +863,13 @@ impl App {
                     return Task::none();
                 }
                 self.account_busy = true;
+                let data_dir = self.services.paths.data_dir.clone();
+                let storefront = self.services.storefront.lock().clone();
+                let language = self.config().apple_music.language;
                 return Task::perform(
                     async move {
-                        let client = am_auth::SignIn::new(email, password)
-                            .map_err(|e| e.to_string())?;
-                        let state = std::fs::read_to_string(auth_device_path())
-                            .map_err(|_| "stato del dispositivo mancante".to_string())?;
-                        let device =
-                            am_auth::adi::State::from_json(&state).map_err(|e| e.to_string())?;
-                        client
-                            .with_device(device)
+                        login_client(email, password, data_dir, storefront, language)
+                            .await?
                             .verify(pending, &code)
                             .await
                             .map(am_auth::Outcome::Done)
@@ -1424,6 +1418,46 @@ impl App {
     pub(crate) fn connected(&self) -> bool {
         self.services.apple.read().is_some() && self.services.session.load().is_some()
     }
+}
+
+
+/// Builds the sign-in client the way the CLI does: device state, store device, store
+/// session fallback, and a developer token as the assertion for the music token.
+async fn login_client(
+    email: String,
+    password: String,
+    data_dir: std::path::PathBuf,
+    storefront: am_core::Storefront,
+    language: String,
+) -> Result<am_auth::SignIn, String> {
+    let state = std::fs::read_to_string(auth_device_path())
+        .map_err(|_| "stato del dispositivo mancante".to_string())?;
+    let device = am_auth::adi::State::from_json(&state).map_err(|e| e.to_string())?;
+    let mut sign_in = am_auth::SignIn::new(email, password)
+        .map_err(|e| e.to_string())?
+        .with_device(device);
+    if let Ok(text) = std::fs::read_to_string(data_dir.join("hiro/device.json")) {
+        if let Ok(store) = am_auth::adi::State::from_json(&text) {
+            sign_in = sign_in.with_store_device(store);
+        }
+    }
+    let session_path = data_dir.join("hiro/store.json");
+    if session_path.is_file() {
+        sign_in = sign_in.with_store_session(session_path.display().to_string());
+    }
+    let client_config = am_applemusic::ClientConfig {
+        storefront,
+        language,
+        ..Default::default()
+    };
+    if let Ok(client) = am_applemusic::AppleClient::new(client_config) {
+        let _ = client.sign_in().await;
+        let assertion = client.credentials().developer_token;
+        if !assertion.is_empty() {
+            sign_in = sign_in.with_assertion(assertion);
+        }
+    }
+    Ok(sign_in)
 }
 
 /// Path of the GrandSlam device state used for sign-in.
