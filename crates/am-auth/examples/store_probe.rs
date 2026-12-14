@@ -21,7 +21,7 @@ async fn main() -> anyhow::Result<()> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
-    match am_auth::token_probe(&http, "ciao@gmail.com", state.guid.as_deref().unwrap_or("00000000.00000000.00000000.00000000.00000000.00000000.00000000"), "finto-pet", "1234567890", &state, &store, now).await {
+    match am_auth::token_probe(&http, "ciao@gmail.com", state.guid.as_deref().unwrap_or("00000000.00000000.00000000.00000000.00000000.00000000.00000000"), "finto-pet", "1234567890", "assertion-di-prova", &state, &store, now).await {
         Ok(_) => println!("token ottenuto"),
         Err(error) => println!("esito: {error}"),
     }

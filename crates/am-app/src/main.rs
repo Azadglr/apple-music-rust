@@ -460,7 +460,7 @@ async fn login(
 }
 
 async fn whoami(store: &am_applemusic::SessionStore) -> Result<()> {
-    let Some(session) = store.load() else {
+    let Some(mut session) = store.load() else {
         bail!("nessuna sessione salvata: esegui --login");
     };
     println!("Sessione: {}", session.redacted());
@@ -479,6 +479,13 @@ async fn whoami(store: &am_applemusic::SessionStore) -> Result<()> {
             .sign_in()
             .await
             .context("refresh del token fallito")?;
+        session.developer_token = client.credentials().developer_token;
+        session.expires_at = client.credentials().expires_at.and_then(|time| {
+            time.duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|duration| duration.as_secs())
+        });
+        store.save(&session).context("salvataggio della sessione")?;
     }
     match am_applemusic::account::validate(&client).await {
         Ok(info) => println!("Credenziali valide. Storefront: {}", info.storefront),
@@ -860,9 +867,17 @@ async fn login_with_password(
     })?;
     let device = am_auth::adi::State::from_json(&state_text)
         .map_err(|e| anyhow::anyhow!("stato dispositivo non valido: {e}"))?;
+    // The music token exchange needs a developer token as its assertion.
+    let assertion = {
+        let config = Config::default();
+        let client = build_client(&config, Storefront::default())?;
+        let _ = client.sign_in().await;
+        client.credentials().developer_token
+    };
     let mut sign_in = am_auth::SignIn::new(email, password)
         .map_err(|e| anyhow::anyhow!(e.to_string()))?
-        .with_device(device);
+        .with_device(device)
+        .with_assertion(assertion);
     // The store channel signs its requests with its own device, when that state exists.
     if let Ok(paths) = am_config::Paths::resolve() {
         let store_path = paths.data_dir.join("hiro/device.json");
@@ -893,6 +908,32 @@ async fn login_with_password(
     };
     let mut session = am_applemusic::Session::new(signed.media_user_token, "pending");
     session.storefront = signed.storefront.clone();
+    // Fetch the developer token before saving, so the stored session is usable at once.
+    let config = Config::default();
+    let client = build_client(
+        &config,
+        session
+            .storefront
+            .clone()
+            .map(Storefront::new)
+            .unwrap_or_default(),
+    )?;
+    client.set_credentials(session.credentials());
+    match client.sign_in().await {
+        Ok(()) => {
+            session.developer_token = client.credentials().developer_token;
+            session.expires_at = client.credentials().expires_at.and_then(|time| {
+                time.duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .map(|duration| duration.as_secs())
+            });
+            match am_applemusic::account::validate(&client).await {
+                Ok(info) => println!("Account: {} (storefront {})", info.display_name.unwrap_or_default(), info.storefront),
+                Err(error) => println!("token salvato, verifica account non riuscita: {error}"),
+            }
+        }
+        Err(error) => println!("token salvato, token sviluppatore non ottenuto: {error}"),
+    }
     store.save(&session).context("salvataggio della sessione")?;
     println!("accesso riuscito");
     Ok(())

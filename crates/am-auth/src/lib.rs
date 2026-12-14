@@ -75,6 +75,7 @@ pub struct SignIn {
     state: Option<srp::Client>,
     device: Option<crate::adi::State>,
     store_device: Option<crate::adi::State>,
+    assertion: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -96,6 +97,12 @@ impl SignIn {
         self
     }
 
+    /// Developer token used as the assertion for the music token exchange.
+    pub fn with_assertion(mut self, assertion: impl Into<String>) -> Self {
+        self.assertion = Some(assertion.into());
+        self
+    }
+
     pub fn with_device(mut self, device: crate::adi::State) -> Self {
         self.device = Some(device);
         self
@@ -109,6 +116,7 @@ impl SignIn {
             state: None,
             device: None,
             store_device: None,
+            assertion: None,
         })
     }
 
@@ -218,6 +226,7 @@ impl SignIn {
             &guid,
             &pet,
             &dsid,
+            self.assertion.as_deref().unwrap_or_default(),
             &device,
             self.store_device.as_ref().unwrap_or(&device),
             now_seconds(),
@@ -329,10 +338,11 @@ pub async fn token_probe(
     guid: &str,
     pet: &str,
     dsid: &str,
+    assertion: &str,
     state: &adi::State,
     store: &adi::State,
     now: u64,
 ) -> Result<String, AuthError> {
-    let token = token::exchange(http, email, guid, pet, dsid, state, store, now).await?;
+    let token = token::exchange(http, email, guid, pet, dsid, assertion, state, store, now).await?;
     Ok(token.token)
 }

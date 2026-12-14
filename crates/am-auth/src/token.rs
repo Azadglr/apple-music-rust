@@ -70,6 +70,7 @@ pub async fn exchange(
     guid: &str,
     pet: &str,
     dsid: &str,
+    assertion: &str,
     state: &crate::adi::State,
     store: &crate::adi::State,
     now: u64,
@@ -169,10 +170,121 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
                 .unwrap_or_else(|| text.chars().take(160).collect::<String>());
             AuthError::Unexpected(200, format!("store senza token: {reason}"))
         })?;
+    let storefront = field(&text, "storefront");
+    // The token above is the store password token; Apple Music needs the media token.
+    let media = media_token(
+        http,
+        guid,
+        &token,
+        dsid,
+        assertion,
+        storefront.as_deref(),
+        state,
+        store,
+        now,
+    )
+    .await?;
     Ok(StoreToken {
-        token,
-        storefront: field(&text, "storefront"),
+        token: media,
+        storefront,
     })
+}
+
+const CREATE_MUSIC_TOKEN: &str =
+    "https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/createMusicToken";
+
+/// Exchanges the store session for the Apple Music `media-user-token`.
+#[allow(clippy::too_many_arguments)]
+async fn media_token(
+    http: &reqwest::Client,
+    guid: &str,
+    password_token: &str,
+    dsid: &str,
+    assertion: &str,
+    storefront: Option<&str>,
+    state: &crate::adi::State,
+    store: &crate::adi::State,
+    now: u64,
+) -> Result<String, AuthError> {
+    let body = format!(
+        "{{\"guid\":\"{}\",\"assertion\":\"{}\",\"tcc-acceptance-date\":\"{}\"}}",
+        escape(guid),
+        escape(assertion),
+        now * 1000
+    );
+    let mut request = reqwest::header::HeaderMap::new();
+    {
+        use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE};
+        request.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/json; charset=UTF-8"),
+        );
+        request.insert(ACCEPT, HeaderValue::from_static("application/json"));
+        request.insert(
+            "X-Apple-Requesting-Bundle-Id",
+            HeaderValue::from_static("com.apple.android.music"),
+        );
+        request.insert(
+            "X-Apple-Requesting-Bundle-Version",
+            HeaderValue::from_static("Music/6.0 Android/14 model/Pixel 8 build/1447 (dt:66)"),
+        );
+        let put = |map: &mut reqwest::header::HeaderMap, name: &'static str, value: String| {
+            if let Ok(value) = HeaderValue::from_str(&value) {
+                map.insert(name, value);
+            }
+        };
+        put(&mut request, "X-Dsid", dsid.to_string());
+        put(&mut request, "X-Token", password_token.to_string());
+        if let Some(value) = storefront {
+            put(&mut request, "X-Apple-Store-Front", value.to_string());
+        }
+        put(&mut request, "X-Apple-AMD", crate::adi::otp_header(store, now)?);
+        put(&mut request, "X-Apple-AMD-M", crate::adi::machine_header(store));
+        put(&mut request, "X-Apple-I-MD", crate::adi::otp_header(state, now)?);
+        put(&mut request, "X-Apple-I-MD-M", crate::adi::machine_header(state));
+        if let Some(value) = state.local_user_hash.clone().filter(|v| !v.is_empty()) {
+            put(&mut request, "X-Apple-I-MD-LU", value);
+        }
+        if let Some(value) = state.routing_info.clone().filter(|v| !v.is_empty()) {
+            put(&mut request, "X-Apple-I-MD-RINFO", value);
+        }
+        put(&mut request, "X-Apple-I-Client-Time", utc_stamp(now));
+        put(&mut request, "X-Apple-I-TimeZone", "UTC".into());
+        put(&mut request, "X-Apple-Locale", "en_US".into());
+    }
+    let response = http
+        .post(CREATE_MUSIC_TOKEN)
+        .headers(request)
+        .body(body)
+        .send()
+        .await?;
+    let status = response.status().as_u16();
+    let text = response.text().await?;
+    if status != 200 {
+        return Err(AuthError::Unexpected(
+            status,
+            format!("createMusicToken: {}", text.chars().take(160).collect::<String>()),
+        ));
+    }
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+    value
+        .get("token")
+        .and_then(|token| token.as_str())
+        .map(|token| token.to_string())
+        .or_else(|| {
+            value
+                .as_object()?
+                .iter()
+                .find(|(key, item)| key.ends_with("_token") && item.is_string())
+                .and_then(|(_, item)| item.as_str())
+                .map(|token| token.to_string())
+        })
+        .ok_or_else(|| {
+            AuthError::Unexpected(
+                200,
+                format!("createMusicToken senza token: {}", text.chars().take(160).collect::<String>()),
+            )
+        })
 }
 
 fn utc_stamp(seconds: u64) -> String {
