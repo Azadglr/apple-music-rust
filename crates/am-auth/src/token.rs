@@ -1,15 +1,14 @@
-//! Exchanges an authenticated Apple ID session for an Apple Music `media-user-token`.
-
-use serde::Deserialize;
+//! Exchanges the account session (PET) for an Apple Music `media-user-token`.
 
 use crate::AuthError;
 
-const STORE_AUTH: &str = "https://buy.itunes.apple.com/account/web/auth";
+const FAST: &str = "https://auth.itunes.apple.com/auth/v1/native/fast";
 
-#[derive(Debug, Deserialize)]
-struct StoreAuth {
-    #[serde(rename = "dsPersonId")]
-    ds_person_id: Option<String>,
+fn escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// What the store handed back.
@@ -18,53 +17,134 @@ pub struct StoreToken {
     pub storefront: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
-struct MediaToken {
-    #[serde(rename = "mediaUserToken", alias = "music-user-token")]
-    token: Option<String>,
+/// The store login payload: the PET token goes in the password field.
+fn body(email: &str, guid: &str, pet: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<plist version=\"1.0\"><dict>\
+<key>appleId</key><string>{}</string>\
+<key>createSession</key><true/>\
+<key>credentialSource</key><integer>5</integer>\
+<key>deviceOffersCheck</key><string>true</string>\
+<key>guid</key><string>{}</string>\
+<key>isSilentAuthentication</key><false/>\
+<key>password</key><string>{}</string>\
+<key>passwordSettings</key><dict><key>free</key><string>always</string>\
+<key>paid</key><string>always</string></dict>\
+<key>rmp</key><string>0</string>\
+</dict></plist>",
+        escape(email),
+        escape(guid),
+        escape(pet)
+    )
 }
 
-/// Requests a media-user-token for `dsid`.
+/// Reads a `<key>name</key>` string out of a plist answer.
+fn field(text: &str, key: &str) -> Option<String> {
+    let marker = format!("<key>{key}</key>");
+    let rest = text.split(&marker).nth(1)?;
+    let start = rest.find("<string>")? + 8;
+    let end = rest[start..].find("</string>")? + start;
+    let value = rest[start..end].trim();
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+/// Performs the store login and pulls the media token out of the answer.
 pub async fn exchange(
     http: &reqwest::Client,
-    dsid: &str,
-    _email: &str,
+    email: &str,
+    guid: &str,
+    pet: &str,
+    state: &crate::adi::State,
+    now: u64,
 ) -> Result<StoreToken, AuthError> {
-    let guid = uuid::Uuid::new_v4().to_string().to_uppercase();
-    let auth: StoreAuth = http
-        .post(STORE_AUTH)
-        .query(&[("guid", guid.as_str())])
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .form(&[("dsPersonId", dsid), ("guid", guid.as_str())])
-        .send()
-        .await?
-        .json()
-        .await
-        .map_err(|e| AuthError::Unexpected(200, format!("store auth: {e}")))?;
-    let dsid = auth.ds_person_id.unwrap_or_else(|| dsid.to_string());
+    let mut request = reqwest::header::HeaderMap::new();
+    {
+        use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
+        request.insert(CONTENT_TYPE, HeaderValue::from_static("application/x-apple-plist"));
+        request.insert(ACCEPT, HeaderValue::from_static("*/*"));
+        request.insert(USER_AGENT, HeaderValue::from_static("iCloud/7.4"));
+        request.insert(
+            "X-Apple-Client-Application",
+            HeaderValue::from_static("com.apple.AMPLibraryAgent"),
+        );
+        let put = |map: &mut reqwest::header::HeaderMap, name: &'static str, value: String| {
+            if let Ok(value) = HeaderValue::from_str(&value) {
+                map.insert(name, value);
+            }
+        };
+        put(&mut request, "X-Apple-I-MD", crate::adi::otp_header(state, now)?);
+        put(&mut request, "X-Apple-I-MD-M", crate::adi::machine_header(state));
+        if let Some(value) = state.routing_info.clone().filter(|v| !v.is_empty()) {
+            put(&mut request, "X-Apple-I-MD-RINFO", value);
+        }
+        if let Some(value) = state.local_user_hash.clone().filter(|v| !v.is_empty()) {
+            put(&mut request, "X-Apple-I-MD-LU", value);
+        }
+        if let Some(value) = state.device_id.clone().filter(|v| !v.is_empty()) {
+            put(&mut request, "X-Mme-Device-Id", value);
+        }
+        put(&mut request, "X-Apple-I-Client-Time", utc_stamp(now));
+        put(&mut request, "X-Apple-I-TimeZone", "UTC".into());
+        put(&mut request, "X-Apple-Locale", "en_US".into());
+        put(&mut request, "X-Apple-Tz", "0".into());
+    }
 
     let response = http
-        .post(format!(
-            "https://buy.itunes.apple.com/WebObjects/MZFinance.woa/wa/\
-             fetchMusicToken?dsid={dsid}"
-        ))
+        .post(FAST)
+        .headers(request)
+        .body(body(email, guid, pet))
         .send()
         .await?;
     let status = response.status().as_u16();
-    let body = response.text().await?;
-    if status != 200 && !body.contains("mediaUserToken") {
+    let text = response.text().await?;
+    if status != 200 {
         return Err(AuthError::Unexpected(
             status,
-            format!("token: {}", body.chars().take(160).collect::<String>()),
+            format!("store: {}", text.chars().take(160).collect::<String>()),
         ));
     }
-    let parsed: MediaToken = serde_json::from_str(&body)
-        .map_err(|e| AuthError::Unexpected(status, format!("{e}: {body}")))?;
-    let token = parsed
-        .token
-        .ok_or_else(|| AuthError::Unexpected(status, "nessun media-user-token".into()))?;
+    let token = field(&text, "media-user-token")
+        .or_else(|| field(&text, "mediaUserToken"))
+        .or_else(|| field(&text, "music-user-token"))
+        .or_else(|| field(&text, "passwordToken"))
+        .ok_or_else(|| {
+            AuthError::Unexpected(
+                200,
+                format!("store senza token: {}", text.chars().take(200).collect::<String>()),
+            )
+        })?;
     Ok(StoreToken {
         token,
-        storefront: None,
+        storefront: field(&text, "storefront"),
     })
+}
+
+fn utc_stamp(seconds: u64) -> String {
+    let days = seconds / 86_400;
+    let rest = seconds % 86_400;
+    let (year, month, day) = civil_from_days(days as i64);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        (rest % 3600) / 60,
+        rest % 60
+    )
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
 }

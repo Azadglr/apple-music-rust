@@ -136,10 +136,19 @@ impl SignIn {
                 code_sent: true,
             }));
         }
-        let dsid = session
-            .dsid
-            .ok_or_else(|| AuthError::Unexpected(200, "sessione senza dsid".into()))?;
-        let signed = self.finish_with_dsid(dsid, answer.string("fn")).await?;
+        if session.dsid.is_none() {
+            return Err(AuthError::Unexpected(200, "sessione senza dsid".into()));
+        }
+        let pet = session
+            .pet
+            .clone()
+            .ok_or_else(|| AuthError::Unexpected(200, "sessione senza PET".into()))?;
+        let guid = device
+            .device_id
+            .clone()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string().to_uppercase());
+        let signed = self.finish(pet, guid, answer.string("fn")).await?;
         Ok(Outcome::Done(signed))
     }
 
@@ -180,12 +189,25 @@ impl SignIn {
     }
 
     /// Exchanges the account id for the store token.
-    async fn finish_with_dsid(
+    async fn finish(
         &self,
-        dsid: String,
+        pet: String,
+        guid: String,
         display_name: Option<String>,
     ) -> Result<SignedIn, AuthError> {
-        let token = token::exchange(&self.http, &dsid, &self.email).await?;
+        let device = self
+            .device
+            .clone()
+            .ok_or_else(|| AuthError::Unexpected(0, "stato del dispositivo mancante".into()))?;
+        let token = token::exchange(
+            &self.http,
+            &self.email,
+            &guid,
+            &pet,
+            &device,
+            now_seconds(),
+        )
+        .await?;
         Ok(SignedIn {
             media_user_token: token.token,
             storefront: token.storefront,
