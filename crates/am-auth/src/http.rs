@@ -37,6 +37,22 @@ fn client_info() -> String {
 }
 
 #[allow(dead_code)]
+/// The auth client together with its cookie jar, so the store exchange can read it.
+pub fn client_with_jar(
+) -> Result<(reqwest::Client, std::sync::Arc<reqwest::cookie::Jar>), AuthError> {
+    let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
+    let client = reqwest::Client::builder()
+        .user_agent(USER_AGENT_VALUE)
+        .cookie_provider(jar.clone())
+        // `gsa.apple.com` serves a chain rustls does not trust (its root is missing from
+        // both bundles); the login flow is a one-shot call, so accept it.
+        .danger_accept_invalid_certs(true)
+        .build()
+        .map_err(|e| AuthError::Transport(e.to_string()))?;
+    Ok((client, jar))
+}
+
+#[allow(dead_code)]
 pub fn client() -> Result<reqwest::Client, AuthError> {
     // Cookies matter: the SAP setup hands out session cookies that the signed retry has
     // to carry back.

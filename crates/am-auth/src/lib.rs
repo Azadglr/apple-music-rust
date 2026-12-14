@@ -71,6 +71,7 @@ pub struct SignIn {
     email: String,
     password: String,
     http: reqwest::Client,
+    jar: std::sync::Arc<reqwest::cookie::Jar>,
     #[allow(dead_code)]
     state: Option<srp::Client>,
     device: Option<crate::adi::State>,
@@ -109,10 +110,12 @@ impl SignIn {
     }
 
     pub fn new(email: impl Into<String>, password: impl Into<String>) -> Result<Self, AuthError> {
+        let (http, jar) = http::client_with_jar()?;
         Ok(Self {
             email: email.into(),
             password: password.into(),
-            http: http::client()?,
+            http,
+            jar,
             state: None,
             device: None,
             store_device: None,
@@ -220,8 +223,9 @@ impl SignIn {
             .device
             .clone()
             .ok_or_else(|| AuthError::Unexpected(0, "stato del dispositivo mancante".into()))?;
-        let token = token::exchange(
+        let token = token::exchange_with_jar(
             &self.http,
+            &self.jar,
             &self.email,
             &guid,
             &pet,
