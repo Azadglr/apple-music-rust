@@ -262,6 +262,10 @@ Verifica eseguita:
 - Vettore fisso per `android_id=0123456789abcdef`: F2, F4, device id, store GUID,
   hardware hash e user-agent coincidono con le formule di Hiro; F1 resta il digest
   strutturale del progetto ed è coperto dal test.
+- Test offline di integrazione provisioning → OTP: lo stato GrandSlam/Store prodotto
+  dalla sessione di provisioning alimenta `adi::otp_header` (versione 5 con platform 2
+  per Windows, versione 4 per Store) e `adi::machine_header`; challenge e PTM manomessi
+  vengono rifiutati.
 - Con il profilo Windows nativo una richiesta GSA con credenziali finte arriva al
   controllo account (`ec=-20970`), non a un rifiuto del dispositivo; con il profilo
   Store nativo il login classico con credenziali finte risponde `errorCode=-20101`

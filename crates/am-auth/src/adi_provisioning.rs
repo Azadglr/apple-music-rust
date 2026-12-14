@@ -1020,6 +1020,7 @@ impl GrandSlamProvisioningSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine as _;
     use serde_json::Value;
 
     fn unhex(text: &str) -> Vec<u8> {
@@ -1160,5 +1161,71 @@ mod tests {
             state.encrypted_seed,
             unhex(value["grand_seed"].as_str().unwrap())
         );
+    }
+
+    #[test]
+    fn provisioned_states_feed_the_otp_layer() {
+        let value = vector();
+        let state = |profile_key: &str, secondary_key: &str, seed_key: &str| crate::adi::State {
+            profile_data: unhex(value[profile_key].as_str().unwrap()),
+            secondary: unhex(value[secondary_key].as_str().unwrap()),
+            encrypted_seed: unhex(value[seed_key].as_str().unwrap()),
+            routing_info: None,
+            local_user_hash: None,
+            device_id: None,
+            guid: None,
+            user_agent: None,
+        };
+        let windows = state("grand_profile_data", "grand_secondary", "grand_seed");
+        let windows_otp = crate::adi::otp_header(&windows, 1_700_000_000).unwrap();
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(windows_otp)
+            .unwrap();
+        assert_eq!(decoded[3], 5);
+        assert_eq!(&decoded[decoded.len() - 4..], &[0, 0, 0, 2]);
+        let machine = crate::adi::machine_header(&windows);
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(machine)
+                .unwrap(),
+            windows.profile_data
+        );
+        let store = state("store_profile_data", "store_secondary", "store_seed");
+        let store_otp = crate::adi::otp_header(&store, 1_700_000_000).unwrap();
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(store_otp)
+            .unwrap();
+        assert_eq!(decoded[3], 4);
+    }
+
+    #[test]
+    fn tampered_messages_are_rejected() {
+        let value = vector();
+        let challenge = unhex(value["challenge"].as_str().unwrap());
+        let mut tampered_challenge = challenge.clone();
+        tampered_challenge[330] ^= 1;
+        let end = parse_end_parameters().unwrap();
+        assert!(!verify_challenge(
+            &tampered_challenge,
+            &end.authentication_key
+        ));
+        let ptm = unhex(value["store_ptm"].as_str().unwrap());
+        let mut tampered_ptm = ptm.clone();
+        tampered_ptm[30] ^= 1;
+        assert!(!verify_end_packet(&tampered_ptm, &end.authentication_key));
+        let selector = unhex(value["selector_random"].as_str().unwrap());
+        let hash = array::<20>(&value, "hardware_hash");
+        let nonce = array::<16>(&value, "nonce");
+        let session = StoreProvisioningSession::new(
+            &challenge,
+            &selector,
+            &hash,
+            &entropy(&value),
+            &nonce,
+            value["seconds"].as_u64().unwrap(),
+        )
+        .unwrap();
+        let trust_key = array::<16>(&value, "trust_key");
+        assert!(session.finish(&tampered_ptm, &trust_key).is_err());
     }
 }
