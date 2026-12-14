@@ -163,5 +163,20 @@ Fatto in questo giro:
 Ancora aperto, in quest'ordine:
 
 1. FairPlay in Rust, per sostituire `python -m hiro`: serve il builder SPC v2, il parse del CKC e la derivazione del contesto (tabelle, stato, registri). Fin li non si tocca l'architettura: basta una terza implementazione di `KeySource`.
-2. Login grafico: flusso `auth.itunes.apple.com/auth/v1/native/fast` con plist e header anisette (`X-Apple-I-MD*`), poi codice 2FA, poi scambio del `media-user-token`. Serve un modulo `am-auth`.
+2. Provisioning ADI nativo: oggi lo stato `grandslam.json` (profilo Windows 208 byte) e la sessione Store di ripiego vengono da Hiro. Il resto del login e nativo.
 3. Volume: riverificare la latenza dopo il seek immediato; se resta, spostare lo scaling dentro il sink invece che nel mixer.
+
+## Aggiornamento 2026-12-14 (terza parte): login con password
+
+Fatto e verificato: il login with password arriva al token e l'app dice «Credenziali valide. Storefront: it».
+
+- `am-auth`: anisette in Rust per i profili store (272), windows (208) e android (384), OTP verificato byte per byte col riferimento; SRP-6a di GrandSlam con PBKDF2 e codifiche minime (vettore di prova in `srp.rs`), 2FA con decifratura dello `spd` (AES-256-CBC, HMAC delle etichette), invio del codice su `validateCode`, login Store con `attempt/why/signIn` e firma SAP, `createMusicToken` per il `media-user-token`.
+- Intestazioni anisette: fingerprint del client per profilo, `X-Apple-Store-Front` dal bag JSON (`bag.xml?ix=6&format=json&locale=it-IT`, con suffisso), e per il canale Store solo AMD/AMD-M del profilo Store.
+- Intestazioni e corpo sono allineati al client di riferimento; il pacchetto SAP e la firma sono verificati con vettori fissi.
+
+Limiti noti di questo giro:
+
+- Il login Store con password su `/auth/v1/native` risponde 200 con corpo vuoto (anche al riferimento): il `passwordToken` buono e quello dalla sessione Store di ripiego in `hiro/store.json`, non da un `login Store` nuovo. Da togliere quando si capisce il canale giusto.
+- Il provisioning ADI (generare `grandslam.json` senza Hiro) manca ancora.
+- Il codice di verifica 2FA viene chiesto in terminale; risulta la sessione gia verificata dal telefono.
+- Trace di debug (`AM_DEBUG_AUTH`, `login-debug.cmd`) da rimuovere prima di una release: scrivono richieste e risposte su disco; la password e offuscata.
