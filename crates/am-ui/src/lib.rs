@@ -115,6 +115,8 @@ pub enum Message {
     TrackReady {
         track: Box<Track>,
         source: SourceSlot,
+        /// The context could not cover every fragment (preshare only).
+        partial: bool,
     },
     LocalPathReady {
         track: Box<Track>,
@@ -409,12 +411,22 @@ impl App {
                 Err(e) => self.error = Some(e),
             },
             Message::PlayTrack(track) => return self.play(*track),
-            Message::TrackReady { track, source } => {
+            Message::TrackReady {
+                track,
+                source,
+                partial,
+            } => {
                 if let Some(decoded) = source.take() {
                     self.services.engine.load(decoded, true);
                     self.status = Some(format!("Riproduzione: {}", track.title));
                     self.now = Some(*track);
                     self.position_ms = 0;
+                    if partial {
+                        self.error = Some(
+                            "contesto preshare: solo i primi secondi sono corretti, configura un wrapper per il brano intero"
+                                .into(),
+                        );
+                    }
                 }
             }
             Message::LocalPathReady { track, path } => {
@@ -783,10 +795,12 @@ impl App {
                 .await;
                 match source {
                     Ok(source) => {
+                        let partial = source.preshare_partial();
                         slot_in.put(Box::new(source));
                         Message::TrackReady {
                             track: Box::new(track),
                             source: slot,
+                            partial,
                         }
                     }
                     Err(e) => Message::TrackFailed {

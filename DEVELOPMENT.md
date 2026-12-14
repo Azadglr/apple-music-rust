@@ -42,12 +42,15 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 | Sonda end-to-end: decifratura, decodifica, formato misurato, RMS | ✅ **OK su brano reale** | `--probe 1699712644`: 98.298 frame, RMS −7 dBFS, formato conservato |
 | Riproduzione sul motore reale | ✅ | `--play` con `--exclusive`: posizione avanti a velocità corretta |
 | Percorso bit-perfect (24-bit/48 kHz, WASAPI esclusivo) | ✅ **verdetto del motore: bit-perfect** | `--play --exclusive` |
+| Copertura dell'intero brano | ⚠️ solo col wrapper | `--probe --seconds 20` segnala la copertura parziale senza |
+| Due entry `stsd` e indice `tfhd` | ✅ | file decifrato decodificato da ffmpeg senza errori |
+| Durate `mvhd`/`mdhd` derivate dalla playlist | ✅ | ffprobe riporta 9:07 invece di 0:15 |
 | Verifica indipendente del file decifrato | ✅ | `ffprobe` alac/48000/24-bit, `ffmpeg` decodifica senza errori, mean −8.3 dB |
 | Resampling di percorso quando il dispositivo ha un altro rate | ✅ | `am-audio::resample` test sinc 440 Hz |
 | Ricerca catalogo con la sessione salvata | ✅ | `--search "my eyes"` → 10 brani, primo = il brano della sonda |
 | Schermata Account nella UI | ✅ compilata e avviabile | `cargo run -p am-app` |
 | Badge di qualità nei risultati di ricerca (misurata dal manifest) | ✅ | `--scan` usa la stessa sonda |
-| Hi-Res 24-bit/192 kHz: decifratura, decodifica, bit-perfect | ✅ **provato** | `--probe` e `--play --exclusive` su id 268443097 (192000 Hz/24 bit, RMS −7.8 dBFS) |
+| Hi-Res 24-bit/192 kHz: decifratura, decodifica, bit-perfect | ✅ **provato** (primo frammento) | `--probe` e `--play --exclusive` su id 268443097 |
 
 ## In corso
 
@@ -72,10 +75,12 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 
 ## Problemi noti
 
-1. **Il contesto preshare può essere insufficiente.** È indipendente dal contenuto: su
-   questo brano ha prodotto PCM corretto (verificato con ffmpeg), ma senza `wrapper`
-   alcune tracce possono dare plaintext plausibile e sbagliato. La sonda misura RMS e
-   picco, non confronta con un riferimento: un decode errato si nota all'ascolto.
+1. **Senza `wrapper` solo i primi ~15 s sono corretti.** Accertato: il primo frammento
+   usa la chiave preshare (decodifica pulita, ZCR 0,009), dal secondo Apple passa a una
+   chiave per traccia e il decoder rifiuta i frame (`Invalid data found`). Il contesto
+   preshare è quindi un ripiego, non una soluzione. Vedi `docs/WRAPPER.md`.
+   Attenzione: la sonda misura RMS e picco, non confronta con un riferimento, quindi
+   «OK» da solo non prova la correttezza — ora però segnala la copertura parziale.
 2. **`rfd_like_pick` restituisce sempre `None`.** Il pulsante "Importa cartella" non
    apre nulla finché non si collega un dialog.
 3. **Il replay del buffer di seek.** Dopo un seek il decoder svuota il ring, quindi si

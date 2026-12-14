@@ -234,7 +234,8 @@ pub fn retype_init(data: &[u8], target: FourCc, keep_cookie: bool) -> Result<Vec
     new_entry.extend_from_slice(&body[..28]);
     new_entry.extend_from_slice(&cookie);
 
-    // stsd body: version/flags (4) + entry count (4) + the single entry.
+    // One entry only: Symphonia rejects more than one. Apple's fragments address entry 2,
+    // so `rewrite_fragment` retargets every `tfhd` to index 1.
     let mut new_stsd_body = Vec::with_capacity(8 + new_entry.len());
     new_stsd_body.extend_from_slice(&stsd.body(&out)[..4]);
     new_stsd_body.extend_from_slice(&1u32.to_be_bytes());
@@ -291,6 +292,68 @@ fn synth_alac_box(body: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Writes the real total duration into `mvhd` and `mdhd`.
+///
+/// The init segment Apple ships declares only its first fragment length, so a player
+/// that trusts the header stops after ~15 s and cannot seek past it. The durations are
+/// re-derived from the playlist instead.
+pub fn patch_durations(init: &[u8], total_seconds: f64) -> Result<Vec<u8>> {
+    let mut out = init.to_vec();
+    let moov = boxes(&out, 0, out.len())?
+        .into_iter()
+        .find(|b| b.fourcc == *b"moov")
+        .ok_or_else(|| AppleError::Manifest("no moov box".into()))?;
+
+    let mut targets: Vec<BoxRef> = boxes(&out, moov.start + moov.header_len, moov.end())?
+        .into_iter()
+        .filter(|b| b.fourcc == *b"mvhd")
+        .collect();
+    if let Some(trak) = descend(&out, &moov, *b"trak") {
+        if let Some(mdia) = descend(&out, &trak, *b"mdia") {
+            targets.extend(
+                boxes(&out, mdia.start + mdia.header_len, mdia.end())?
+                    .into_iter()
+                    .filter(|b| b.fourcc == *b"mdhd"),
+            );
+        }
+    }
+
+    for target in targets {
+        let body = target.body(&out);
+        if body.len() < 4 {
+            continue;
+        }
+        let version = body[0];
+        // v1 uses 64-bit times and duration; v0 uses 32-bit.
+        let (timescale_at, duration_at, wide) = if version == 1 {
+            (20, 24, true)
+        } else {
+            (12, 16, false)
+        };
+        if body.len() < duration_at + if wide { 8 } else { 4 } {
+            continue;
+        }
+        let timescale = u32::from_be_bytes([
+            body[timescale_at],
+            body[timescale_at + 1],
+            body[timescale_at + 2],
+            body[timescale_at + 3],
+        ]);
+        if timescale == 0 {
+            continue;
+        }
+        let duration = (total_seconds * f64::from(timescale)).round().max(0.0) as u64;
+        let at = target.start + target.header_len + duration_at;
+        if wide {
+            out[at..at + 8].copy_from_slice(&duration.to_be_bytes());
+        } else {
+            out[at..at + 4]
+                .copy_from_slice(&(duration.min(u64::from(u32::MAX)) as u32).to_be_bytes());
+        }
+    }
+    Ok(out)
+}
+
 /// One audio fragment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fragment {
@@ -311,13 +374,11 @@ pub struct Fragment {
 ///
 /// Returns `None` at end of stream.
 pub fn parse_fragment(data: &[u8], start: usize) -> Result<Option<(Fragment, usize)>> {
-    let remaining = boxes(data, start, data.len())?;
-    let Some(moof) = remaining.into_iter().next() else {
-        return Ok(None);
-    };
-    if moof.fourcc != *b"moof" {
-        return Ok(None);
-    }
+    // A segment may lead with `styp`/`emsg`/`prft`; the audio starts at the `moof`.
+    let moof = boxes(data, start, data.len())?
+        .into_iter()
+        .find(|b| b.fourcc == *b"moof");
+    let Some(moof) = moof else { return Ok(None) };
     let traf = descend(data, &moof, *b"traf")
         .ok_or_else(|| AppleError::Manifest("moof without traf".into()))?;
     let trun =

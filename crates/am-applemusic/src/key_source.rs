@@ -26,6 +26,13 @@ pub trait KeySource: Send + Sync {
     async fn template(&self, adam_id: &str, uri: &str) -> Result<Template>;
     /// Short description for the diagnostics panel.
     fn describe(&self) -> String;
+    /// Whether one context is reused for every key uri.
+    ///
+    /// The preset is content-independent, so it only holds where Apple uses the
+    /// preshare key; a real key service answers per track.
+    fn content_independent(&self) -> bool {
+        false
+    }
 }
 
 /// wrapper/lite style key endpoint.
@@ -54,24 +61,40 @@ impl WrapperKeySource {
 #[async_trait::async_trait]
 impl KeySource for WrapperKeySource {
     async fn template(&self, adam_id: &str, uri: &str) -> Result<Template> {
-        let url = format!("{}/key", self.base);
-        let response = tokio::time::timeout(
-            self.timeout,
-            self.http
-                .get(&url)
-                .query(&[("adamId", adam_id), ("uri", uri)])
-                .send(),
-        )
-        .await
-        .map_err(|_| AppleError::KeySource("key request timed out".into()))??;
-
-        if !response.status().is_success() {
-            let status = response.status().as_u16();
-            let body = response.text().await.unwrap_or_default();
-            return Err(AppleError::Rejected { status, body });
+        // Two shapes exist: a `/key` endpoint (wrapper-lite / manager) and the bare root
+        // of the native wrapper's key port. Try both.
+        let mut last = AppleError::KeySource("no key endpoint answered".into());
+        for suffix in ["/key", "/"] {
+            let url = format!("{}{suffix}", self.base);
+            let response = match tokio::time::timeout(
+                self.timeout,
+                self.http
+                    .get(&url)
+                    .query(&[("adamId", adam_id), ("uri", uri)])
+                    .send(),
+            )
+            .await
+            {
+                Err(_) => {
+                    last = AppleError::KeySource("key request timed out".into());
+                    continue;
+                }
+                Ok(Err(e)) => {
+                    last = AppleError::from(e);
+                    continue;
+                }
+                Ok(Ok(response)) => response,
+            };
+            if !response.status().is_success() {
+                let status = response.status().as_u16();
+                let body = response.text().await.unwrap_or_default();
+                last = AppleError::Rejected { status, body };
+                continue;
+            }
+            let body = response.text().await?;
+            return Ok(Template::from_key_json(&body)?);
         }
-        let body = response.text().await?;
-        Ok(Template::from_key_json(&body)?)
+        Err(last)
     }
 
     fn describe(&self) -> String {
@@ -105,6 +128,10 @@ impl KeySource for EmbeddedKeySource {
 
     fn describe(&self) -> String {
         "embedded preshare context".to_string()
+    }
+
+    fn content_independent(&self) -> bool {
+        true
     }
 }
 

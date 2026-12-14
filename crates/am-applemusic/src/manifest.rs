@@ -18,6 +18,9 @@ use regex::Regex;
 use crate::error::{AppleError, Result};
 
 /// Key uri suffix that identifies the rendition family.
+pub const PRESHARE_URI: &str = "skd://itunes.apple.com/P000000000/s1/e1";
+
+/// Key uri suffix that identifies the rendition family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeySuffix {
     /// Content-independent preshare context.

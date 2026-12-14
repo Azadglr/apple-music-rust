@@ -58,6 +58,8 @@ pub struct ProbeReport {
     pub peak_dbfs: f32,
     pub elapsed: Duration,
     pub key_source: String,
+    /// Every fragment reused one context although the track needed per-key contexts.
+    pub partial: bool,
     /// True when the declared and decoded formats agree.
     pub format_matches: bool,
 }
@@ -69,7 +71,7 @@ impl ProbeReport {
     }
 
     pub fn summary(&self) -> String {
-        format!(
+        let mut text = format!(
             "{} {} Hz/{} bit → {} {} Hz | {} byte in {:.1}s | {} frame | RMS {:.1} dBFS | picco {:.1} dBFS | {}",
             self.declared.codec.as_str(),
             self.declared.sample_rate,
@@ -86,7 +88,11 @@ impl ProbeReport {
             } else {
                 "FORMATO DIVERSO"
             }
-        )
+        );
+        if self.partial {
+            text.push_str(" | ATTENZIONE: contesto preshare, solo il primo frammento è corretto");
+        }
+        text
     }
 }
 
@@ -131,6 +137,7 @@ pub async fn probe(
         |_, _| {},
     )
     .await?;
+    let partial = source.preshare_partial();
     let decoded = am_audio::TrackSource::quality(&source);
     let bytes = source.downloaded_bytes();
 
@@ -169,6 +176,7 @@ pub async fn probe(
         peak_dbfs: to_db(peak),
         elapsed: started.elapsed(),
         key_source: keys.describe(),
+        partial,
     })
 }
 
@@ -226,6 +234,7 @@ mod tests {
             elapsed: Duration::from_millis(100),
             key_source: "test".into(),
             format_matches: matches,
+            partial: false,
         }
     }
 

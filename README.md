@@ -4,10 +4,10 @@ Client desktop nativo per Apple Music, scritto in Rust, per Windows e Linux.
 Lossless e Hi-Res Lossless fino a 24-bit/192 kHz, uscita bit-perfect quando il percorso
 audio lo consente, automix con analisi BPM/tonalità, interfaccia Iced.
 
-> Stato: **alpha verificata**. Il percorso Apple è stato eseguito su brani reali, sia
-> 24-bit/48 kHz sia **Hi-Res 24-bit/192 kHz**: decifratura, decodifica, uscita in WASAPI
-> esclusivo e verdetto `bit-perfect` del motore, con il file decifrato validato anche da
-> ffmpeg. Vedi [DEVELOPMENT.md](DEVELOPMENT.md) per cosa resta da fare.
+> Stato: **alpha verificata parzialmente**. Il percorso Apple funziona fino all'uscita
+> bit-perfect (provato anche a 24-bit/192 kHz), ma **richiede un servizio di chiavi**
+> per suonare oltre i primi ~15 s di ogni brano: senza, il contesto preshare incorporato
+> copre solo il primo frammento. Vedi [docs/WRAPPER.md](docs/WRAPPER.md).
 
 ## Perché esiste
 
@@ -23,6 +23,8 @@ I dettagli, le fonti e i limiti sono in [docs/FEASIBILITY.md](docs/FEASIBILITY.m
 
 - **Apple Music**: accesso con developer token + `media-user-token`, ricerca, album,
   artisti, playlist, libreria, preferiti, testi sincronizzati.
+- **Servizio di chiavi**: `wrapper` via HTTP (`/` o `/key`), con contesto preshare di
+  riserva e avviso esplicito quando non basta.
 - **Qualità misurata**: ogni brano riporta la resa reale letta dal manifest
   (`alac` 16/24-bit, 44.1–192 kHz, Atmos, AAC). Nessun badge inventato.
 - **Motore audio indipendente**: thread di decodifica, ring buffer lock-free, callback

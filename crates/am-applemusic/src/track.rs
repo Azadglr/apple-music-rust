@@ -31,6 +31,7 @@ pub struct AppleTrackSource {
     quality: SourceQuality,
     duration: Option<Duration>,
     bytes: u64,
+    preshare_partial: bool,
 }
 
 impl AppleTrackSource {
@@ -82,12 +83,18 @@ impl AppleTrackSource {
             quality: report.quality,
             duration: None,
             bytes: report.bytes,
+            preshare_partial: report.preshare_partial,
         })
     }
 
     /// Bytes of the decrypted file, for diagnostics.
     pub fn downloaded_bytes(&self) -> u64 {
         self.bytes
+    }
+
+    /// True when a single context had to cover keys it was not captured for.
+    pub fn preshare_partial(&self) -> bool {
+        self.preshare_partial
     }
 }
 

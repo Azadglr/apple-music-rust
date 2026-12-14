@@ -37,6 +37,9 @@ pub struct FetchReport {
     pub samples: usize,
     pub quality: SourceQuality,
     pub key_source: String,
+    /// True when every fragment reused one context although the track needs per-key
+    /// contexts: only the first fragment is then guaranteed correct.
+    pub preshare_partial: bool,
 }
 
 /// Everything the fetcher needs.
@@ -102,7 +105,10 @@ pub async fn fetch_track(
         let raw = get_range(&job.http, &resolve(&media_base, map)?, media.map_range).await?;
         let entry = fmp4::parse_init(&raw)?;
         let target = alac_fourcc(entry.format)?;
-        init = fmp4::retype_init(&raw, target, true)?;
+        let retyped = fmp4::retype_init(&raw, target, true)?;
+        // The init only declares one fragment length; publish the real duration.
+        let total: f64 = media.segments.iter().filter_map(|s| s.duration).sum();
+        init = fmp4::patch_durations(&retyped, total)?;
     }
 
     // 5. fragments.
@@ -113,7 +119,15 @@ pub async fn fetch_track(
         samples: 0,
         quality: chosen.quality,
         key_source: job.keys.describe(),
+        preshare_partial: false,
     };
+    let mut foreign_keys = 0usize;
+    // Judge from the playlist, not from the fragments actually downloaded: a one second
+    // probe never reaches the second segment, yet the track still needs per-key contexts.
+    let playlist_needs_per_key = media
+        .segments
+        .iter()
+        .any(|s| s.key.as_deref() != Some(crate::manifest::PRESHARE_URI));
 
     let mut file = tokio::fs::File::create(out_path).await?;
     file.write_all(&init).await?;
@@ -126,6 +140,9 @@ pub async fn fetch_track(
         };
         let template = match &segment.key {
             Some(key) => {
+                if key != crate::manifest::PRESHARE_URI {
+                    foreign_keys += 1;
+                }
                 if !templates.contains_key(key) {
                     let template = job.keys.template(&job.adam_id, key).await?;
                     templates.insert(key.clone(), template);
@@ -169,6 +186,8 @@ pub async fn fetch_track(
     }
 
     file.flush().await?;
+    report.preshare_partial =
+        job.keys.content_independent() && (foreign_keys > 0 || playlist_needs_per_key);
     Ok(report)
 }
 
@@ -250,6 +269,9 @@ pub fn rewrite_fragment(
         let mut body = b.body(&fragment.moof).to_vec();
         if b.fourcc == *b"trun" {
             body = shift_trun_offsets(&body, removed)?;
+        } else if b.fourcc == *b"traf" {
+            // Apple points at sample description 2, we ship a single entry.
+            body = retarget_description(&body)?;
         }
         // 32-bit box header: size then type.
         let size = u32::try_from(8 + body.len())
@@ -270,6 +292,28 @@ fn is_encryption_box(fourcc: &fmp4::FourCc) -> bool {
         fourcc,
         b"pssh" | b"senc" | b"saiz" | b"saio" | b"sbgp" | b"sgpd"
     )
+}
+
+/// Forces every `tfhd` inside a `traf` to use sample description index 1.
+///
+/// The source addresses entry 2 because Apple ships two identical entries; we produce
+/// one, and Symphonia refuses a table with more than one.
+fn retarget_description(traf_body: &[u8]) -> Result<Vec<u8>> {
+    let mut out = traf_body.to_vec();
+    for bar in fmp4::boxes(traf_body, 0, traf_body.len())? {
+        if bar.fourcc != *b"tfhd" || bar.body_len < 12 {
+            continue;
+        }
+        let body = bar.body(traf_body);
+        let flags = u32::from_be_bytes([body[0], body[1], body[2], body[3]]);
+        if flags & 0x2 == 0 {
+            continue;
+        }
+        // version/flags (4) + track_ID (4), then the index.
+        let at = bar.start + bar.header_len + 8;
+        out[at..at + 4].copy_from_slice(&1u32.to_be_bytes());
+    }
+    Ok(out)
 }
 
 /// Adds `removed` to every `data_offset` in a `trun` body.
