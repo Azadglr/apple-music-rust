@@ -62,6 +62,27 @@ fn main() -> Result<()> {
         }
     }
 
+    // `auto` picks Hiro when it is provisioned: without a key service the native path
+    // only decrypts the first fragment of each track.
+    let hiro_state = paths.data_dir.join("hiro");
+    let native_key_service = config
+        .apple_music
+        .wrapper_url
+        .as_deref()
+        .is_some_and(|url| !url.is_empty());
+    if config.apple_music.engine == "auto"
+        || config.apple_music.engine.is_empty()
+        || (config.apple_music.engine == "native"
+            && !native_key_service
+            && am_applemusic::hiro::state_ready(&hiro_state))
+    {
+        config.apple_music.engine = if am_applemusic::hiro::state_ready(&hiro_state) {
+            "hiro".to_string()
+        } else {
+            "native".to_string()
+        };
+    }
+
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -137,17 +158,6 @@ fn main() -> Result<()> {
     config.apple_music.storefront = Some(storefront.0.clone());
 
     // Restore the saved session, refreshing the token if it is close to expiry.
-    // `auto` picks Hiro when it is provisioned, because without a key service the native
-    // path only decrypts the first fragment of each track.
-    let hiro_state = paths.data_dir.join("hiro");
-    if config.apple_music.engine == "auto" || config.apple_music.engine.is_empty() {
-        config.apple_music.engine = if am_applemusic::hiro::state_ready(&hiro_state) {
-            "hiro".to_string()
-        } else {
-            "native".to_string()
-        };
-    }
-
     let apple = match build_client(&config, storefront.clone()) {
         Ok(client) => {
             if let Some(session) = &session {
