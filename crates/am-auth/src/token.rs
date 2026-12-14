@@ -53,7 +53,10 @@ pub async fn exchange(
     let status = response.status().as_u16();
     let body = response.text().await?;
     if status != 200 && !body.contains("mediaUserToken") {
-        return Err(AuthError::Unexpected(status, body));
+        return Err(AuthError::Unexpected(
+            status,
+            format!("token: {}", body.chars().take(160).collect::<String>()),
+        ));
     }
     let parsed: MediaToken = serde_json::from_str(&body)
         .map_err(|e| AuthError::Unexpected(status, format!("{e}: {body}")))?;

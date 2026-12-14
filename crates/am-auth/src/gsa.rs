@@ -328,7 +328,15 @@ pub async fn sign_in(
     // The session has to exist first: Apple ties the SRP exchange to the lookup.
     let mut lookup_headers = headers();
     anisette(&mut lookup_headers, state, now);
-    let _ = http.get(LOOKUP).headers(lookup_headers).send().await?;
+    let lookup = http.get(LOOKUP).headers(lookup_headers).send().await?;
+    let lookup_status = lookup.status().as_u16();
+    if lookup_status != 200 {
+        let body = lookup.text().await.unwrap_or_default();
+        return Err(AuthError::Unexpected(
+            lookup_status,
+            format!("lookup: {}", body.chars().take(160).collect::<String>()),
+        ));
+    }
 
     let cpd = Cpd {
         client_time: utc_stamp(now),
@@ -369,7 +377,10 @@ pub async fn sign_in(
     let status = response.status().as_u16();
     let body = response.text().await?;
     if status != 200 {
-        return Err(AuthError::Unexpected(status, body));
+        return Err(AuthError::Unexpected(
+            status,
+            format!("init: {}", body.chars().take(160).collect::<String>()),
+        ));
     }
     if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
         let mut path = std::path::PathBuf::from(target);
@@ -410,7 +421,10 @@ pub async fn sign_in(
     let status = response.status().as_u16();
     let body = response.text().await?;
     if status != 200 {
-        return Err(AuthError::Unexpected(status, body));
+        return Err(AuthError::Unexpected(
+            status,
+            format!("complete: {}", body.chars().take(160).collect::<String>()),
+        ));
     }
     Ok(Answer::text(&body))
 }
