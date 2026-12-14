@@ -45,6 +45,24 @@ fn data(value: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(value)
 }
 
+/// Apple answers 403 from the frontend when it blocks the device or the network, which is
+/// different from a rejected login: the request never reached the account check.
+fn frontend_refusal(status: u16, stage: &str, body: &str) -> AuthError {
+    if status == 403 {
+        return AuthError::Unexpected(
+            403,
+            format!(
+                "{stage}: Apple ha bloccato la richiesta prima di valutare l'account \
+(dispositivo nuovo o troppi tentativi ravvicinati). Attendi qualche minuto e riprova."
+            ),
+        );
+    }
+    AuthError::Unexpected(
+        status,
+        format!("{stage}: {}", body.chars().take(160).collect::<String>()),
+    )
+}
+
 /// Everything the GrandSlam body carries besides the SRP values.
 pub struct Cpd {
     pub client_time: String,
@@ -332,10 +350,7 @@ pub async fn sign_in(
     let lookup_status = lookup.status().as_u16();
     if lookup_status != 200 {
         let body = lookup.text().await.unwrap_or_default();
-        return Err(AuthError::Unexpected(
-            lookup_status,
-            format!("lookup: {}", body.chars().take(160).collect::<String>()),
-        ));
+        return Err(frontend_refusal(lookup_status, "lookup", &body));
     }
 
     let cpd = Cpd {
@@ -368,6 +383,7 @@ pub async fn sign_in(
     }
     let mut first = headers();
     anisette(&mut first, state, now);
+    let sent_headers = first.clone();
     let response = http
         .post(URL)
         .headers(first)
@@ -377,15 +393,19 @@ pub async fn sign_in(
     let status = response.status().as_u16();
     let body = response.text().await?;
     if status != 200 {
-        return Err(AuthError::Unexpected(
-            status,
-            format!("init: {}", body.chars().take(160).collect::<String>()),
-        ));
+        return Err(frontend_refusal(status, "init", &body));
     }
     if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
-        let mut path = std::path::PathBuf::from(target);
+        let mut path = std::path::PathBuf::from(&target);
         path.set_extension("resp");
         let _ = std::fs::write(path, &body);
+        let mut header_path = std::path::PathBuf::from(&target);
+        header_path.set_extension("hdr");
+        let mut listing = String::new();
+        for (name, value) in &sent_headers {
+            listing.push_str(&format!("{name}: {}\n", value.to_str().unwrap_or("?")));
+        }
+        let _ = std::fs::write(header_path, listing);
     }
     let init = Answer::text(&body);
     // A non-zero status is a verdict, not a challenge: hand it to the caller.
@@ -421,10 +441,7 @@ pub async fn sign_in(
     let status = response.status().as_u16();
     let body = response.text().await?;
     if status != 200 {
-        return Err(AuthError::Unexpected(
-            status,
-            format!("complete: {}", body.chars().take(160).collect::<String>()),
-        ));
+        return Err(frontend_refusal(status, "complete", &body));
     }
     Ok(Answer::text(&body))
 }
