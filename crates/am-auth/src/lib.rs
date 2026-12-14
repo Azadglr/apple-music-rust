@@ -77,6 +77,7 @@ pub struct SignIn {
     device: Option<crate::adi::State>,
     store_device: Option<crate::adi::State>,
     assertion: Option<String>,
+    store_session: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -92,6 +93,12 @@ struct InitResponse {
 }
 
 impl SignIn {
+    /// Path of a stored store session (`hiro/store.json`) used as a fallback.
+    pub fn with_store_session(mut self, path: impl Into<String>) -> Self {
+        self.store_session = Some(path.into());
+        self
+    }
+
     /// Device state of the store channel, needed for its `AMD` headers.
     pub fn with_store_device(mut self, store: crate::adi::State) -> Self {
         self.store_device = Some(store);
@@ -120,6 +127,7 @@ impl SignIn {
             device: None,
             store_device: None,
             assertion: None,
+            store_session: None,
         })
     }
 
@@ -225,19 +233,44 @@ impl SignIn {
             .clone()
             .ok_or_else(|| AuthError::Unexpected(0, "stato del dispositivo mancante".into()))?;
         let _ = &pet;
-        let token = token::exchange_with_jar(
+        let assertion = self.assertion.clone().unwrap_or_default();
+        let store_state = self.store_device.as_ref().unwrap_or(&device);
+        let token = match token::exchange_with_jar(
             &self.http,
             &self.jar,
             &self.email,
             &guid,
             &self.password,
             &dsid,
-            self.assertion.as_deref().unwrap_or_default(),
+            &assertion,
             &device,
-            self.store_device.as_ref().unwrap_or(&device),
+            store_state,
             now_seconds(),
         )
-        .await?;
+        .await
+        {
+            Ok(token) => token,
+            Err(error) => {
+                // The store channel sometimes refuses to mint a password token from a
+                // fresh login; the session Hiro already saved is accepted.
+                match self.store_session.clone() {
+                    Some(path) => {
+                        let text = std::fs::read_to_string(&path).map_err(|_| error)?;
+                        token::media_from_store_session(
+                            &self.http,
+                            &self.jar,
+                            &text,
+                            &assertion,
+                            &device,
+                            store_state,
+                            now_seconds(),
+                        )
+                        .await?
+                    }
+                    None => return Err(error),
+                }
+            }
+        };
         Ok(SignedIn {
             media_user_token: token.token,
             storefront: token.storefront,

@@ -495,3 +495,75 @@ fn hide_password(payload: &str) -> String {
         &payload[value_end..]
     )
 }
+
+/// Gets a media token using a stored store session (`hiro/store.json`), as a fallback
+/// when the store channel refuses to mint a fresh password token.
+#[allow(clippy::too_many_arguments)]
+pub async fn media_from_store_session(
+    http: &reqwest::Client,
+    jar: &reqwest::cookie::Jar,
+    session_json: &str,
+    assertion: &str,
+    state: &crate::adi::State,
+    store: &crate::adi::State,
+    now: u64,
+) -> Result<StoreToken, AuthError> {
+    let value: serde_json::Value =
+        serde_json::from_str(session_json).map_err(|error| AuthError::Unexpected(200, error.to_string()))?;
+    let account = value.get("account").cloned().unwrap_or_default();
+    let password_token = value
+        .get("passwordToken")
+        .and_then(|item| item.as_str())
+        .or_else(|| account.get("passwordToken").and_then(|item| item.as_str()))
+        .ok_or_else(|| AuthError::Unexpected(200, "store.json senza passwordToken".into()))?
+        .to_string();
+    let dsid = account
+        .get("dsPersonId")
+        .and_then(|item| item.as_str().map(|text| text.to_string()).or_else(|| item.as_i64().map(|n| n.to_string())))
+        .or_else(|| value.get("dsid").and_then(|item| item.as_str().map(|text| text.to_string())))
+        .ok_or_else(|| AuthError::Unexpected(200, "store.json senza dsid".into()))?;
+    let guid = value
+        .get("guid")
+        .and_then(|item| item.as_str())
+        .ok_or_else(|| AuthError::Unexpected(200, "store.json senza guid".into()))?
+        .to_string();
+    let storefront = value
+        .get("storefront")
+        .and_then(|item| item.as_str())
+        .map(|text| text.to_string());
+
+    if let Some(cookies) = value.get("cookies").and_then(|item| item.as_array()) {
+        for cookie in cookies {
+            let (Some(name), Some(content), Some(domain)) = (
+                cookie.get("name").and_then(|item| item.as_str()),
+                cookie.get("value").and_then(|item| item.as_str()),
+                cookie.get("domain").and_then(|item| item.as_str()),
+            ) else {
+                continue;
+            };
+            let path = cookie.get("path").and_then(|item| item.as_str()).unwrap_or("/");
+            let pair = format!("{name}={content}; Domain={domain}; Path={path}");
+            if let Ok(url) = reqwest::Url::parse("https://play.itunes.apple.com/") {
+                jar.add_cookie_str(&pair, &url);
+            }
+        }
+    }
+
+    let media = media_token(
+        http,
+        Some(jar),
+        &guid,
+        &password_token,
+        &dsid,
+        assertion,
+        storefront.as_deref(),
+        state,
+        store,
+        now,
+    )
+    .await?;
+    Ok(StoreToken {
+        token: media,
+        storefront,
+    })
+}

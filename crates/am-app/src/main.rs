@@ -886,6 +886,10 @@ async fn login_with_password(
                 sign_in = sign_in.with_store_device(store);
             }
         }
+        let session_path = paths.data_dir.join("hiro/store.json");
+        if session_path.is_file() {
+            sign_in = sign_in.with_store_session(session_path.display().to_string());
+        }
     }
     let outcome = sign_in
         .begin()
