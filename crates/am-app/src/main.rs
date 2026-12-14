@@ -851,8 +851,20 @@ async fn login_with_password(
     email: &str,
     password: String,
 ) -> Result<()> {
-    let sign_in =
-        am_auth::SignIn::new(email, password).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let state_path = am_config::Paths::resolve()?
+        .data_dir
+        .join("hiro/device.json");
+    let state_text = std::fs::read_to_string(&state_path).with_context(|| {
+        format!(
+            "serve uno stato dispositivo in {} (provisioning ADI)",
+            state_path.display()
+        )
+    })?;
+    let device = am_auth::adi::State::from_json(&state_text)
+        .map_err(|e| anyhow::anyhow!("stato dispositivo non valido: {e}"))?;
+    let sign_in = am_auth::SignIn::new(email, password)
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?
+        .with_device(device);
     let outcome = sign_in
         .begin()
         .await

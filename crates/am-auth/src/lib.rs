@@ -7,6 +7,8 @@
 //! Nothing here is Apple-official; the parameters and endpoints are the ones the web
 //! player uses.
 
+pub mod adi;
+pub mod adi_tables;
 mod fastauth;
 mod gsa;
 mod http;
@@ -69,6 +71,7 @@ pub struct SignIn {
     http: reqwest::Client,
     #[allow(dead_code)]
     state: Option<srp::Client>,
+    device: Option<crate::adi::State>,
 }
 
 #[allow(dead_code)]
@@ -84,18 +87,32 @@ struct InitResponse {
 }
 
 impl SignIn {
+    pub fn with_device(mut self, device: crate::adi::State) -> Self {
+        self.device = Some(device);
+        self
+    }
+
     pub fn new(email: impl Into<String>, password: impl Into<String>) -> Result<Self, AuthError> {
         Ok(Self {
             email: email.into(),
             password: password.into(),
             http: http::client()?,
             state: None,
+            device: None,
         })
     }
 
     /// Password step through GrandSlam SRP.
     pub async fn begin(self) -> Result<Outcome, AuthError> {
-        let answer = gsa::sign_in(&self.http, &self.email, &self.password).await?;
+        let device = self
+            .device
+            .clone()
+            .ok_or_else(|| AuthError::Unexpected(0, "stato del dispositivo mancante".into()))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let answer = gsa::sign_in(&self.http, &self.email, &self.password, &device, now).await?;
         match answer.code() {
             None | Some(0) => {
                 let dsid = answer

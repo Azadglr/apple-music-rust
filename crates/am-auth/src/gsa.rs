@@ -158,17 +158,102 @@ impl Answer {
     }
 }
 
+/// Adds the anisette headers Apple requires for GrandSlam.
+fn anisette(headers: &mut reqwest::header::HeaderMap, state: &crate::adi::State, now: u64) {
+    use reqwest::header::HeaderValue;
+    if let Ok(value) = crate::adi::otp_header(state, now) {
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            headers.insert("X-Apple-I-MD", value);
+        }
+    }
+    if let Ok(value) = HeaderValue::from_str(&crate::adi::machine_header(state)) {
+        headers.insert("X-Apple-I-MD-M", value);
+    }
+    if let Some(value) = state
+        .routing_info
+        .as_deref()
+        .and_then(|v| HeaderValue::from_str(v).ok())
+    {
+        headers.insert("X-Apple-I-MD-RINFO", value);
+    }
+    if let Some(value) = state
+        .local_user_hash
+        .as_deref()
+        .and_then(|v| HeaderValue::from_str(v).ok())
+    {
+        headers.insert("X-Apple-I-MD-LU", value);
+    }
+    if let Some(value) = state
+        .device_id
+        .as_deref()
+        .and_then(|v| HeaderValue::from_str(v).ok())
+    {
+        headers.insert("X-Mme-Device-Id", value);
+    }
+    // The client environment is what tells Apple which app is calling.
+    headers.insert(
+        "X-MMe-Client-Info",
+        HeaderValue::from_static(
+            "<Pixel 8> <Android;14;UQ1A.240205.004> \
+<com.apple.AuthKit/1 (com.apple.android.music/4.9.6)>",
+        ),
+    );
+    headers.insert("X-Apple-Client-App-Name", HeaderValue::from_static("Music"));
+    if let Some(agent) = state
+        .user_agent
+        .as_deref()
+        .and_then(|v| HeaderValue::from_str(v).ok())
+    {
+        headers.insert(reqwest::header::USER_AGENT, agent);
+    }
+    headers.insert("X-Apple-I-TimeZone", HeaderValue::from_static("UTC"));
+    headers.insert("X-Apple-Locale", HeaderValue::from_static("en_US"));
+    if let Ok(value) = HeaderValue::from_str(&utc_stamp(now)) {
+        headers.insert("X-Apple-I-Client-Time", value);
+    }
+}
+
+fn utc_stamp(seconds: u64) -> String {
+    // Enough precision for the header: `YYYY-MM-DDTHH:MM:SSZ`.
+    let days = seconds / 86_400;
+    let rest = seconds % 86_400;
+    let (year, month, day) = civil_from_days(days as i64);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        (rest % 3600) / 60,
+        rest % 60
+    )
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
+}
+
 /// Runs init and complete for a password.
 pub async fn sign_in(
     http: &reqwest::Client,
     email: &str,
     password: &str,
+    state: &crate::adi::State,
+    now: u64,
 ) -> Result<Answer, AuthError> {
     let client = srp::Client::new(email, password);
     let public = client.public_bytes();
+    let mut first = headers();
+    anisette(&mut first, state, now);
     let response = http
         .post(URL)
-        .headers(headers())
+        .headers(first)
         .body(init_body(email, &public))
         .send()
         .await?;

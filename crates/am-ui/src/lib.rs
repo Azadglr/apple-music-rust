@@ -816,7 +816,20 @@ impl App {
                     async move {
                         let client =
                             am_auth::SignIn::new(email, password).map_err(|e| e.to_string())?;
-                        client.begin().await.map_err(|e| e.to_string())
+                        let state = std::fs::read_to_string(
+                            am_config::Paths::resolve()
+                                .map_err(|e| e.to_string())?
+                                .data_dir
+                                .join("hiro/device.json"),
+                        )
+                        .map_err(|_| "stato del dispositivo mancante".to_string())?;
+                        let device =
+                            am_auth::adi::State::from_json(&state).map_err(|e| e.to_string())?;
+                        client
+                            .with_device(device)
+                            .begin()
+                            .await
+                            .map_err(|e| e.to_string())
                     },
                     Message::LoginStarted,
                 );

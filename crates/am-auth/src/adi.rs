@@ -1,0 +1,373 @@
+//! ADI (anisette) — one-time password headers from a provisioned device state.
+//!
+//! Apple expects `X-Apple-I-MD` and `X-Apple-I-MD-M` on GrandSlam calls. The OTP is an
+//! AES-CBC-MAC over material derived from the state seed with a custom arithmetic hash.
+//! The state itself is provisioned once and stored as JSON.
+
+#![allow(
+    clippy::type_complexity,
+    clippy::needless_borrow,
+    clippy::needless_range_loop
+)]
+
+use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
+
+use crate::adi_tables as d;
+use crate::AuthError;
+
+const MASK32: u32 = 0xffff_ffff;
+
+fn bad(what: &str) -> AuthError {
+    AuthError::Unexpected(200, format!("ADI: {what}"))
+}
+
+fn decrypt(key: &[u8], block: &[u8]) -> [u8; 16] {
+    let cipher = aes::Aes128::new_from_slice(key).expect("aes");
+    let mut buffer = [0u8; 16];
+    buffer.copy_from_slice(&block[..16]);
+    cipher.decrypt_block((&mut buffer).into());
+    buffer
+}
+
+fn encrypt(key: &[u8], block: &[u8]) -> [u8; 16] {
+    let cipher = aes::Aes128::new_from_slice(key).expect("aes");
+    let mut buffer = [0u8; 16];
+    buffer.copy_from_slice(&block[..16]);
+    cipher.encrypt_block((&mut buffer).into());
+    buffer
+}
+
+fn linear(columns: &[u8], value: u8) -> u8 {
+    let mut result = 0u8;
+    for bit in 0..8 {
+        if value >> bit & 1 == 1 {
+            result ^= columns[bit];
+        }
+    }
+    result
+}
+
+fn rotr(value: u32, count: u32) -> u32 {
+    value.rotate_right(count)
+}
+
+// -- arithmetic hash ---------------------------------------------------------------------
+
+type Words = [u32; 8];
+
+fn arith_round(state: Words, message: u32, constant: u32) -> Words {
+    let [a, b, c, dd, e, f, g, h] = state;
+    let first = h
+        .wrapping_add(rotr(e, 25))
+        .wrapping_add(rotr(e, 6) ^ rotr(e, 11))
+        .wrapping_add(g.wrapping_mul(2))
+        .wrapping_add(e)
+        .wrapping_add(f ^ e)
+        .wrapping_add(message)
+        .wrapping_add(constant);
+    let second = c
+        .wrapping_sub(a)
+        .wrapping_sub(a ^ c)
+        .wrapping_add(b.wrapping_mul(2))
+        .wrapping_add(rotr(a, 2))
+        .wrapping_sub(rotr(a, 13))
+        .wrapping_sub(rotr(a, 22));
+    [
+        first.wrapping_add(second),
+        a,
+        b,
+        c,
+        dd.wrapping_add(first),
+        e,
+        f,
+        g,
+    ]
+}
+
+fn arith_schedule(oldest: u32, fifteen: u32, seven: u32, two: u32) -> u32 {
+    let first = rotr(fifteen, 7)
+        .wrapping_add(rotr(fifteen, 18))
+        .wrapping_sub(fifteen >> 3);
+    let second = rotr(two, 17)
+        .wrapping_sub(rotr(two, 19))
+        .wrapping_sub(two >> 10);
+    seven.wrapping_sub(oldest).wrapping_add(first ^ second)
+}
+
+fn arith_compress(mut initial: Words, block: &[u8]) -> Words {
+    let mut words = [0u32; 64];
+    for index in 0..16 {
+        words[index] = u32::from_be_bytes([
+            block[index * 4],
+            block[index * 4 + 1],
+            block[index * 4 + 2],
+            block[index * 4 + 3],
+        ]);
+    }
+    for index in 16..64 {
+        words[index] = arith_schedule(
+            words[index - 16],
+            words[index - 15],
+            words[index - 7],
+            words[index - 2],
+        );
+    }
+    let init = initial;
+    let mut state = initial;
+    for index in 0..64 {
+        state = arith_round(state, words[index], d::ARITHMETIC_ROUND_CONSTANTS[index]);
+    }
+    state[0] = state[0].wrapping_sub(init[0]);
+    state[1] = state[1].wrapping_sub(init[1]);
+    state[2] = state[2].wrapping_sub(init[2]);
+    state[3] = state[3].wrapping_add(init[3]);
+    state[4] = state[4].wrapping_sub(init[4]);
+    state[5] = state[5].wrapping_add(init[5]);
+    state[6] ^= init[6];
+    state[7] ^= init[7];
+    initial = state;
+    initial
+}
+
+fn arithmetic_hash(message: &[u8]) -> [u8; 32] {
+    let mut state: Words = d::ARITHMETIC_INITIAL_STATE
+        .try_into()
+        .expect("initial state");
+    let complete = message.len() - message.len() % 64;
+    for offset in (0..complete).step_by(64) {
+        state = arith_compress(state, &message[offset..offset + 64]);
+    }
+    let mut tail = [0u8; 128];
+    let remaining = message.len() - complete;
+    tail[..remaining].copy_from_slice(&message[complete..]);
+    tail[remaining] = 0x80;
+    let padded = if remaining < 56 { 64 } else { 128 };
+    let bits = (message.len() as u64) * 8;
+    for byte in 0..8 {
+        tail[padded - 1 - byte] = (bits >> (byte * 8)) as u8;
+    }
+    for offset in (0..padded).step_by(64) {
+        state = arith_compress(state, &tail[offset..offset + 64]);
+    }
+    let mut digest = [0u8; 32];
+    for index in 0..8 {
+        digest[index * 4..index * 4 + 4].copy_from_slice(&state[index].to_be_bytes());
+    }
+    digest
+}
+
+fn expand_digest(digest: &[u8; 32]) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for index in 0..64 {
+        let left = (5 * index + 7) % 32;
+        let right = (5 * index * index + 9) % 32;
+        out[index] = digest[left] ^ digest[right].wrapping_add(42);
+    }
+    out
+}
+
+fn counter_message(seed: &[u8], counter: u32) -> [u8; 55] {
+    let mut message = [0u8; 55];
+    for (index, modulus) in d::COUNTER_MODULI.iter().enumerate() {
+        let remainder = counter % modulus;
+        message[index * 2] = (remainder >> 8) as u8;
+        message[index * 2 + 1] = remainder as u8;
+    }
+    let mut rolling: u32 = 0x6B53_2D89;
+    for index in 0..seed.len() * 3 {
+        let destination = (index + 7) % 55;
+        let mixed =
+            (((rolling ^ 0x1A) & 0xFF) as u8).wrapping_add(seed[(index * 2 + 1) % seed.len()]);
+        message[destination] ^= mixed;
+        rolling ^= (message[destination] as u32).wrapping_mul(0x5D80_9044);
+    }
+    message
+}
+
+fn otp_mac(material: [&[u8]; 3], device_key: &[u8]) -> [u8; 16] {
+    let mut state = [0u8; 16];
+    for digest in material {
+        for offset in (0..digest.len()).step_by(16) {
+            for byte in 0..16 {
+                state[byte] ^= digest[offset + byte];
+            }
+            state = encrypt(device_key, &state);
+        }
+    }
+    state
+}
+
+// -- store state decoding ----------------------------------------------------------------
+
+fn recover_key(round_key: &[u8; 16]) -> [u8; 16] {
+    let mut current = *round_key;
+    for round in (1..=10).rev() {
+        let mut previous = [0u8; 16];
+        for byte in 4..16 {
+            previous[byte] = current[byte] ^ current[byte - 4];
+        }
+        let transformed = [
+            d_round(previous[13], round - 1),
+            d::AES_SBOX_PLACEHOLDER[previous[14] as usize],
+            d::AES_SBOX_PLACEHOLDER[previous[15] as usize],
+            d::AES_SBOX_PLACEHOLDER[previous[12] as usize],
+        ];
+        for byte in 0..4 {
+            previous[byte] = current[byte] ^ transformed[byte];
+        }
+        current = previous;
+    }
+    current
+}
+
+fn d_round(value: u8, round: usize) -> u8 {
+    d::AES_SBOX_PLACEHOLDER[value as usize] ^ d::ROUND_CONSTANTS[round]
+}
+
+fn decode_secondary(ciphertext: &[u8]) -> Result<Vec<u8>, AuthError> {
+    if ciphertext.is_empty() || ciphertext.len() % 16 != 0 {
+        return Err(bad("secondary length"));
+    }
+    let maps = [
+        d::STORE_SECONDARY_MAP_0,
+        d::STORE_SECONDARY_MAP_1,
+        d::STORE_SECONDARY_MAP_2,
+        d::STORE_SECONDARY_MAP_3,
+    ];
+    let mut previous: [u8; 16] = d::STORE_SECONDARY_IV.try_into().expect("iv");
+    let mut out = vec![0u8; ciphertext.len()];
+    for offset in (0..ciphertext.len()).step_by(16) {
+        let plaintext = decrypt(d::STORE_SECONDARY_KEY, &ciphertext[offset..offset + 16]);
+        for index in 0..16 {
+            let value = plaintext[index] ^ previous[index] ^ d::STORE_SECONDARY_WHITENING[index];
+            out[offset + (index ^ 3)] = linear(&maps[index % 4], value);
+        }
+        previous.copy_from_slice(&ciphertext[offset..offset + 16]);
+    }
+    Ok(out)
+}
+
+fn device_key(secondary: &[u8]) -> Result<[u8; 16], AuthError> {
+    let decoded = decode_secondary(secondary)?;
+    let parameters = &decoded[208..272];
+    let mut maps = vec![[0u8; 8]; d::MATRIX_CODECS.len()];
+    for (index, (_, basis, columns)) in d::MATRIX_CODECS.iter().enumerate() {
+        let mut basis_bytes: [u8; 8] = **basis;
+        for (source, row_mask, column_map) in columns.iter() {
+            let image = linear(*column_map, parameters[*source as usize]);
+            for bit in 0..8 {
+                if row_mask & (1 << bit) != 0 {
+                    basis_bytes[bit] ^= image;
+                }
+            }
+        }
+        if index < maps.len() {
+            maps[index] = basis_bytes;
+        }
+    }
+    let mut round_key = [0u8; 16];
+    for index in 0..16 {
+        let position = 160 + index;
+        let encoded = decoded[position]
+            ^ decoded[176 + position % 32]
+            ^ d::WORD_MASK[index % 4]
+            ^ d::ENCODED_KEY_OFFSETS[index];
+        let intermediate = linear(&maps[index % 4], encoded);
+        let shifted = index ^ 3;
+        round_key[shifted] = linear(
+            &d::KEY_OUTPUT_MAPS[8 * (index % 4)..8 * (index % 4) + 8],
+            intermediate,
+        ) ^ d::DECODED_KEY_OFFSETS[index];
+    }
+    Ok(recover_key(&round_key))
+}
+
+fn decrypt_seed(encrypted: &[u8]) -> Result<[u8; 32], AuthError> {
+    if encrypted.len() != 32 {
+        return Err(bad("seed length"));
+    }
+    let mut previous: [u8; 16] = d::STATE_SEED_IV.try_into().expect("iv");
+    let mut out = [0u8; 32];
+    for offset in (0..32).step_by(16) {
+        let plaintext = decrypt(d::STATE_SEED_KEY, &encrypted[offset..offset + 16]);
+        for index in 0..16 {
+            out[offset + index] = plaintext[index] ^ previous[index];
+        }
+        previous.copy_from_slice(&encrypted[offset..offset + 16]);
+    }
+    Ok(out)
+}
+
+/// A provisioned device state, as stored in `device.json`.
+#[derive(Debug, Clone)]
+pub struct State {
+    pub profile_data: Vec<u8>,
+    pub secondary: Vec<u8>,
+    pub encrypted_seed: Vec<u8>,
+    pub routing_info: Option<String>,
+    pub local_user_hash: Option<String>,
+    pub device_id: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+/// Base64 `X-Apple-I-MD` value for `seconds`.
+pub fn otp_header(state: &State, seconds: u64) -> Result<String, AuthError> {
+    if state.secondary.len() != 272 {
+        return Err(bad("solo lo stato store è supportato"));
+    }
+    let key = device_key(&state.secondary)?;
+    let seed = decrypt_seed(&state.encrypted_seed)?;
+    let counter = ((seconds / 30) & u64::from(MASK32)) as u32;
+    let seed_hash = arithmetic_hash(&seed);
+    let expanded = expand_digest(&seed_hash);
+    let second = arithmetic_hash(&expanded);
+    let third = arithmetic_hash(&counter_message(&seed, counter));
+    let material = [seed_hash.as_slice(), second.as_slice(), third.as_slice()];
+    let payload = otp_mac(material, &key);
+    let mut envelope = vec![0u8, 0, 0, 4, 0, 0, 0, 16];
+    envelope.extend_from_slice(&payload);
+    use base64::Engine as _;
+    Ok(base64::engine::general_purpose::STANDARD.encode(&envelope))
+}
+
+/// Base64 `X-Apple-I-MD-M` value: the machine identifier.
+pub fn machine_header(state: &State) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(&state.profile_data)
+}
+
+impl State {
+    /// Reads the JSON form written by the device provisioning step.
+    pub fn from_json(text: &str) -> Result<Self, AuthError> {
+        let value: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| AuthError::Unexpected(200, e.to_string()))?;
+        let state = value
+            .get("state")
+            .ok_or_else(|| bad("device.json senza state"))?;
+        let hex = |key: &str| -> Result<Vec<u8>, AuthError> {
+            let raw = state
+                .get(key)
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| bad("campo mancante"))?;
+            (0..raw.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&raw[i..i + 2], 16).map_err(|_| bad("hex")))
+                .collect()
+        };
+        let text_of = |object: &serde_json::Value, key: &str| -> Option<String> {
+            object
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        };
+        Ok(Self {
+            profile_data: hex("profile_data")?,
+            secondary: hex("secondary")?,
+            encrypted_seed: hex("encrypted_seed")?,
+            routing_info: text_of(&value, "routing_info"),
+            local_user_hash: text_of(&value, "local_user_hash"),
+            device_id: text_of(&value, "device_id"),
+            user_agent: text_of(&value, "user_agent"),
+        })
+    }
+}
