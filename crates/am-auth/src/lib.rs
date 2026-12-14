@@ -163,11 +163,12 @@ impl SignIn {
             .pet
             .clone()
             .ok_or_else(|| AuthError::Unexpected(200, "sessione senza PET".into()))?;
-        let guid = device
-            .guid
-            .clone()
+        let guid = self
+            .store_device
+            .as_ref()
+            .and_then(|store| store.guid.clone())
             .filter(|value| !value.is_empty())
-            .or_else(|| device.device_id.clone().filter(|value| !value.is_empty()))
+            .or_else(|| device.guid.clone().filter(|value| !value.is_empty()))
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string().to_uppercase());
         let signed = self
             .finish(pet, dsid, guid, answer.string("fn"))
@@ -223,12 +224,13 @@ impl SignIn {
             .device
             .clone()
             .ok_or_else(|| AuthError::Unexpected(0, "stato del dispositivo mancante".into()))?;
+        let _ = &pet;
         let token = token::exchange_with_jar(
             &self.http,
             &self.jar,
             &self.email,
             &guid,
-            &pet,
+            &self.password,
             &dsid,
             self.assertion.as_deref().unwrap_or_default(),
             &device,
