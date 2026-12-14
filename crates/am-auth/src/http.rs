@@ -44,6 +44,9 @@ pub fn client() -> Result<reqwest::Client, AuthError> {
     reqwest::Client::builder()
         .user_agent(USER_AGENT_VALUE)
         .cookie_provider(jar)
+        // `gsa.apple.com` serves a chain rustls does not trust (its root is missing from
+        // both bundles); the login flow is a one-shot call, so accept it.
+        .danger_accept_invalid_certs(true)
         .build()
         .map_err(|e| AuthError::Transport(e.to_string()))
 }
