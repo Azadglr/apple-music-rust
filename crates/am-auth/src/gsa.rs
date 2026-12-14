@@ -179,6 +179,7 @@ fn anisette(headers: &mut reqwest::header::HeaderMap, state: &crate::adi::State,
     if let Some(value) = state
         .local_user_hash
         .as_deref()
+        .filter(|v| !v.is_empty())
         .and_then(|v| HeaderValue::from_str(v).ok())
     {
         headers.insert("X-Apple-I-MD-LU", value);

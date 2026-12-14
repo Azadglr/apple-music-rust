@@ -298,6 +298,59 @@ fn decrypt_seed(encrypted: &[u8]) -> Result<[u8; 32], AuthError> {
     Ok(out)
 }
 
+// -- android (grandslam) state ----------------------------------------------------------
+
+fn android_device_key(state: &[u8]) -> Result<[u8; 16], AuthError> {
+    if state.len() != 384 {
+        return Err(bad("stato android384 atteso"));
+    }
+    let parameters = d::ANDROID_SECONDARY_CIPHER;
+    let mut previous: [u8; 16] = parameters[16..32].try_into().expect("iv");
+    let mut decoded = vec![0u8; 384];
+    for offset in (0..384).step_by(16) {
+        let plaintext = decrypt(&parameters[..16], &state[offset..offset + 16]);
+        for index in 0..16 {
+            let value = plaintext[index] ^ previous[index] ^ parameters[32 + index];
+            let columns = &parameters[48 + 8 * (index % 4)..48 + 8 * (index % 4) + 8];
+            decoded[offset + index] = linear(columns, value);
+        }
+        previous.copy_from_slice(&state[offset..offset + 16]);
+    }
+    let mut value: Vec<u8> = decoded.iter().map(|b| b ^ 0x46).collect();
+    let mut feedback = value[378]
+        .wrapping_add(value[286])
+        .wrapping_add(value[106])
+        .wrapping_add(value[93]);
+    value[74] = value[74].wrapping_sub(feedback);
+    for destination in d::ANDROID_MIXING_POSITIONS {
+        let at = *destination as usize;
+        let current = value[at];
+        let mixed = match feedback & 3 {
+            0 => current.wrapping_add(feedback),
+            1 => current.wrapping_sub(feedback),
+            2 => current ^ feedback,
+            _ => current,
+        };
+        value[at] = mixed;
+        feedback = (feedback ^ mixed).wrapping_add(0x1B);
+    }
+    for byte in value.iter_mut() {
+        *byte ^= 0x46;
+    }
+    let mut round_key = [0u8; 16];
+    let stride = d::ANDROID_KEY_SOURCES.len() / 16;
+    for index in 0..16 {
+        let sources = &d::ANDROID_KEY_SOURCES[stride * index..stride * index + 3];
+        round_key[index] = d::ANDROID_KEY_OFFSETS[index]
+            ^ value[sources[0] as usize]
+            ^ linear(
+                &d::ANDROID_KEY_MAP,
+                value[sources[1] as usize] ^ value[sources[2] as usize],
+            );
+    }
+    Ok(recover_key(&round_key))
+}
+
 /// A provisioned device state, as stored in `device.json`.
 #[derive(Debug, Clone)]
 pub struct State {
@@ -312,10 +365,13 @@ pub struct State {
 
 /// Base64 `X-Apple-I-MD` value for `seconds`.
 pub fn otp_header(state: &State, seconds: u64) -> Result<String, AuthError> {
-    if state.secondary.len() != 272 {
-        return Err(bad("solo lo stato store è supportato"));
-    }
-    let key = device_key(&state.secondary)?;
+    let (key, grandslam, platform) = if state.secondary.len() == 272 {
+        (device_key(&state.secondary)?, false, 1u8)
+    } else if state.secondary.len() == 384 {
+        (android_device_key(&state.secondary)?, true, 4u8)
+    } else {
+        return Err(bad("dimensione dello stato non supportata"));
+    };
     let seed = decrypt_seed(&state.encrypted_seed)?;
     let counter = ((seconds / 30) & u64::from(MASK32)) as u32;
     let seed_hash = arithmetic_hash(&seed);
@@ -324,8 +380,11 @@ pub fn otp_header(state: &State, seconds: u64) -> Result<String, AuthError> {
     let third = arithmetic_hash(&counter_message(&seed, counter));
     let material = [seed_hash.as_slice(), second.as_slice(), third.as_slice()];
     let payload = otp_mac(material, &key);
-    let mut envelope = vec![0u8, 0, 0, 4, 0, 0, 0, 16];
+    let mut envelope = vec![0u8, 0, 0, if grandslam { 5 } else { 4 }, 0, 0, 0, 16];
     envelope.extend_from_slice(&payload);
+    if grandslam {
+        envelope.extend_from_slice(&[0, 0, 0, platform]);
+    }
     use base64::Engine as _;
     Ok(base64::engine::general_purpose::STANDARD.encode(&envelope))
 }
