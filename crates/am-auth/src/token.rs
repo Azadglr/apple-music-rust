@@ -181,6 +181,12 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
         .send()
         .await?;
     let status = response.status().as_u16();
+    let response_storefront = response
+        .headers()
+        .get("x-set-apple-store-front")
+        .or_else(|| response.headers().get("x-apple-store-front"))
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_string());
     let text = response.text().await?;
     if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
         let mut path = std::path::PathBuf::from(&target);
@@ -203,7 +209,10 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
                 .unwrap_or_else(|| text.chars().take(160).collect::<String>());
             AuthError::Unexpected(200, format!("store senza token: {reason}"))
         })?;
-    let storefront = match field(&text, "storefront") {
+    let storefront = response_storefront
+        .or_else(|| field(&text, "storefront"))
+        .or_else(|| None);
+    let storefront = match storefront {
         Some(value) => Some(value),
         None => storefront_of(http).await,
     };
