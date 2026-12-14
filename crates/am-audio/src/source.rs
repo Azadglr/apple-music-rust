@@ -10,7 +10,7 @@
 //! later whether the path stays bit-exact or not.
 
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use am_core::{ChannelLayout, Codec, SampleKind, SourceQuality};
@@ -18,7 +18,7 @@ use symphonia::core::audio::{AudioBufferRef, Signal};
 use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
-use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
+use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use symphonia::core::sample::SampleFormat;
@@ -65,9 +65,9 @@ impl SourceHint {
     }
 }
 
-/// Symphonia-backed file source.
+/// Symphonia-backed source (a file or a progressive byte stream).
 pub struct FileTrackSource {
-    path: PathBuf,
+    label: String,
     format: Box<dyn FormatReader>,
     decoder: Box<dyn Decoder>,
     track_id: u32,
@@ -98,7 +98,29 @@ impl FileTrackSource {
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
         }
+        Self::from_stream(stream, hint, path.display().to_string(), source_hint, None)
+    }
 
+    /// Probes a progressive byte stream (an HLS fragment stream) and prepares a decoder.
+    pub fn from_media_source(
+        source: Box<dyn MediaSource>,
+        label: impl Into<String>,
+        source_hint: Option<SourceHint>,
+        duration: Option<Duration>,
+    ) -> Result<Self> {
+        let stream = MediaSourceStream::new(source, MediaSourceStreamOptions::default());
+        let mut hint = Hint::new();
+        hint.with_extension("m4a");
+        Self::from_stream(stream, hint, label.into(), source_hint, duration)
+    }
+
+    fn from_stream(
+        stream: MediaSourceStream,
+        hint: Hint,
+        label: String,
+        source_hint: Option<SourceHint>,
+        duration: Option<Duration>,
+    ) -> Result<Self> {
         let probed = symphonia::default::get_probe()
             .format(
                 &hint,
@@ -113,12 +135,12 @@ impl FileTrackSource {
             .tracks()
             .iter()
             .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-            .ok_or_else(|| EngineError::UnsupportedFormat(path.display().to_string()))?;
+            .ok_or_else(|| EngineError::UnsupportedFormat(label.clone()))?;
         let track_id = track.id;
         let codec_params = track.codec_params.clone();
 
         let codec = codec_from_symphonia(codec_params.codec)
-            .ok_or_else(|| EngineError::UnsupportedFormat(path.display().to_string()))?;
+            .ok_or_else(|| EngineError::UnsupportedFormat(label.clone()))?;
         let source_hint = source_hint.filter(|h| h.codec == codec);
         let sample_kind = match sample_kind_from(&codec_params) {
             Some(kind) => kind,
@@ -147,19 +169,20 @@ impl FileTrackSource {
             // Lossless codecs are mono or stereo; assume stereo rather than refuse the file.
             .unwrap_or(ChannelLayout::Stereo);
 
-        let duration = match (codec_params.n_frames, codec_params.sample_rate) {
+        let computed_duration = match (codec_params.n_frames, codec_params.sample_rate) {
             (Some(frames), Some(rate)) if rate > 0 => {
                 Some(Duration::from_secs_f64(frames as f64 / f64::from(rate)))
             }
             _ => None,
         };
+        let duration = duration.or(computed_duration);
 
         let decoder = symphonia::default::get_codecs()
             .make(&codec_params, &DecoderOptions::default())
             .map_err(|e| EngineError::Source(describe_probe(e)))?;
 
         Ok(Self {
-            path,
+            label,
             format,
             decoder,
             track_id,
@@ -173,7 +196,7 @@ impl FileTrackSource {
 
 impl TrackSource for FileTrackSource {
     fn describe(&self) -> String {
-        self.path.display().to_string()
+        self.label.clone()
     }
 
     fn quality(&self) -> SourceQuality {
@@ -344,6 +367,7 @@ fn describe_probe(e: symphonia::core::errors::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     /// A 32 bit decoder buffer must come out as three byte samples when 24 bit is asked.
     #[test]

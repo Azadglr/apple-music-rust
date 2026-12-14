@@ -13,6 +13,11 @@
 
 Data dello studio: 2026-12-14. Ambito: app desktop nativa Rust, Windows 10/11 e Linux.
 
+> **Aggiornamento 2026-12-14.** La sezione 4 e le parti su Temari e sul servizio
+> `wrapper` sono storiche. Il percorso effettivamente implementato è FairPlay Streaming
+> standard (SPC v2 → CKC → AES-128-CBC `cbcs`) in `am-fps`, senza wrapper né Python;
+> dettagli e verifiche in `DEVELOPMENT.md`, quarta parte.
+
 ---
 
 ## 1. Metodo

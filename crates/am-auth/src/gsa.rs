@@ -155,7 +155,6 @@ pub struct Complete {
     pub session: crate::session::Session,
 }
 
-
 /// Sends a request, retrying when Apple answers a transient frontend error.
 async fn send_with_retry(
     http: &reqwest::Client,
@@ -561,9 +560,6 @@ pub async fn sign_in(
         device_id: state.device_id.clone().filter(|v| !v.is_empty()),
     };
 
-    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
-        let _ = std::fs::write(target, init_body(email, &public, &cpd));
-    }
     let mut first = headers();
     anisette(&mut first, state, now);
     let sent_headers = first.clone();
@@ -585,18 +581,6 @@ pub async fn sign_in(
     .await?;
     if status != 200 {
         return Err(frontend_refusal(status, "init", &body));
-    }
-    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
-        let mut path = std::path::PathBuf::from(&target);
-        path.set_extension("resp");
-        let _ = std::fs::write(path, &body);
-        let mut header_path = std::path::PathBuf::from(&target);
-        header_path.set_extension("hdr");
-        let mut listing = String::new();
-        for (name, value) in &sent_headers {
-            listing.push_str(&format!("{name}: {}\n", value.to_str().unwrap_or("?")));
-        }
-        let _ = std::fs::write(header_path, listing);
     }
     let init = Answer::with_response(&body, &sent_headers, status);
     // A non-zero status is a verdict, not a challenge: hand it to the caller.
@@ -625,11 +609,6 @@ pub async fn sign_in(
     let mut second = headers();
     anisette(&mut second, state, now);
     let complete_text = complete_body(email, &proof.client_proof_bytes(), &challenge, &cpd);
-    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
-        let mut path = std::path::PathBuf::from(&target);
-        path.set_extension("complete");
-        let _ = std::fs::write(path, &complete_text);
-    }
     let (status, body) = send_with_retry(
         http,
         URL,

@@ -1,10 +1,10 @@
-﻿[workspace]
+[workspace]
 resolver = "2"
 members = [
     "crates/am-core",
     "crates/am-config",
     "crates/am-db",
-    "crates/am-fairplay",
+    "crates/am-fps",
     "crates/am-output",
     "crates/am-audio",
     "crates/am-analysis",
@@ -31,7 +31,7 @@ repository = "https://github.com/example/apple-music-rust"
 am-core = { path = "crates/am-core" }
 am-config = { path = "crates/am-config" }
 am-db = { path = "crates/am-db" }
-am-fairplay = { path = "crates/am-fairplay" }
+am-fps = { path = "crates/am-fps" }
 am-output = { path = "crates/am-output" }
 am-audio = { path = "crates/am-audio" }
 am-analysis = { path = "crates/am-analysis" }
@@ -94,8 +94,6 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
-
-
 
 
 

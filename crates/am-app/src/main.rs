@@ -101,33 +101,6 @@ fn main() -> Result<()> {
             config.apple_music.storefront = Some(value.clone());
         }
     }
-    if let Some(index) = args.iter().position(|a| a == "--engine") {
-        if let Some(value) = args.get(index + 1) {
-            config.apple_music.engine = value.clone();
-        }
-    }
-
-    // `auto` picks Hiro when it is provisioned: without a key service the native path
-    // only decrypts the first fragment of each track.
-    let hiro_state = paths.data_dir.join("hiro");
-    let native_key_service = config
-        .apple_music
-        .wrapper_url
-        .as_deref()
-        .is_some_and(|url| !url.is_empty());
-    if config.apple_music.engine == "auto"
-        || config.apple_music.engine.is_empty()
-        || (config.apple_music.engine == "native"
-            && !native_key_service
-            && am_applemusic::hiro::state_ready(&hiro_state))
-    {
-        config.apple_music.engine = if am_applemusic::hiro::state_ready(&hiro_state) {
-            "hiro".to_string()
-        } else {
-            "native".to_string()
-        };
-    }
-
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -326,7 +299,7 @@ fn main() -> Result<()> {
         }
     };
 
-    let key_source = build_key_source(&config, session.as_ref())?;
+    let key_source = build_key_source(&session_store)?;
 
     let engine_config = EngineConfig {
         mode: if config.audio.output_mode == OutputMode::Exclusive {
@@ -371,42 +344,26 @@ fn build_client(config: &Config, storefront: Storefront) -> Result<am_applemusic
     Ok(am_applemusic::AppleClient::new(client_config)?)
 }
 
-/// External engine, when the configuration selects it.
-fn engine_from_config(
-    config: &Config,
-    _store: &am_applemusic::SessionStore,
-) -> Option<am_applemusic::hiro::HiroEngine> {
-    if config.apple_music.engine != "hiro" {
-        return None;
-    }
-    let state = am_config::Paths::resolve().ok()?.data_dir.join("hiro");
-    Some(am_applemusic::hiro::HiroEngine::new("python", state))
-}
-
 /// Picks the key source, preferring the configured service.
 fn build_key_source(
-    config: &Config,
-    session: Option<&am_applemusic::Session>,
+    session: &am_applemusic::SessionStore,
 ) -> Result<Arc<dyn am_applemusic::KeySource>> {
-    let url = config
-        .apple_music
-        .wrapper_url
-        .clone()
-        .or_else(|| session.and_then(|s| s.wrapper_url.clone()))
-        .filter(|u| !u.is_empty());
-    match url {
-        Some(url) => Ok(Arc::new(am_applemusic::WrapperKeySource::new(
-            url,
-            reqwest::Client::new(),
-        ))),
-        None => {
-            tracing::info!("no wrapper configured, using the embedded preshare context");
-            Ok(Arc::new(
-                am_applemusic::EmbeddedKeySource::embedded_binary()
-                    .context("embedded key context")?,
-            ))
-        }
-    }
+    let paths = am_config::Paths::resolve()?;
+    let device_path = paths.data_dir.join("store_device.json");
+    let device_text = std::fs::read_to_string(&device_path).with_context(|| {
+        format!(
+            "stato dispositivo store mancante in {}",
+            device_path.display()
+        )
+    })?;
+    let device = am_auth::adi::State::from_json(&device_text)
+        .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+    Ok(Arc::new(am_applemusic::FpsKeySource::new(
+        reqwest::Client::new(),
+        device,
+        session.clone(),
+        paths.data_dir.join("fps_cert.der"),
+    )))
 }
 
 // -- account commands -----------------------------------------------------
@@ -445,16 +402,15 @@ async fn login(
     let info = am_applemusic::account::validate(&client)
         .await
         .context("l'account non valido")?;
+    let previous_store = store.load().and_then(|session| session.store);
     let mut session = am_applemusic::Session::new(cookie, client.credentials().developer_token);
     session.storefront = Some(info.storefront.clone());
-    session.wrapper_url = config.apple_music.wrapper_url.clone();
+    session.store = previous_store;
     store.save(&session)?;
 
     println!("Accesso riuscito. Storefront: {}", info.storefront);
     println!("Sessione salvata in {}", store.path().display());
-    if session.wrapper_url.is_none() {
-        println!("Nessun wrapper configurato: le chiavi useranno il contesto preshare.");
-    }
+    println!("Il brano si riproduce con FairPlay nativo (SPC/CKC).");
     println!("Prova il percorso con: apple-music-rust --probe <id-brano>");
     Ok(())
 }
@@ -515,19 +471,12 @@ async fn probe(
     if session.needs_refresh(TOKEN_SKEW) {
         client.sign_in().await?;
     }
-    let key_source = build_key_source(config, Some(&session))?;
+    let key_source = build_key_source(store)?;
 
     println!("Sonda su {} ({:.1}s)...", song_id, seconds);
-    let hiro = engine_from_config(config, store);
-    let report = am_applemusic::account::probe(
-        &client,
-        key_source.as_ref(),
-        song_id,
-        seconds,
-        hiro.as_ref(),
-    )
-    .await
-    .context("sonda fallita")?;
+    let report = am_applemusic::account::probe(&client, key_source.clone(), song_id, seconds)
+        .await
+        .context("sonda fallita")?;
     println!("{}", report.summary());
     println!("chiavi: {}", report.key_source);
     println!(
@@ -567,17 +516,15 @@ async fn play_headless(
     if session.needs_refresh(TOKEN_SKEW) {
         client.sign_in().await?;
     }
-    let key_source = build_key_source(config, Some(&session))?;
+    let key_source = build_key_source(store)?;
 
     let source = am_applemusic::AppleTrackSource::open(
         &client,
         song_id,
-        key_source.as_ref(),
+        key_source.clone(),
         None,
         true,
         None,
-        engine_from_config(config, store).as_ref(),
-        |_, _| {},
     )
     .await
     .context("risoluzione del brano fallita")?;
@@ -880,15 +827,16 @@ async fn login_with_password(
         .with_assertion(assertion);
     // The store channel signs its requests with its own device, when that state exists.
     if let Ok(paths) = am_config::Paths::resolve() {
-        let store_path = paths.data_dir.join("hiro/device.json");
+        let store_path = paths.data_dir.join("store_device.json");
         if let Ok(text) = std::fs::read_to_string(&store_path) {
             if let Ok(store) = am_auth::adi::State::from_json(&text) {
                 sign_in = sign_in.with_store_device(store);
             }
         }
-        let session_path = paths.data_dir.join("hiro/store.json");
-        if session_path.is_file() {
-            sign_in = sign_in.with_store_session(session_path.display().to_string());
+        if let Some(saved) = store.load() {
+            if let Some(store_session) = saved.store {
+                sign_in = sign_in.with_store_session(store_session);
+            }
         }
     }
     let outcome = sign_in
@@ -910,8 +858,10 @@ async fn login_with_password(
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?
         }
     };
+    let previous_store = store.load().and_then(|session| session.store);
     let mut session = am_applemusic::Session::new(signed.media_user_token, "pending");
     session.storefront = signed.storefront.clone();
+    session.store = signed.store.clone().or(previous_store);
     // Fetch the developer token before saving, so the stored session is usable at once.
     let config = Config::default();
     let client = build_client(
@@ -932,7 +882,11 @@ async fn login_with_password(
                     .map(|duration| duration.as_secs())
             });
             match am_applemusic::account::validate(&client).await {
-                Ok(info) => println!("Account: {} (storefront {})", info.display_name.unwrap_or_default(), info.storefront),
+                Ok(info) => println!(
+                    "Account: {} (storefront {})",
+                    info.display_name.unwrap_or_default(),
+                    info.storefront
+                ),
                 Err(error) => println!("token salvato, verifica account non riuscita: {error}"),
             }
         }
@@ -950,12 +904,7 @@ fn auth_device_path() -> std::path::PathBuf {
     let data = am_config::Paths::resolve()
         .map(|paths| paths.data_dir)
         .unwrap_or_default();
-    let grandslam = data.join("hiro/grandslam.json");
-    if grandslam.is_file() {
-        grandslam
-    } else {
-        data.join("hiro/device.json")
-    }
+    data.join("auth_device.json")
 }
 
 fn cookie_argument(args: &[String]) -> Result<Option<String>> {
@@ -1008,8 +957,8 @@ USO:
     apple-music-rust [OPZIONI]
 
 OPZIONI:
-    --login             salva una sessione (cookie letto da --cookie, --cookie-file,
-                        AM_COOKIE, cookies.txt o stdin)
+    --login             salva una sessione da cookie (catalogo; per la riproduzione
+                        FairPlay serve --login-password)
     --cookie <valore>   valore del cookie media-user-token
     --cookie-file <f>   file cookies.txt in formato Netscape
     --login-password    accesso con email e password (2FA richiesto)
@@ -1024,7 +973,6 @@ OPZIONI:
     --exclusive         con --play forza l'accesso esclusivo
     --seconds <n>       secondi da decodificare nella sonda (default 2)
     --storefront <XX>   forza lo storefront (due lettere, es. it)
-    --engine <nome>     motore audio: native (default) oppure hiro
     --version, -V       stampa la versione
     --help, -h          mostra questo testo
 

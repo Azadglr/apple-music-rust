@@ -1,137 +1,96 @@
-//! Key sources for FairPlay decryption.
+//! Content-key acquisition for FairPlay Streaming.
 //!
-//! A key source turns an `(adamId, skd://…)` pair into a [`Template`]. Two are
-//! implemented:
-//!
-//! | Source | Context |
-//! |---|---|
-//! | [`WrapperKeySource`] | HTTP service that performs the FairPlay handshake |
-//! | [`EmbeddedKeySource`] | a preshare context baked into the app |
-//!
-//! The embedded one is a **preset**, not a substitute: it is content-independent, so
-//! it is correct only while the service is unavailable. Which source produced a
-//! template is recorded in the fetch outcome, so a wrong-sounding result can be
-//! traced back.
+//! A key source turns `(adamId, skd://…)` into the AES content key and IV returned by
+//! Apple's FPS endpoint. There is one implementation: [`FpsKeySource`], which builds
+//! the SPC, signs the store request with SAP and unwraps the CKC.
 
-use std::time::Duration;
+use std::path::PathBuf;
 
-use am_fairplay::Template;
 use reqwest::Client;
 
 use crate::error::{AppleError, Result};
+use crate::session::SessionStore;
 
-/// Provides decrypt templates.
+pub use am_auth::fps::ContentKey;
+
+/// Provides FairPlay content keys.
 #[async_trait::async_trait]
 pub trait KeySource: Send + Sync {
-    async fn template(&self, adam_id: &str, uri: &str) -> Result<Template>;
+    async fn key(&self, adam_id: &str, uri: &str) -> Result<ContentKey>;
     /// Short description for the diagnostics panel.
     fn describe(&self) -> String;
-    /// Whether one context is reused for every key uri.
-    ///
-    /// The preset is content-independent, so it only holds where Apple uses the
-    /// preshare key; a real key service answers per track.
-    fn content_independent(&self) -> bool {
-        false
-    }
 }
 
-/// wrapper/lite style key endpoint.
-#[derive(Debug, Clone)]
-pub struct WrapperKeySource {
+/// Native FairPlay Streaming key source.
+///
+/// The store session lives in `session.json`; reading it on each request means a new
+/// sign-in takes effect without rebuilding the services. The certificate bundle is
+/// cached next to the session.
+pub struct FpsKeySource {
     http: Client,
-    base: String,
-    timeout: Duration,
+    store_device: am_auth::adi::State,
+    session: SessionStore,
+    cert_path: PathBuf,
+    cert: tokio::sync::OnceCell<Vec<u8>>,
 }
 
-impl WrapperKeySource {
-    pub fn new(base: impl Into<String>, http: Client) -> Self {
+impl FpsKeySource {
+    pub fn new(
+        http: Client,
+        store_device: am_auth::adi::State,
+        session: SessionStore,
+        cert_path: PathBuf,
+    ) -> Self {
         Self {
             http,
-            base: base.into().trim_end_matches('/').to_string(),
-            timeout: Duration::from_secs(20),
+            store_device,
+            session,
+            cert_path,
+            cert: tokio::sync::OnceCell::new(),
         }
     }
 
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
-        self
+    async fn certificate(&self) -> Result<Vec<u8>> {
+        let cached = self
+            .cert
+            .get_or_try_init(|| async {
+                if let Ok(bytes) = std::fs::read(&self.cert_path) {
+                    if !bytes.is_empty() {
+                        return Ok::<Vec<u8>, AppleError>(bytes);
+                    }
+                }
+                let bytes = am_auth::fps::fetch_certificate(&self.http)
+                    .await
+                    .map_err(|error| AppleError::KeySource(error.to_string()))?;
+                if let Some(parent) = self.cert_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&self.cert_path, &bytes);
+                Ok(bytes)
+            })
+            .await?;
+        Ok(cached.clone())
     }
 }
 
 #[async_trait::async_trait]
-impl KeySource for WrapperKeySource {
-    async fn template(&self, adam_id: &str, uri: &str) -> Result<Template> {
-        // Two shapes exist: a `/key` endpoint (wrapper-lite / manager) and the bare root
-        // of the native wrapper's key port. Try both.
-        let mut last = AppleError::KeySource("no key endpoint answered".into());
-        for suffix in ["/key", "/"] {
-            let url = format!("{}{suffix}", self.base);
-            let response = match tokio::time::timeout(
-                self.timeout,
-                self.http
-                    .get(&url)
-                    .query(&[("adamId", adam_id), ("uri", uri)])
-                    .send(),
-            )
+impl KeySource for FpsKeySource {
+    async fn key(&self, adam_id: &str, uri: &str) -> Result<ContentKey> {
+        let session = self
+            .session
+            .load()
+            .ok_or_else(|| AppleError::KeySource("nessuna sessione salvata: accedi".into()))?;
+        let store = session.store.as_ref().ok_or_else(|| {
+            AppleError::KeySource("sessione store assente: accedi con email e password".into())
+        })?;
+        let cert = self.certificate().await?;
+        am_auth::fps::fetch_content_key(&self.http, &self.store_device, store, &cert, adam_id, uri)
             .await
-            {
-                Err(_) => {
-                    last = AppleError::KeySource("key request timed out".into());
-                    continue;
-                }
-                Ok(Err(e)) => {
-                    last = AppleError::from(e);
-                    continue;
-                }
-                Ok(Ok(response)) => response,
-            };
-            if !response.status().is_success() {
-                let status = response.status().as_u16();
-                let body = response.text().await.unwrap_or_default();
-                last = AppleError::Rejected { status, body };
-                continue;
-            }
-            let body = response.text().await?;
-            return Ok(Template::from_key_json(&body)?);
-        }
-        Err(last)
+            .map_err(|error| AppleError::KeySource(error.to_string()))
     }
 
     fn describe(&self) -> String {
-        format!("wrapper {}", self.base)
-    }
-}
-
-/// Preset context baked into the binary.
-#[derive(Debug, Clone)]
-pub struct EmbeddedKeySource {
-    template: Template,
-}
-
-impl EmbeddedKeySource {
-    pub fn new(template: Template) -> Self {
-        Self { template }
-    }
-
-    /// Loads the build-time preset.
-    pub fn embedded_binary() -> Result<Self> {
-        let template = Template::from_key_json(crate::assets::PREFETCH_TEMPLATE_JSON)?;
-        Ok(Self::new(template))
-    }
-}
-
-#[async_trait::async_trait]
-impl KeySource for EmbeddedKeySource {
-    async fn template(&self, _adam_id: &str, _uri: &str) -> Result<Template> {
-        Ok(self.template.clone())
-    }
-
-    fn describe(&self) -> String {
-        "embedded preshare context".to_string()
-    }
-
-    fn content_independent(&self) -> bool {
-        true
+        "FairPlay nativo (SPC/CKC)".to_string()
     }
 }
 
@@ -139,25 +98,23 @@ impl KeySource for EmbeddedKeySource {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn embedded_source_returns_the_preset() {
-        let source = EmbeddedKeySource::embedded_binary().expect("preset");
-        let a = source
-            .template("anything", "skd://x;c23")
-            .await
-            .expect("template");
-        assert_eq!(a.ctx.len(), am_fairplay::CTX_SIZE);
-        let b = source
-            .template("anything", "skd://x;c23")
-            .await
-            .expect("template");
-        assert_eq!(a.ctx, b.ctx);
-    }
-
     #[test]
-    fn wrapper_describes_itself() {
-        let http = Client::new();
-        let s = WrapperKeySource::new("http://127.0.0.1:12340/", http);
-        assert!(s.describe().starts_with("wrapper http://127.0.0.1:12340"));
+    fn key_source_describes_itself() {
+        let source = FpsKeySource::new(
+            Client::new(),
+            am_auth::adi::State {
+                profile_data: Vec::new(),
+                secondary: Vec::new(),
+                encrypted_seed: Vec::new(),
+                routing_info: None,
+                local_user_hash: None,
+                device_id: None,
+                guid: None,
+                user_agent: None,
+            },
+            SessionStore::new(PathBuf::from("missing.json")),
+            PathBuf::from("cert.der"),
+        );
+        assert!(source.describe().contains("FairPlay"));
     }
 }

@@ -124,9 +124,10 @@ name = "am-applemusic"
 version = "0.1.0"
 dependencies = [
  "am-audio",
+ "am-auth",
  "am-config",
  "am-core",
- "am-fairplay",
+ "am-fps",
  "am-output",
  "anyhow",
  "async-trait",
@@ -139,6 +140,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "symphonia",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -169,6 +171,7 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "am-core",
+ "am-fps",
  "anyhow",
  "base64 0.22.1",
  "hmac",
@@ -246,9 +249,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "am-fairplay"
+name = "am-fps"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "num-bigint",
+ "num-traits",
+ "rand 0.8.8",
+ "sha1",
+ "sha2",
  "thiserror 2.0.21",
 ]
 
@@ -312,6 +321,7 @@ dependencies = [
  "am-local",
  "am-platform",
  "am-ui",
+ "async-trait",
  "hound",
  "parking_lot 0.12.5",
  "tempfile",

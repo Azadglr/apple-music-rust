@@ -7,8 +7,9 @@
 //! 1. the init segment is downloaded and its `enca` sample entry is retyped to `alac`
 //!    (the `sinf` child is dropped with it, since the samples are about to be clear);
 //! 2. every audio fragment is downloaded by byte range, each `trun` sample is
-//!    decrypted with the track template, the encryption boxes (`senc`, `saiz`,
-//!    `saio`, `sbgp`, `sgpd`, `pssh`) are removed and the offsets adjusted.
+//!    decrypted with the FairPlay content key and its `senc` IV/subsample map, the
+//!    encryption boxes (`senc`, `saiz`, `saio`, `sbgp`, `sgpd`, `pssh`) are removed
+//!    and the offsets adjusted.
 //!
 //! Why `saio`: the sample offsets in `trun` are relative to the *mdat* payload, and
 //! removing bytes from the `moof` shifts every one of them. Recomputing them is the
@@ -23,7 +24,6 @@ use tokio::io::AsyncWriteExt;
 use url::Url;
 
 use am_core::SourceQuality;
-use am_fairplay::Template;
 
 use crate::error::{AppleError, Result};
 use crate::fmp4;
@@ -37,9 +37,6 @@ pub struct FetchReport {
     pub samples: usize,
     pub quality: SourceQuality,
     pub key_source: String,
-    /// True when every fragment reused one context although the track needs per-key
-    /// contexts: only the first fragment is then guaranteed correct.
-    pub preshare_partial: bool,
 }
 
 /// Everything the fetcher needs.
@@ -56,37 +53,43 @@ pub struct FetchJob<'a> {
     pub prefer_high_res: bool,
 }
 
-/// Downloads and decrypts one track into `out_path`.
-pub async fn fetch_track(
-    job: &FetchJob<'_>,
-    out_path: &Path,
-    mut on_progress: impl FnMut(u64, Option<u64>),
-) -> Result<FetchReport> {
-    // 1. master playlist -> rendition.
-    let master_text = get_text(&job.http, &job.master_url).await?;
+/// The playlist chain plus the clear init segment and its encryption metadata.
+pub struct PreparedPlaylist {
+    pub quality: SourceQuality,
+    pub media: MediaPlaylist,
+    pub media_base: Url,
+    /// Clear init segment (retyped and with the real total duration).
+    pub init: Vec<u8>,
+    pub tencs: std::collections::HashMap<u32, fmp4::Tenc>,
+    pub duration: std::time::Duration,
+}
+
+/// Resolves the best rendition, its media playlist and the init segment.
+pub async fn prepare_playlist(
+    http: &Client,
+    master_url: &str,
+    quality: Option<&SourceQuality>,
+    prefer_high_res: bool,
+) -> Result<PreparedPlaylist> {
+    let master_text = get_text(http, master_url).await?;
     let master = manifest::parse_master(&master_text);
     manifest::validate(&master)?;
-
-    let chosen = match &job.quality {
-        Some(q) => {
-            let found = master
-                .renditions
-                .iter()
-                .find(|r| r.quality == *q)
-                .ok_or_else(|| {
-                    AppleError::NoRendition(format!("{} not in manifest", q.codec.as_str()))
-                })?;
-            found.clone()
-        }
-        None => manifest::select_rendition(&master, job.prefer_high_res)
+    let chosen = match quality {
+        Some(q) => master
+            .renditions
+            .iter()
+            .find(|r| r.quality == *q)
+            .cloned()
+            .ok_or_else(|| {
+                AppleError::NoRendition(format!("{} not in manifest", q.codec.as_str()))
+            })?,
+        None => manifest::select_rendition(&master, prefer_high_res)
             .cloned()
             .ok_or_else(|| AppleError::NoRendition("no rendition".into()))?,
     };
-
-    // 2. media playlist.
-    let master_base = Url::parse(&job.master_url)?;
+    let master_base = Url::parse(master_url)?;
     let rendition_url = resolve(&master_base, &chosen.uri)?;
-    let media_text = get_text(&job.http, &rendition_url).await?;
+    let media_text = get_text(http, &rendition_url).await?;
     let media_base = Url::parse(&rendition_url)?;
     let media = manifest::parse_media(&media_text);
     if media.segments.is_empty() {
@@ -94,101 +97,175 @@ pub async fn fetch_track(
             "media playlist has no segments".into(),
         ));
     }
-
-    // 3. templates, resolved lazily per key and cached.
-    let mut templates: std::collections::HashMap<String, Template> =
-        std::collections::HashMap::new();
-
-    // 4. init segment, retyped once.
     let mut init = Vec::new();
+    let mut tencs = std::collections::HashMap::new();
     if let Some(map) = &media.map {
-        let raw = get_range(&job.http, &resolve(&media_base, map)?, media.map_range).await?;
+        let raw = get_range(http, &resolve(&media_base, map)?, media.map_range).await?;
         let entry = fmp4::parse_init(&raw)?;
+        if entry.encrypted {
+            tencs = fmp4::parse_tenc_entries(&raw)?;
+        }
         let target = alac_fourcc(entry.format)?;
         let retyped = fmp4::retype_init(&raw, target, true)?;
-        // The init only declares one fragment length; publish the real duration.
-        let total: f64 = media.segments.iter().filter_map(|s| s.duration).sum();
-        init = fmp4::patch_durations(&retyped, total)?;
+        let total_seconds: f64 = media.segments.iter().filter_map(|s| s.duration).sum();
+        init = fmp4::patch_durations(&retyped, total_seconds)?;
     }
+    let total_seconds: f64 = media.segments.iter().filter_map(|s| s.duration).sum();
+    Ok(PreparedPlaylist {
+        quality: chosen.quality,
+        media,
+        media_base,
+        init,
+        tencs,
+        duration: std::time::Duration::from_secs_f64(total_seconds.max(0.0)),
+    })
+}
 
-    // 5. fragments.
-    let total = media.segments.len();
+/// Downloads and decrypts one track into `out_path`.
+pub async fn fetch_track(
+    job: &FetchJob<'_>,
+    out_path: &Path,
+    mut on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<FetchReport> {
+    let prepared = prepare_playlist(
+        &job.http,
+        &job.master_url,
+        job.quality.as_ref(),
+        job.prefer_high_res,
+    )
+    .await?;
+    let mut keys: std::collections::HashMap<String, am_auth::fps::ContentKey> =
+        std::collections::HashMap::new();
     let mut report = FetchReport {
         bytes: 0,
         fragments: 0,
         samples: 0,
-        quality: chosen.quality,
+        quality: prepared.quality,
         key_source: job.keys.describe(),
-        preshare_partial: false,
     };
-    let mut foreign_keys = 0usize;
-    // Judge from the playlist, not from the fragments actually downloaded: a one second
-    // probe never reaches the second segment, yet the track still needs per-key contexts.
-    let playlist_needs_per_key = media
-        .segments
-        .iter()
-        .any(|s| s.key.as_deref() != Some(crate::manifest::PRESHARE_URI));
-
     let mut file = tokio::fs::File::create(out_path).await?;
-    file.write_all(&init).await?;
-    report.bytes += init.len() as u64;
+    file.write_all(&prepared.init).await?;
+    report.bytes += prepared.init.len() as u64;
 
-    for (index, segment) in media.segments.iter().enumerate() {
-        let raw = get_segment(&job.http, segment, &media_base).await?;
-        let Some((fragment, _end)) = fmp4::parse_fragment(&raw, 0)? else {
-            break;
-        };
-        let template = match &segment.key {
+    for segment in &prepared.media.segments {
+        let raw = get_segment(&job.http, segment, &prepared.media_base).await?;
+        let key = match &segment.key {
             Some(key) => {
-                if key != crate::manifest::PRESHARE_URI {
-                    foreign_keys += 1;
+                if !keys.contains_key(key) {
+                    let content = job.keys.key(&job.adam_id, key).await?;
+                    keys.insert(key.clone(), content);
                 }
-                if !templates.contains_key(key) {
-                    let template = job.keys.template(&job.adam_id, key).await?;
-                    templates.insert(key.clone(), template);
-                }
-                templates.get(key)
+                keys.get(key).cloned()
             }
             None => None,
         };
-        let Some(template) = template else {
+        let Some(key) = key else {
             // No key for this fragment: write it through untouched.
             file.write_all(&raw).await?;
             report.fragments += 1;
             continue;
         };
-
-        // Decrypt each sample in place.
-        let mut payload: Vec<u8> = Vec::with_capacity(fragment.mdat_len);
-        let mut remaining = fragment.mdat_len;
-        let mut cursor = fragment.mdat_payload;
-        for size in &fragment.sample_sizes {
-            let len = usize::try_from(*size)
-                .map_err(|_| AppleError::Manifest("sample too large".into()))?;
-            let take = len.min(remaining);
-            let sample = &raw[cursor..cursor + take];
-            let plain = am_fairplay::decrypt(template, sample);
-            payload.extend_from_slice(&plain);
-            cursor += take;
-            remaining -= take;
-            report.samples += 1;
-        }
-        let rebuilt = rewrite_fragment(&raw[..], &fragment, &payload)?;
-        file.write_all(&rebuilt).await?;
-        report.bytes += rebuilt.len() as u64;
-        report.fragments += 1;
+        let decrypted = decrypt_segment(&raw, &key, &prepared.tencs)?;
+        file.write_all(&decrypted.bytes).await?;
+        report.bytes += decrypted.bytes.len() as u64;
+        report.fragments += decrypted.fragments;
+        report.samples += decrypted.samples;
 
         on_progress(report.bytes, job.max_bytes);
         if job.max_bytes.is_some_and(|m| report.bytes >= m) {
             break;
         }
-        tracing::debug!(?index, ?total, "segment decrypted");
+        tracing::debug!(
+            segments = prepared.media.segments.len(),
+            "segment decrypted"
+        );
     }
 
     file.flush().await?;
-    report.preshare_partial =
-        job.keys.content_independent() && (foreign_keys > 0 || playlist_needs_per_key);
     Ok(report)
+}
+
+/// Clear bytes of one media segment plus what was inside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecryptedSegment {
+    pub bytes: Vec<u8>,
+    pub fragments: usize,
+    pub samples: usize,
+}
+
+/// Decrypts every `moof`+`mdat` fragment of one media segment.
+pub fn decrypt_segment(
+    raw: &[u8],
+    key: &am_auth::fps::ContentKey,
+    tencs: &std::collections::HashMap<u32, fmp4::Tenc>,
+) -> Result<DecryptedSegment> {
+    let mut out = Vec::with_capacity(raw.len());
+    let mut cursor = 0usize;
+    let mut fragments = 0usize;
+    let mut samples = 0usize;
+    loop {
+        let Some((fragment, next)) = fmp4::parse_fragment(raw, cursor)? else {
+            break;
+        };
+        let tenc = tencs
+            .get(&fragment.sample_description_index)
+            .or_else(|| tencs.values().next())
+            .ok_or_else(|| AppleError::Manifest("missing tenc for encrypted segment".into()))?;
+        let senc_entries = match fragment.senc {
+            Some((start, len)) => fmp4::parse_senc_entries(raw, start, len, tenc.iv_size)?,
+            None => Vec::new(),
+        };
+        let mut payload: Vec<u8> = Vec::with_capacity(fragment.mdat_len);
+        let mut remaining = fragment.mdat_len;
+        let mut data_cursor = fragment.mdat_payload;
+        for (sample_index, size) in fragment.sample_sizes.iter().enumerate() {
+            let len = usize::try_from(*size)
+                .map_err(|_| AppleError::Manifest("sample too large".into()))?;
+            let take = len.min(remaining);
+            let sample = &raw[data_cursor..data_cursor + take];
+            let senc = senc_entries.get(sample_index);
+            let sample_iv: Vec<u8> = match senc {
+                Some(entry) if !entry.iv.is_empty() => entry.iv.clone(),
+                _ => key.iv.to_vec(),
+            };
+            let subsamples: Vec<(usize, usize)> = senc
+                .map(|entry| {
+                    entry
+                        .subsamples
+                        .iter()
+                        .map(|(clear, encrypted)| (*clear as usize, *encrypted as usize))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let plain = am_fps::cbcs::decrypt_subsamples(
+                sample,
+                &key.key,
+                &sample_iv,
+                &subsamples,
+                tenc.crypt_blocks,
+                tenc.skip_blocks,
+            )
+            .map_err(|error| AppleError::FairPlay(error.to_string()))?;
+            payload.extend_from_slice(&plain);
+            data_cursor += take;
+            remaining -= take;
+            samples += 1;
+        }
+        out.extend(rewrite_fragment(raw, &fragment, &payload)?);
+        fragments += 1;
+        if next <= cursor || next >= raw.len() {
+            break;
+        }
+        cursor = next;
+    }
+    if fragments == 0 {
+        return Err(AppleError::Manifest("segment has no fragment".into()));
+    }
+    Ok(DecryptedSegment {
+        bytes: out,
+        fragments,
+        samples,
+    })
 }
 
 /// Picks the fourcc to retype an entry to.
@@ -208,7 +285,7 @@ fn resolve(base: &Url, uri: &str) -> Result<String> {
     Ok(base.join(uri)?.to_string())
 }
 
-async fn get_segment(http: &Client, segment: &Segment, base: &Url) -> Result<Bytes> {
+pub(crate) async fn get_segment(http: &Client, segment: &Segment, base: &Url) -> Result<Bytes> {
     let url = resolve(base, &segment.uri)?;
     get_range(http, &url, segment.range).await
 }
@@ -422,6 +499,7 @@ mod tests {
             mdat_payload: 0,
             mdat_len: 0,
             senc: None,
+            sample_description_index: 1,
         };
         let out = rewrite_fragment(&[], &fragment, &[1, 2, 3]).expect("rewrite");
         assert_eq!(out.len(), 8 + 3);

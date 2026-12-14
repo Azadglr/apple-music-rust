@@ -101,14 +101,8 @@ impl AudioConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct AppleMusicConfig {
     pub storefront: Option<String>,
-    /// Which engine resolves the audio: `native` (HLS + FairPlay) or `hiro`.
-    pub engine: String,
     /// Language for catalog metadata (`l=` parameter).
     pub language: String,
-    /// Where key templates come from.
-    pub key_source: String,
-    /// Base url of the key source when `key_source = "wrapper"`.
-    pub wrapper_url: Option<String>,
     /// Download concurrency for parallel byte ranges.
     pub download_concurrency: u8,
     /// Refresh the developer token this many seconds before expiry.
@@ -121,10 +115,7 @@ impl Default for AppleMusicConfig {
     fn default() -> Self {
         Self {
             storefront: None,
-            engine: "auto".to_string(),
             language: "en-US".to_string(),
-            key_source: "wrapper".to_string(),
-            wrapper_url: None,
             download_concurrency: 4,
             token_refresh_skew: 600,
             prefer_high_res: true,
@@ -327,7 +318,7 @@ impl Config {
                 Self::default(),
                 vec![format!("cannot read {}: {e}", path.display())],
             ),
-            Ok(text) => match toml::from_str::<Config>(&text) {
+            Ok(text) => match toml::from_str::<Config>(&drop_legacy_apple_keys(&text)) {
                 Ok(mut cfg) => {
                     let (audio, clamped) = cfg.audio.clone().normalized();
                     if clamped {
@@ -350,9 +341,11 @@ impl Config {
             path: path.to_path_buf(),
             source,
         })?;
-        let mut cfg: Config = toml::from_str(&text).map_err(|source| ConfigError::Parse {
-            path: path.to_path_buf(),
-            source: Box::new(source),
+        let mut cfg: Config = toml::from_str(&drop_legacy_apple_keys(&text)).map_err(|source| {
+            ConfigError::Parse {
+                path: path.to_path_buf(),
+                source: Box::new(source),
+            }
         })?;
         cfg.audio = cfg.audio.normalized().0;
         Ok(cfg)
@@ -382,6 +375,21 @@ impl Config {
             source,
         })
     }
+}
+
+/// Removes the old `apple_music.engine`, `key_source` and `wrapper_url` keys so an
+/// existing configuration keeps loading after the native FairPlay rewrite.
+fn drop_legacy_apple_keys(text: &str) -> String {
+    text.lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            match trimmed.split_once('=') {
+                Some((key, _)) => !matches!(key.trim(), "engine" | "key_source" | "wrapper_url"),
+                None => true,
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Validates that an exclusive-mode request can be honoured.
@@ -457,6 +465,19 @@ mod tests {
         let (cfg, warnings) = Config::load(&dir.path().join("nope.toml"));
         assert_eq!(cfg, Config::default());
         assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn legacy_apple_keys_are_ignored() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(
+            &path,
+            "[apple_music]\nengine = \"hiro\"\nkey_source = \"wrapper\"\nwrapper_url = \"http://x\"\nlanguage = \"it\"\n",
+        )
+        .expect("write");
+        let cfg = Config::load_strict(&path).expect("legacy config loads");
+        assert_eq!(cfg.apple_music.language, "it");
     }
 
     #[test]

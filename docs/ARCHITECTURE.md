@@ -8,7 +8,8 @@ conosce un livello superiore.
 ```
 am-app
  └── am-ui
-      └── am-catalog ──> am-applemusic ──> am-fairplay
+      └── am-catalog ──> am-applemusic ──> am-fps
+           │                  └──────────> am-auth (sessione Store + FPS)
            │                  └──────────> am-audio ──> am-output
            └── am-db              └──────> am-analysis / am-automix
  └── am-platform / am-config / am-meta / am-local
@@ -39,11 +40,11 @@ UI: play(track)
   └─ Apple   → AppleTrackSource::open (async)
                  ├─ client.song(id)            → manifest enhancedHls
                  ├─ manifest::select_rendition → resa misurata
-                 ├─ KeySource::template        → contesto FairPlay
-                 ├─ GET init + range segmenti
-                 ├─ fmp4::parse_fragment + am_fairplay::decrypt
-                 └─ file fMP4 in chiaro (temp)
-Engine::load(source)
+                 ├─ KeySource::key             → chiave+IV da SPC/CKC
+                 ├─ init + range dei segmenti
+                 ├─ fmp4::parse_fragment + am_fps::cbcs
+                 └─ canale limitato di frammenti fMP4 in chiaro
+Engine::load(source)              (parte dopo il primo frammento)
   ├─ diagnostics::plan  → verdetto e limitazioni
   ├─ ensure_sink        → WASAPI esclusivo / ALSA hw / condiviso
   ├─ decoder thread     → ring buffer lock-free
@@ -85,16 +86,17 @@ trait TrackSource: Send + 'static {
 }
 ```
 
-`FileTrackSource` (Symphonia) e `AppleTrackSource` (fetch + decifratura + file temp)
-sono implementazioni. Un domani, un decoder DSD o un tester di rete si aggiungono qui
-senza toccare il resto.
+`FileTrackSource` (Symphonia, anche su stream non seekable) e `AppleTrackSource`
+(streaming HLS + FairPlay + seek per segmento) sono implementazioni. Un domani, un
+decoder DSD o un tester di rete si aggiungono qui senza toccare il resto.
 
 ## FairPlay
 
-`am-fairplay` è Temari vendorizzato: un confine `(template, ciphertext) → plaintext`.
-Tutto il resto — trasporto, cache, rinnovo, struttura del manifest — resta fuori. Il
-template arriva da un `KeySource`: `WrapperKeySource` (rete) o `EmbeddedKeySource`
-(contesto preshare incorporato). Il crate non fa rete e non decide politiche.
+`am-fps` implementa il protocollo FairPlay Streaming in Rust puro: costruzione dell'SPC
+v2, decodifica del CKC, derivazione della chiave di sessione e decifratura `cbcs`
+(AES-128-CBC, sottocampioni `senc`/`tenc`). `am-auth` firma la richiesta FPS con la
+sessione Store e la SAP; `am-applemusic` risolve le chiavi per URI e le passa al
+decoder. Dettagli e vettori di riferimento sono nei test di `am-fps`.
 
 ## Errori
 

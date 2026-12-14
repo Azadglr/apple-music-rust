@@ -1,0 +1,72 @@
+//! The authenticated store session (dsid + password token + cookies).
+//!
+//! This is what the store and FairPlay key endpoints need. The media-user-token
+//! stored by the catalog session is a different credential and is not enough here.
+
+use serde::{Deserialize, Serialize};
+
+/// An authenticated Apple store session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreSession {
+    /// Store GUID used at login and for FPS requests.
+    pub guid: String,
+    /// `dsPersonId`.
+    pub dsid: String,
+    /// Store password token (`X-Token`).
+    pub password_token: String,
+    /// Storefront header (`143450-2,31`).
+    pub storefront: String,
+    /// Cookie header for the play/audio host, when known.
+    #[serde(default)]
+    pub cookie: Option<String>,
+}
+
+impl StoreSession {
+    pub fn new(
+        guid: impl Into<String>,
+        dsid: impl Into<String>,
+        password_token: impl Into<String>,
+        storefront: impl Into<String>,
+    ) -> Self {
+        Self {
+            guid: guid.into(),
+            dsid: dsid.into(),
+            password_token: password_token.into(),
+            storefront: storefront.into(),
+            cookie: None,
+        }
+    }
+
+    pub fn with_cookie(mut self, cookie: impl Into<String>) -> Self {
+        let cookie = cookie.into();
+        self.cookie = (!cookie.is_empty()).then_some(cookie);
+        self
+    }
+
+    /// Safe to print.
+    pub fn redacted(&self) -> String {
+        format!(
+            "guid={}… dsid={} storefront={} token={}…",
+            self.guid.chars().take(8).collect::<String>(),
+            self.dsid,
+            self.storefront,
+            self.password_token.chars().take(6).collect::<String>()
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_through_json() {
+        let session = StoreSession::new("guid", "123", "abcdef-s3cr3t-value", "143450-2,31")
+            .with_cookie("X-Dsid=123; X-Token=abcdef-s3cr3t-value");
+        let text = serde_json::to_string(&session).unwrap();
+        let back: StoreSession = serde_json::from_str(&text).unwrap();
+        assert_eq!(session, back);
+        assert!(back.redacted().contains("143450-2,31"));
+        assert!(!back.redacted().contains("s3cr3t"));
+    }
+}

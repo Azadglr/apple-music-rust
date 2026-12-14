@@ -10,6 +10,8 @@
 //! parser has to hand it exact lengths — a wrong size decrypts the wrong bytes
 //! silently instead of erroring.
 
+use std::collections::HashMap;
+
 use crate::error::{AppleError, Result};
 
 /// Four-character box type.
@@ -184,6 +186,227 @@ fn alac_child(body: &[u8], from: usize) -> Option<Vec<u8>> {
         .into_iter()
         .find(|b| b.fourcc == *b"alac")
         .map(|b| body[b.start..b.end()].to_vec())
+}
+
+/// `tenc` box contents: sample encryption pattern and constant IV.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tenc {
+    pub is_protected: bool,
+    pub iv_size: u8,
+    pub kid: [u8; 16],
+    pub crypt_blocks: u8,
+    pub skip_blocks: u8,
+    pub constant_iv: Vec<u8>,
+}
+
+/// One `senc` entry: optional per-sample IV plus optional subsample map.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SencEntry {
+    pub iv: Vec<u8>,
+    pub subsamples: Vec<(u16, u32)>,
+}
+
+fn boxes_fill_exactly(data: &[u8], start: usize, end: usize) -> bool {
+    if start + 8 > end {
+        return false;
+    }
+    let mut offset = start;
+    let mut count = 0usize;
+    while offset + 8 <= end {
+        let size = u32::from_be_bytes([
+            data[offset],
+            data[offset + 1],
+            data[offset + 2],
+            data[offset + 3],
+        ]) as usize;
+        let (header, size) = if size == 1 {
+            if offset + 16 > end {
+                return false;
+            }
+            (
+                16,
+                u64::from_be_bytes([
+                    data[offset + 8],
+                    data[offset + 9],
+                    data[offset + 10],
+                    data[offset + 11],
+                    data[offset + 12],
+                    data[offset + 13],
+                    data[offset + 14],
+                    data[offset + 15],
+                ]) as usize,
+            )
+        } else if size == 0 {
+            return false;
+        } else {
+            (8, size)
+        };
+        if size < header || offset + size > end {
+            return false;
+        }
+        let fourcc = &data[offset + 4..offset + 8];
+        if !fourcc.iter().all(|byte| (0x20..=0x7e).contains(byte)) {
+            return false;
+        }
+        count += 1;
+        offset += size;
+    }
+    offset == end && count > 0
+}
+
+/// First offset after the fixed fields of an audio/video sample entry.
+fn sample_entry_child_start(data: &[u8], fourcc: FourCc, payload: usize, end: usize) -> usize {
+    let video = fourcc == *b"encv" || fourcc == *b"avc1";
+    let candidates: &[usize] = if video { &[78, 8] } else { &[28, 44, 64, 8] };
+    for skip in candidates {
+        let position = payload + skip;
+        if position + 8 > end {
+            continue;
+        }
+        if boxes_fill_exactly(data, position, end) {
+            return position;
+        }
+    }
+    let start = payload + 8;
+    if end > 7 {
+        for position in start..(end - 7) {
+            if boxes_fill_exactly(data, position, end) {
+                return position;
+            }
+        }
+    }
+    payload + if video { 78 } else { 28 }
+}
+
+fn decode_tenc(payload: &[u8]) -> Result<Tenc> {
+    if payload.len() < 24 {
+        return Err(AppleError::Manifest("tenc too short".into()));
+    }
+    let version = payload[0];
+    let pattern = if version > 0 { payload[5] } else { 0 };
+    let is_protected = payload[6] != 0;
+    let iv_size = payload[7];
+    let mut kid = [0u8; 16];
+    kid.copy_from_slice(&payload[8..24]);
+    let mut constant_iv = Vec::new();
+    if is_protected && iv_size == 0 && payload.len() > 24 {
+        let length = payload[24] as usize;
+        if payload.len() < 25 + length {
+            return Err(AppleError::Manifest("tenc constant IV truncated".into()));
+        }
+        constant_iv.extend_from_slice(&payload[25..25 + length]);
+    }
+    Ok(Tenc {
+        is_protected,
+        iv_size,
+        kid,
+        crypt_blocks: (pattern >> 4) & 0x0f,
+        skip_blocks: pattern & 0x0f,
+        constant_iv,
+    })
+}
+
+/// Returns the `tenc` box of every protected sample entry, keyed by the 1-based
+/// sample description index.
+pub fn parse_tenc_entries(init: &[u8]) -> Result<HashMap<u32, Tenc>> {
+    let moov = boxes(init, 0, init.len())?
+        .into_iter()
+        .find(|b| b.fourcc == *b"moov")
+        .ok_or_else(|| AppleError::Manifest("no moov box".into()))?;
+    let trak =
+        descend(init, &moov, *b"trak").ok_or_else(|| AppleError::Manifest("no trak".into()))?;
+    let mdia =
+        descend(init, &trak, *b"mdia").ok_or_else(|| AppleError::Manifest("no mdia".into()))?;
+    let minf =
+        descend(init, &mdia, *b"minf").ok_or_else(|| AppleError::Manifest("no minf".into()))?;
+    let stbl =
+        descend(init, &minf, *b"stbl").ok_or_else(|| AppleError::Manifest("no stbl".into()))?;
+    let stsd =
+        descend(init, &stbl, *b"stsd").ok_or_else(|| AppleError::Manifest("no stsd".into()))?;
+    if stsd.body_len < 8 {
+        return Err(AppleError::Manifest("stsd too short".into()));
+    }
+    let entries = boxes(init, stsd.start + stsd.header_len + 8, stsd.end())?;
+    let mut found = HashMap::new();
+    for (index, entry) in entries.into_iter().enumerate() {
+        let child_start = sample_entry_child_start(
+            init,
+            entry.fourcc,
+            entry.start + entry.header_len,
+            entry.end(),
+        );
+        let children = boxes(init, child_start, entry.end())?;
+        for sinf in children.iter().filter(|b| b.fourcc == *b"sinf") {
+            let sinf_children = boxes(init, sinf.start + sinf.header_len, sinf.end())?;
+            for schi in sinf_children.iter().filter(|b| b.fourcc == *b"schi") {
+                let schi_children = boxes(init, schi.start + schi.header_len, schi.end())?;
+                for tenc in schi_children.iter().filter(|b| b.fourcc == *b"tenc") {
+                    found.insert((index + 1) as u32, decode_tenc(tenc.body(init))?);
+                }
+            }
+        }
+    }
+    if found.is_empty() {
+        return Err(AppleError::Manifest("no tenc box".into()));
+    }
+    Ok(found)
+}
+
+/// Parses the `senc` payload into per-sample IVs and subsample ranges.
+pub fn parse_senc_entries(
+    data: &[u8],
+    start: usize,
+    len: usize,
+    iv_size: u8,
+) -> Result<Vec<SencEntry>> {
+    if start + len > data.len() {
+        return Err(AppleError::Manifest("senc outside segment".into()));
+    }
+    let payload = &data[start..start + len];
+    if payload.len() < 8 {
+        return Ok(Vec::new());
+    }
+    let flags = u32::from_be_bytes([0, payload[1], payload[2], payload[3]]);
+    let count = u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
+    let mut position = 8usize;
+    let mut entries = Vec::with_capacity(count);
+    for _ in 0..count {
+        let mut iv = Vec::new();
+        if iv_size > 0 {
+            let size = usize::from(iv_size);
+            if position + size > payload.len() {
+                return Err(AppleError::Manifest("senc IV truncated".into()));
+            }
+            iv.extend_from_slice(&payload[position..position + size]);
+            position += size;
+        }
+        let mut subsamples = Vec::new();
+        if flags & 0x2 != 0 {
+            if position + 2 > payload.len() {
+                return Err(AppleError::Manifest(
+                    "senc subsample count truncated".into(),
+                ));
+            }
+            let count = u16::from_be_bytes([payload[position], payload[position + 1]]) as usize;
+            position += 2;
+            for _ in 0..count {
+                if position + 6 > payload.len() {
+                    return Err(AppleError::Manifest("senc subsample truncated".into()));
+                }
+                let clear = u16::from_be_bytes([payload[position], payload[position + 1]]);
+                let encrypted = u32::from_be_bytes([
+                    payload[position + 2],
+                    payload[position + 3],
+                    payload[position + 4],
+                    payload[position + 5],
+                ]);
+                position += 6;
+                subsamples.push((clear, encrypted));
+            }
+        }
+        entries.push(SencEntry { iv, subsamples });
+    }
+    Ok(entries)
 }
 
 /// Retypes `enca` to `alac` (or another codec) and strips the `sinf` child.
@@ -368,6 +591,8 @@ pub struct Fragment {
     pub mdat_len: usize,
     /// Offset of the `senc` body, when the fragment is encrypted.
     pub senc: Option<(usize, usize)>,
+    /// Sample description index from `tfhd` (1-based).
+    pub sample_description_index: u32,
 }
 
 /// Parses the next `moof`+`mdat` pair starting at `start`.
@@ -389,7 +614,7 @@ pub fn parse_fragment(data: &[u8], start: usize) -> Result<Option<(Fragment, usi
     let trun_body = trun.body(data);
     let (mut sample_sizes, data_offset) = parse_trun(trun_body)?;
     let tfhd_body = tfhd.body(data);
-    let (base_data_offset, default_sample_size) = parse_tfhd(tfhd_body);
+    let (base_data_offset, default_sample_size, sample_description_index) = parse_tfhd(tfhd_body);
     if default_sample_size != 0 {
         for size in &mut sample_sizes {
             if *size == 0 {
@@ -422,6 +647,7 @@ pub fn parse_fragment(data: &[u8], start: usize) -> Result<Option<(Fragment, usi
             mdat_payload: mdat_box.start + mdat_box.header_len,
             mdat_len: mdat_box.body_len,
             senc,
+            sample_description_index,
         },
         mdat_box.end(),
     )))
@@ -479,15 +705,15 @@ fn parse_trun(body: &[u8]) -> Result<(Vec<u32>, usize)> {
 /// Reads `base_data_offset` and `default_sample_size` from a `tfhd` body.
 ///
 /// Layout: version/flags, track_ID, then the optional fields in flag order.
-fn parse_tfhd(body: &[u8]) -> (Option<usize>, u32) {
+fn parse_tfhd(body: &[u8]) -> (Option<usize>, u32, u32) {
     if body.len() < 8 {
-        return (None, 0);
+        return (None, 0, 1);
     }
     let flags = u32::from_be_bytes([body[0], body[1], body[2], body[3]]);
     let mut off = 8; // version/flags + track_ID
     let base = if flags & 0x1 != 0 {
         if off + 8 > body.len() {
-            return (None, 0);
+            return (None, 0, 1);
         }
         let value = u64::from_be_bytes([
             body[off],
@@ -504,7 +730,12 @@ fn parse_tfhd(body: &[u8]) -> (Option<usize>, u32) {
     } else {
         None
     };
+    let mut description_index = 1;
     if flags & 0x2 != 0 {
+        if off + 4 <= body.len() {
+            description_index =
+                u32::from_be_bytes([body[off], body[off + 1], body[off + 2], body[off + 3]]);
+        }
         off += 4;
     }
     if flags & 0x8 != 0 {
@@ -515,7 +746,7 @@ fn parse_tfhd(body: &[u8]) -> (Option<usize>, u32) {
     } else {
         0
     };
-    (base, default_size)
+    (base, default_size, description_index)
 }
 
 #[cfg(test)]

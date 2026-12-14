@@ -26,8 +26,8 @@ pub enum AppleError {
     Manifest(String),
     #[error("byte range {start}+{len} is invalid for a {total} byte file")]
     BadRange { start: u64, len: u64, total: u64 },
-    #[error("decryption: {0}")]
-    Decrypt(#[from] am_fairplay::TemplateError),
+    #[error("FairPlay: {0}")]
+    FairPlay(String),
     #[error("key source: {0}")]
     KeySource(String),
     #[error("io: {0}")]

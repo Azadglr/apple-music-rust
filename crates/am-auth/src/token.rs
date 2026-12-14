@@ -4,7 +4,12 @@ use crate::AuthError;
 
 use reqwest::cookie::CookieStore as _;
 
+use crate::store::StoreSession;
+
 const FAST: &str = "https://auth.itunes.apple.com/auth/v1/native";
+const FAST_NATIVE: &str = "https://auth.itunes.apple.com/auth/v1/native/fast";
+const WINDOWS_AGENT: &str = "AMPLibraryAgent/1.7 (Windows 10.0.26300 x64; x64) \
+Chromium/158.0.4370.45 build/156 (dt:2)";
 
 fn escape(value: &str) -> String {
     value
@@ -44,6 +49,41 @@ fn body(email: &str, password: &str, guid: &str) -> String {
     out
 }
 
+/// Store fast-login payload: the PET token replaces the account password.
+fn fast_body(email: &str, pet: &str, guid: &str) -> String {
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+<plist version=\"1.0\">\n<dict>\n",
+    );
+    out.push_str(&format!(
+        "\t<key>appleId</key>\n\t<string>{}</string>\n",
+        escape(email)
+    ));
+    out.push_str("\t<key>createSession</key>\n\t<true/>\n");
+    out.push_str("\t<key>credentialSource</key>\n\t<integer>5</integer>\n");
+    out.push_str("\t<key>deviceOffersCheck</key>\n\t<string>true</string>\n");
+    out.push_str(&format!(
+        "\t<key>guid</key>\n\t<string>{}</string>\n",
+        escape(guid)
+    ));
+    out.push_str("\t<key>isSilentAuthentication</key>\n\t<false/>\n");
+    out.push_str(&format!(
+        "\t<key>password</key>\n\t<string>{}</string>\n",
+        escape(pet)
+    ));
+    out.push_str(
+        "\t<key>passwordSettings</key>\n\t<dict>\n\
+\t\t<key>free</key>\n\t\t<string>always</string>\n\
+\t\t<key>paid</key>\n\t\t<string>always</string>\n\
+\t</dict>\n",
+    );
+    out.push_str("\t<key>rmp</key>\n\t<string>0</string>\n");
+    out.push_str("</dict>\n</plist>\n");
+    out
+}
+
 /// Reads a `<key>name</key>` string out of a plist answer.
 fn field(text: &str, key: &str) -> Option<String> {
     let marker = format!("<key>{key}</key>");
@@ -57,7 +97,6 @@ fn field(text: &str, key: &str) -> Option<String> {
         Some(value.to_string())
     }
 }
-
 
 /// Reads a value from the store bag, which arrives as JSON.
 fn bag_value(text: &str, key: &str) -> Option<String> {
@@ -124,7 +163,10 @@ pub async fn exchange(
     store: &crate::adi::State,
     now: u64,
 ) -> Result<StoreToken, AuthError> {
-    exchange_inner(http, None, email, guid, pet, dsid, assertion, state, store, now).await
+    exchange_inner(
+        http, None, email, guid, pet, dsid, assertion, state, store, now,
+    )
+    .await
 }
 
 /// Jar-aware variant: the session cookies are sent explicitly on the play channel.
@@ -141,7 +183,181 @@ pub async fn exchange_with_jar(
     store: &crate::adi::State,
     now: u64,
 ) -> Result<StoreToken, AuthError> {
-    exchange_inner(http, Some(jar), email, guid, pet, dsid, assertion, state, store, now).await
+    exchange_inner(
+        http,
+        Some(jar),
+        email,
+        guid,
+        pet,
+        dsid,
+        assertion,
+        state,
+        store,
+        now,
+    )
+    .await
+}
+
+/// Media token plus the store credentials needed for FairPlay.
+pub struct StoreLogin {
+    pub token: StoreToken,
+    pub store: StoreSession,
+}
+
+fn put_header(headers: &mut reqwest::header::HeaderMap, name: &'static str, value: String) {
+    if let Ok(value) = reqwest::header::HeaderValue::from_str(&value) {
+        headers.insert(name, value);
+    }
+}
+
+/// Store login with the GrandSlam PET through Apple's fast endpoint.
+///
+/// This is the flow the Windows client uses after the SRP sign-in. The store
+/// answers with `passwordToken`, which is the credential the FairPlay key endpoint
+/// (and `createMusicToken`) expects.
+#[allow(clippy::too_many_arguments)]
+pub async fn fast_exchange_with_jar(
+    http: &reqwest::Client,
+    jar: &reqwest::cookie::Jar,
+    email: &str,
+    guid: &str,
+    pet: &str,
+    dsid: &str,
+    assertion: &str,
+    device: &crate::adi::State,
+    store: &crate::adi::State,
+    now: u64,
+) -> Result<StoreLogin, AuthError> {
+    let payload = fast_body(email, pet, guid);
+    let mut headers = reqwest::header::HeaderMap::new();
+    put_header(
+        &mut headers,
+        "Content-Type",
+        "application/x-apple-plist".into(),
+    );
+    put_header(&mut headers, "Accept", "*/*".into());
+    put_header(&mut headers, "Accept-Language", "en-US".into());
+    put_header(&mut headers, "User-Agent", WINDOWS_AGENT.into());
+    put_header(
+        &mut headers,
+        "X-Apple-AMD",
+        crate::adi::otp_header(store, now)?,
+    );
+    put_header(
+        &mut headers,
+        "X-Apple-AMD-M",
+        crate::adi::machine_header(store),
+    );
+    put_header(
+        &mut headers,
+        "X-Apple-I-MD",
+        crate::adi::otp_header(device, now)?,
+    );
+    put_header(
+        &mut headers,
+        "X-Apple-I-MD-M",
+        crate::adi::machine_header(device),
+    );
+    let routing = device
+        .routing_info
+        .clone()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "84215040".to_string());
+    put_header(&mut headers, "X-Apple-I-MD-RINFO", routing);
+    if let Some(value) = device
+        .local_user_hash
+        .clone()
+        .filter(|value| !value.is_empty())
+    {
+        put_header(&mut headers, "X-Apple-I-MD-LU", value);
+    }
+    put_header(&mut headers, "X-Apple-I-Client-Time", utc_stamp(now));
+    put_header(&mut headers, "X-Apple-I-TimeZone", "UTC".into());
+    put_header(&mut headers, "X-Apple-Locale", "en_US".into());
+    put_header(&mut headers, "X-Apple-Tz", "28800".into());
+    put_header(
+        &mut headers,
+        "X-Apple-Client-Application",
+        "com.apple.AMPLibraryAgent".into(),
+    );
+    put_header(&mut headers, "X-DSID", dsid.to_string());
+    if let Ok(url) = reqwest::Url::parse(FAST_NATIVE) {
+        if let Some(cookie) = jar.cookies(&url) {
+            headers.insert(reqwest::header::COOKIE, cookie);
+        }
+    }
+    let sap = crate::sap::open_platform(
+        http,
+        "https://s.mzstatic.com/sap/setupCert.plist",
+        "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy",
+        crate::sap::Platform::Windows,
+        &[
+            ("User-Agent".to_string(), WINDOWS_AGENT.to_string()),
+            ("Accept-Language".to_string(), "en-US".to_string()),
+        ],
+    )
+    .await?;
+    let signature = sap.sign(payload.as_bytes())?;
+    {
+        use base64::Engine as _;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&signature);
+        put_header(&mut headers, "X-Apple-ActionSignature", encoded);
+    }
+    let response = http
+        .post(FAST_NATIVE)
+        .headers(headers)
+        .body(payload)
+        .send()
+        .await?;
+    let status = response.status().as_u16();
+    let response_headers = response.headers().clone();
+    let text = response.text().await?;
+    if status != 200 {
+        return Err(AuthError::Unexpected(
+            status,
+            format!("store fast: {}", text.chars().take(200).collect::<String>()),
+        ));
+    }
+    let password_token = any_field(&text, "passwordToken").ok_or_else(|| {
+        let reason = any_field(&text, "customerMessage")
+            .or_else(|| field(&text, "message"))
+            .unwrap_or_else(|| text.chars().take(200).collect::<String>());
+        AuthError::Unexpected(200, format!("store fast senza passwordToken: {reason}"))
+    })?;
+    let account_dsid = any_field(&text, "dsPersonId").unwrap_or_else(|| dsid.to_string());
+    let storefront = response_headers
+        .get("x-set-apple-store-front")
+        .or_else(|| response_headers.get("x-apple-store-front"))
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.to_string())
+        .or_else(|| any_field(&text, "storefront"))
+        .unwrap_or_else(|| "143441".to_string());
+    let media = media_token(
+        http,
+        Some(jar),
+        guid,
+        &password_token,
+        &account_dsid,
+        assertion,
+        Some(&storefront),
+        device,
+        store,
+        now,
+    )
+    .await?;
+    let cookie = reqwest::Url::parse("https://play.itunes.apple.com/")
+        .ok()
+        .and_then(|url| jar.cookies(&url))
+        .and_then(|value| value.to_str().ok().map(|text| text.to_string()));
+    let store_session = StoreSession::new(guid, account_dsid, password_token, storefront.clone())
+        .with_cookie(cookie.unwrap_or_default());
+    Ok(StoreLogin {
+        token: StoreToken {
+            token: media,
+            storefront: Some(storefront),
+        },
+        store: store_session,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -164,12 +380,12 @@ async fn exchange_inner(
     let mut request = reqwest::header::HeaderMap::new();
     {
         use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
-        request.insert(CONTENT_TYPE, HeaderValue::from_static("application/x-apple-plist"));
-        request.insert(ACCEPT, HeaderValue::from_static("*/*"));
         request.insert(
-            "Accept-Language",
-            HeaderValue::from_static("en-US"),
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/x-apple-plist"),
         );
+        request.insert(ACCEPT, HeaderValue::from_static("*/*"));
+        request.insert("Accept-Language", HeaderValue::from_static("en-US"));
         let agent = store
             .user_agent
             .clone()
@@ -188,8 +404,16 @@ async fn exchange_inner(
         if let Some(value) = storefront.clone() {
             put(&mut request, "X-Apple-Store-Front", value);
         }
-        put(&mut request, "X-Apple-AMD", crate::adi::otp_header(store, now)?);
-        put(&mut request, "X-Apple-AMD-M", crate::adi::machine_header(store));
+        put(
+            &mut request,
+            "X-Apple-AMD",
+            crate::adi::otp_header(store, now)?,
+        );
+        put(
+            &mut request,
+            "X-Apple-AMD-M",
+            crate::adi::machine_header(store),
+        );
     }
 
     let payload = body(email, pet, guid);
@@ -207,18 +431,6 @@ async fn exchange_inner(
             request.insert("X-Apple-ActionSignature", value);
         }
     }
-    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
-        let mut path = std::path::PathBuf::from(&target);
-        path.set_extension("store");
-        let mut listing = String::new();
-        for (name, value) in &request {
-            listing.push_str(&format!("{name}: {}\n", value.to_str().unwrap_or("?")));
-        }
-        listing.push_str("\n--- corpo ---\n");
-        let redacted = hide_password(&payload);
-        listing.push_str(&redacted);
-        let _ = std::fs::write(path, listing);
-    }
     let response = http
         .post(FAST)
         .headers(request)
@@ -226,7 +438,6 @@ async fn exchange_inner(
         .send()
         .await?;
     let status = response.status().as_u16();
-    let response_headers = response.headers().clone();
     let response_storefront = response
         .headers()
         .get("x-set-apple-store-front")
@@ -234,17 +445,6 @@ async fn exchange_inner(
         .and_then(|value| value.to_str().ok())
         .map(|value| value.to_string());
     let text = response.text().await?;
-    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
-        let mut path = std::path::PathBuf::from(&target);
-        path.set_extension("store-resp");
-        let mut dump = String::new();
-        for (name, value) in headers_of(&response_headers) {
-            dump.push_str(&format!("{name}: {value}\n"));
-        }
-        dump.push_str("\n--- corpo ---\n");
-        dump.push_str(&text);
-        let _ = std::fs::write(path, dump);
-    }
     if status != 200 {
         return Err(AuthError::Unexpected(
             status,
@@ -336,14 +536,24 @@ async fn media_token(
         if let Some(value) = storefront {
             put(&mut request, "X-Apple-Store-Front", value.to_string());
         }
-        put(&mut request, "X-Apple-AMD", crate::adi::otp_header(store, now)?);
-        put(&mut request, "X-Apple-AMD-M", crate::adi::machine_header(store));
+        put(
+            &mut request,
+            "X-Apple-AMD",
+            crate::adi::otp_header(store, now)?,
+        );
+        put(
+            &mut request,
+            "X-Apple-AMD-M",
+            crate::adi::machine_header(store),
+        );
         put(&mut request, "Accept-Language", "en-US".into());
         let agent = store
             .user_agent
             .clone()
             .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| "Music/6.0 Android/14 model/Pixel 8 Pro build/UQ1A.240205.004 (dt:66)".into());
+            .unwrap_or_else(|| {
+                "Music/6.0 Android/14 model/Pixel 8 Pro build/UQ1A.240205.004 (dt:66)".into()
+            });
         put(&mut request, "User-Agent", agent);
     }
     if let Some(jar) = jar {
@@ -352,27 +562,6 @@ async fn media_token(
                 request.insert(reqwest::header::COOKIE, cookie);
             }
         }
-    }
-    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
-        let mut path = std::path::PathBuf::from(&target);
-        path.set_extension("playreq");
-        let mut dump = String::new();
-        for (name, value) in &request {
-            let value = value.to_str().unwrap_or("?");
-            if name.as_str().eq_ignore_ascii_case("cookie") {
-                let names: Vec<&str> = value
-                    .split(';')
-                    .filter_map(|part| part.split('=').next())
-                    .map(|part| part.trim())
-                    .collect();
-                dump.push_str(&format!("{name}: <cookie {}>\n", names.join(",")));
-            } else {
-                dump.push_str(&format!("{name}: {value}\n"));
-            }
-        }
-        dump.push_str("\n--- corpo ---\n");
-        dump.push_str(&body);
-        let _ = std::fs::write(path, dump);
     }
     let response = http
         .post(CREATE_MUSIC_TOKEN)
@@ -385,7 +574,10 @@ async fn media_token(
     if status != 200 {
         return Err(AuthError::Unexpected(
             status,
-            format!("createMusicToken: {}", text.chars().take(160).collect::<String>()),
+            format!(
+                "createMusicToken: {}",
+                text.chars().take(160).collect::<String>()
+            ),
         ));
     }
     let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
@@ -404,7 +596,10 @@ async fn media_token(
         .ok_or_else(|| {
             AuthError::Unexpected(
                 200,
-                format!("createMusicToken senza token: {}", text.chars().take(160).collect::<String>()),
+                format!(
+                    "createMusicToken senza token: {}",
+                    text.chars().take(160).collect::<String>()
+                ),
             )
         })
 }
@@ -464,99 +659,37 @@ pub async fn media_token_for(
     .await
 }
 
-fn headers_of(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
-    headers
-        .iter()
-        .map(|(name, value)| {
-            (
-                name.as_str().to_string(),
-                value.to_str().unwrap_or("").to_string(),
-            )
-        })
-        .collect()
-}
-
-/// Replaces the password value before it reaches a trace file.
-fn hide_password(payload: &str) -> String {
-    let Some(start) = payload.find("<key>password</key>") else {
-        return payload.to_string();
-    };
-    let value_start = match payload[start..].find("<string>") {
-        Some(offset) => start + offset + "<string>".len(),
-        None => return payload.to_string(),
-    };
-    let value_end = match payload[value_start..].find("</string>") {
-        Some(offset) => value_start + offset,
-        None => return payload.to_string(),
-    };
-    format!(
-        "{}***{}",
-        &payload[..value_start],
-        &payload[value_end..]
-    )
-}
-
-/// Gets a media token using a stored store session (`hiro/store.json`), as a fallback
-/// when the store channel refuses to mint a fresh password token.
+/// Gets a media token using an already saved store session, as a fallback when the
+/// store channel refuses to mint a fresh password token.
 #[allow(clippy::too_many_arguments)]
-pub async fn media_from_store_session(
+pub async fn media_from_store_credentials(
     http: &reqwest::Client,
     jar: &reqwest::cookie::Jar,
-    session_json: &str,
+    session: &crate::store::StoreSession,
     assertion: &str,
     state: &crate::adi::State,
     store: &crate::adi::State,
     now: u64,
 ) -> Result<StoreToken, AuthError> {
-    let value: serde_json::Value =
-        serde_json::from_str(session_json).map_err(|error| AuthError::Unexpected(200, error.to_string()))?;
-    let account = value.get("account").cloned().unwrap_or_default();
-    let password_token = value
-        .get("passwordToken")
-        .and_then(|item| item.as_str())
-        .or_else(|| account.get("passwordToken").and_then(|item| item.as_str()))
-        .ok_or_else(|| AuthError::Unexpected(200, "store.json senza passwordToken".into()))?
-        .to_string();
-    let dsid = account
-        .get("dsPersonId")
-        .and_then(|item| item.as_str().map(|text| text.to_string()).or_else(|| item.as_i64().map(|n| n.to_string())))
-        .or_else(|| value.get("dsid").and_then(|item| item.as_str().map(|text| text.to_string())))
-        .ok_or_else(|| AuthError::Unexpected(200, "store.json senza dsid".into()))?;
-    let guid = value
-        .get("guid")
-        .and_then(|item| item.as_str())
-        .ok_or_else(|| AuthError::Unexpected(200, "store.json senza guid".into()))?
-        .to_string();
-    let storefront = value
-        .get("storefront")
-        .and_then(|item| item.as_str())
-        .map(|text| text.to_string());
-
-    if let Some(cookies) = value.get("cookies").and_then(|item| item.as_array()) {
-        for cookie in cookies {
-            let (Some(name), Some(content), Some(domain)) = (
-                cookie.get("name").and_then(|item| item.as_str()),
-                cookie.get("value").and_then(|item| item.as_str()),
-                cookie.get("domain").and_then(|item| item.as_str()),
-            ) else {
-                continue;
-            };
-            let path = cookie.get("path").and_then(|item| item.as_str()).unwrap_or("/");
-            let pair = format!("{name}={content}; Domain={domain}; Path={path}");
-            if let Ok(url) = reqwest::Url::parse("https://play.itunes.apple.com/") {
-                jar.add_cookie_str(&pair, &url);
+    if let Some(cookie) = session.cookie.as_deref() {
+        if let Ok(url) = reqwest::Url::parse("https://play.itunes.apple.com/") {
+            for pair in cookie.split(';') {
+                let pair = pair.trim();
+                if pair.is_empty() || !pair.contains('=') {
+                    continue;
+                }
+                jar.add_cookie_str(&format!("{pair}; Path=/; Domain=.apple.com"), &url);
             }
         }
     }
-
     let media = media_token(
         http,
         Some(jar),
-        &guid,
-        &password_token,
-        &dsid,
+        &session.guid,
+        &session.password_token,
+        &session.dsid,
         assertion,
-        storefront.as_deref(),
+        Some(&session.storefront),
         state,
         store,
         now,
@@ -564,6 +697,6 @@ pub async fn media_from_store_session(
     .await?;
     Ok(StoreToken {
         token: media,
-        storefront,
+        storefront: Some(session.storefront.clone()),
     })
 }

@@ -7,6 +7,7 @@
 //!
 //! Both are deliberately CLI-callable so they can be checked without the UI.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use am_core::SourceQuality;
@@ -58,8 +59,6 @@ pub struct ProbeReport {
     pub peak_dbfs: f32,
     pub elapsed: Duration,
     pub key_source: String,
-    /// Every fragment reused one context although the track needed per-key contexts.
-    pub partial: bool,
     /// True when the declared and decoded formats agree.
     pub format_matches: bool,
 }
@@ -71,7 +70,7 @@ impl ProbeReport {
     }
 
     pub fn summary(&self) -> String {
-        let mut text = format!(
+        format!(
             "{} {} Hz/{} bit → {} {} Hz | {} byte in {:.1}s | {} frame | RMS {:.1} dBFS | picco {:.1} dBFS | {}",
             self.declared.codec.as_str(),
             self.declared.sample_rate,
@@ -88,21 +87,16 @@ impl ProbeReport {
             } else {
                 "FORMATO DIVERSO"
             }
-        );
-        if self.partial {
-            text.push_str(" | ATTENZIONE: contesto preshare, solo il primo frammento è corretto");
-        }
-        text
+        )
     }
 }
 
 /// Downloads, decrypts and decodes the first `seconds` of a track.
 pub async fn probe(
     client: &AppleClient,
-    keys: &dyn KeySource,
+    keys: Arc<dyn KeySource>,
     song_id: &str,
     seconds: f64,
-    hiro: Option<&crate::hiro::HiroEngine>,
 ) -> Result<ProbeReport> {
     let started = Instant::now();
 
@@ -131,39 +125,39 @@ pub async fn probe(
     let source = AppleTrackSource::open(
         client,
         song_id,
-        keys,
+        keys.clone(),
         Some(declared),
         true,
         Some(bound),
-        hiro,
-        |_, _| {},
     )
     .await?;
-    let partial = source.preshare_partial();
     let decoded = am_audio::TrackSource::quality(&source);
-    let bytes = source.downloaded_bytes();
 
     // Decode a bounded prefix and measure it.
-    let mut source = source;
     let target_frames = ((decoded.sample_rate as f64 * seconds).round() as u64).max(1);
-    let mut buffer = vec![0u8; 64 * 1024];
-    let mut sum_sq = 0f64;
-    let mut peak = 0f32;
-    let mut frames = 0u64;
-
-    while frames < target_frames {
-        let read = am_audio::TrackSource::read(&mut source, &mut buffer)?;
-        if read == 0 {
-            break;
+    let (frames, sum_sq, peak, bytes) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut source = source;
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut sum_sq = 0f64;
+        let mut peak = 0f32;
+        let mut frames = 0u64;
+        while frames < target_frames {
+            let read = am_audio::TrackSource::read(&mut source, &mut buffer)?;
+            if read == 0 {
+                break;
+            }
+            let samples = read / decoded.sample_kind.bytes();
+            for chunk in buffer[..read].chunks_exact(decoded.sample_kind.bytes()) {
+                let value = am_output::fmt::to_f32(chunk, decoded.sample_kind);
+                sum_sq += f64::from(value) * f64::from(value);
+                peak = peak.max(value.abs());
+            }
+            frames += (samples / usize::from(decoded.channels.count())) as u64;
         }
-        let samples = read / decoded.sample_kind.bytes();
-        for chunk in buffer[..read].chunks_exact(decoded.sample_kind.bytes()) {
-            let value = am_output::fmt::to_f32(chunk, decoded.sample_kind);
-            sum_sq += f64::from(value) * f64::from(value);
-            peak = peak.max(value.abs());
-        }
-        frames += (samples / usize::from(decoded.channels.count())) as u64;
-    }
+        Ok((frames, sum_sq, peak, source.downloaded_bytes()))
+    })
+    .await
+    .map_err(|error| AppleError::FairPlay(format!("probe decoder: {error}")))??;
 
     let count = (frames * u64::from(decoded.channels.count())).max(1);
     let rms = (sum_sq / count as f64).sqrt() as f32;
@@ -177,12 +171,7 @@ pub async fn probe(
         rms_dbfs: to_db(rms),
         peak_dbfs: to_db(peak),
         elapsed: started.elapsed(),
-        key_source: if hiro.is_some() {
-            "hiro".to_string()
-        } else {
-            keys.describe()
-        },
-        partial,
+        key_source: keys.describe(),
     })
 }
 
@@ -240,7 +229,6 @@ mod tests {
             elapsed: Duration::from_millis(100),
             key_source: "test".into(),
             format_matches: matches,
-            partial: false,
         }
     }
 

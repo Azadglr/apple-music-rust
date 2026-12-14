@@ -29,24 +29,23 @@
 //! | [`lyrics`] | TTML/LRC conversion |
 
 pub mod account;
-pub mod assets;
 pub mod auth;
 pub mod client;
 pub mod error;
 pub mod fetch;
 pub mod fmp4;
-pub mod hiro;
 pub mod key_source;
 pub mod lyrics;
 pub mod manifest;
 pub mod model;
 pub mod session;
+pub mod stream;
 pub mod track;
 
 pub use account::AccountInfo;
 pub use client::{AppleClient, ClientConfig};
 pub use error::{AppleError, Result};
-pub use key_source::{EmbeddedKeySource, KeySource, WrapperKeySource};
+pub use key_source::{FpsKeySource, KeySource};
 pub use model::{AlbumResource, ArtistResource, PlaylistResource, SearchResponse, SongResource};
 pub use session::{Session, SessionStore};
 pub use track::AppleTrackSource;

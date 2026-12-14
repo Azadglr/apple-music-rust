@@ -14,6 +14,25 @@ use am_db::Db;
 use am_platform::PlatformInfo;
 use am_ui::{App, Message, Services};
 
+struct NoKeySource;
+
+#[async_trait::async_trait]
+impl am_applemusic::KeySource for NoKeySource {
+    async fn key(
+        &self,
+        _adam_id: &str,
+        _uri: &str,
+    ) -> am_applemusic::error::Result<am_applemusic::key_source::ContentKey> {
+        Err(am_applemusic::AppleError::KeySource(
+            "test key source".into(),
+        ))
+    }
+
+    fn describe(&self) -> String {
+        "test key source".into()
+    }
+}
+
 fn write_stereo_wav(path: &std::path::Path, frames: u32) {
     let spec = hound::WavSpec {
         channels: 2,
@@ -46,7 +65,7 @@ async fn services(dir: &std::path::Path) -> Arc<Services> {
             token_cache: dir.join("tokens"),
         },
         platform: PlatformInfo::current(),
-        key_source: Arc::new(am_applemusic::EmbeddedKeySource::embedded_binary().expect("preset")),
+        key_source: Arc::new(NoKeySource),
         apple: Arc::new(parking_lot::RwLock::new(None)),
         session: am_applemusic::SessionStore::new(dir.join("session.json")),
         storefront: parking_lot::Mutex::new(am_core::Storefront::default()),

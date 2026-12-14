@@ -129,8 +129,6 @@ pub enum Message {
     TrackReady {
         track: Box<Track>,
         source: SourceSlot,
-        /// The context could not cover every fragment (preshare only).
-        partial: bool,
     },
     LocalPathReady {
         track: Box<Track>,
@@ -175,18 +173,15 @@ pub enum Message {
         bytes: Vec<u8>,
     },
     OpenAccount,
-    CookieChanged(String),
     LoginEmailChanged(String),
     LoginPasswordChanged(String),
     LoginCodeChanged(String),
     LoginSubmit,
     LoginStarted(Result<am_auth::Outcome, String>),
     LoginCodeSubmit,
-    WrapperChanged(String),
     ConnectAccount,
     AccountConnected(Box<ConnectedAccount>),
     DisconnectAccount,
-    SetEngine(String),
     KeysPressed(Vec<String>),
     DismissStatus,
 }
@@ -256,7 +251,8 @@ pub struct App {
     login_password: String,
     login_code: String,
     pending_2fa: Option<am_auth::PendingTwoFactor>,
-    wrapper_input: String,
+    /// Store session returned by the password sign-in, persisted with the catalog session.
+    pending_store: Option<am_auth::store::StoreSession>,
     account_busy: bool,
     account_note: Option<String>,
     folder_input: String,
@@ -305,7 +301,7 @@ impl App {
             login_password: String::new(),
             login_code: String::new(),
             pending_2fa: None,
-            wrapper_input: config.apple_music.wrapper_url.clone().unwrap_or_default(),
+            pending_store: None,
             account_busy: false,
             account_note: None,
             folder_input: String::new(),
@@ -469,22 +465,12 @@ impl App {
                 Err(e) => self.error = Some(e),
             },
             Message::PlayTrack(track) => return self.play(*track),
-            Message::TrackReady {
-                track,
-                source,
-                partial,
-            } => {
+            Message::TrackReady { track, source } => {
                 if let Some(decoded) = source.take() {
                     self.services.engine.load(decoded, true);
                     self.status = Some(format!("Riproduzione: {}", track.title));
                     self.now = Some(*track);
                     self.position_ms = 0;
-                    if partial {
-                        self.error = Some(
-                            "contesto preshare: solo i primi secondi sono corretti, configura un wrapper per il brano intero"
-                                .into(),
-                        );
-                    }
                 }
             }
             Message::LocalPathReady { track, path } => {
@@ -717,18 +703,17 @@ impl App {
             Message::OpenAccount => {
                 return self.navigate(Screen::Account);
             }
-            Message::CookieChanged(value) => self.cookie_input = value,
-            Message::WrapperChanged(value) => self.wrapper_input = value,
             Message::ConnectAccount => {
                 let cookie = self.cookie_input.trim().to_string();
                 if cookie.is_empty() {
                     self.error = Some("incolla il valore del cookie media-user-token".into());
                     return Task::none();
                 }
-                let wrapper = self.wrapper_input.trim().to_string();
+                let pending_store = self.pending_store.clone();
                 let config = self.config();
                 let storefront = self.services.storefront.lock().clone();
                 let store = self.services.session.clone();
+                let previous_store = store.load().and_then(|session| session.store);
                 let language = config.apple_music.language.clone();
                 self.account_busy = true;
                 self.account_note = Some("accesso in corso…".into());
@@ -752,7 +737,7 @@ impl App {
                             client.credentials().developer_token,
                         );
                         session.storefront = Some(info.storefront.clone());
-                        session.wrapper_url = (!wrapper.is_empty()).then_some(wrapper);
+                        session.store = pending_store.or(previous_store);
                         store.save(&session).map_err(|e| e.to_string())?;
 
                         Ok::<Box<ConnectedAccount>, String>(Box::new(ConnectedAccount {
@@ -784,10 +769,6 @@ impl App {
                             Some(format!("connesso · storefront {}", payload.storefront));
                         self.status = Some("Account connesso".into());
                         self.cookie_input.clear();
-                        if !self.wrapper_input.trim().is_empty() {
-                            self.services.config.lock().apple_music.wrapper_url =
-                                Some(self.wrapper_input.trim().to_string());
-                        }
                         reload = Task::done(Message::LoadPlaylists);
                     }
                 }
@@ -833,6 +814,7 @@ impl App {
                         self.login_password.clear();
                         self.login_code.clear();
                         self.pending_2fa = None;
+                        self.pending_store = signed.store;
                         self.cookie_input = signed.media_user_token;
                         return Task::done(Message::ConnectAccount);
                     }
@@ -877,13 +859,6 @@ impl App {
                     },
                     Message::LoginStarted,
                 );
-            }
-            Message::SetEngine(engine) => {
-                self.services.config.lock().apple_music.engine = engine.clone();
-                self.status = Some(match engine.as_str() {
-                    "hiro" => "Motore Hiro attivo".into(),
-                    _ => "Motore nativo attivo".into(),
-                });
             }
             Message::KeysPressed(keys) => {
                 for key in keys {
@@ -1003,7 +978,6 @@ impl App {
         }
         let apple = self.services.apple.read().clone();
         let keys = self.services.key_source.clone();
-        let hiro = self.hiro_engine();
         let Some(apple) = apple else {
             self.error = Some("Apple Music non è connesso".into());
             return Task::none();
@@ -1015,22 +989,18 @@ impl App {
                 let source = am_applemusic::AppleTrackSource::open(
                     &apple,
                     track.id.as_str(),
-                    keys.as_ref(),
+                    keys.clone(),
                     None,
                     true,
                     None,
-                    hiro.as_ref(),
-                    |_, _| {},
                 )
                 .await;
                 match source {
                     Ok(source) => {
-                        let partial = source.preshare_partial();
                         slot_in.put(Box::new(source));
                         Message::TrackReady {
                             track: Box::new(track),
                             source: slot,
-                            partial,
                         }
                     }
                     Err(e) => Message::TrackFailed {
@@ -1139,22 +1109,6 @@ impl App {
 
     pub(crate) fn folder_input(&self) -> &str {
         &self.folder_input
-    }
-
-    /// The external engine selected in the configuration, when enabled.
-    pub(crate) fn hiro_engine(&self) -> Option<am_applemusic::hiro::HiroEngine> {
-        let engine = self.services.config.lock().apple_music.engine.clone();
-        if engine != "hiro" {
-            return None;
-        }
-        Some(am_applemusic::hiro::HiroEngine::new(
-            "python",
-            self.services.paths.data_dir.join("hiro"),
-        ))
-    }
-
-    pub(crate) fn engine_name(&self) -> String {
-        self.services.config.lock().apple_music.engine.clone()
     }
 
     /// Debug panel on or off.
@@ -1399,14 +1353,6 @@ impl App {
         self.history.len()
     }
 
-    pub(crate) fn cookie_input(&self) -> &str {
-        &self.cookie_input
-    }
-
-    pub(crate) fn wrapper_input(&self) -> &str {
-        &self.wrapper_input
-    }
-
     pub(crate) fn account_busy(&self) -> bool {
         self.account_busy
     }
@@ -1419,7 +1365,6 @@ impl App {
         self.services.apple.read().is_some() && self.services.session.load().is_some()
     }
 }
-
 
 /// Builds the sign-in client the way the CLI does: device state, store device, store
 /// session fallback, and a developer token as the assertion for the music token.
@@ -1436,14 +1381,14 @@ async fn login_client(
     let mut sign_in = am_auth::SignIn::new(email, password)
         .map_err(|e| e.to_string())?
         .with_device(device);
-    if let Ok(text) = std::fs::read_to_string(data_dir.join("hiro/device.json")) {
+    if let Ok(text) = std::fs::read_to_string(data_dir.join("store_device.json")) {
         if let Ok(store) = am_auth::adi::State::from_json(&text) {
             sign_in = sign_in.with_store_device(store);
         }
     }
-    let session_path = data_dir.join("hiro/store.json");
-    if session_path.is_file() {
-        sign_in = sign_in.with_store_session(session_path.display().to_string());
+    let saved = am_applemusic::SessionStore::new(data_dir.join("session.json")).load();
+    if let Some(store_session) = saved.and_then(|session| session.store) {
+        sign_in = sign_in.with_store_session(store_session);
     }
     let client_config = am_applemusic::ClientConfig {
         storefront,
@@ -1467,12 +1412,7 @@ pub(crate) fn auth_device_path() -> std::path::PathBuf {
     let data = am_config::Paths::resolve()
         .map(|paths| paths.data_dir)
         .unwrap_or_default();
-    let grandslam = data.join("hiro/grandslam.json");
-    if grandslam.is_file() {
-        grandslam
-    } else {
-        data.join("hiro/device.json")
-    }
+    data.join("auth_device.json")
 }
 
 /// `Space` between blocks.

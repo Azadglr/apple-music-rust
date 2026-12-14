@@ -4,11 +4,11 @@ Client desktop nativo per Apple Music, scritto in Rust, per Windows e Linux.
 Lossless e Hi-Res Lossless fino a 24-bit/192 kHz, uscita bit-perfect quando il percorso
 audio lo consente, automix con analisi BPM/tonalità, interfaccia Iced.
 
-> Stato: **alpha funzionante**. Brano intero, lossless e Hi-Res, con uscita bit-perfect:
-> verificato su 24-bit/48 kHz e 24-bit/192 kHz. Il motore predefinito è **Hiro** (Python,
-> nessun privilegio) perché le chiavi FairPlay sono per traccia; il motore nativo resta
-> disponibile, con copertura limitata al primo frammento se non c'è un servizio di chiavi.
-> Vedi [docs/WRAPPER.md](docs/WRAPPER.md).
+> Stato: **alpha funzionante**. Brano intero in streaming a frammenti, lossless e Hi-Res,
+> con uscita bit-perfect verificata su 24-bit/48 kHz e 24-bit/192 kHz. FairPlay è gestito
+> interamente in Rust: il client costruisce l'SPC v2, richiede il CKC al servizio FPS di
+> Apple, lo scarta con la chiave di sessione e decifra i campioni `cbcs`; non serve
+> Python, né un servizio di chiavi esterno.
 
 ## Perché esiste
 
@@ -24,8 +24,12 @@ I dettagli, le fonti e i limiti sono in [docs/FEASIBILITY.md](docs/FEASIBILITY.m
 
 - **Apple Music**: accesso con developer token + `media-user-token`, ricerca, album,
   artisti, playlist, libreria, preferiti, testi sincronizzati.
-- **Servizio di chiavi**: `wrapper` via HTTP (`/` o `/key`), con contesto preshare di
-  riserva e avviso esplicito quando non basta.
+- **FairPlay nativo**: SPC v2 e CKC gestiti in Rust, firma SAP della sessione Store,
+  chiavi per traccia richieste al servizio FPS di Apple e decifratura `cbcs`
+  (AES-128-CBC con sottocampioni) campione per campione.
+- **Streaming**: i frammenti HLS vengono scaricati, decifrati e passati al decoder uno
+  alla volta con un canale limitato; il brano parte dopo il primo frammento e la RAM
+  resta costante. Il seek riapre il flusso dal segmento che contiene il punto richiesto.
 - **Qualità misurata**: ogni brano riporta la resa reale letta dal manifest
   (`alac` 16/24-bit, 44.1–192 kHz, Atmos, AAC). Nessun badge inventato.
 - **Motore audio indipendente**: thread di decodifica, ring buffer lock-free, callback
@@ -41,7 +45,11 @@ I dettagli, le fonti e i limiti sono in [docs/FEASIBILITY.md](docs/FEASIBILITY.m
 
 ## Cosa non fa (ancora)
 
-- Nessuna gestione dell'installazione del servizio `wrapper` (va avviato a parte).
+- Il provisioning ADI di un nuovo dispositivo non è ancora incluso: l'app usa uno stato
+  già provisionato (`auth_device.json`, `store_device.json`, `identity.json`) nella
+  cartella dati. Login e riproduzione non dipendono più da Python.
+- L'accesso con il solo cookie `media-user-token` consente il catalogo ma non la
+  riproduzione: il servizio FPS richiede la sessione Store ottenuta con email e password.
 - Nessun download offline persistente dei brani Apple.
 - Nessun backend di media-session di sistema (MPRIS/SMTC) — è previsto.
 - Atmos viene mostrato e seleso, non decodificato in multicanale.
@@ -53,8 +61,7 @@ I dettagli, le fonti e i limiti sono in [docs/FEASIBILITY.md](docs/FEASIBILITY.m
 - Rust stabile ≥ 1.82.
 - Windows 10/11 con MSVC, oppure Linux con `libasound2-dev` e `pkg-config`.
 - Account Apple Music con abbonamento attivo.
-- Un servizio di chiavi compatibile con l'API `wrapper` (`GET /key`), raggiungibile in
-  locale o in rete. Senza, l'app usa il contesto preshare incorporato.
+- Uno stato dispositivo ADI già provisionato nella cartella dati (vedi sopra).
 
 ## Compilare
 
@@ -84,8 +91,8 @@ Configurazione: `%APPDATA%\apple-music-rust\AppleMusicRust\config.toml`
 
 ## Accedere all'account
 
-Serve un abbonamento attivo e un servizio di chiavi (`wrapper`) raggiungibile. Il
-cookie `media-user-token` si ottiene dal browser già autenticato su `music.apple.com`.
+Serve un abbonamento attivo e uno stato dispositivo ADI provisionato. L'accesso
+consigliato usa email e password Apple ID (SRP, con codice a due fattori se richiesto).
 
 Da terminale:
 
@@ -95,17 +102,19 @@ apple-music-rust --login --cookie-file cookies.txt
 # oppure incollando il solo valore
 apple-music-rust --login
 
+apple-music-rust --login-password --email nome@esempio.com
 apple-music-rust --whoami            # verifica la sessione
 apple-music-rust --probe <id-brano>  # prova il percorso lossless e misura il PCM
 ```
 
-Da interfaccia: **Account** nella barra laterale, incolla il cookie, imposta l'URL del
-wrapper, premi Connetti.
+Da interfaccia: **Account** nella barra laterale, inserisci email e password (e il codice
+a due fattori se richiesto), premi **Accedi**.
 
 La sessione è salvata in `session.json` nella directory dati con permessi del solo
-proprietario. Il developer token viene ricavato dal bundle web e rinnovato prima della
-scadenza. `--probe` scarica un secondo di audio, lo decifra, lo decodifica e riporta
-formato misurato, RMS e picco: è la verifica end-to-end del percorso.
+proprietario, insieme alla sessione Store necessaria per FairPlay. Il developer token
+viene ricavato dal bundle web e rinnovato prima della scadenza. `--probe` scarica una
+porzione di audio, la decifra, la decodifica e riporta formato misurato, RMS e picco: è
+la verifica end-to-end del percorso.
 
 ## Struttura
 
@@ -114,12 +123,12 @@ crates/
   am-core        tipi di dominio, descrittori di formato, tier di qualità
   am-config      configurazione tipizzata, percorsi
   am-db          SQLite (libreria, cronologia, preferiti, cache analisi)
-  am-fairplay    decifratura FairPlay SAMPLE-AES (Temari vendorizzato, MIT)
+  am-fps         FairPlay Streaming: SPC v2, CKC e `cbcs` (porta di kotone, MIT)
   am-output      enumerazione dispositivi, WASAPI esclusivo, ALSA hw, condiviso CPAL
   am-audio       motore: deck, ring buffer, trasporto, diagnostica, bit-perfect
   am-analysis    DSP offline: BPM, tonalità, energia, loudness, struttura
   am-automix     pianificazione transizioni, WSOLA
-  am-applemusic  token, client API, manifest, chiavi, fetch+decifratura, testi
+  am-applemusic  token, client API, manifest, chiavi FPS, streaming+decifratura, testi
   am-catalog     facciata neutra su Apple e libreria locale
   am-local       scansione e import
   am-meta        tag e artwork
@@ -141,8 +150,8 @@ cargo fmt --all --check
 
 ## Licenza
 
-MIT OR Apache-2.0. Il crate `am-fairplay` è una copia vendorizzata di
-[Temari](https://github.com/WorldObservationLog/Temari) (MIT); il testo della licenza
-originale è in `crates/am-fairplay/LICENSE-temari`.
+MIT OR Apache-2.0. Il crate `am-fps` è un port in Rust di parti di
+[kotone](https://pypi.org/project/kotone/) (MIT, WorldObservationLog); il testo della
+licenza originale è in `crates/am-fps/LICENSE-kotone`.
 
 Apple Music è un marchio di Apple Inc. Questo progetto non è affiliato ad Apple.

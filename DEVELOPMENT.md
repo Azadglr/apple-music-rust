@@ -3,6 +3,8 @@
 Aggiornato: 2026-12-14. Questo file ÃƒÂ¨ il registro onesto dello stato: cosa ÃƒÂ¨ finito,
 cosa ÃƒÂ¨ in corso, cosa manca, cosa ÃƒÂ¨ rotto e cosa non ÃƒÂ¨ verificabile senza un account.
 
+> **Nota:** la parte più recente è «Aggiornamento 2026-12-14 (quarta parte)» in fondo. Le citazioni storiche di Hiro, wrapper o del limite dei primi 15 secondi sono superate.
+
 ## Come ÃƒÂ¨ stato costruito
 
 1. Analisi delle tre repository di riferimento (AppleMusicDecrypt, Temari, Sidra) e
@@ -180,3 +182,27 @@ Limiti noti di questo giro:
 - Il provisioning ADI (generare `grandslam.json` senza Hiro) manca ancora.
 - Il codice di verifica 2FA viene chiesto in terminale; risulta la sessione gia verificata dal telefono.
 - Trace di debug (`AM_DEBUG_AUTH`, `login-debug.cmd`) da rimuovere prima di una release: scrivono richieste e risposte su disco; la password e offuscata.
+
+
+## Aggiornamento 2026-12-14 (quarta parte): FairPlay nativo, streaming, niente Python
+
+Stato attuale (prevale sulle sezioni storiche che citano Hiro, wrapper o il limite dei primi 15 s):
+
+- `am-fps` (nuovo): port Rust di kotone. SPC v2 (TLLV, ExtDeviceAuth, `D(R2)`/SessionKeyR1, movieId, contenitore RSA-OAEP-SHA256 + AES-CBC), parse/unwrap CKC, decifratura `cbcs` AES-128-CBC con sottocampioni. Vettori: `dfunc`, ExtDeviceAuth, TLLV completo byte per byte, movieId, wrap key, AES NIST.
+- `am-auth`: SAP parametrico Windows/Android, login Store veloce con PET (`/auth/v1/native/fast`), client FPS nativo (SPC → POST firmato SAP → CKC → chiave+IV), `StoreSession` salvata in `session.json`, sessione Store salvata come fallback.
+- `am-applemusic`: `FpsKeySource` (nessun wrapper, nessun contesto preshare), decifratura `cbcs` con `senc`/`tenc`, streaming a frammenti con canale limitato e `FormatReader` non seekable; `seek` riapre il flusso dal segmento che contiene il punto. Niente file temporaneo del brano intero.
+- Rimossi: motore Hiro, `am-fairplay` (Temari), contesto preshare incorporato, selettore motore, URL wrapper, istruzioni Hiro. Una configurazione vecchia con `engine`, `key_source` o `wrapper_url` viene caricata ignorando quelle chiavi.
+- Stato dispositivo: `auth_device.json`, `store_device.json`, `fps_cert.der`, `identity.json` nella directory dati. La sessione Store è stata migrata in `session.json`.
+
+Verifica eseguita:
+
+- `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`.
+- `--probe 1488408568 --seconds 20`: ALAC 44100/24, 884736 frame, RMS -12.1 dBFS, picco -1.0 dBFS, formato conservato; due segmenti con rotazione della chiave (preshare → chiave per traccia).
+- `--probe 1488408568 --seconds 3` e test di seek streaming: OK.
+- Endpoint fast Store raggiunto con credenziali finte: risposta plist valida (nessun errore di firma SAP/header).
+
+Limiti noti di questo giro:
+
+- Il provisioning ADI di un nuovo dispositivo non è ancora nativo: servono file di stato già provisionati. Login e FPS non dipendono più da Python, ma la creazione di `auth_device.json`/`store_device.json` da zero resta da portare.
+- Il login fast con PET non è stato provato end-to-end con l'account reale in questo giro: il test con credenziali finte verifica headers/SAP; in mancanza, il flusso usa la sessione Store salvata. Una prova con `--login-password` reale è il primo controllo da fare.
+- La sessione con solo cookie consente il catalogo ma non la riproduzione (serve la sessione Store). La UI ora mostra solo l'accesso con password.

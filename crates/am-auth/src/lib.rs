@@ -11,12 +11,14 @@ pub mod adi;
 pub mod adi_tables;
 pub mod adi_windows_tables;
 mod fastauth;
+pub mod fps;
 mod gsa;
 mod http;
 pub mod sap;
 mod sap_tables;
 pub mod session;
 pub mod srp;
+pub mod store;
 pub mod token;
 
 use serde::Deserialize;
@@ -64,6 +66,9 @@ pub struct SignedIn {
     pub media_user_token: String,
     pub storefront: Option<String>,
     pub display_name: Option<String>,
+    /// Store session for the FairPlay key endpoint. Present when the store login
+    /// through the fast endpoint succeeded.
+    pub store: Option<crate::store::StoreSession>,
 }
 
 /// Client for one Apple ID sign-in attempt.
@@ -77,7 +82,7 @@ pub struct SignIn {
     device: Option<crate::adi::State>,
     store_device: Option<crate::adi::State>,
     assertion: Option<String>,
-    store_session: Option<String>,
+    store_session: Option<crate::store::StoreSession>,
 }
 
 #[allow(dead_code)]
@@ -93,9 +98,10 @@ struct InitResponse {
 }
 
 impl SignIn {
-    /// Path of a stored store session (`hiro/store.json`) used as a fallback.
-    pub fn with_store_session(mut self, path: impl Into<String>) -> Self {
-        self.store_session = Some(path.into());
+    /// Previously saved store session used as a fallback if the store refuses a
+    /// fresh password token.
+    pub fn with_store_session(mut self, session: crate::store::StoreSession) -> Self {
+        self.store_session = Some(session);
         self
     }
 
@@ -178,9 +184,7 @@ impl SignIn {
             .filter(|value| !value.is_empty())
             .or_else(|| device.guid.clone().filter(|value| !value.is_empty()))
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string().to_uppercase());
-        let signed = self
-            .finish(pet, dsid, guid, answer.string("fn"))
-            .await?;
+        let signed = self.finish(pet, dsid, guid, answer.string("fn")).await?;
         Ok(Outcome::Done(signed))
     }
 
@@ -232,42 +236,59 @@ impl SignIn {
             .device
             .clone()
             .ok_or_else(|| AuthError::Unexpected(0, "stato del dispositivo mancante".into()))?;
-        let _ = &pet;
         let assertion = self.assertion.clone().unwrap_or_default();
         let store_state = self.store_device.as_ref().unwrap_or(&device);
-        let token = match token::exchange_with_jar(
+        let now = now_seconds();
+        let (token, store) = match token::fast_exchange_with_jar(
             &self.http,
             &self.jar,
             &self.email,
             &guid,
-            &self.password,
+            &pet,
             &dsid,
             &assertion,
             &device,
             store_state,
-            now_seconds(),
+            now,
         )
         .await
         {
-            Ok(token) => token,
-            Err(error) => {
-                // The store channel sometimes refuses to mint a password token from a
-                // fresh login; the session Hiro already saved is accepted.
-                match self.store_session.clone() {
-                    Some(path) => {
-                        let text = std::fs::read_to_string(&path).map_err(|_| error)?;
-                        token::media_from_store_session(
-                            &self.http,
-                            &self.jar,
-                            &text,
-                            &assertion,
-                            &device,
-                            store_state,
-                            now_seconds(),
-                        )
-                        .await?
-                    }
-                    None => return Err(error),
+            Ok(login) => (login.token, Some(login.store)),
+            Err(fast_error) => {
+                // Older store flows and the pre-provisioned session remain as a
+                // fallback until the fast login is the only path.
+                match token::exchange_with_jar(
+                    &self.http,
+                    &self.jar,
+                    &self.email,
+                    &guid,
+                    &self.password,
+                    &dsid,
+                    &assertion,
+                    &device,
+                    store_state,
+                    now,
+                )
+                .await
+                {
+                    Ok(token) => (token, None),
+                    Err(error) => match self.store_session.clone() {
+                        Some(session) => {
+                            let token = token::media_from_store_credentials(
+                                &self.http,
+                                &self.jar,
+                                &session,
+                                &assertion,
+                                &device,
+                                store_state,
+                                now,
+                            )
+                            .await
+                            .map_err(|_| fast_error)?;
+                            (token, Some(session))
+                        }
+                        None => return Err(error),
+                    },
                 }
             }
         };
@@ -275,6 +296,7 @@ impl SignIn {
             media_user_token: token.token,
             storefront: token.storefront,
             display_name,
+            store,
         })
     }
 

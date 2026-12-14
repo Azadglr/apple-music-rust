@@ -5,153 +5,66 @@
 //!
 //! ```text
 //! song id -> metadata -> enhancedHls master -> rendition -> media playlist
-//!         -> ranged download -> FairPlay sample decryption -> clear fMP4 on disk
+//!         -> progressive fragments -> FairPlay sample decryption -> decoder
 //! ```
 //!
-//! Everything after the fetch is local, which is why `open` can be a blocking call
-//! used directly from the decode thread.
+//! Playback starts after the first fragment; the rest arrives continuously through a
+//! bounded channel.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
-use am_audio::source::{FileTrackSource, SourceHint, TrackSource};
+use am_audio::source::{FileTrackSource, TrackSource};
 use am_core::{Codec, Id, SourceQuality};
 
 use crate::client::AppleClient;
-use crate::error::{AppleError, Result};
-use crate::fetch::{fetch_track, FetchJob};
+use crate::error::Result;
 use crate::key_source::KeySource;
 use crate::manifest;
 
-/// A downloaded Apple track: a temporary clear file plus the measured quality.
+/// An Apple track streamed fragment by fragment into the decoder.
 pub struct AppleTrackSource {
     file: FileTrackSource,
-    _temp: Option<tempfile::TempPath>,
     label: String,
-    quality: SourceQuality,
-    duration: Option<Duration>,
-    bytes: u64,
-    preshare_partial: bool,
+    bytes: Arc<AtomicU64>,
+    plan: Arc<crate::stream::StreamPlan>,
+    runtime: tokio::runtime::Handle,
 }
 
 impl AppleTrackSource {
-    /// Resolves `song_id` and downloads it next to a temporary file.
-    ///
-    /// `preferred` forces a rendition, `None` takes the best one. Progress is
-    /// reported through `on_progress` so the UI stays responsive during a long fetch.
-    #[allow(clippy::too_many_arguments)]
+    /// Resolves `song_id` and opens its progressive playback stream.
     pub async fn open(
         client: &AppleClient,
         song_id: &str,
-        keys: &dyn KeySource,
+        keys: Arc<dyn KeySource>,
         preferred: Option<SourceQuality>,
         prefer_high_res: bool,
         max_bytes: Option<u64>,
-        hiro: Option<&crate::hiro::HiroEngine>,
-        on_progress: impl FnMut(u64, Option<u64>),
     ) -> Result<Self> {
-        // 1. Metadata, and the only field we care about: the manifest url.
-        let song = client.song(song_id).await?;
-
-        // Optional path: let Hiro do the handshake and write the file.
-        if let Some(engine) = hiro {
-            if !crate::hiro::state_ready(&engine.state_dir) {
-                return Err(AppleError::KeySource(
-                    "hiro non è inizializzato: esegui device new e login".into(),
-                ));
-            }
-            let url = song
-                .attributes
-                .url
-                .clone()
-                .unwrap_or_else(|| format!("https://music.apple.com/song/{song_id}"));
-            let declared = match preferred {
-                Some(q) => q,
-                None => {
-                    let available = crate::account::available_qualities(client, song_id).await?;
-                    *available
-                        .first()
-                        .ok_or_else(|| AppleError::NoRendition(song_id.to_string()))?
-                }
-            };
-            let temp = tempfile::Builder::new()
-                .prefix("apple-")
-                .suffix(".m4a")
-                .tempfile()?
-                .into_temp_path();
-            // Hiro writes the file itself, and on Windows it cannot replace one we hold
-            // open, so the pre-created path is removed first.
-            std::fs::remove_file(&temp).ok();
-            crate::hiro::download(
-                engine,
-                &url,
-                &crate::hiro::quality_argument(&declared),
-                temp.as_ref() as &std::path::Path,
-            )
-            .await?;
-            let bytes = std::fs::metadata(temp.as_ref() as &std::path::Path)
-                .map(|m| m.len())
-                .unwrap_or(0);
-            return Ok(Self {
-                file: FileTrackSource::open_with_hint(
-                    temp.as_ref() as &std::path::Path,
-                    Some(SourceHint::from_quality(&declared)),
-                )?,
-                _temp: Some(temp),
-                label: format!("hiro:{}", song_id),
-                quality: declared,
-                duration: None,
-                bytes,
-                preshare_partial: false,
-            });
-        }
-
-        let master_url = song
-            .attributes
-            .extended_asset_urls
-            .and_then(|u| u.enhanced_hls)
-            .ok_or_else(|| AppleError::NoRendition(song_id.to_string()))?;
-
-        // 2. Fetch and decrypt. The suffix matters: the decoder probes by extension.
-        let temp = tempfile::Builder::new()
-            .prefix("apple-")
-            .suffix(".m4a")
-            .tempfile()?
-            .into_temp_path();
-        let http = client.http_client();
-        let job = FetchJob {
-            http,
-            master_url,
-            adam_id: song_id.to_string(),
-            quality: preferred,
+        let runtime = tokio::runtime::Handle::current();
+        let handle = crate::stream::open_stream(
+            client,
             keys,
-            max_bytes,
+            song_id,
+            preferred,
             prefer_high_res,
-        };
-        let report = fetch_track(&job, temp.as_ref() as &std::path::Path, on_progress).await?;
-        let label = format!("apple:{}", song_id);
+            max_bytes,
+        )
+        .await?;
         Ok(Self {
-            file: FileTrackSource::open_with_hint(
-                temp.as_ref() as &std::path::Path,
-                Some(SourceHint::from_quality(&report.quality)),
-            )?,
-            _temp: Some(temp),
-            label,
-            quality: report.quality,
-            duration: None,
-            bytes: report.bytes,
-            preshare_partial: report.preshare_partial,
+            file: handle.source,
+            label: format!("apple:{song_id}"),
+            bytes: handle.bytes,
+            plan: handle.plan,
+            runtime,
         })
     }
 
-    /// Bytes of the decrypted file, for diagnostics.
+    /// Bytes decrypted so far, for diagnostics.
     pub fn downloaded_bytes(&self) -> u64 {
-        self.bytes
-    }
-
-    /// True when a single context had to cover keys it was not captured for.
-    pub fn preshare_partial(&self) -> bool {
-        self.preshare_partial
+        self.bytes.load(Ordering::Relaxed)
     }
 }
 
@@ -161,23 +74,44 @@ impl TrackSource for AppleTrackSource {
     }
 
     fn quality(&self) -> SourceQuality {
-        self.quality
+        self.file.quality()
     }
 
     fn duration(&self) -> Option<Duration> {
-        self.duration
+        self.file.duration()
     }
 
     fn read(&mut self, out: &mut [u8]) -> am_audio::error::Result<usize> {
-        self.file
-            .read(out)
-            .map_err(|e| am_audio::error::EngineError::Source(e.to_string()))
+        self.file.read(out)
     }
 
     fn seek(&mut self, to: Duration) -> am_audio::error::Result<()> {
-        self.file
-            .seek(to)
-            .map_err(|e| am_audio::error::EngineError::Source(e.to_string()))
+        let plan = self.plan.clone();
+        let (index, offset) = plan.seek_position(to);
+        let runtime = self.runtime.clone();
+        let mut reopened = runtime
+            .block_on(async move { plan.reopen(index).await })
+            .map_err(|error| am_audio::error::EngineError::Source(error.to_string()))?;
+
+        let quality = am_audio::TrackSource::quality(&reopened.source);
+        let frame_bytes = quality.sample_kind.bytes() * usize::from(quality.channels.count());
+        let mut remaining = ((offset.as_secs_f64() * f64::from(quality.sample_rate)).round()
+            as u64)
+            * frame_bytes as u64;
+        let mut buffer = vec![0u8; 64 * 1024];
+        while remaining > 0 {
+            let want = remaining.min(buffer.len() as u64) as usize;
+            let read = am_audio::TrackSource::read(&mut reopened.source, &mut buffer[..want])
+                .map_err(|error| am_audio::error::EngineError::Source(error.to_string()))?;
+            if read == 0 {
+                break;
+            }
+            remaining -= read as u64;
+        }
+
+        self.file = reopened.source;
+        self.bytes = reopened.bytes;
+        Ok(())
     }
 
     fn is_exhausted(&self) -> bool {

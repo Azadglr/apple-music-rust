@@ -655,22 +655,6 @@ pub fn account(app: &App) -> Element<'_, Message> {
     };
 
     let form = column![
-        text("Motore di riproduzione").size(13),
-        gap(4),
-        row![
-            button(text("nativo"))
-                .on_press(Message::SetEngine("native".into()))
-                .style(if app.engine_name() == "native" { theme::primary } else { theme::flat })
-                .padding([6, 12]),
-            hgap(8),
-            button(text("Hiro (Python)"))
-                .on_press(Message::SetEngine("hiro".into()))
-                .style(if app.engine_name() == "hiro" { theme::primary } else { theme::flat })
-                .padding([6, 12]),
-        ],
-        gap(4),
-        caption("Il motore nativo copre solo il primo frammento senza un servizio di chiavi; Hiro richiede Python e un login una volta sola."),
-        gap(12),
         text("Email Apple ID").size(13),
         gap(4),
         text_input("nome@esempio.com", app.login_email())
@@ -701,57 +685,32 @@ pub fn account(app: &App) -> Element<'_, Message> {
             ]
             .spacing(2)
         } else {
-            column![
-                button(text(if app.account_busy() {
-                    "Accesso in corso..."
-                } else {
-                    "Accedi con email e password"
-                }))
-                .on_press(Message::LoginSubmit)
-                .style(theme::primary)
-                .padding([9, 18]),
-            ]
+            column![button(text(if app.account_busy() {
+                "Accesso in corso..."
+            } else {
+                "Accedi con email e password"
+            }))
+            .on_press(Message::LoginSubmit)
+            .style(theme::primary)
+            .padding([9, 18]),]
         },
         gap(14),
         caption("La password non lascia il computer: l'accesso usa SRP, come il sito Apple."),
-        gap(16),
-        text("Cookie media-user-token").size(13),
-        gap(4),
-        text_input("incolla qui il valore del cookie", app.cookie_input())
-            .on_input(Message::CookieChanged)
-            .on_submit(Message::ConnectAccount)
-            .padding(9),
-        gap(10),
-        text("Servizio di chiavi (wrapper)").size(13),
-        gap(4),
-        text_input("http://127.0.0.1:12340", app.wrapper_input())
-            .on_input(Message::WrapperChanged)
-            .padding(9),
-        gap(12),
-        button(text(if app.account_busy() {
-            "Accesso in corso…"
-        } else {
-            "Connetti"
-        }))
-        .on_press(Message::ConnectAccount)
-        .style(theme::primary)
-        .padding([9, 18]),
     ]
     .spacing(2);
 
     let help = column![
-        text("Come ottenere il cookie").size(14),
+        text("Accesso e riproduzione").size(14),
         gap(6),
-        caption("1. Accedi a music.apple.com nel browser, con lo stesso account dell'abbonamento."),
-        caption("2. Esporta i cookie del dominio .music.apple.com in formato Netscape (cookies.txt)."),
-        caption("3. Da terminale: apple-music-rust --login --cookie-file cookies.txt"),
-        caption("   oppure incolla qui il solo valore di media-user-token."),
+        caption("Serve un abbonamento Apple Music attivo."),
+        caption("Il codice a due fattori arriva sui dispositivi fidati dell'account."),
         gap(10),
         caption("Il token di sviluppo viene ricavato dal bundle web e rinnovato automaticamente."),
-        caption("Il cookie serve per libreria, preferiti e per la riproduzione legata all'account."),
         gap(10),
-        caption("Il wrapper è il servizio che esegue l'handshake FairPlay per ogni brano."),
-        caption("Senza wrapper l'app usa il contesto preshare incorporato: può bastare, ma non è garantito."),
+        caption(
+            "Le chiavi FairPlay vengono richieste e decifrate in locale, senza servizi esterni."
+        ),
+        caption("La riproduzione parte in streaming dopo il primo frammento."),
     ]
     .spacing(2);
 

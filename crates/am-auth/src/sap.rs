@@ -197,10 +197,11 @@ fn encrypt_initial_payload(
     padding: &[u8],
     transport: &[u8],
     iv: &[u8],
+    device_type: u32,
 ) -> [u8; 48] {
     let mut plaintext = [0u8; 48];
     plaintext[0] = 2;
-    plaintext[1..5].copy_from_slice(&1u32.to_be_bytes());
+    plaintext[1..5].copy_from_slice(&device_type.to_be_bytes());
     plaintext[5..21].copy_from_slice(loader);
     plaintext[21..37].copy_from_slice(nonce);
     plaintext[37..48].copy_from_slice(padding);
@@ -677,6 +678,7 @@ fn session_blob(
     profile: &[u8],
     profile_key: &[u8],
     ticket: &[u8],
+    device_type: u32,
 ) -> Result<Vec<u8>, AuthError> {
     if certificate.len() != PROFILE_CERT_LEN
         || profile.len() < 16
@@ -695,7 +697,7 @@ fn session_blob(
         out[*cursor..*cursor + 4].copy_from_slice(&(value as u32).to_be_bytes());
         *cursor += 4;
     };
-    put_length(1, &mut out, &mut cursor);
+    put_length(device_type as usize, &mut out, &mut cursor);
     put_length(certificate.len(), &mut out, &mut cursor);
     out[cursor..cursor + certificate.len()].copy_from_slice(certificate);
     cursor += certificate.len();
@@ -762,6 +764,16 @@ pub fn request_packet(
     identifier: &[u8],
     entropy: &[u8; 104],
 ) -> Result<Vec<u8>, AuthError> {
+    request_packet_with_device_type(modulus, identifier, entropy, 1)
+}
+
+/// Same as [`request_packet`], with an explicit SAP device type (1 = Windows, 66 = Android).
+pub fn request_packet_with_device_type(
+    modulus: &[u8],
+    identifier: &[u8],
+    entropy: &[u8; 104],
+    device_type: u32,
+) -> Result<Vec<u8>, AuthError> {
     let loader: [u8; 16] = entropy[56..72].try_into().unwrap();
     let nonce: [u8; 16] = entropy[72..88].try_into().unwrap();
     let iv = &entropy[88..104];
@@ -773,6 +785,7 @@ pub fn request_packet(
         &t::PAYLOAD_PADDING[..11],
         &entropy[..16],
         iv,
+        device_type,
     );
     Ok(assemble_initial_request(
         identifier,
@@ -836,7 +849,46 @@ pub async fn open(
     certificate_url: &str,
     setup_url: &str,
 ) -> Result<Session, AuthError> {
-    let certificate_response = http.get(certificate_url).send().await?;
+    open_platform(http, certificate_url, setup_url, Platform::Windows, &[]).await
+}
+
+/// SAP client platform: the setup exchange binds the device type and content type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Windows,
+    Android,
+}
+
+impl Platform {
+    fn device_type(self) -> u32 {
+        match self {
+            Platform::Windows => 1,
+            Platform::Android => 66,
+        }
+    }
+
+    fn content_type(self) -> &'static str {
+        match self {
+            Platform::Windows => "application/x-plist",
+            Platform::Android => "application/x-apple-plist",
+        }
+    }
+}
+
+/// Opens a SAP session for `platform`, sending `headers` (typically the store
+/// client's user agent and language) with both setup requests.
+pub async fn open_platform(
+    http: &reqwest::Client,
+    certificate_url: &str,
+    setup_url: &str,
+    platform: Platform,
+    headers: &[(String, String)],
+) -> Result<Session, AuthError> {
+    let mut certificate_request = http.get(certificate_url);
+    for (name, value) in headers {
+        certificate_request = certificate_request.header(name, value);
+    }
+    let certificate_response = certificate_request.send().await?;
     let status = certificate_response.status().as_u16();
     if status != 200 {
         return Err(bad(&format!("certificate HTTP {status}")));
@@ -852,7 +904,8 @@ pub async fn open(
     rand::thread_rng().fill_bytes(&mut profile_entropy);
     let profile_len = 16 + profile_entropy[32] as usize % 17;
     let profile = profile_entropy[..profile_len].to_vec();
-    let packet = request_packet(&modulus, &identifier, &entropy)?;
+    let packet =
+        request_packet_with_device_type(&modulus, &identifier, &entropy, platform.device_type())?;
     let loader: [u8; 16] = entropy[56..72].try_into().unwrap();
     let nonce: [u8; 16] = entropy[72..88].try_into().unwrap();
 
@@ -865,13 +918,18 @@ pub async fn open(
 <plist version=\"1.0\"><dict><key>sign-sap-setup-buffer</key><data>{}</data></dict></plist>",
         String::from_utf8_lossy(&encoded)
     );
-    let response = http
+    let mut setup_request = http
         .post(setup_url)
-        .header("Content-Type", "application/x-plist")
-        .header("X-Apple-Client-Application", "com.apple.AMPLibraryAgent")
-        .body(request)
-        .send()
-        .await?;
+        .header("Content-Type", platform.content_type())
+        .body(request);
+    for (name, value) in headers {
+        setup_request = setup_request.header(name, value);
+    }
+    if platform == Platform::Windows {
+        setup_request =
+            setup_request.header("X-Apple-Client-Application", "com.apple.AMPLibraryAgent");
+    }
+    let response = setup_request.send().await?;
     let status = response.status().as_u16();
     let body = response.text().await?;
     if status != 200 {
@@ -908,6 +966,7 @@ pub async fn open(
         &profile,
         &fields.small[2],
         &reply[TICKET_OFFSET..],
+        platform.device_type(),
     )?;
     Ok(Session { mac, blob })
 }
@@ -976,7 +1035,9 @@ mod sign_vector {
     fn signature_matches_the_reference() {
         let key: Vec<u8> = (0..16).collect();
         let nonce: [u8; 16] = core::array::from_fn(|index| (index + 16) as u8);
-        let blob: Vec<u8> = (0..448).map(|index| ((index * 7 + 3) % 256) as u8).collect();
+        let blob: Vec<u8> = (0..448)
+            .map(|index| ((index * 7 + 3) % 256) as u8)
+            .collect();
         let body = b"<plist><dict>prova</dict></plist>";
         let signature = sign_with_nonce(&key, &blob, body, nonce).expect("sign");
         let expected = hex(concat!(

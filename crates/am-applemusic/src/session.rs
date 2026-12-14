@@ -25,8 +25,9 @@ pub struct Session {
     pub user_token: String,
     /// Storefront of the account, when known.
     pub storefront: Option<String>,
-    /// Key service base url chosen at sign-in.
-    pub wrapper_url: Option<String>,
+    /// Store session used for native FairPlay key requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store: Option<am_auth::store::StoreSession>,
 }
 
 impl Session {
@@ -41,7 +42,7 @@ impl Session {
             expires_at,
             user_token: user_token.into(),
             storefront: None,
-            wrapper_url: None,
+            store: None,
         }
     }
 
@@ -69,11 +70,10 @@ impl Session {
     /// Copy safe to print.
     pub fn redacted(&self) -> String {
         format!(
-            "user_token={}… dev_token={}… storefront={} wrapper={}",
+            "user_token={}… dev_token={}… storefront={}",
             first(&self.user_token, 8),
             first(&self.developer_token, 8),
-            self.storefront.as_deref().unwrap_or("-"),
-            self.wrapper_url.as_deref().unwrap_or("-")
+            self.storefront.as_deref().unwrap_or("-")
         )
     }
 }
