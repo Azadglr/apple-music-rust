@@ -119,7 +119,19 @@ impl SignIn {
                 let dsid = answer
                     .string("dsid")
                     .or_else(|| answer.string("dsPrsID"))
-                    .ok_or_else(|| AuthError::Unexpected(200, "manca dsid".into()))?;
+                    .ok_or_else(|| {
+                        AuthError::Unexpected(
+                            200,
+                            format!(
+                                "due fattori: au={:?} hsc={:?} stato={:?} sessione={:?} scnt={}",
+                                answer.au(),
+                                answer.hsc(),
+                                answer.status_code(),
+                                answer.session_id().map(|value| value.len()),
+                                answer.scnt().is_some(),
+                            ),
+                        )
+                    })?;
                 let signed = self.finish_with_dsid(dsid, answer.string("fn")).await?;
                 Ok(Outcome::Done(signed))
             }

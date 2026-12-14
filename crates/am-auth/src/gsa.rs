@@ -175,15 +175,66 @@ fn envelope(request: &str) -> String {
 
 /// Reads `<key>`/`<data>` or `<key>`/`<string>`/`<integer>` out of a plist answer.
 pub struct Answer {
-    #[allow(dead_code)]
     body: String,
+    session_id: Option<String>,
+    scnt: Option<String>,
+    status_code: Option<u16>,
 }
 
 impl Answer {
     pub fn text(body: &str) -> Self {
         Self {
             body: body.to_string(),
+            session_id: None,
+            scnt: None,
+            status_code: None,
         }
+    }
+
+    /// Builds an answer carrying the headers the following steps depend on.
+    pub fn with_response(body: &str, headers: &reqwest::header::HeaderMap, status: u16) -> Self {
+        let read = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(|value| value.to_string())
+        };
+        Self {
+            body: body.to_string(),
+            session_id: read("x-apple-id-session-id"),
+            scnt: read("scnt"),
+            status_code: Some(status),
+        }
+    }
+
+    pub fn session_id(&self) -> Option<&str> {
+        self.session_id.as_deref()
+    }
+
+    pub fn scnt(&self) -> Option<&str> {
+        self.scnt.as_deref()
+    }
+
+    pub fn status_code(&self) -> Option<u16> {
+        self.status_code
+    }
+
+    /// `Status.au`, which says whether Apple wants a trusted device or an SMS code.
+    pub fn au(&self) -> Option<String> {
+        self.string("au")
+    }
+
+    /// `Status.hsc`, the HTTP-like code Apple reports inside the body.
+    pub fn hsc(&self) -> Option<i64> {
+        let marker = "<key>hsc</key>";
+        let rest = self.body.split(marker).nth(1)?;
+        let start = rest.find("<integer>")? + 9;
+        let end = rest[start..].find("</integer>")? + start;
+        rest[start..end].trim().parse().ok()
+    }
+
+    pub fn body(&self) -> &str {
+        &self.body
     }
 
     fn raw(&self, key: &str) -> Option<&str> {
@@ -391,6 +442,7 @@ pub async fn sign_in(
         .send()
         .await?;
     let status = response.status().as_u16();
+    let init_headers = response.headers().clone();
     let body = response.text().await?;
     if status != 200 {
         return Err(frontend_refusal(status, "init", &body));
@@ -407,7 +459,7 @@ pub async fn sign_in(
         }
         let _ = std::fs::write(header_path, listing);
     }
-    let init = Answer::text(&body);
+    let init = Answer::with_response(&body, &init_headers, status);
     // A non-zero status is a verdict, not a challenge: hand it to the caller.
     if let Some(code) = init.code() {
         if code != 0 {
@@ -443,9 +495,10 @@ pub async fn sign_in(
         .send()
         .await?;
     let status = response.status().as_u16();
+    let headers = response.headers().clone();
     let body = response.text().await?;
     if status != 200 {
         return Err(frontend_refusal(status, "complete", &body));
     }
-    Ok(Answer::text(&body))
+    Ok(Answer::with_response(&body, &headers, status))
 }
