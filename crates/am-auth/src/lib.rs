@@ -213,6 +213,8 @@ impl SignIn {
             code,
         )
         .await?;
+        // Apple throttles bursts, so let the verification settle before replaying.
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         // After the code is accepted the exchange starts over.
         match self.begin().await? {
             Outcome::Done(signed) => Ok(signed),

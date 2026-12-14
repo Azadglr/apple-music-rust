@@ -155,6 +155,38 @@ pub struct Complete {
     pub session: crate::session::Session,
 }
 
+
+/// Sends a request, retrying when Apple answers a transient frontend error.
+async fn send_with_retry(
+    http: &reqwest::Client,
+    _url: &str,
+    build: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
+    stage: &str,
+) -> Result<(u16, String), AuthError> {
+    let mut attempt = 0;
+    loop {
+        let response = build(http).send().await?;
+        let status = response.status().as_u16();
+        let body = response.text().await?;
+        let transient = matches!(status, 429 | 500 | 502 | 503 | 504);
+        if !transient || attempt >= 3 {
+            if transient && status != 200 {
+                return Err(AuthError::Unexpected(
+                    status,
+                    format!(
+                        "{stage}: Apple sta limitando le richieste (HTTP {status}). \
+Attendi un minuto e riprova."
+                    ),
+                ));
+            }
+            return Ok((status, body));
+        }
+        let pause = std::time::Duration::from_secs(2u64.pow(attempt) * 3);
+        tokio::time::sleep(pause).await;
+        attempt += 1;
+    }
+}
+
 /// Everything the GrandSlam body carries besides the SRP values.
 pub struct Cpd {
     pub client_time: String,
@@ -535,15 +567,22 @@ pub async fn sign_in(
     let mut first = headers();
     anisette(&mut first, state, now);
     let sent_headers = first.clone();
-    let response = http
-        .post(URL)
-        .headers(first)
-        .body(init_body(email, &public, &cpd))
-        .send()
-        .await?;
-    let status = response.status().as_u16();
-    let init_headers = response.headers().clone();
-    let body = response.text().await?;
+    let _ = &sent_headers;
+    let sent_headers = first.clone();
+    let _ = &sent_headers;
+    let init_text = init_body(email, &public, &cpd);
+    let (status, body) = send_with_retry(
+        http,
+        URL,
+        |client| {
+            client
+                .post(URL)
+                .headers(sent_headers.clone())
+                .body(init_text.clone())
+        },
+        "init",
+    )
+    .await?;
     if status != 200 {
         return Err(frontend_refusal(status, "init", &body));
     }
@@ -559,7 +598,7 @@ pub async fn sign_in(
         }
         let _ = std::fs::write(header_path, listing);
     }
-    let init = Answer::with_response(&body, &init_headers, status);
+    let init = Answer::with_response(&body, &sent_headers, status);
     // A non-zero status is a verdict, not a challenge: hand it to the caller.
     if let Some(code) = init.code() {
         if code != 0 {
@@ -591,19 +630,22 @@ pub async fn sign_in(
         path.set_extension("complete");
         let _ = std::fs::write(path, &complete_text);
     }
-    let response = http
-        .post(URL)
-        .headers(second)
-        .body(complete_text)
-        .send()
-        .await?;
-    let status = response.status().as_u16();
-    let headers = response.headers().clone();
-    let body = response.text().await?;
+    let (status, body) = send_with_retry(
+        http,
+        URL,
+        |client| {
+            client
+                .post(URL)
+                .headers(second.clone())
+                .body(complete_text.clone())
+        },
+        "complete",
+    )
+    .await?;
     if status != 200 {
         return Err(frontend_refusal(status, "complete", &body));
     }
-    let answer = Answer::with_response(&body, &headers, status);
+    let answer = Answer::with_response(&body, &Default::default(), status);
     let session = session_from(&answer, &proof.session_key)?;
     Ok(Complete { answer, session })
 }
