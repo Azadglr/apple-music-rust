@@ -379,6 +379,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn conversion_applies_the_gain() {
+        let source = [0x00u8, 0x40, 0x00, 0xc0];
+        let mut out = [0f32; 2];
+        write_converted(&source, SampleKind::S16, &mut out, 0.5);
+        assert!((out[0] - 0.25).abs() < 1e-4, "{}", out[0]);
+        assert!((out[1] + 0.25).abs() < 1e-4, "{}", out[1]);
+    }
+
+    #[test]
     fn s24_is_carried_as_s32() {
         assert_eq!(container_kind(SampleKind::S24), SampleKind::S32);
         assert_eq!(container_kind(SampleKind::S16), SampleKind::S16);

@@ -45,7 +45,14 @@ pub fn state_ready(state_dir: &Path) -> bool {
 /// `quality` is the HLS group id we already measured, so Hiro takes exactly the tier the
 /// manifest advertised instead of guessing.
 pub async fn download(engine: &HiroEngine, url: &str, quality: &str, out: &Path) -> Result<()> {
-    let output = Command::new(&engine.python)
+    let mut command = Command::new(&engine.python);
+    // Without this a console window flashes on Windows for every track.
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = command
         .arg("-m")
         .arg("hiro")
         .arg("run")

@@ -798,7 +798,7 @@ fn report_position(ctl: &mut Control, events: &Sender<Event>) {
             consumed_frames: deck.consumed.load(Ordering::Relaxed),
             underruns: ctl.sink.as_ref().map(|s| s.underruns()).unwrap_or(0),
             frames_written: ctl.sink.as_ref().map(|s| s.frames_written()).unwrap_or(0),
-            volume: m.volume,
+            volume: f32::from_bits(ctl.volume.load(Ordering::Relaxed)),
         });
     }
 }
