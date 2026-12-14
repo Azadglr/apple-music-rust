@@ -65,6 +65,17 @@ Eseguire:
 ./target/release/apple-music-rust
 ```
 
+Su Windows, dal repository:
+
+```bat
+avvia.cmd
+```
+
+oppure direttamente `target\release\apple-music-rust.exe`. Se `cargo` non viene
+riconosciuto, la sua directory (`%USERPROFILE%\.cargo\bin`) non è nel PATH: apri un
+terminale nuovo dopo averla aggiunta, oppure usa il percorso completo del binario. Il
+launcher `avvia.cmd` non richiede cargo.
+
 Configurazione: `%APPDATA%\apple-music-rust\AppleMusicRust\config.toml`
 (Windows) o `~/.config/apple-music-rust/config.toml` (Linux).
 
