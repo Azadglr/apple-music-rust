@@ -241,6 +241,7 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
             format!("store: {}", text.chars().take(160).collect::<String>()),
         ));
     }
+    let account_dsid = field(&text, "dsPersonId");
     let token = field(&text, "media-user-token")
         .or_else(|| field(&text, "mediaUserToken"))
         .or_else(|| field(&text, "music-user-token"))
@@ -262,7 +263,7 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
         jar,
         guid,
         &token,
-        dsid,
+        account_dsid.as_deref().unwrap_or(dsid),
         assertion,
         storefront.as_deref(),
         state,
@@ -293,7 +294,8 @@ async fn media_token(
     store: &crate::adi::State,
     now: u64,
 ) -> Result<String, AuthError> {
-    let play_guid = store.guid.clone().filter(|v| !v.is_empty()).unwrap_or_else(|| guid.to_string());
+    // The password token is bound to the guid used at login.
+    let play_guid = guid.to_string();
     let body = format!(
         "{{\"guid\":\"{}\",\"assertion\":\"{}\",\"tcc-acceptance-date\":\"{}\"}}",
         escape(&play_guid),
