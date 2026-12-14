@@ -94,10 +94,25 @@ pub async fn exchange(
         put(&mut request, "X-Apple-Tz", "0".into());
     }
 
+    let payload = body(email, guid, pet);
+    // Apple only accepts the store login when it carries a SAP signature.
+    let signature = {
+        const CERT: &str = "https://s.mzstatic.com/sap/setupCert.plist";
+        const SETUP: &str = "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy";
+        let session = crate::sap::open(http, CERT, SETUP).await?;
+        session.sign(payload.as_bytes())?
+    };
+    {
+        use base64::Engine as _;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&signature);
+        if let Ok(value) = reqwest::header::HeaderValue::from_str(&encoded) {
+            request.insert("X-Apple-ActionSignature", value);
+        }
+    }
     let response = http
         .post(FAST)
         .headers(request)
-        .body(body(email, guid, pet))
+        .body(payload)
         .send()
         .await?;
     let status = response.status().as_u16();
