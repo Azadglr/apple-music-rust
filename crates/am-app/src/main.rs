@@ -851,9 +851,7 @@ async fn login_with_password(
     email: &str,
     password: String,
 ) -> Result<()> {
-    let state_path = am_config::Paths::resolve()?
-        .data_dir
-        .join("hiro/device.json");
+    let state_path = auth_device_path();
     let state_text = std::fs::read_to_string(&state_path).with_context(|| {
         format!(
             "serve uno stato dispositivo in {} (provisioning ADI)",
@@ -890,6 +888,21 @@ async fn login_with_password(
     store.save(&session).context("salvataggio della sessione")?;
     println!("accesso riuscito");
     Ok(())
+}
+
+/// Path of the GrandSlam device state used for sign-in.
+///
+/// The provisioning step writes `grandslam.json`; older setups only have `device.json`.
+fn auth_device_path() -> std::path::PathBuf {
+    let data = am_config::Paths::resolve()
+        .map(|paths| paths.data_dir)
+        .unwrap_or_default();
+    let grandslam = data.join("hiro/grandslam.json");
+    if grandslam.is_file() {
+        grandslam
+    } else {
+        data.join("hiro/device.json")
+    }
 }
 
 fn cookie_argument(args: &[String]) -> Result<Option<String>> {

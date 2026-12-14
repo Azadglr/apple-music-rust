@@ -18,10 +18,7 @@ Chromium/158.0.4370.45 build/156 (dt:2)";
 fn headers() -> reqwest::header::HeaderMap {
     use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
     let mut headers = HeaderMap::new();
-    headers.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("application/x-apple-plist"),
-    );
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/x-xml-plist"));
     headers.insert(ACCEPT, HeaderValue::from_static("*/*"));
     headers.insert(USER_AGENT, HeaderValue::from_static(AGENT));
     headers.insert("X-Apple-Locale", HeaderValue::from_static("it_IT"));
@@ -48,27 +45,99 @@ fn data(value: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(value)
 }
 
-/// First message: the SRP public value, wrapped in the GrandSlam envelope.
-pub fn init_body(email: &str, public: &[u8]) -> String {
+/// Everything the GrandSlam body carries besides the SRP values.
+pub struct Cpd {
+    pub client_time: String,
+    pub md: String,
+    pub md_lu: Option<String>,
+    pub md_m: String,
+    pub md_rinfo: Option<String>,
+    pub locale: String,
+    pub timezone: String,
+    pub client_info: String,
+    pub device_id: Option<String>,
+}
+
+fn cpd_plist(cpd: &Cpd) -> String {
+    let mut out = String::from("<dict>");
+    out.push_str(&format!(
+        "<key>X-Apple-I-Client-Time</key><string>{}</string>",
+        escape(&cpd.client_time)
+    ));
+    out.push_str(&format!(
+        "<key>X-Apple-I-MD</key><string>{}</string>",
+        escape(&cpd.md)
+    ));
+    if let Some(value) = &cpd.md_lu {
+        out.push_str(&format!(
+            "<key>X-Apple-I-MD-LU</key><string>{}</string>",
+            escape(value)
+        ));
+    }
+    out.push_str(&format!(
+        "<key>X-Apple-I-MD-M</key><string>{}</string>",
+        escape(&cpd.md_m)
+    ));
+    if let Some(value) = &cpd.md_rinfo {
+        out.push_str(&format!(
+            "<key>X-Apple-I-MD-RINFO</key><string>{}</string>",
+            escape(value)
+        ));
+    }
+    out.push_str(&format!(
+        "<key>X-Apple-I-TimeZone</key><string>{}</string>",
+        escape(&cpd.timezone)
+    ));
+    out.push_str(&format!(
+        "<key>X-Apple-Locale</key><string>{}</string>",
+        escape(&cpd.locale)
+    ));
+    out.push_str(&format!(
+        "<key>X-MMe-Client-Info</key><string>{}</string>",
+        escape(&cpd.client_info)
+    ));
+    if let Some(value) = &cpd.device_id {
+        out.push_str(&format!(
+            "<key>X-Mme-Device-Id</key><string>{}</string>",
+            escape(value)
+        ));
+    }
+    out.push_str(
+        "<key>bootstrap</key><true/>\
+<key>icscrec</key><true/>\
+<key>pbe</key><false/>\
+<key>prkgen</key><true/>\
+<key>svct</key><string>iCloud</string>",
+    );
+    out.push_str("</dict>");
+    out
+}
+
+/// First message: the SRP public value, with the device data in `cpd`.
+pub fn init_body(email: &str, public: &[u8], cpd: &Cpd) -> String {
     envelope(&format!(
         "<key>A2k</key><data>{}</data>\
+<key>cpd</key>{}\
 <key>o</key><string>init</string>\
 <key>ps</key><array><string>s2k</string><string>s2k_fo</string></array>\
 <key>u</key><string>{}</string>",
         data(public),
+        cpd_plist(cpd),
         escape(email)
     ))
 }
 
-/// Second message: the proof, in the same envelope.
-pub fn complete_body(email: &str, proof: &[u8], challenge: &str) -> String {
+/// Second message: the proof, with the same device data.
+pub fn complete_body(email: &str, proof: &[u8], challenge: &str, cpd: &Cpd) -> String {
     envelope(&format!(
         "<key>M1</key><data>{}</data>\
 <key>c</key><string>{}</string>\
+<key>cpd</key>{}\
 <key>o</key><string>complete</string>\
 <key>u</key><string>{}</string>",
         data(proof),
         escape(challenge),
+        cpd_plist(cpd),
         escape(email)
     ))
 }
@@ -77,6 +146,8 @@ pub fn complete_body(email: &str, proof: &[u8], challenge: &str) -> String {
 fn envelope(request: &str) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
 <plist version=\"1.0\"><dict>\
 <key>Header</key><dict><key>Version</key><string>1.0.1</string></dict>\
 <key>Request</key><dict>{request}</dict>\
@@ -163,11 +234,13 @@ fn anisette(headers: &mut reqwest::header::HeaderMap, state: &crate::adi::State,
     if let Ok(value) = HeaderValue::from_str(&crate::adi::machine_header(state)) {
         headers.insert("X-Apple-I-MD-M", value);
     }
-    if let Some(value) = state
+    // Apple always sends a routing info value; the Windows client uses this default.
+    let routing = state
         .routing_info
         .as_deref()
-        .and_then(|v| HeaderValue::from_str(v).ok())
-    {
+        .filter(|value| !value.is_empty())
+        .unwrap_or("84215040");
+    if let Ok(value) = HeaderValue::from_str(routing) {
         headers.insert("X-Apple-I-MD-RINFO", value);
     }
     if let Some(value) = state
@@ -203,13 +276,12 @@ fn anisette(headers: &mut reqwest::header::HeaderMap, state: &crate::adi::State,
         "X-Apple-Client-App-Name",
         HeaderValue::from_static(app_name),
     );
-    if let Some(agent) = state
-        .user_agent
-        .as_deref()
-        .and_then(|v| HeaderValue::from_str(v).ok())
-    {
-        headers.insert(reqwest::header::USER_AGENT, agent);
-    }
+    // The user agent follows the client environment, not the stored store agent.
+    let agent = match state.secondary.len() {
+        208 => "iCloud/7.4",
+        _ => "AppleMusic/4.9.6",
+    };
+    headers.insert(reqwest::header::USER_AGENT, HeaderValue::from_static(agent));
     headers.insert("X-Apple-I-TimeZone", HeaderValue::from_static("UTC"));
     headers.insert("X-Apple-Locale", HeaderValue::from_static("en_US"));
     if let Ok(value) = HeaderValue::from_str(&utc_stamp(now)) {
@@ -252,18 +324,46 @@ pub async fn sign_in(
     now: u64,
 ) -> Result<Answer, AuthError> {
     let client = srp::Client::new(email, password);
-    let public = client.public_bytes();
+    let public = client.public_minimal();
     // The session has to exist first: Apple ties the SRP exchange to the lookup.
     let mut lookup_headers = headers();
     anisette(&mut lookup_headers, state, now);
     let _ = http.get(LOOKUP).headers(lookup_headers).send().await?;
 
+    let cpd = Cpd {
+        client_time: utc_stamp(now),
+        md: crate::adi::otp_header(state, now).unwrap_or_default(),
+        md_lu: state.local_user_hash.clone().filter(|v| !v.is_empty()),
+        md_m: crate::adi::machine_header(state),
+        md_rinfo: Some(
+            state
+                .routing_info
+                .clone()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "84215040".into()),
+        ),
+        locale: "en_US".into(),
+        timezone: "UTC".into(),
+        client_info: match state.secondary.len() {
+            208 => "<PC> <Windows;6.2(0,0);9200> <com.apple.AuthKitWin/1 (com.apple.iCloud/1)>",
+            _ => {
+                "<Pixel 8> <Android;14;UQ1A.240205.004> \
+<com.apple.AuthKit/1 (com.apple.android.music/4.9.6)>"
+            }
+        }
+        .to_string(),
+        device_id: state.device_id.clone().filter(|v| !v.is_empty()),
+    };
+
+    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
+        let _ = std::fs::write(target, init_body(email, &public, &cpd));
+    }
     let mut first = headers();
     anisette(&mut first, state, now);
     let response = http
         .post(URL)
         .headers(first)
-        .body(init_body(email, &public))
+        .body(init_body(email, &public, &cpd))
         .send()
         .await?;
     let status = response.status().as_u16();
@@ -271,7 +371,18 @@ pub async fn sign_in(
     if status != 200 {
         return Err(AuthError::Unexpected(status, body));
     }
+    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
+        let mut path = std::path::PathBuf::from(target);
+        path.set_extension("resp");
+        let _ = std::fs::write(path, &body);
+    }
     let init = Answer::text(&body);
+    // A non-zero status is a verdict, not a challenge: hand it to the caller.
+    if let Some(code) = init.code() {
+        if code != 0 {
+            return Ok(init);
+        }
+    }
     let iterations = init
         .integer("i")
         .ok_or_else(|| AuthError::Unexpected(200, "i".into()))?;
@@ -292,6 +403,7 @@ pub async fn sign_in(
             email,
             &proof.client_proof_bytes(),
             &challenge,
+            &cpd,
         ))
         .send()
         .await?;

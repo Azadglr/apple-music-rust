@@ -123,8 +123,8 @@ impl SignIn {
                 let signed = self.finish_with_dsid(dsid, answer.string("fn")).await?;
                 Ok(Outcome::Done(signed))
             }
-            // Wrong password and locked accounts.
-            Some(-5000) => Err(AuthError::BadCredentials),
+            // Wrong password, unknown account, and locked accounts.
+            Some(-5000) | Some(-1) => Err(AuthError::BadCredentials),
             Some(-21669) | Some(-22421) => Err(AuthError::TwoFactorRequired),
             Some(-21728) | Some(-21760) => Err(AuthError::AccountLocked(
                 answer.message().unwrap_or_default(),

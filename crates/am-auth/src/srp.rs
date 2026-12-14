@@ -84,6 +84,21 @@ impl Client {
         base64::engine::general_purpose::STANDARD.encode(pad(&self.a_public, 256))
     }
 
+    /// `A` in minimal big-endian, which is what the GrandSlam service expects.
+    pub fn public_minimal(&self) -> Vec<u8> {
+        let padded = pad(&self.a_public, 256);
+        let trimmed: Vec<u8> = padded
+            .iter()
+            .copied()
+            .skip_while(|byte| *byte == 0)
+            .collect();
+        if trimmed.is_empty() {
+            vec![0u8]
+        } else {
+            trimmed
+        }
+    }
+
     /// Padded `A` bytes, raw, for a plist `data` field.
     pub fn public_bytes(&self) -> Vec<u8> {
         pad(&self.a_public, 256)

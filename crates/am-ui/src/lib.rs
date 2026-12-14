@@ -816,13 +816,8 @@ impl App {
                     async move {
                         let client =
                             am_auth::SignIn::new(email, password).map_err(|e| e.to_string())?;
-                        let state = std::fs::read_to_string(
-                            am_config::Paths::resolve()
-                                .map_err(|e| e.to_string())?
-                                .data_dir
-                                .join("hiro/device.json"),
-                        )
-                        .map_err(|_| "stato del dispositivo mancante".to_string())?;
+                        let state = std::fs::read_to_string(auth_device_path())
+                            .map_err(|_| "stato del dispositivo mancante".to_string())?;
                         let device =
                             am_auth::adi::State::from_json(&state).map_err(|e| e.to_string())?;
                         client
@@ -1421,6 +1416,21 @@ impl App {
 
     pub(crate) fn connected(&self) -> bool {
         self.services.apple.read().is_some() && self.services.session.load().is_some()
+    }
+}
+
+/// Path of the GrandSlam device state used for sign-in.
+///
+/// The provisioning step writes `grandslam.json`; older setups only have `device.json`.
+pub(crate) fn auth_device_path() -> std::path::PathBuf {
+    let data = am_config::Paths::resolve()
+        .map(|paths| paths.data_dir)
+        .unwrap_or_default();
+    let grandslam = data.join("hiro/grandslam.json");
+    if grandslam.is_file() {
+        grandslam
+    } else {
+        data.join("hiro/device.json")
     }
 }
 
