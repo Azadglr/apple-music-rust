@@ -19,11 +19,11 @@ pub struct StoreToken {
     pub storefront: Option<String>,
 }
 
-/// The store login payload.
+/// The store login payload used by the Store channel itself.
 ///
-/// Formatted the way Apple's own serialiser writes it: the signature covers these exact
-/// bytes, so the layout is part of the contract.
-fn body(email: &str, guid: &str, pet: &str) -> String {
+/// It differs from the app login: `attempt`/`why` select the store session, and the
+/// password goes in clear because the request is signed with SAP.
+fn body(email: &str, password: &str, guid: &str) -> String {
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
@@ -33,19 +33,13 @@ fn body(email: &str, guid: &str, pet: &str) -> String {
     fn entry(out: &mut String, key: &str, value: &str, tag: &str) {
         out.push_str(&format!("\t<key>{key}</key>\n\t<{tag}>{value}</{tag}>\n"));
     }
+    entry(&mut out, "attempt", "1", "string");
     entry(&mut out, "appleId", &escape(email), "string");
-    out.push_str("\t<key>createSession</key>\n\t<true/>\n");
-    entry(&mut out, "credentialSource", "5", "integer");
-    entry(&mut out, "deviceOffersCheck", "true", "string");
+    entry(&mut out, "createSession", "true", "string");
     entry(&mut out, "guid", &escape(guid), "string");
-    out.push_str("\t<key>isSilentAuthentication</key>\n\t<false/>\n");
-    entry(&mut out, "password", &escape(pet), "string");
-    out.push_str(
-        "\t<key>passwordSettings</key>\n\t<dict>\n\
-\t\t<key>free</key>\n\t\t<string>always</string>\n\
-\t\t<key>paid</key>\n\t\t<string>always</string>\n\t</dict>\n",
-    );
+    entry(&mut out, "password", &escape(password), "string");
     entry(&mut out, "rmp", "0", "string");
+    entry(&mut out, "why", "signIn", "string");
     out.push_str("</dict>\n</plist>\n");
     out
 }
@@ -206,7 +200,8 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
             listing.push_str(&format!("{name}: {}\n", value.to_str().unwrap_or("?")));
         }
         listing.push_str("\n--- corpo ---\n");
-        listing.push_str(&payload);
+        let redacted = hide_password(&payload);
+        listing.push_str(&redacted);
         let _ = std::fs::write(path, listing);
     }
     let response = http
@@ -464,4 +459,24 @@ fn headers_of(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
             )
         })
         .collect()
+}
+
+/// Replaces the password value before it reaches a trace file.
+fn hide_password(payload: &str) -> String {
+    let Some(start) = payload.find("<key>password</key>") else {
+        return payload.to_string();
+    };
+    let value_start = match payload[start..].find("<string>") {
+        Some(offset) => start + offset + "<string>".len(),
+        None => return payload.to_string(),
+    };
+    let value_end = match payload[value_start..].find("</string>") {
+        Some(offset) => value_start + offset,
+        None => return payload.to_string(),
+    };
+    format!(
+        "{}***{}",
+        &payload[..value_start],
+        &payload[value_end..]
+    )
 }
