@@ -427,15 +427,19 @@ pub async fn sign_in(
     let challenge = init.string("c").unwrap_or_default();
 
     let proof = client.proof(&salt, &server, iterations, &protocol, Some(&challenge))?;
+    // The proof request needs the same anisette headers as the first one.
+    let mut second = headers();
+    anisette(&mut second, state, now);
+    let complete_text = complete_body(email, &proof.client_proof_bytes(), &challenge, &cpd);
+    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
+        let mut path = std::path::PathBuf::from(&target);
+        path.set_extension("complete");
+        let _ = std::fs::write(path, &complete_text);
+    }
     let response = http
         .post(URL)
-        .headers(headers())
-        .body(complete_body(
-            email,
-            &proof.client_proof_bytes(),
-            &challenge,
-            &cpd,
-        ))
+        .headers(second)
+        .body(complete_text)
         .send()
         .await?;
     let status = response.status().as_u16();
