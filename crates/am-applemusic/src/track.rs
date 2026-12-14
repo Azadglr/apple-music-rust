@@ -57,7 +57,7 @@ impl AppleTrackSource {
         if let Some(engine) = hiro {
             if !crate::hiro::state_ready(&engine.state_dir) {
                 return Err(AppleError::KeySource(
-                    "hiro non ÃƒÂ¨ inizializzato: esegui device new e login".into(),
+                    "hiro non è inizializzato: esegui device new e login".into(),
                 ));
             }
             let url = song

@@ -3,7 +3,7 @@
 //! The engine never knows whether audio comes from a local file or from Apple
 //! Music: it only sees [`TrackSource`]. Implementations are expected to be cheap to
 //! *open* and to block only in [`TrackSource::read`], which runs on the decoder
-//! thread Ã¢â‚¬â€ never on the audio callback.
+//! thread — never on the audio callback.
 //!
 //! The `FileTrackSource` here is a thin wrapper over Symphonia. Its job is to hand
 //! out samples **in the container's native sample kind**, so the engine can decide

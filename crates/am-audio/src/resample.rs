@@ -1,6 +1,6 @@
 //! Rate conversion for the shared path.
 //!
-//! Needed whenever the device runs at a rate different from the source Ã¢â‚¬â€ which is the
+//! Needed whenever the device runs at a rate different from the source — which is the
 //! norm in shared mode, because the OS mix format belongs to the OS, not to us.
 //! Exclusive mode never uses this module: the device is opened at the source rate.
 //!

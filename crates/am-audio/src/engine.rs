@@ -469,10 +469,7 @@ impl Packer for MixerPacker {
                 + frames as u64;
             let ms = start.elapsed().as_millis().max(1);
             if ms % 1000 < 30 {
-                eprintln!(
-                    "ask/s ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â°Ãƒâ€¹Ã¢â‚¬Â  {}",
-                    total as u128 * 1000 / ms
-                );
+                eprintln!("ask/s ≈ {}", total as u128 * 1000 / ms);
             }
             let ring = mixer.a.as_ref().map(|d| d.ring.len()).unwrap_or(0);
             let finished = mixer

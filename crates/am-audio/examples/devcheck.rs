@@ -91,7 +91,7 @@ fn main() -> anyhow::Result<()> {
     }
     let wall = first.map(|f| f.elapsed().as_millis() as u64).unwrap_or(0);
     println!(
-        "avanzato {} ms in {} ms di orologio ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ {:.2}x",
+        "avanzato {} ms in {} ms di orologio → {:.2}x",
         last,
         wall,
         last as f64 / wall.max(1) as f64

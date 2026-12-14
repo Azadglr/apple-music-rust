@@ -139,10 +139,10 @@ async fn ui_playback_runs_at_real_time() {
     // Real time is 1.0; allow the buffer look-ahead and scheduling jitter.
     assert!(
         advanced > elapsed * 7 / 10,
-        "advanced {advanced} ms in {elapsed} ms Ã¢â‚¬â€ too slow"
+        "advanced {advanced} ms in {elapsed} ms — too slow"
     );
     assert!(
         advanced < elapsed * 2,
-        "advanced {advanced} ms in {elapsed} ms Ã¢â‚¬â€ too fast"
+        "advanced {advanced} ms in {elapsed} ms — too fast"
     );
 }

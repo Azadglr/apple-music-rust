@@ -43,78 +43,28 @@ fn sidebar_item(
 pub fn sidebar(app: &App) -> Element<'_, Message> {
     let current = app.screen().clone();
     let nav = column![
-        sidebar_item(
-            "Home",
-            "ÃƒÆ’Ã‚Â¢Ãƒâ€¦Ã¢â‚¬â„¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡",
-            Screen::Home,
-            &current
-        ),
-        sidebar_item(
-            "Ascolta ora",
-            "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢Ãƒâ€šÃ‚Â«",
-            Screen::Browse,
-            &current
-        ),
-        sidebar_item(
-            "Cerca",
-            "ÃƒÆ’Ã‚Â¢Ãƒâ€¦Ã¢â‚¬â„¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¢",
-            Screen::Search,
-            &current
-        ),
-        sidebar_item(
-            "Libreria",
-            "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“Ãƒâ€šÃ‚Â¤",
-            Screen::Library,
-            &current
-        ),
-        sidebar_item(
-            "Coda",
-            "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â°Ãƒâ€šÃ‚Â¡",
-            Screen::Queue,
-            &current
-        ),
-        sidebar_item(
-            "Testi",
-            "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢Ãƒâ€šÃ‚Âª",
-            Screen::Lyrics,
-            &current
-        ),
-        sidebar_item(
-            "Account",
-            "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒÂ¢Ã¢â€šÂ¬Ã‚Â°",
-            Screen::Account,
-            &current
-        ),
+        sidebar_item("Home", "⌂", Screen::Home, &current),
+        sidebar_item("Ascolta ora", "♫", Screen::Browse, &current),
+        sidebar_item("Cerca", "⌕", Screen::Search, &current),
+        sidebar_item("Libreria", "▤", Screen::Library, &current),
+        sidebar_item("Coda", "≡", Screen::Queue, &current),
+        sidebar_item("Testi", "♪", Screen::Lyrics, &current),
+        sidebar_item("Account", "-", Screen::Account, &current),
     ]
     .spacing(2);
 
     let footer = column![
         rule(),
         gap(6),
-        sidebar_item(
-            "Impostazioni",
-            "ÃƒÆ’Ã‚Â¢Ãƒâ€¦Ã‚Â¡ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢",
-            Screen::Settings,
-            &current
-        ),
-        sidebar_item(
-            "Dispositivi",
-            "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒâ€¦Ã‚Â½",
-            Screen::Devices,
-            &current
-        ),
-        sidebar_item(
-            "Diagnostica",
-            "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒâ€šÃ‚Â",
-            Screen::Diagnostics,
-            &current
-        ),
+        sidebar_item("Impostazioni", "⚙", Screen::Settings, &current),
+        sidebar_item("Dispositivi", "D", Screen::Devices, &current),
+        sidebar_item("Diagnostica", "D", Screen::Diagnostics, &current),
         gap(6),
         button(
             text(if app.dark() {
-                "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒâ€šÃ‚Â Tema chiaro"
+                "Tema chiaro"
             } else {
-                "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒÂ¢Ã¢â€šÂ¬Ã‹Å“ Tema scuro"
+                "Tema scuro"
             })
             .size(12)
         )
@@ -151,14 +101,14 @@ fn badge(tier: QualityTier) -> Element<'static, Message> {
 
 fn quality_line(app: &App) -> Element<'static, Message> {
     match app.path().source.as_ref() {
-        None => caption("qualitÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â  non ancora misurata"),
+        None => caption("qualità non ancora misurata"),
         Some(source) => {
             let depth = source
                 .bit_depth()
                 .map(|d| format!("{d}-bit"))
                 .unwrap_or_else(|| "float".into());
             text(format!(
-                "{} ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {} Hz ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {depth} ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {} ch",
+                "{} · {} Hz · {depth} · {} ch",
                 source.codec.as_str(),
                 source.sample_rate,
                 source.channels.count()
@@ -173,7 +123,7 @@ fn quality_line(app: &App) -> Element<'static, Message> {
 pub fn track_row<'a>(app: &App, track: &'a Track, index: usize) -> Element<'a, Message> {
     let is_now = app.now().map(|t| t.id == track.id).unwrap_or(false);
     let number = if is_now {
-        "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“Ãƒâ€šÃ‚Â¶".to_string()
+        "▶".to_string()
     } else {
         format!("{}", index + 1)
     };
@@ -191,12 +141,9 @@ pub fn track_row<'a>(app: &App, track: &'a Track, index: usize) -> Element<'a, M
                 .width(Length::Fixed(26.0)),
             column![
                 text(track.title.clone()).size(14).style(title_style),
-                text(format!(
-                    "{} ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â {}",
-                    track.artist, track.album
-                ))
-                .size(11)
-                .style(theme::dim),
+                text(format!("{} — {}", track.artist, track.album))
+                    .size(11)
+                    .style(theme::dim),
             ]
             .width(Length::Fill),
             badge(app.tier_of(track)),
@@ -218,28 +165,20 @@ pub fn track_row<'a>(app: &App, track: &'a Track, index: usize) -> Element<'a, M
 
 fn album_card<'a>(album: &'a Album) -> Element<'a, Message> {
     let art: Element<'a, Message> = match &album.artwork {
-        Some(_) => container(
-            text("ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢Ãƒâ€šÃ‚Âª")
-                .size(28)
-                .style(theme::dim),
-        )
-        .width(Length::Fixed(148.0))
-        .height(Length::Fixed(148.0))
-        .center_x(Length::Fixed(148.0))
-        .center_y(Length::Fixed(148.0))
-        .style(theme::card)
-        .into(),
-        None => container(
-            text("ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢Ãƒâ€šÃ‚Âª")
-                .size(28)
-                .style(theme::dim),
-        )
-        .width(Length::Fixed(148.0))
-        .height(Length::Fixed(148.0))
-        .center_x(Length::Fixed(148.0))
-        .center_y(Length::Fixed(148.0))
-        .style(theme::card)
-        .into(),
+        Some(_) => container(text("♪").size(28).style(theme::dim))
+            .width(Length::Fixed(148.0))
+            .height(Length::Fixed(148.0))
+            .center_x(Length::Fixed(148.0))
+            .center_y(Length::Fixed(148.0))
+            .style(theme::card)
+            .into(),
+        None => container(text("♪").size(28).style(theme::dim))
+            .width(Length::Fixed(148.0))
+            .height(Length::Fixed(148.0))
+            .center_x(Length::Fixed(148.0))
+            .center_y(Length::Fixed(148.0))
+            .style(theme::card)
+            .into(),
     };
     button(
         column![
@@ -304,7 +243,7 @@ pub fn home(app: &App) -> Element<'_, Message> {
         column![
             heading("Buon ascolto"),
             caption(format!(
-                "ModalitÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â : {} ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {}",
+                "Modalità: {} · {}",
                 if app.exclusive() {
                     "esclusiva"
                 } else {
@@ -354,20 +293,17 @@ pub fn browse(_app: &App) -> Element<'_, Message> {
             button(text("Connetti account")).on_press(Message::OpenAccount).style(theme::flat).padding([8, 14]),
         ],
         gap(18),
-        text("QualitÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â  disponibile").size(18),
+        text("Qualità disponibile").size(18),
         gap(6),
         caption("Lossless fino a 24-bit/48 kHz e Hi-Res fino a 24-bit/192 kHz vengono letti dal manifest di ogni brano."),
     ])
 }
 
 pub fn search(app: &App) -> Element<'_, Message> {
-    let input = text_input(
-        "Cerca brani, album, artistiÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦",
-        app.search_term(),
-    )
-    .on_input(Message::SearchChanged)
-    .on_submit(Message::SearchSubmitted)
-    .padding(10);
+    let input = text_input("Cerca brani, album, artisti…", app.search_term())
+        .on_input(Message::SearchChanged)
+        .on_submit(Message::SearchSubmitted)
+        .padding(10);
 
     let body: Element<'_, Message> = match app.results() {
         None => caption("Premi Invio per cercare."),
@@ -426,7 +362,7 @@ pub fn library(app: &App) -> Element<'_, Message> {
         .align_y(Alignment::Center),
         gap(4),
         caption(format!(
-            "{} brani ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {} album ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {} artisti",
+            "{} brani · {} album · {} artisti",
             library.tracks.len(),
             library.albums.len(),
             library.artists.len()
@@ -453,16 +389,12 @@ pub fn library(app: &App) -> Element<'_, Message> {
 pub fn detail(app: &App, album: bool) -> Element<'_, Message> {
     let (title, tracks) = app.detail();
     let header = row![
-        container(
-            text("ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢Ãƒâ€šÃ‚Âª")
-                .size(34)
-                .style(theme::dim)
-        )
-        .width(Length::Fixed(150.0))
-        .height(Length::Fixed(150.0))
-        .center_x(Length::Fixed(150.0))
-        .center_y(Length::Fixed(150.0))
-        .style(theme::card),
+        container(text("♪").size(34).style(theme::dim))
+            .width(Length::Fixed(150.0))
+            .height(Length::Fixed(150.0))
+            .center_x(Length::Fixed(150.0))
+            .center_y(Length::Fixed(150.0))
+            .style(theme::card),
         hgap(18),
         column![
             caption(if album { "ALBUM" } else { "PLAYLIST" }),
@@ -511,7 +443,7 @@ pub fn queue(app: &App) -> Element<'_, Message> {
     scroll(column![
         heading("Coda"),
         caption(if items.is_empty() {
-            "La coda ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¨ vuota.".to_string()
+            "La coda è vuota.".to_string()
         } else {
             format!("{} brani in coda", items.len())
         }),
@@ -569,10 +501,10 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                 .padding([5, 10]),
             ]
             .align_y(Alignment::Center),
-            caption("L'accesso esclusivo ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¨ l'unico percorso che puÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â² essere bit-perfect."),
+            caption("L'accesso esclusivo è l'unico percorso che può essere bit-perfect."),
             gap(8),
             row![
-                text("Modalita debug").size(13),
+                text("Modalità debug").size(13),
                 Space::with_width(Length::Fill),
                 button(text(if app.debug() { "attiva" } else { "disattiva" }))
                     .on_press(Message::ToggleDebug)
@@ -580,7 +512,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
                     .padding([5, 10]),
             ]
             .align_y(Alignment::Center),
-            caption("Mostra formato reale, frequenza, profondita e underrun mentre ascolti."),
+            caption("Mostra formato reale, frequenza, profondità e underrun mentre ascolti."),
             gap(8),
             row![
                 text("Buffer").size(13),
@@ -731,7 +663,7 @@ pub fn account(app: &App) -> Element<'_, Message> {
             .padding(9),
         gap(12),
         button(text(if app.account_busy() {
-            "Accesso in corsoÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¦"
+            "Accesso in corso…"
         } else {
             "Connetti"
         }))
@@ -752,8 +684,8 @@ pub fn account(app: &App) -> Element<'_, Message> {
         caption("Il token di sviluppo viene ricavato dal bundle web e rinnovato automaticamente."),
         caption("Il cookie serve per libreria, preferiti e per la riproduzione legata all'account."),
         gap(10),
-        caption("Il wrapper ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¨ il servizio che esegue l'handshake FairPlay per ogni brano."),
-        caption("Senza wrapper l'app usa il contesto preshare incorporato: puÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â² bastare, ma non ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¨ garantito."),
+        caption("Il wrapper è il servizio che esegue l'handshake FairPlay per ogni brano."),
+        caption("Senza wrapper l'app usa il contesto preshare incorporato: può bastare, ma non è garantito."),
     ]
     .spacing(2);
 
@@ -789,11 +721,11 @@ pub fn devices(app: &App) -> Element<'_, Message> {
                     column![
                         text(device.name.clone()).size(13),
                         caption(format!(
-                            "{} canali ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· {} formati{}",
+                            "{} canali · {} formati{}",
                             device.max_channels,
                             device.formats.len(),
                             if device.exclusive_capable {
-                                " ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â· esclusiva"
+                                " · esclusiva"
                             } else {
                                 ""
                             }
@@ -852,10 +784,7 @@ pub fn diagnostics(app: &App) -> Element<'_, Message> {
         limitations = limitations.push(caption("nessuna limitazione rilevata"));
     }
     for limitation in &path.limitations {
-        limitations = limitations.push(caption(format!(
-            "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¢ {}",
-            limitation.label()
-        )));
+        limitations = limitations.push(caption(format!("• {}", limitation.label())));
     }
 
     scroll(column![
@@ -867,47 +796,45 @@ pub fn diagnostics(app: &App) -> Element<'_, Message> {
             "Codec",
             source
                 .map(|s| s.codec.as_str().to_string())
-                .unwrap_or_else(|| "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â".into())
+                .unwrap_or_else(|| "—".into())
         ),
         row_of(
             "Bit depth",
             source
                 .and_then(|s| s.bit_depth())
                 .map(|d| format!("{d} bit"))
-                .unwrap_or_else(|| "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â".into())
+                .unwrap_or_else(|| "—".into())
         ),
         row_of(
             "Sample rate",
             source
                 .map(|s| format!("{} Hz", s.sample_rate))
-                .unwrap_or_else(|| "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â".into())
+                .unwrap_or_else(|| "—".into())
         ),
         row_of(
             "Canali",
             source
                 .map(|s| s.channels.count().to_string())
-                .unwrap_or_else(|| "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â".into())
+                .unwrap_or_else(|| "—".into())
         ),
         row_of(
             "Bitrate",
             source
                 .map(|s| format!("{:.0} kbps", s.estimated_bitrate() as f64 / 1000.0))
-                .unwrap_or_else(|| "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â".into())
+                .unwrap_or_else(|| "—".into())
         ),
         row_of(
             "Dispositivo",
-            path.sink
-                .clone()
-                .unwrap_or_else(|| "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â".into())
+            path.sink.clone().unwrap_or_else(|| "—".into())
         ),
         row_of(
             "Uscita",
             path.sink_format
                 .map(|f| format!("{} Hz/{} ch/{:?}", f.sample_rate, f.channels, f.sample_kind))
-                .unwrap_or_else(|| "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â".into())
+                .unwrap_or_else(|| "—".into())
         ),
         row_of(
-            "ModalitÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â ",
+            "Modalità",
             if app.exclusive() {
                 "esclusiva".into()
             } else {
@@ -930,7 +857,7 @@ pub fn diagnostics(app: &App) -> Element<'_, Message> {
                     Some(total) if total > 0 => format!("{done} / {total} byte"),
                     _ => format!("{done} byte"),
                 })
-                .unwrap_or_else(|| "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â".into()),
+                .unwrap_or_else(|| "—".into()),
         ),
         gap(14),
         text("Limitazioni").size(14),
@@ -993,14 +920,10 @@ pub fn full_player(app: &App) -> Element<'_, Message> {
 fn controls(app: &App) -> Element<'_, Message> {
     let playing = app.transport() == Transport::Playing;
     row![
-        button(text(if app.shuffle() {
-            "ÃƒÆ’Ã‚Â°Ãƒâ€¦Ã‚Â¸ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬"
-        } else {
-            "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¡ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¾"
-        }))
-        .on_press(Message::ToggleShuffle)
-        .style(theme::flat)
-        .padding(8),
+        button(text(if app.shuffle() { "on" } else { "off" }))
+            .on_press(Message::ToggleShuffle)
+            .style(theme::flat)
+            .padding(8),
         button(text("|<<"))
             .on_press(Message::Previous)
             .style(theme::flat)
@@ -1076,26 +999,22 @@ pub fn player_bar(app: &App) -> Element<'_, Message> {
     .width(Length::FillPortion(4));
 
     let right = row![
-        button(text("ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â°Ãƒâ€šÃ‚Â¡"))
+        button(text("≡"))
             .on_press(Message::Navigate(Screen::Queue))
             .style(theme::flat)
             .padding(6),
-        button(text("ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢Ãƒâ€šÃ‚Âª"))
+        button(text("♪"))
             .on_press(Message::Navigate(Screen::Lyrics))
             .style(theme::flat)
             .padding(6),
-        button(text(if app.automix() {
-            "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â°ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â¹"
-        } else {
-            "ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â"
-        }))
-        .on_press(Message::ToggleAutomix)
-        .style(theme::flat)
-        .padding(6),
+        button(text(if app.automix() { "≋" } else { "—" }))
+            .on_press(Message::ToggleAutomix)
+            .style(theme::flat)
+            .padding(6),
         slider(0.0..=1.0, app.volume(), Message::SetVolume)
             .step(0.01)
             .width(Length::Fixed(140.0)),
-        button(text("ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒâ€šÃ‚Â±"))
+        button(text("|>"))
             .on_press(Message::Navigate(Screen::FullPlayer))
             .style(theme::flat)
             .padding(6),
@@ -1121,7 +1040,7 @@ pub fn status_bar(message: &str, error: bool) -> Element<'_, Message> {
         hgap(8),
         text(message.to_string()).size(12),
         Space::with_width(Length::Fill),
-        button(text("ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â"))
+        button(text("x"))
             .on_press(Message::DismissStatus)
             .style(theme::flat)
             .padding([0, 6]),
@@ -1154,7 +1073,7 @@ fn back_button(app: &App) -> Element<'static, Message> {
     if app.history_len() == 0 {
         return Space::with_width(Length::Fixed(0.0)).into();
     }
-    button(text("ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â¹ Indietro"))
+    button(text("‹ Indietro"))
         .on_press(Message::Back)
         .style(theme::flat)
         .padding([4, 8])
@@ -1163,17 +1082,13 @@ fn back_button(app: &App) -> Element<'static, Message> {
 
 /// Glyph stand-in used before artwork is cached.
 pub fn placeholder_art(size: f32) -> Element<'static, Message> {
-    container(
-        text("ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¾Ã‚Â¢Ãƒâ€šÃ‚Âª")
-            .size(16)
-            .style(theme::dim),
-    )
-    .width(Length::Fixed(size))
-    .height(Length::Fixed(size))
-    .center_x(Length::Fixed(size))
-    .center_y(Length::Fixed(size))
-    .style(theme::card)
-    .into()
+    container(text("♪").size(16).style(theme::dim))
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
+        .center_x(Length::Fixed(size))
+        .center_y(Length::Fixed(size))
+        .style(theme::card)
+        .into()
 }
 
 /// Live diagnostics shown when the debug switch is on.
@@ -1212,9 +1127,7 @@ fn debug_panel(app: &App) -> Element<'_, Message> {
                 source.bit_depth().unwrap_or(0),
                 source.channels.count()
             )),
-            caption(format!(
-                "uscita: {sink} ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â {bit}"
-            )),
+            caption(format!("uscita: {sink} — {bit}")),
             caption(format!(
                 "campioni inviati: {} | buffer: {} byte | underrun: {}",
                 stats.frames_written, stats.ring_bytes, stats.underruns
