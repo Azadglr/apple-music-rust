@@ -761,6 +761,9 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
         std::thread::sleep(std::time::Duration::from_secs_f64(flip_at));
         engine_for_volume.set_volume(0.1);
         println!("volume -> 0.10 a {:.1}s", flip_at);
+        // Also exercise a live mode switch, which must not need a restart.
+        engine_for_volume.reconfigure(am_output::OpenMode::Shared, None);
+        println!("mode -> shared a {:.1}s", flip_at);
     });
     engine.set_debug(true);
     let start = std::time::Instant::now();

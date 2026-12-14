@@ -1,4 +1,4 @@
-[workspace]
+﻿[workspace]
 resolver = "2"
 members = [
     "crates/am-core",
@@ -52,7 +52,7 @@ directories = "6"
 futures-util = "0.3"
 hound = "3.5"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-iced = { version = "0.13", features = ["tokio", "svg", "image", "advanced", "canvas"] }
+iced = { version = "0.13", default-features = false, features = ["tokio", "svg", "image", "advanced", "canvas", "tiny-skia"] }
 libc = "0.2"
 lofty = "0.22"
 mime_guess = "2"
@@ -90,3 +90,5 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+
