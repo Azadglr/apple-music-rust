@@ -42,3 +42,6 @@ name = "adi_probe"
 
 [[example]]
 name = "store_probe"
+
+[[example]]
+name = "music_probe"

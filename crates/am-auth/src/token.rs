@@ -2,6 +2,8 @@
 
 use crate::AuthError;
 
+use reqwest::cookie::CookieStore as _;
+
 const FAST: &str = "https://auth.itunes.apple.com/auth/v1/native/fast";
 
 fn escape(value: &str) -> String {
@@ -108,6 +110,39 @@ pub async fn exchange(
     store: &crate::adi::State,
     now: u64,
 ) -> Result<StoreToken, AuthError> {
+    exchange_inner(http, None, email, guid, pet, dsid, assertion, state, store, now).await
+}
+
+/// Jar-aware variant: the session cookies are sent explicitly on the play channel.
+#[allow(clippy::too_many_arguments)]
+pub async fn exchange_with_jar(
+    http: &reqwest::Client,
+    jar: &reqwest::cookie::Jar,
+    email: &str,
+    guid: &str,
+    pet: &str,
+    dsid: &str,
+    assertion: &str,
+    state: &crate::adi::State,
+    store: &crate::adi::State,
+    now: u64,
+) -> Result<StoreToken, AuthError> {
+    exchange_inner(http, Some(jar), email, guid, pet, dsid, assertion, state, store, now).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn exchange_inner(
+    http: &reqwest::Client,
+    jar: Option<&reqwest::cookie::Jar>,
+    email: &str,
+    guid: &str,
+    pet: &str,
+    dsid: &str,
+    assertion: &str,
+    state: &crate::adi::State,
+    store: &crate::adi::State,
+    now: u64,
+) -> Result<StoreToken, AuthError> {
     let mut request = reqwest::header::HeaderMap::new();
     {
         use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
@@ -181,6 +216,7 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
         .send()
         .await?;
     let status = response.status().as_u16();
+    let response_headers = response.headers().clone();
     let response_storefront = response
         .headers()
         .get("x-set-apple-store-front")
@@ -191,7 +227,13 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
     if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
         let mut path = std::path::PathBuf::from(&target);
         path.set_extension("store-resp");
-        let _ = std::fs::write(path, &text);
+        let mut dump = String::new();
+        for (name, value) in headers_of(&response_headers) {
+            dump.push_str(&format!("{name}: {value}\n"));
+        }
+        dump.push_str("\n--- corpo ---\n");
+        dump.push_str(&text);
+        let _ = std::fs::write(path, dump);
     }
     if status != 200 {
         return Err(AuthError::Unexpected(
@@ -217,6 +259,7 @@ Chromium/158.0.4370.45 build/156 (dt:2)",
     // The token above is the store password token; Apple Music needs the media token.
     let media = media_token(
         http,
+        jar,
         guid,
         &token,
         dsid,
@@ -240,6 +283,7 @@ const CREATE_MUSIC_TOKEN: &str =
 #[allow(clippy::too_many_arguments)]
 async fn media_token(
     http: &reqwest::Client,
+    jar: Option<&reqwest::cookie::Jar>,
     guid: &str,
     password_token: &str,
     dsid: &str,
@@ -291,6 +335,13 @@ async fn media_token(
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "Music/6.0 Android/14 model/Pixel 8 Pro build/UQ1A.240205.004 (dt:66)".into());
         put(&mut request, "User-Agent", agent);
+    }
+    if let Some(jar) = jar {
+        if let Ok(url) = reqwest::Url::parse(CREATE_MUSIC_TOKEN) {
+            if let Some(cookie) = jar.cookies(&url) {
+                request.insert(reqwest::header::COOKIE, cookie);
+            }
+        }
     }
     let response = http
         .post(CREATE_MUSIC_TOKEN)
@@ -350,4 +401,44 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
+}
+
+/// Runs only the `createMusicToken` step, for diagnostics.
+#[allow(clippy::too_many_arguments)]
+pub async fn media_token_for(
+    http: &reqwest::Client,
+    guid: &str,
+    password_token: &str,
+    dsid: &str,
+    assertion: &str,
+    storefront: Option<&str>,
+    state: &crate::adi::State,
+    store: &crate::adi::State,
+    now: u64,
+) -> Result<String, AuthError> {
+    media_token(
+        http,
+        None,
+        guid,
+        password_token,
+        dsid,
+        assertion,
+        storefront,
+        state,
+        store,
+        now,
+    )
+    .await
+}
+
+fn headers_of(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_string(),
+                value.to_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect()
 }
