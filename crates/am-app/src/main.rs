@@ -862,6 +862,9 @@ async fn login_with_password(
     let mut session = am_applemusic::Session::new(signed.media_user_token, "pending");
     session.storefront = signed.storefront.clone();
     session.store = signed.store.clone().or(previous_store);
+    if let Some(warning) = &signed.store_warning {
+        println!("Avviso: {warning}");
+    }
     // Fetch the developer token before saving, so the stored session is usable at once.
     let config = Config::default();
     let client = build_client(

@@ -814,6 +814,9 @@ impl App {
                         self.login_password.clear();
                         self.login_code.clear();
                         self.pending_2fa = None;
+                        self.error = signed
+                            .store_warning
+                            .map(|warning| format!("Accesso riuscito, ma {warning}"));
                         self.pending_store = signed.store;
                         self.cookie_input = signed.media_user_token;
                         return Task::done(Message::ConnectAccount);

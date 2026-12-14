@@ -162,7 +162,7 @@ pub async fn exchange(
     state: &crate::adi::State,
     store: &crate::adi::State,
     now: u64,
-) -> Result<StoreToken, AuthError> {
+) -> Result<StoreLogin, AuthError> {
     exchange_inner(
         http, None, email, guid, pet, dsid, assertion, state, store, now,
     )
@@ -182,7 +182,7 @@ pub async fn exchange_with_jar(
     state: &crate::adi::State,
     store: &crate::adi::State,
     now: u64,
-) -> Result<StoreToken, AuthError> {
+) -> Result<StoreLogin, AuthError> {
     exchange_inner(
         http,
         Some(jar),
@@ -372,7 +372,7 @@ async fn exchange_inner(
     state: &crate::adi::State,
     store: &crate::adi::State,
     now: u64,
-) -> Result<StoreToken, AuthError> {
+) -> Result<StoreLogin, AuthError> {
     // The store channel speaks only through the store device: same guid, same AMD,
     // same storefront. Mixing the Windows anisette here mints a token Apple will not
     // accept on createMusicToken.
@@ -419,10 +419,28 @@ async fn exchange_inner(
     let payload = body(email, pet, guid);
     // Apple only accepts the store login when it carries a SAP signature.
     if std::env::var_os("AM_NO_SAP").is_none() {
+        let agent = store
+            .user_agent
+            .clone()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| {
+                "Music/6.0 Android/14 model/Pixel 8 Pro build/UQ1A.240205.004 (dt:66)".to_string()
+            });
+        let sap_headers = vec![
+            ("User-Agent".to_string(), agent),
+            ("Accept-Language".to_string(), "en-US".to_string()),
+        ];
         let signature = {
             const CERT: &str = "https://s.mzstatic.com/sap/setupCert.plist";
-            const SETUP: &str = "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy";
-            let session = crate::sap::open(http, CERT, SETUP).await?;
+            const SETUP: &str = "https://fpinit.itunes.apple.com/v1/signSapSetup";
+            let session = crate::sap::open_platform(
+                http,
+                CERT,
+                SETUP,
+                crate::sap::Platform::Android,
+                &sap_headers,
+            )
+            .await?;
             session.sign(payload.as_bytes())?
         };
         use base64::Engine as _;
@@ -465,13 +483,14 @@ async fn exchange_inner(
     let response_storefront = response_storefront
         .or_else(|| any_field(&text, "storefront"))
         .or(storefront.clone());
+    let resolved_dsid = account_dsid.as_deref().unwrap_or(dsid).to_string();
     // The token above is the store password token; Apple Music needs the media token.
     let media = media_token(
         http,
         jar,
         guid,
         &token,
-        account_dsid.as_deref().unwrap_or(dsid),
+        &resolved_dsid,
         assertion,
         response_storefront.as_deref(),
         state,
@@ -479,9 +498,28 @@ async fn exchange_inner(
         now,
     )
     .await?;
-    Ok(StoreToken {
-        token: media,
-        storefront,
+    let cookie = jar
+        .and_then(|jar| {
+            reqwest::Url::parse("https://play.itunes.apple.com/")
+                .ok()
+                .and_then(|url| jar.cookies(&url))
+        })
+        .and_then(|value| value.to_str().ok().map(|text| text.to_string()));
+    let store = StoreSession::new(
+        guid,
+        resolved_dsid,
+        token,
+        response_storefront
+            .clone()
+            .unwrap_or_else(|| "143441".to_string()),
+    )
+    .with_cookie(cookie.unwrap_or_default());
+    Ok(StoreLogin {
+        token: StoreToken {
+            token: media,
+            storefront: response_storefront,
+        },
+        store,
     })
 }
 

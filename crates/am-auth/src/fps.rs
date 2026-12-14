@@ -95,8 +95,15 @@ pub async fn fetch_content_key(
     let materials = am_fps::generator::build_spc(cert_der, key_uri, &Default::default(), &mut rng)
         .map_err(fps_error)?;
     let spc = base64::engine::general_purpose::STANDARD.encode(&materials.spc);
+    // The FPS body carries the device's store GUID (the store profile one), the
+    // same identifier the reference client sends for this endpoint.
+    let fps_guid = store_state
+        .guid
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .unwrap_or(&session.guid);
     let payload = json!({
-        "guid": session.guid,
+        "guid": fps_guid,
         "offline": "true",
         "adamId": adam_id,
         "spc": spc,

@@ -69,6 +69,8 @@ pub struct SignedIn {
     /// Store session for the FairPlay key endpoint. Present when the store login
     /// through the fast endpoint succeeded.
     pub store: Option<crate::store::StoreSession>,
+    /// Non-fatal note when a fallback sign-in path was used.
+    pub store_warning: Option<String>,
 }
 
 /// Client for one Apple ID sign-in attempt.
@@ -76,7 +78,6 @@ pub struct SignIn {
     email: String,
     password: String,
     http: reqwest::Client,
-    jar: std::sync::Arc<reqwest::cookie::Jar>,
     #[allow(dead_code)]
     state: Option<srp::Client>,
     device: Option<crate::adi::State>,
@@ -123,12 +124,11 @@ impl SignIn {
     }
 
     pub fn new(email: impl Into<String>, password: impl Into<String>) -> Result<Self, AuthError> {
-        let (http, jar) = http::client_with_jar()?;
+        let (http, _jar) = http::client_with_jar()?;
         Ok(Self {
             email: email.into(),
             password: password.into(),
             http,
-            jar,
             state: None,
             device: None,
             store_device: None,
@@ -178,11 +178,16 @@ impl SignIn {
             .clone()
             .ok_or_else(|| AuthError::Unexpected(200, "sessione senza PET".into()))?;
         let guid = self
-            .store_device
+            .device
             .as_ref()
-            .and_then(|store| store.guid.clone())
+            .and_then(|device| device.guid.clone())
             .filter(|value| !value.is_empty())
-            .or_else(|| device.guid.clone().filter(|value| !value.is_empty()))
+            .or_else(|| {
+                self.store_device
+                    .as_ref()
+                    .and_then(|store| store.guid.clone())
+                    .filter(|value| !value.is_empty())
+            })
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string().to_uppercase());
         let signed = self.finish(pet, dsid, guid, answer.string("fn")).await?;
         Ok(Outcome::Done(signed))
@@ -239,9 +244,20 @@ impl SignIn {
         let assertion = self.assertion.clone().unwrap_or_default();
         let store_state = self.store_device.as_ref().unwrap_or(&device);
         let now = now_seconds();
-        let (token, store) = match token::fast_exchange_with_jar(
-            &self.http,
-            &self.jar,
+        // The store login uses its own cookie jar: cookies from the GrandSlam
+        // sign-in must not accompany the store session.
+        let store_jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
+        let store_http = reqwest::Client::builder()
+            .cookie_provider(store_jar.clone())
+            .build()?;
+        let store_guid = store_state
+            .guid
+            .clone()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| guid.clone());
+        let (token, store, store_warning) = match token::fast_exchange_with_jar(
+            &store_http,
+            &store_jar,
             &self.email,
             &guid,
             &pet,
@@ -253,15 +269,16 @@ impl SignIn {
         )
         .await
         {
-            Ok(login) => (login.token, Some(login.store)),
+            Ok(login) => (login.token, Some(login.store), None),
             Err(fast_error) => {
+                let fast_note = fast_error.to_string();
                 // Older store flows and the pre-provisioned session remain as a
                 // fallback until the fast login is the only path.
                 match token::exchange_with_jar(
-                    &self.http,
-                    &self.jar,
+                    &store_http,
+                    &store_jar,
                     &self.email,
-                    &guid,
+                    &store_guid,
                     &self.password,
                     &dsid,
                     &assertion,
@@ -271,12 +288,16 @@ impl SignIn {
                 )
                 .await
                 {
-                    Ok(token) => (token, None),
+                    Ok(login) => (
+                        login.token,
+                        Some(login.store),
+                        Some(format!("login Store veloce non riuscito: {fast_note}")),
+                    ),
                     Err(error) => match self.store_session.clone() {
                         Some(session) => {
                             let token = token::media_from_store_credentials(
-                                &self.http,
-                                &self.jar,
+                                &store_http,
+                                &store_jar,
                                 &session,
                                 &assertion,
                                 &device,
@@ -284,10 +305,28 @@ impl SignIn {
                                 now,
                             )
                             .await
-                            .map_err(|_| fast_error)?;
-                            (token, Some(session))
+                            .map_err(|fallback_error| {
+                                AuthError::Unexpected(
+                                    200,
+                                    format!(
+                                        "login Store fallito: {fast_note}; {error}; sessione salvata: {fallback_error}"
+                                    ),
+                                )
+                            })?;
+                            (
+                                token,
+                                Some(session),
+                                Some(format!(
+                                    "login Store veloce/classico non riusciti, usata la sessione salvata: {fast_note}"
+                                )),
+                            )
                         }
-                        None => return Err(error),
+                        None => {
+                            return Err(AuthError::Unexpected(
+                                200,
+                                format!("login Store: fast={fast_note}; fallback={error}"),
+                            ))
+                        }
                     },
                 }
             }
@@ -297,6 +336,7 @@ impl SignIn {
             storefront: token.storefront,
             display_name,
             store,
+            store_warning,
         })
     }
 
@@ -404,6 +444,6 @@ pub async fn token_probe(
     store: &adi::State,
     now: u64,
 ) -> Result<String, AuthError> {
-    let token = token::exchange(http, email, guid, pet, dsid, assertion, state, store, now).await?;
-    Ok(token.token)
+    let login = token::exchange(http, email, guid, pet, dsid, assertion, state, store, now).await?;
+    Ok(login.token.token)
 }
