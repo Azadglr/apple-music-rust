@@ -345,6 +345,25 @@ async fn media_token(
             }
         }
     }
+    if let Some(target) = std::env::var_os("AM_DEBUG_AUTH") {
+        let mut path = std::path::PathBuf::from(&target);
+        path.set_extension("playreq");
+        let mut dump = String::new();
+        for (name, value) in &request {
+            let value = value.to_str().unwrap_or("?");
+            if name.as_str().eq_ignore_ascii_case("cookie") {
+                dump.push_str(&format!(
+                    "{name}: <{} cookie>\n",
+                    value.split(';').count()
+                ));
+            } else {
+                dump.push_str(&format!("{name}: {value}\n"));
+            }
+        }
+        dump.push_str("\n--- corpo ---\n");
+        dump.push_str(&body);
+        let _ = std::fs::write(path, dump);
+    }
     let response = http
         .post(CREATE_MUSIC_TOKEN)
         .headers(request)
