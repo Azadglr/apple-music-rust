@@ -1,90 +1,90 @@
 # Sviluppo
 
-Aggiornato: 2026-12-14. Questo file è il registro onesto dello stato: cosa è finito,
-cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un account.
+Aggiornato: 2026-12-14. Questo file ÃƒÂ¨ il registro onesto dello stato: cosa ÃƒÂ¨ finito,
+cosa ÃƒÂ¨ in corso, cosa manca, cosa ÃƒÂ¨ rotto e cosa non ÃƒÂ¨ verificabile senza un account.
 
-## Come è stato costruito
+## Come ÃƒÂ¨ stato costruito
 
 1. Analisi delle tre repository di riferimento (AppleMusicDecrypt, Temari, Sidra) e
    verifica delle licenze.
 2. Ricerca sulle superfici ufficiali Apple e sui limiti di FairPlay.
-3. Documento di fattibilità con decisione architetturale (`docs/FEASIBILITY.md`).
-4. Implementazione bottom-up: dominio → configurazione → database → backend audio →
-   motore → DSP → integrazione Apple → UI.
-5. Test per ogni componente che si può verificare offline; clippy pulito; fmt.
+3. Documento di fattibilitÃƒÂ  con decisione architetturale (`docs/FEASIBILITY.md`).
+4. Implementazione bottom-up: dominio Ã¢â€ â€™ configurazione Ã¢â€ â€™ database Ã¢â€ â€™ backend audio Ã¢â€ â€™
+   motore Ã¢â€ â€™ DSP Ã¢â€ â€™ integrazione Apple Ã¢â€ â€™ UI.
+5. Test per ogni componente che si puÃƒÂ² verificare offline; clippy pulito; fmt.
 
 ## Completato e verificato
 
 | Area | Stato | Prova |
 |---|---|---|
-| Tipi di dominio, tier di qualità, descrittori di formato | ✅ | `am-core` test |
-| Configurazione tipizzata, validazione, round-trip TOML | ✅ | `am-config` test |
-| SQLite: libreria, cronologia, preferiti, playlist, cache | ✅ | `am-db` test |
-| Decifratura FairPlay (template, sample, coda non allineata) | ✅ | `am-fairplay` test |
-| Conversioni di formato, comprese 24-bit e sign-extension | ✅ | `am-output` test |
-| Enumerazione dispositivi e sink condiviso CPAL | ✅ (dispositivo reale) | build + run |
-| Sink WASAPI esclusivo | ✅ compilato e usato su Windows | `cargo run` |
-| Ring buffer SPSC, gain, crossfade equal-power | ✅ | `am-audio` test |
-| Pass-through a volume 1.0 senza alterare un campione | ✅ | `engine::tests::unity_volume_path_is_sample_exact` |
-| Trasporto, seek, volume, gapless a due deck | ✅ | `tests/transport.rs` |
-| Diagnostica di percorso e regole bit-perfect | ✅ | `am-audio::diagnostics` test |
-| BPM, tonalità, energia, loudness, struttura | ✅ | `am-analysis` test |
-| Pianificazione transizioni e WSOLA | ✅ | `am-automix` test |
-| Parsing manifest, qualità per gruppo, selezione resa | ✅ | `am-applemusic` test |
-| Parser fMP4, `trun`, retype init, rewrite frammenti | ✅ | `am-applemusic` test |
-| Token scraping, cookie parsing, JWT expiry | ✅ | `am-applemusic::auth` test |
-| Testi TTML ↔ LRC | ✅ | `am-applemusic::lyrics` test |
-| Scansione locale, tag, artwork | ✅ | `am-local`, `am-meta` test |
-| UI: navigazione, player, coda, testi, impostazioni, diagnostica | ✅ compilata e avviata | `cargo build` |
-| CI Windows + Linux (fmt, clippy, test) | ✅ | `.github/workflows/ci.yml` |
-| Percorso completo locale: import → database → catalogo → motore → riproduzione | ✅ | `am-tests` |
-| Login account: cookie, validazione, sessione su disco, schermata Account | ✅ **provato con account reale** | `--login` ha risposto «Accesso riuscito. Storefront: it» |
-| Sonda end-to-end: decifratura, decodifica, formato misurato, RMS | ✅ **OK su brano reale** | `--probe 1699712644`: 98.298 frame, RMS −7 dBFS, formato conservato |
-| Riproduzione sul motore reale | ✅ | `--play` con `--exclusive`: posizione avanti a velocità corretta |
-| Percorso bit-perfect (24-bit/48 kHz, WASAPI esclusivo) | ✅ **verdetto del motore: bit-perfect** | `--play --exclusive` |
-| Copertura dell'intero brano | ⚠️ solo col wrapper | `--probe --seconds 20` segnala la copertura parziale senza |
-| Due entry `stsd` e indice `tfhd` | ✅ | file decifrato decodificato da ffmpeg senza errori |
-| Durate `mvhd`/`mdhd` derivate dalla playlist | ✅ | ffprobe riporta 9:07 invece di 0:15 |
-| Verifica indipendente del file decifrato | ✅ | `ffprobe` alac/48000/24-bit, `ffmpeg` decodifica senza errori, mean −8.3 dB |
-| Resampling di percorso quando il dispositivo ha un altro rate | ✅ | `am-audio::resample` test sinc 440 Hz |
-| Ricerca catalogo con la sessione salvata | ✅ | `--search "my eyes"` → 10 brani, primo = il brano della sonda |
-| Schermata Account nella UI | ✅ compilata e avviabile | `cargo run -p am-app` |
-| Motore Hiro: brano intero, 24/48 e 24/192 | ✅ **verificato** | `--probe --engine hiro` su 566322365 e 268443097 |
-| File Hiro corretto anche a fine brano | ✅ | ffmpeg: nessun errore, ZCR 0,052 a 4:00 |
-| Bit-perfect tramite Hiro | ✅ | `--play --engine hiro --exclusive` → `bit_perfect=true` |
-| Slider volume progressivo (step 0.01, 140 px) e seek a rilascio | ✅ | UI |
-| Scrub della barra di avanzamento senza conflitto con gli eventi di posizione | ✅ | UI |
-| Scorciatoie: spazio, n/p, ←/→ ±5 s, +/− volume | ✅ | UI |
-| Resampler: cutoff corretto (upsampling a banda piena) | ✅ | test sinc |
-| Posizione = frame inviati al dispositivo (niente look-ahead) | ✅ | `devcheck` 1,02–1,05× su DAC reale |
-| Pad del resampler ridotto a 1 frame | ✅ | stessa misura |
-| Elenco dispositivi coerente con la modalità (nomi per condivisa, id per esclusiva) | ✅ | `--devices` e `--devices --exclusive` |
-| Nomi leggibili dei dispositivi (property store) | ✅ | `--devices` |
-| Esclusiva con ripiego al formato di mix del dispositivo | ✅ parziale: apre e suona, ma converte | su FiiO K11 l'esclusiva rifiuta S16/S24/S32 nativi |
-| `format_matches_source` onesto (prima sempre vero) | ✅ | `bit_perfect=false` quando converte |
-| Kit di verifica fuori linea: `rendercheck` scrive l'uscita del packer in un WAV | ✅ | confronto RMS canale per canale con la sorgente |
-| Resampler a guadagno unitario verificato (−24,084 dB in ingresso e in uscita) | ✅ | tono 1 kHz, 48→48 e 48→192 |
-| **Formato dei campioni decodificati** (ALAC esce a 32 bit, noi dichiaravamo 24) | ✅ **corretto** | file 24 bit: canali e livelli identici alla sorgente |
-| Apertura di file lossless senza larghezza dichiarata | ✅ | ALAC/FLAC → S24, canali sconosciuti → stereo |
-| Badge di qualità nei risultati di ricerca (misurata dal manifest) | ✅ | `--scan` usa la stessa sonda |
-| Hi-Res 24-bit/192 kHz: decifratura, decodifica, bit-perfect | ✅ **provato** (primo frammento) | `--probe` e `--play --exclusive` su id 268443097 |
+| Tipi di dominio, tier di qualitÃƒÂ , descrittori di formato | Ã¢Å“â€¦ | `am-core` test |
+| Configurazione tipizzata, validazione, round-trip TOML | Ã¢Å“â€¦ | `am-config` test |
+| SQLite: libreria, cronologia, preferiti, playlist, cache | Ã¢Å“â€¦ | `am-db` test |
+| Decifratura FairPlay (template, sample, coda non allineata) | Ã¢Å“â€¦ | `am-fairplay` test |
+| Conversioni di formato, comprese 24-bit e sign-extension | Ã¢Å“â€¦ | `am-output` test |
+| Enumerazione dispositivi e sink condiviso CPAL | Ã¢Å“â€¦ (dispositivo reale) | build + run |
+| Sink WASAPI esclusivo | Ã¢Å“â€¦ compilato e usato su Windows | `cargo run` |
+| Ring buffer SPSC, gain, crossfade equal-power | Ã¢Å“â€¦ | `am-audio` test |
+| Pass-through a volume 1.0 senza alterare un campione | Ã¢Å“â€¦ | `engine::tests::unity_volume_path_is_sample_exact` |
+| Trasporto, seek, volume, gapless a due deck | Ã¢Å“â€¦ | `tests/transport.rs` |
+| Diagnostica di percorso e regole bit-perfect | Ã¢Å“â€¦ | `am-audio::diagnostics` test |
+| BPM, tonalitÃƒÂ , energia, loudness, struttura | Ã¢Å“â€¦ | `am-analysis` test |
+| Pianificazione transizioni e WSOLA | Ã¢Å“â€¦ | `am-automix` test |
+| Parsing manifest, qualitÃƒÂ  per gruppo, selezione resa | Ã¢Å“â€¦ | `am-applemusic` test |
+| Parser fMP4, `trun`, retype init, rewrite frammenti | Ã¢Å“â€¦ | `am-applemusic` test |
+| Token scraping, cookie parsing, JWT expiry | Ã¢Å“â€¦ | `am-applemusic::auth` test |
+| Testi TTML Ã¢â€ â€ LRC | Ã¢Å“â€¦ | `am-applemusic::lyrics` test |
+| Scansione locale, tag, artwork | Ã¢Å“â€¦ | `am-local`, `am-meta` test |
+| UI: navigazione, player, coda, testi, impostazioni, diagnostica | Ã¢Å“â€¦ compilata e avviata | `cargo build` |
+| CI Windows + Linux (fmt, clippy, test) | Ã¢Å“â€¦ | `.github/workflows/ci.yml` |
+| Percorso completo locale: import Ã¢â€ â€™ database Ã¢â€ â€™ catalogo Ã¢â€ â€™ motore Ã¢â€ â€™ riproduzione | Ã¢Å“â€¦ | `am-tests` |
+| Login account: cookie, validazione, sessione su disco, schermata Account | Ã¢Å“â€¦ **provato con account reale** | `--login` ha risposto Ã‚Â«Accesso riuscito. Storefront: itÃ‚Â» |
+| Sonda end-to-end: decifratura, decodifica, formato misurato, RMS | Ã¢Å“â€¦ **OK su brano reale** | `--probe 1699712644`: 98.298 frame, RMS Ã¢Ë†â€™7 dBFS, formato conservato |
+| Riproduzione sul motore reale | Ã¢Å“â€¦ | `--play` con `--exclusive`: posizione avanti a velocitÃƒÂ  corretta |
+| Percorso bit-perfect (24-bit/48 kHz, WASAPI esclusivo) | Ã¢Å“â€¦ **verdetto del motore: bit-perfect** | `--play --exclusive` |
+| Copertura dell'intero brano | Ã¢Å¡Â Ã¯Â¸Â solo col wrapper | `--probe --seconds 20` segnala la copertura parziale senza |
+| Due entry `stsd` e indice `tfhd` | Ã¢Å“â€¦ | file decifrato decodificato da ffmpeg senza errori |
+| Durate `mvhd`/`mdhd` derivate dalla playlist | Ã¢Å“â€¦ | ffprobe riporta 9:07 invece di 0:15 |
+| Verifica indipendente del file decifrato | Ã¢Å“â€¦ | `ffprobe` alac/48000/24-bit, `ffmpeg` decodifica senza errori, mean Ã¢Ë†â€™8.3 dB |
+| Resampling di percorso quando il dispositivo ha un altro rate | Ã¢Å“â€¦ | `am-audio::resample` test sinc 440 Hz |
+| Ricerca catalogo con la sessione salvata | Ã¢Å“â€¦ | `--search "my eyes"` Ã¢â€ â€™ 10 brani, primo = il brano della sonda |
+| Schermata Account nella UI | Ã¢Å“â€¦ compilata e avviabile | `cargo run -p am-app` |
+| Motore Hiro: brano intero, 24/48 e 24/192 | Ã¢Å“â€¦ **verificato** | `--probe --engine hiro` su 566322365 e 268443097 |
+| File Hiro corretto anche a fine brano | Ã¢Å“â€¦ | ffmpeg: nessun errore, ZCR 0,052 a 4:00 |
+| Bit-perfect tramite Hiro | Ã¢Å“â€¦ | `--play --engine hiro --exclusive` Ã¢â€ â€™ `bit_perfect=true` |
+| Slider volume progressivo (step 0.01, 140 px) e seek a rilascio | Ã¢Å“â€¦ | UI |
+| Scrub della barra di avanzamento senza conflitto con gli eventi di posizione | Ã¢Å“â€¦ | UI |
+| Scorciatoie: spazio, n/p, Ã¢â€ Â/Ã¢â€ â€™ Ã‚Â±5 s, +/Ã¢Ë†â€™ volume | Ã¢Å“â€¦ | UI |
+| Resampler: cutoff corretto (upsampling a banda piena) | Ã¢Å“â€¦ | test sinc |
+| Posizione = frame inviati al dispositivo (niente look-ahead) | Ã¢Å“â€¦ | `devcheck` 1,02Ã¢â‚¬â€œ1,05Ãƒâ€” su DAC reale |
+| Pad del resampler ridotto a 1 frame | Ã¢Å“â€¦ | stessa misura |
+| Elenco dispositivi coerente con la modalitÃƒÂ  (nomi per condivisa, id per esclusiva) | Ã¢Å“â€¦ | `--devices` e `--devices --exclusive` |
+| Nomi leggibili dei dispositivi (property store) | Ã¢Å“â€¦ | `--devices` |
+| Esclusiva con ripiego al formato di mix del dispositivo | Ã¢Å“â€¦ parziale: apre e suona, ma converte | su FiiO K11 l'esclusiva rifiuta S16/S24/S32 nativi |
+| `format_matches_source` onesto (prima sempre vero) | Ã¢Å“â€¦ | `bit_perfect=false` quando converte |
+| Kit di verifica fuori linea: `rendercheck` scrive l'uscita del packer in un WAV | Ã¢Å“â€¦ | confronto RMS canale per canale con la sorgente |
+| Resampler a guadagno unitario verificato (Ã¢Ë†â€™24,084 dB in ingresso e in uscita) | Ã¢Å“â€¦ | tono 1 kHz, 48Ã¢â€ â€™48 e 48Ã¢â€ â€™192 |
+| **Formato dei campioni decodificati** (ALAC esce a 32 bit, noi dichiaravamo 24) | Ã¢Å“â€¦ **corretto** | file 24 bit: canali e livelli identici alla sorgente |
+| Apertura di file lossless senza larghezza dichiarata | Ã¢Å“â€¦ | ALAC/FLAC Ã¢â€ â€™ S24, canali sconosciuti Ã¢â€ â€™ stereo |
+| Badge di qualitÃƒÂ  nei risultati di ricerca (misurata dal manifest) | Ã¢Å“â€¦ | `--scan` usa la stessa sonda |
+| Hi-Res 24-bit/192 kHz: decifratura, decodifica, bit-perfect | Ã¢Å“â€¦ **provato** (primo frammento) | `--probe` e `--play --exclusive` su id 268443097 |
 
 ## In corso
 
-- **Test su altri brani e generi.** La verifica è stata fatta su un brano ALAC 24-bit/48
+- **Test su altri brani e generi.** La verifica ÃƒÂ¨ stata fatta su un brano ALAC 24-bit/48
   kHz; mancano tracce Hi-Res vere (88.2/96/176.4/192 kHz) per il percorso sopra i
-  48 kHz, che è la parte più delicata del progetto.
+  48 kHz, che ÃƒÂ¨ la parte piÃƒÂ¹ delicata del progetto.
 - **Wrapper.** La verifica ha usato il contesto preshare incorporato, che ha funzionato
   su questo brano. Va provato anche un wrapper reale per capire quando serve davvero.
 
 ## Mancante
 
-| Funzionalità | Nota |
+| FunzionalitÃƒÂ  | Nota |
 |---|---|
 | Import cartella con dialogo di sistema | serve `rfd` o shell nativa |
-| Download offline persistente | oggi il file decifrato è temporaneo |
+| Download offline persistente | oggi il file decifrato ÃƒÂ¨ temporaneo |
 | MPRIS / SMTC | esiste il trait `MediaControls`, nessun backend |
-| Decodifica Atmos → multicanale | ora si riproduce come E-AC-3 stereo |
+| Decodifica Atmos Ã¢â€ â€™ multicanale | ora si riproduce come E-AC-3 stereo |
 | Gestione errori device con retry automatico | oggi solo segnalazione |
 | Riproduzione dalla coda Apple con automix reale | il piano esiste, il rendering del time-stretch nel motore no |
 | Impostazioni per lingua/testi | fissate in configurazione |
@@ -95,38 +95,38 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 1. **Senza `wrapper` solo i primi ~15 s sono corretti.** Accertato: il primo frammento
    usa la chiave preshare (decodifica pulita, ZCR 0,009), dal secondo Apple passa a una
    chiave per traccia e il decoder rifiuta i frame (`Invalid data found`). Il contesto
-   preshare è quindi un ripiego, non una soluzione. Vedi `docs/WRAPPER.md`.
+   preshare ÃƒÂ¨ quindi un ripiego, non una soluzione. Vedi `docs/WRAPPER.md`.
    Attenzione: la sonda misura RMS e picco, non confronta con un riferimento, quindi
-   «OK» da solo non prova la correttezza — ora però segnala la copertura parziale.
+   Ã‚Â«OKÃ‚Â» da solo non prova la correttezza Ã¢â‚¬â€ ora perÃƒÂ² segnala la copertura parziale.
 2. **`rfd_like_pick` restituisce sempre `None`.** Il pulsante "Importa cartella" non
-   apre nulla finché non si collega un dialog.
+   apre nulla finchÃƒÂ© non si collega un dialog.
 3. **Il replay del buffer di seek.** Dopo un seek il decoder svuota il ring, quindi si
-   sente un breve stacco: non è gapless attorno ai seek.
-4. **`position_ms` include il buffer.** È la posizione *letta*, non *udita*; la UI
+   sente un breve stacco: non ÃƒÂ¨ gapless attorno ai seek.
+4. **`position_ms` include il buffer.** ÃƒË† la posizione *letta*, non *udita*; la UI
    compensa solo visivamente.
-5. **Volume in modalità Pure.** Con volume ≠ 1.0 il percorso non è più bit-perfect:
+5. **Volume in modalitÃƒÂ  Pure.** Con volume Ã¢â€°Â  1.0 il percorso non ÃƒÂ¨ piÃƒÂ¹ bit-perfect:
    viene segnalato, non impedito.
-6. **Cambio formato fra due tracce.** Il sink viene riaperto, quindi la transizione non è
+6. **Cambio formato fra due tracce.** Il sink viene riaperto, quindi la transizione non ÃƒÂ¨
    senza interruzioni se il formato cambia.
 7. **Nessuna verifica automatica del plaintext.** Mancano vettori campione noti nel
    repository per confrontare i byte decifrati.
 8. **Negoziazione del periodo WASAPI euristica.** Su questo endpoint l'inizializzazione
    esclusiva riesce solo con buffer pari al periodo minimo; la ricerca prova alcune
-   combinazioni documentate e poi degrada a condiviso. Su altri DAC può servire una
+   combinazioni documentate e poi degrada a condiviso. Su altri DAC puÃƒÂ² servire una
    sequenza diversa.
 9. **Primo callback in underrun.** Il sink viene aperto prima che il decoder abbia
    riempito il ring: i primi ~3 ms sono silenzio.
 
 ## Limitazioni Apple Music
 
-- Il lossless non è un'API ufficiale: il percorso può rompersi se Apple cambia manifest
+- Il lossless non ÃƒÂ¨ un'API ufficiale: il percorso puÃƒÂ² rompersi se Apple cambia manifest
   o contesto FairPlay. Tutto l'accesso passa da punti isolati.
-- Il developer token è privilegiato ma non nostro: può cambiare forma o essere revocato.
+- Il developer token ÃƒÂ¨ privilegiato ma non nostro: puÃƒÂ² cambiare forma o essere revocato.
 - I testi sincronizzati richiedono l'endpoint web (`amp-api`).
-- La disponibilità delle rese dipende da storefront, licenza e account.
+- La disponibilitÃƒÂ  delle rese dipende da storefront, licenza e account.
 - Alcune tracce non hanno alcuna resa lossless: l'app lo mostra, non simula.
 
-## Compatibilità
+## CompatibilitÃƒÂ 
 
 | Piattaforma | Stato |
 |---|---|
@@ -147,6 +147,21 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 
 ## Regole di lavoro
 
-- Nessuna funzionalità dichiarata senza un test o una build che la copra.
+- Nessuna funzionalitÃƒÂ  dichiarata senza un test o una build che la copra.
 - Nessun dato finto presentato come dato Apple.
 - Ogni scorciatoia documentata qui sopra, non nascosta.
+## Aggiornamento 2026-12-14 (seconda parte)
+
+Fatto in questo giro:
+
+- Ricerca: `description` delle playlist puo essere testo o `{short, standard}`; prima un risultato con l'oggetto faceva fallire l'intera ricerca.
+- Console: la build release usa `windows_subsystem = "windows"`, niente finestra nera; la CLI riaggancia il terminale del genitore quando ci sono argomenti.
+- Seek: svuota subito il ring e sposta il cursore, poi il decoder salta. La barra si aggiorna all'istante invece di continuare dal punto vecchio.
+- Modalita debug (Impostazioni -> Audio): formato reale della sorgente e dell'uscita, frequenza, profondita, underrun, frame inviati, volume. Sta anche nella schermata di riproduzione e nella CLI (`--play-file`).
+- Nuovo test di integrazione che guida il ciclo della UI (`crates/am-tests/tests/ui_playback.rs`).
+
+Ancora aperto, in quest'ordine:
+
+1. FairPlay in Rust, per sostituire `python -m hiro`: serve il builder SPC v2, il parse del CKC e la derivazione del contesto (tabelle, stato, registri). Fin li non si tocca l'architettura: basta una terza implementazione di `KeySource`.
+2. Login grafico: flusso `auth.itunes.apple.com/auth/v1/native/fast` con plist e header anisette (`X-Apple-I-MD*`), poi codice 2FA, poi scambio del `media-user-token`. Serve un modulo `am-auth`.
+3. Volume: riverificare la latenza dopo il seek immediato; se resta, spostare lo scaling dentro il sink invece che nel mixer.
