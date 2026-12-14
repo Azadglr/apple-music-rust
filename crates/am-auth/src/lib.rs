@@ -15,7 +15,7 @@ mod gsa;
 mod http;
 pub mod sap;
 mod sap_tables;
-mod srp;
+pub mod srp;
 mod token;
 
 use serde::Deserialize;
