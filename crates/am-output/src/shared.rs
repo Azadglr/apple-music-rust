@@ -55,7 +55,9 @@ where
     let f_cb = frames.clone();
     let u_cb = underruns.clone();
     let r_cb = running.clone();
-    let frame_bytes = source_kind.bytes();
+    let sample_bytes = source_kind.bytes();
+    let channels = usize::from(config.channels);
+    let frame_bytes = sample_bytes * channels;
 
     let stream = device
         .build_output_stream::<T, _, _>(
@@ -63,12 +65,18 @@ where
             move |data: &mut [T], _info| {
                 // The packer always speaks the source format; convert to the
                 // device sample type only on this final hop.
-                let mut scratch = vec![0u8; data.len() * frame_bytes];
-                let got = packer.fill(&mut scratch, data.len());
-                if got < data.len() {
-                    u_cb.fetch_add((data.len() - got) as u64, Ordering::Relaxed);
+                // `data` is interleaved samples, so the frame count needs dividing.
+                let frames = data.len() / channels.max(1);
+                let mut scratch = vec![0u8; frames * frame_bytes];
+                let got = packer.fill(&mut scratch, frames);
+                if got < frames {
+                    u_cb.fetch_add((frames - got) as u64, Ordering::Relaxed);
                 }
                 write_converted(&scratch[..got * frame_bytes], source_kind, data);
+                // Silence the frames the packer could not supply.
+                for slot in data.iter_mut().skip(got * channels) {
+                    *slot = T::from_sample(0.0f32);
+                }
                 f_cb.fetch_add(got as u64, Ordering::Relaxed);
                 let _ = &r_cb;
             },

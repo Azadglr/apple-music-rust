@@ -267,21 +267,28 @@ impl AppleClient {
     }
 
     /// Full-text search across the configured storefront.
-    pub async fn search(&self, term: &str, kinds: &str, limit: u32) -> Result<SearchResponse> {
+    pub async fn search(
+        &self,
+        term: &str,
+        kinds: &str,
+        limit: u32,
+    ) -> Result<crate::model::SearchResponseBody> {
         let sf = self.config.storefront.0.clone();
-        self.request(
-            Method::GET,
-            &format!("/v1/catalog/{sf}/search"),
-            &[
-                ("term", term.to_string()),
-                ("types", kinds.to_string()),
-                ("limit", limit.to_string()),
-                ("l", self.config.language.clone()),
-            ],
-            false,
-            None,
-        )
-        .await
+        let response: SearchResponse = self
+            .request(
+                Method::GET,
+                &format!("/v1/catalog/{sf}/search"),
+                &[
+                    ("term", term.to_string()),
+                    ("types", kinds.to_string()),
+                    ("limit", limit.to_string()),
+                    ("l", self.config.language.clone()),
+                ],
+                false,
+                None,
+            )
+            .await?;
+        Ok(response.body())
     }
 
     pub async fn song(&self, id: &str) -> Result<SongResource> {

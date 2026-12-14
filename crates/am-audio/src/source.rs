@@ -42,6 +42,29 @@ pub trait TrackSource: Send + 'static {
     fn is_exhausted(&self) -> bool;
 }
 
+/// Format detail the container does not always state (`ALAC` leaves the width implicit).
+///
+/// A hint is trusted only for fields the probe reported as missing, and only when the
+/// probed codec matches, so it can never silently override header data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SourceHint {
+    pub codec: Codec,
+    pub sample_kind: SampleKind,
+    pub sample_rate: u32,
+    pub channels: ChannelLayout,
+}
+
+impl SourceHint {
+    pub fn from_quality(quality: &SourceQuality) -> Self {
+        Self {
+            codec: quality.codec,
+            sample_kind: quality.sample_kind,
+            sample_rate: quality.sample_rate,
+            channels: quality.channels,
+        }
+    }
+}
+
 /// Symphonia-backed file source.
 pub struct FileTrackSource {
     path: PathBuf,
@@ -57,6 +80,15 @@ pub struct FileTrackSource {
 impl FileTrackSource {
     /// Probes `path` and prepares a decoder.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with_hint(path, None)
+    }
+
+    /// Probes `path`, filling fields the container omitted from `hint`.
+    ///
+    /// ALAC leaves the sample width implicit, so a hint is the only way to report it
+    /// without decoding. The hint is used only where the probe has nothing, and only
+    /// when the probed codec matches, so real header data always wins.
+    pub fn open_with_hint(path: impl AsRef<Path>, source_hint: Option<SourceHint>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         let file = File::open(&path)
             .map_err(|e| EngineError::Source(format!("{}: {e}", path.display())))?;
@@ -87,13 +119,20 @@ impl FileTrackSource {
 
         let codec = codec_from_symphonia(codec_params.codec)
             .ok_or_else(|| EngineError::UnsupportedFormat(path.display().to_string()))?;
-        let sample_kind = sample_kind_from(&codec_params).ok_or_else(|| {
-            EngineError::UnsupportedFormat(format!(
-                "{:?} sample width",
-                codec_params.bits_per_sample
-            ))
-        })?;
-        let sample_rate = codec_params.sample_rate.unwrap_or(44_100);
+        let source_hint = source_hint.filter(|h| h.codec == codec);
+        let sample_kind = match sample_kind_from(&codec_params) {
+            Some(kind) => kind,
+            None => source_hint.map(|h| h.sample_kind).ok_or_else(|| {
+                EngineError::UnsupportedFormat(format!(
+                    "{:?} sample width",
+                    codec_params.bits_per_sample
+                ))
+            })?,
+        };
+        let sample_rate = codec_params
+            .sample_rate
+            .or(source_hint.map(|h| h.sample_rate))
+            .unwrap_or(44_100);
         let channels = codec_params
             .channels
             .map(|c| match c.count() {
@@ -101,6 +140,7 @@ impl FileTrackSource {
                 2 => ChannelLayout::Stereo,
                 n => ChannelLayout::Multi(n as u8),
             })
+            .or(source_hint.map(|h| h.channels))
             .ok_or_else(|| EngineError::UnsupportedFormat("unknown channel layout".into()))?;
 
         let duration = match (codec_params.n_frames, codec_params.sample_rate) {

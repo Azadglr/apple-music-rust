@@ -195,16 +195,23 @@ pub struct Segment {
     /// `EXT-X-BYTERANGE` as (length, offset).
     pub range: Option<(u64, Option<u64>)>,
     pub duration: Option<f64>,
+    /// FairPlay key uri in effect for this segment.
+    ///
+    /// HLS applies the most recent `EXT-X-KEY` to every following segment, so the
+    /// key is resolved at parse time instead of by index.
+    pub key: Option<String>,
 }
 
 /// Media playlist.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MediaPlaylist {
     pub segments: Vec<Segment>,
-    /// `#EXT-X-KEY` uris, in order.
+    /// Every FairPlay `#EXT-X-KEY` uri, in order.
     pub keys: Vec<String>,
     /// `#EXT-X-MAP` init uri.
     pub map: Option<String>,
+    /// `#EXT-X-MAP` byte range, when the init segment is a slice of the file.
+    pub map_range: Option<(u64, Option<u64>)>,
 }
 
 /// Parses a media playlist.
@@ -212,6 +219,7 @@ pub fn parse_media(text: &str) -> MediaPlaylist {
     let mut out = MediaPlaylist::default();
     let mut pending_range: Option<(u64, Option<u64>)> = None;
     let mut pending_duration: Option<f64> = None;
+    let mut current_key: Option<String> = None;
 
     for line in text.lines() {
         let line = line.trim();
@@ -220,12 +228,21 @@ pub fn parse_media(text: &str) -> MediaPlaylist {
         }
         if let Some(rest) = line.strip_prefix("#EXT-X-KEY:") {
             if let Some(uri) = attribute(rest, "URI") {
-                out.keys.push(uri);
+                // Non-FairPlay keys (Widevine/PlayReady data: uris) are kept out of the
+                // segment assignment: we only ever ask for skd contexts.
+                if uri.starts_with("skd://") {
+                    out.keys.push(uri.clone());
+                    current_key = Some(uri);
+                }
             }
             continue;
         }
         if let Some(rest) = line.strip_prefix("#EXT-X-MAP:") {
             out.map = attribute(rest, "URI");
+            out.map_range = attribute(rest, "BYTERANGE").and_then(|r| match r.split_once('@') {
+                Some((len, off)) => Some((len.parse().ok()?, Some(off.parse().ok()?))),
+                None => r.parse().ok().map(|len| (len, None)),
+            });
             continue;
         }
         if let Some(rest) = line.strip_prefix("#EXT-X-BYTERANGE:") {
@@ -245,6 +262,7 @@ pub fn parse_media(text: &str) -> MediaPlaylist {
                 uri: line.to_string(),
                 range: pending_range.take(),
                 duration: pending_duration.take(),
+                key: current_key.clone(),
             });
         }
     }

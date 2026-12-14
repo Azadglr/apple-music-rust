@@ -17,6 +17,7 @@ pub mod diagnostics;
 pub mod engine;
 pub mod error;
 pub mod gain;
+pub mod resample;
 pub mod ring;
 pub mod source;
 

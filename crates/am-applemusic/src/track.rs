@@ -14,7 +14,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use am_audio::source::{FileTrackSource, TrackSource};
+use am_audio::source::{FileTrackSource, SourceHint, TrackSource};
 use am_core::{Codec, Id, SourceQuality};
 
 use crate::client::AppleClient;
@@ -55,12 +55,16 @@ impl AppleTrackSource {
             .and_then(|u| u.enhanced_hls)
             .ok_or_else(|| AppleError::NoRendition(song_id.to_string()))?;
 
-        // 2. Fetch and decrypt.
-        let temp = tempfile::NamedTempFile::new()?;
+        // 2. Fetch and decrypt. The suffix matters: the decoder probes by extension.
+        let temp = tempfile::Builder::new()
+            .prefix("apple-")
+            .suffix(".m4a")
+            .tempfile()?;
         let http = client.http_client();
         let job = FetchJob {
             http,
             master_url,
+            adam_id: song_id.to_string(),
             quality: preferred,
             keys,
             max_bytes,
@@ -69,7 +73,10 @@ impl AppleTrackSource {
         let report = fetch_track(&job, temp.path(), on_progress).await?;
         let label = format!("apple:{}", song_id);
         Ok(Self {
-            file: FileTrackSource::open(temp.path())?,
+            file: FileTrackSource::open_with_hint(
+                temp.path(),
+                Some(SourceHint::from_quality(&report.quality)),
+            )?,
             _temp: Some(temp),
             label,
             quality: report.quality,

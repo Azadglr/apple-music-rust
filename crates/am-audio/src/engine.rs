@@ -403,15 +403,158 @@ impl Mixer {
 /// The packer the sink calls.
 pub struct MixerPacker {
     pub mixer: Arc<Mutex<Mixer>>,
+    /// Actual sink format, filled in once the stream is open.
+    sink: Arc<Mutex<am_output::DeviceFormat>>,
+    bridge: Option<Bridge>,
+}
+
+impl MixerPacker {
+    fn new(
+        mixer: Arc<Mutex<Mixer>>,
+        requested: am_output::DeviceFormat,
+    ) -> (Self, Arc<Mutex<am_output::DeviceFormat>>) {
+        let sink = Arc::new(Mutex::new(requested));
+        (
+            Self {
+                mixer,
+                sink: sink.clone(),
+                bridge: None,
+            },
+            sink,
+        )
+    }
+}
+
+/// Rate/channel bridge used when the device does not match the source.
+struct Bridge {
+    resampler: crate::resample::Resampler,
+    src_kind: am_core::SampleKind,
+    src_channels: usize,
+    dst_channels: usize,
 }
 
 impl Packer for MixerPacker {
     fn fill(&mut self, out: &mut [u8], frames: usize) -> usize {
         let mut mixer = self.mixer.lock();
-        if mixer.fade.is_some() && mixer.b.is_some() {
-            mixer.pull_mixed(out, frames)
+        let sink = *self.sink.lock();
+        if std::env::var_os("AM_DEBUG_FILL").is_some() {
+            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+            let start = START.get_or_init(std::time::Instant::now);
+            let ring = mixer.a.as_ref().map(|d| d.ring.len()).unwrap_or(0);
+            let finished = mixer
+                .a
+                .as_ref()
+                .map(|d| d.finished.load(std::sync::atomic::Ordering::Relaxed))
+                .unwrap_or(false);
+            let consumed = mixer
+                .a
+                .as_ref()
+                .map(|d| d.consumed.load(std::sync::atomic::Ordering::Relaxed))
+                .unwrap_or(0);
+            eprintln!(
+                "fill frames={frames} ring={ring} consumed={consumed} finished={finished} ms={}",
+                start.elapsed().as_millis()
+            );
+        }
+        let needs_bridge = mixer.a.as_ref().is_some_and(|deck| {
+            deck.quality.sample_rate != sink.sample_rate
+                || usize::from(deck.quality.channels.count()) != usize::from(sink.channels)
+        });
+        if !needs_bridge {
+            return if mixer.fade.is_some() && mixer.b.is_some() {
+                mixer.pull_mixed(out, frames)
+            } else {
+                mixer.pull(out, frames)
+            };
+        }
+
+        // Bridge path: pull at the source rate, convert, then map channels.
+        let Some(deck) = mixer.a.clone() else {
+            return 0;
+        };
+        let src_rate = deck.quality.sample_rate.max(1);
+        let src_channels = usize::from(deck.quality.channels.count()).max(1);
+        let dst_channels = usize::from(sink.channels).max(1);
+
+        let stale = self.bridge.as_ref().is_none_or(|b| {
+            b.src_kind != deck.quality.sample_kind
+                || b.src_channels != src_channels
+                || b.dst_channels != dst_channels
+        });
+        if stale {
+            self.bridge = Some(Bridge {
+                resampler: crate::resample::Resampler::new(
+                    src_rate,
+                    sink.sample_rate.max(1),
+                    deck.quality.channels.count(),
+                ),
+                src_kind: deck.quality.sample_kind,
+                src_channels,
+                dst_channels,
+            });
+        }
+        let Some(bridge) = self.bridge.as_mut() else {
+            return 0;
+        };
+
+        let ratio = f64::from(src_rate) / f64::from(sink.sample_rate.max(1));
+        let needed = ((frames as f64 * ratio).ceil() as usize).saturating_add(48);
+        let fb = deck.frame_bytes();
+        let mut scratch = vec![0u8; needed * fb];
+        let got = if mixer.fade.is_some() && mixer.b.is_some() {
+            mixer.pull_mixed(&mut scratch, needed)
         } else {
-            mixer.pull(out, frames)
+            mixer.pull(&mut scratch, needed)
+        };
+        bridge.resampler.push(&scratch[..got * fb], bridge.src_kind);
+
+        let width = bridge.src_kind.bytes();
+        let mut converted = vec![0u8; frames * src_channels * width];
+        let produced = bridge
+            .resampler
+            .produce(&mut converted, frames, bridge.src_kind);
+        map_channels(
+            &converted,
+            produced,
+            bridge.src_kind,
+            src_channels,
+            dst_channels,
+            out,
+        );
+        produced
+    }
+}
+
+/// Rewrites an interleaved buffer to a different channel count.
+fn map_channels(
+    input: &[u8],
+    frames: usize,
+    kind: am_core::SampleKind,
+    from: usize,
+    to: usize,
+    out: &mut [u8],
+) {
+    let width = kind.bytes();
+    if from == to {
+        let len = (frames * from * width).min(out.len()).min(input.len());
+        out[..len].copy_from_slice(&input[..len]);
+        return;
+    }
+    for frame in 0..frames {
+        for channel in 0..to {
+            // Mono duplicates, downmix averages, anything else copies or repeats the last.
+            let source = if from == 1 {
+                0
+            } else if channel < from {
+                channel
+            } else {
+                from - 1
+            };
+            let src_at = (frame * from + source) * width;
+            let dst_at = (frame * to + channel) * width;
+            if dst_at + width <= out.len() && src_at + width <= input.len() {
+                out[dst_at..dst_at + width].copy_from_slice(&input[src_at..src_at + width]);
+            }
         }
     }
 }
@@ -426,6 +569,7 @@ struct Control {
     mixer: Arc<Mutex<Mixer>>,
     device: Option<DeviceInfo>,
     ended_reported: bool,
+    last_sink_error: Option<String>,
 }
 
 fn control_loop(config: EngineConfig, rx: Receiver<Command>, events: Sender<Event>) {
@@ -438,6 +582,7 @@ fn control_loop(config: EngineConfig, rx: Receiver<Command>, events: Sender<Even
         mixer,
         device: None,
         ended_reported: false,
+        last_sink_error: None,
     };
     ctl.device = resolve_device(&ctl.config);
 
@@ -445,7 +590,7 @@ fn control_loop(config: EngineConfig, rx: Receiver<Command>, events: Sender<Even
         match rx.recv_timeout(TICK) {
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
-                report_position(&ctl, &events);
+                report_position(&mut ctl, &events);
                 continue;
             }
             Ok(Command::Shutdown) => break,
@@ -545,7 +690,12 @@ fn control_loop(config: EngineConfig, rx: Receiver<Command>, events: Sender<Even
     }
 }
 
-fn report_position(ctl: &Control, events: &Sender<Event>) {
+fn report_position(ctl: &mut Control, events: &Sender<Event>) {
+    let error = ctl.sink.as_ref().and_then(|sink| sink.last_error());
+    if error.is_some() && error != ctl.last_sink_error {
+        let _ = events.send(Event::Error(error.clone().unwrap_or_default()));
+        ctl.last_sink_error = error;
+    }
     let m = ctl.mixer.lock();
     let Some(deck) = m.a.as_ref() else { return };
     if deck.finished.load(Ordering::Acquire)
@@ -574,13 +724,29 @@ fn load_deck(
     autoplay: bool,
 ) {
     let quality = source.quality();
-    let path = match ctl.device.as_ref() {
+    let mut path = match ctl.device.as_ref() {
         Some(dev) => plan(&quality, dev, ctl.config.mode, ctl.config.volume, false),
         None => PathReport::empty(),
     };
 
     // Re-open the sink for this source's format, so a matching one can be exact.
     ensure_sink(ctl, &quality, events);
+    if let Some(sink) = ctl.sink.as_ref() {
+        path.sink = Some(sink.describe());
+        path.sink_format = Some(sink.format());
+        path.caps = Some(sink.caps());
+        // Enumeration can only report the mix format; once the device really accepted
+        // the source format, the "unsupported" limitation no longer applies.
+        if sink.caps().format_matches_source {
+            path.limitations.retain(|l| {
+                !matches!(
+                    l,
+                    crate::diagnostics::Limitation::FormatUnsupported
+                        | crate::diagnostics::Limitation::ChannelMap
+                )
+            });
+        }
+    }
 
     let deck = Deck::start(source, buffer_capacity(&ctl.config));
     let label = deck.label.clone();
@@ -635,11 +801,12 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
         format: wanted,
         buffer_frames: ctl.config.buffer_frames,
     };
-    let packer = Box::new(MixerPacker {
-        mixer: ctl.mixer.clone(),
-    });
+    let (packer, sink_format) = MixerPacker::new(ctl.mixer.clone(), wanted);
+    let packer = Box::new(packer);
     match am_output::open(&request, packer) {
         Ok(sink) => {
+            // The shared backend may have fallen back to the device mix format.
+            *sink_format.lock() = sink.format();
             ctl.sink = Some(sink);
             ctl.sink_format = Some(wanted);
         }
@@ -649,12 +816,10 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
                     mode: OpenMode::Shared,
                     ..request.clone()
                 };
-                if let Ok(sink) = am_output::open(
-                    &fallback,
-                    Box::new(MixerPacker {
-                        mixer: ctl.mixer.clone(),
-                    }),
-                ) {
+                let (fallback_packer, fallback_format) =
+                    MixerPacker::new(ctl.mixer.clone(), wanted);
+                if let Ok(sink) = am_output::open(&fallback, Box::new(fallback_packer)) {
+                    *fallback_format.lock() = sink.format();
                     ctl.sink = Some(sink);
                     ctl.sink_format = Some(wanted);
                     let _ = events.send(Event::Warning(format!(

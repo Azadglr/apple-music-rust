@@ -38,14 +38,22 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 | UI: navigazione, player, coda, testi, impostazioni, diagnostica | ✅ compilata e avviata | `cargo build` |
 | CI Windows + Linux (fmt, clippy, test) | ✅ | `.github/workflows/ci.yml` |
 | Percorso completo locale: import → database → catalogo → motore → riproduzione | ✅ | `am-tests` |
-| Login account: cookie, validazione, sessione su disco, schermata Account | ✅ | `--login` provato fino alla validazione |
-| Sonda end-to-end: decifratura, decodifica, formato misurato, RMS | ✅ codice, pronta | `--probe` |
+| Login account: cookie, validazione, sessione su disco, schermata Account | ✅ **provato con account reale** | `--login` ha risposto «Accesso riuscito. Storefront: it» |
+| Sonda end-to-end: decifratura, decodifica, formato misurato, RMS | ✅ **OK su brano reale** | `--probe 1699712644`: 98.298 frame, RMS −7 dBFS, formato conservato |
+| Riproduzione sul motore reale | ✅ | `--play` con `--exclusive`: posizione avanti a velocità corretta |
+| Percorso bit-perfect (24-bit/48 kHz, WASAPI esclusivo) | ✅ **verdetto del motore: bit-perfect** | `--play --exclusive` |
+| Verifica indipendente del file decifrato | ✅ | `ffprobe` alac/48000/24-bit, `ffmpeg` decodifica senza errori, mean −8.3 dB |
+| Resampling di percorso quando il dispositivo ha un altro rate | ✅ | `am-audio::resample` test sinc 440 Hz |
+| Ricerca catalogo con la sessione salvata | ✅ | `--search "my eyes"` → 10 brani, primo = il brano della sonda |
+| Schermata Account nella UI | ✅ compilata e avviabile | `cargo run -p am-app` |
 
 ## In corso
 
-- **Riproduzione Apple end-to-end**: il percorso è completo nel codice ma non ancora
-  eseguito contro un account reale da questo ambiente. Serve verifica manuale con
-  abbonamento attivo e un wrapper raggiungibile.
+- **Test su altri brani e generi.** La verifica è stata fatta su un brano ALAC 24-bit/48
+  kHz; mancano tracce Hi-Res vere (88.2/96/176.4/192 kHz) per il percorso sopra i
+  48 kHz, che è la parte più delicata del progetto.
+- **Wrapper.** La verifica ha usato il contesto preshare incorporato, che ha funzionato
+  su questo brano. Va provato anche un wrapper reale per capire quando serve davvero.
 
 ## Mancante
 
@@ -62,10 +70,10 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 
 ## Problemi noti
 
-1. **Serve un servizio di chiavi per il lossless.** Il contesto preshare incorporato è
-   indipendente dal contenuto: senza `wrapper` alcune tracce possono produrre plaintext
-   plausibile ma errato. La diagnostica PCM non è ancora collegata, quindi il difetto
-   si sente come distorsione.
+1. **Il contesto preshare può essere insufficiente.** È indipendente dal contenuto: su
+   questo brano ha prodotto PCM corretto (verificato con ffmpeg), ma senza `wrapper`
+   alcune tracce possono dare plaintext plausibile e sbagliato. La sonda misura RMS e
+   picco, non confronta con un riferimento: un decode errato si nota all'ascolto.
 2. **`rfd_like_pick` restituisce sempre `None`.** Il pulsante "Importa cartella" non
    apre nulla finché non si collega un dialog.
 3. **Il replay del buffer di seek.** Dopo un seek il decoder svuota il ring, quindi si
@@ -78,6 +86,12 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
    senza interruzioni se il formato cambia.
 7. **Nessuna verifica automatica del plaintext.** Mancano vettori campione noti nel
    repository per confrontare i byte decifrati.
+8. **Negoziazione del periodo WASAPI euristica.** Su questo endpoint l'inizializzazione
+   esclusiva riesce solo con buffer pari al periodo minimo; la ricerca prova alcune
+   combinazioni documentate e poi degrada a condiviso. Su altri DAC può servire una
+   sequenza diversa.
+9. **Primo callback in underrun.** Il sink viene aperto prima che il decoder abbia
+   riempito il ring: i primi ~3 ms sono silenzio.
 
 ## Limitazioni Apple Music
 

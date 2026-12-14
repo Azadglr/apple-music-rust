@@ -295,6 +295,21 @@ La fattibilità è considerata **provata** solo quando, sulla stessa macchina:
 Il punto 2 è coperto dal test `unity_volume_path_is_sample_exact` del crate
 `am-audio`: i campioni attraversano il percorso a volume 1.0 e devono uscire identici.
 
+### Esito verificato (2026-12-14)
+
+Su un brano ALAC 24-bit/48 kHz da account reale:
+
+- manifest letto, resa lossless selezionata, frammenti scaricati e decifrati con il
+  contesto preshare incorporato (nessun wrapper);
+- 98.298 frame decodificati, RMS −7 dBFS, formato conservato;
+- file decifrato validato in modo indipendente: `ffprobe` riporta `alac/48000/24-bit`,
+  `ffmpeg` lo decodifica senza errori (mean −8.3 dB);
+- riproduzione sul motore reale con WASAPI esclusivo a 24-bit/48 kHz, verdetto del
+  motore: **bit-perfect**.
+
+Il punto 3 è coperto dalla riapertura del sink quando cambia il formato. Il punto 1
+resta verificato solo a 48 kHz: le rese 88.2–192 kHz non sono ancora state provate.
+
 ---
 
 ## 11. Conformità e licenze

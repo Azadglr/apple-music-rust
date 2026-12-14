@@ -122,6 +122,11 @@ pub trait AudioSink: Send {
     /// Frames that were requested but not delivered by the engine.
     fn underruns(&self) -> u64;
     fn describe(&self) -> String;
+
+    /// Last backend error seen by the stream thread, if any.
+    fn last_error(&self) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

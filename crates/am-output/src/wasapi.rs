@@ -6,7 +6,7 @@
 //! * the device is opened with `AUDCLNT_STREAMFLAGS_EVENTCALLBACK` and a private
 //!   event, never polled;
 //! * `Initialize` receives the *source* format, so a mismatch is reported instead
-//!   of silently converted — the caller decides;
+//!   of silently converted Ã¢â‚¬â€ the caller decides;
 //! * `IAudioRenderClient::GetBuffer` hands out a raw device buffer that the packer
 //!   fills; nothing is copied twice.
 
@@ -142,28 +142,81 @@ pub fn open(
     let period_100ns =
         (u64::from(request.buffer_frames) * 10_000_000) / u64::from(format.sample_rate.max(1));
 
+    // Exclusive streams only accept a device period, and the buffer must be a whole
+    // multiple of it. Try the requested duration first, then the device period.
+    let mut default_period: i64 = 0;
+    let mut min_period: i64 = 0;
+    let _ = unsafe { client.GetDevicePeriod(Some(&mut default_period), Some(&mut min_period)) };
+    let _ = default_period;
+
     let event =
         unsafe { CreateEventW(None, false, false, None) }.map_err(|e| OutputError::Backend {
             backend: "wasapi",
             message: format!("{e}"),
         })?;
 
-    if let Err(e) = unsafe {
-        client.Initialize(
-            AUDCLNT_SHAREMODE_EXCLUSIVE,
-            AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-            period_100ns as i64,
-            period_100ns as i64,
-            &wfx.Format,
-            None,
-        )
-    } {
+    let mut initialised = false;
+    let mut attempts: Vec<String> = Vec::new();
+    // Endpoints differ in which period they accept, so try the documented shapes in a
+    // deterministic order and stop at the first that initialises.
+    let mut combos: Vec<(i64, i64)> = Vec::new();
+    for candidate_period in [min_period, default_period] {
+        if candidate_period > 0 {
+            for multiple in [1i64, 2, 4, 8, 16] {
+                combos.push((candidate_period.saturating_mul(multiple), candidate_period));
+            }
+        }
+    }
+    combos.push((period_100ns as i64, 0));
+    for (duration, periodicity) in combos {
+        match unsafe {
+            client.Initialize(
+                AUDCLNT_SHAREMODE_EXCLUSIVE,
+                AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                duration,
+                periodicity,
+                &wfx.Format,
+                None,
+            )
+        } {
+            Ok(()) => {
+                initialised = true;
+                break;
+            }
+            Err(e) => {
+                attempts.push(format!("dur={duration} per={periodicity}: {e}"));
+                // The documented recovery: take the aligned size the device reports and
+                // initialise again with it.
+                let Ok(size) = (unsafe { client.GetBufferSize() }) else {
+                    continue;
+                };
+                let aligned = (i64::from(size) * 10_000_000) / i64::from(format.sample_rate.max(1));
+                if unsafe {
+                    client.Initialize(
+                        AUDCLNT_SHAREMODE_EXCLUSIVE,
+                        AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                        aligned,
+                        periodicity,
+                        &wfx.Format,
+                        None,
+                    )
+                }
+                .is_ok()
+                {
+                    initialised = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    if !initialised {
         unsafe {
             let _ = CloseHandle(event);
         }
         return Err(OutputError::Backend {
             backend: "wasapi",
-            message: format!("{e}"),
+            message: attempts.join(" | "),
         });
     }
 
@@ -331,7 +384,8 @@ fn render_loop(
         let padding = match unsafe { client.GetCurrentPadding() } {
             Ok(p) => p,
             Err(e) => {
-                *state.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!("{e}"));
+                *state.error.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some(format!("padding: {e}"));
                 break;
             }
         };
@@ -342,7 +396,8 @@ fn render_loop(
         let data = match unsafe { render.GetBuffer(available) } {
             Ok(p) => p,
             Err(e) => {
-                *state.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!("{e}"));
+                *state.error.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some(format!("buffer: {e}"));
                 break;
             }
         };
@@ -350,6 +405,9 @@ fn render_loop(
         scratch.resize(available as usize * frame_bytes, 0);
         let got = packer.fill(&mut scratch, available as usize);
         if got < available as usize {
+            if state.underruns.load(Ordering::Relaxed) < 3 {
+                eprintln!("# underrun got={got} available={available}");
+            }
             state
                 .underruns
                 .fetch_add(u64::from(available) - got as u64, Ordering::Relaxed);
@@ -359,8 +417,15 @@ fn render_loop(
                 std::ptr::copy_nonoverlapping(scratch.as_ptr(), data, got * frame_bytes);
             }
         }
-        if let Err(e) = unsafe { render.ReleaseBuffer(got as u32, 0) } {
-            *state.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!("{e}"));
+        // The frames we asked for must all be released, so pad the tail with silence.
+        if got < available as usize && !data.is_null() {
+            let silence = (available as usize - got) * frame_bytes;
+            unsafe {
+                std::ptr::write_bytes(data.add(got * frame_bytes), 0, silence);
+            }
+        }
+        if let Err(e) = unsafe { render.ReleaseBuffer(available, 0) } {
+            *state.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!("release: {e}"));
             break;
         }
         state.written.fetch_add(got as u64, Ordering::Relaxed);
@@ -429,6 +494,10 @@ impl AudioSink for WasapiSink {
             self.format.sample_rate, self.format.channels, self.format.sample_kind
         )
     }
+
+    fn last_error(&self) -> Option<String> {
+        self.state.error.lock().ok().and_then(|e| e.clone())
+    }
 }
 
 impl Drop for WasapiSink {
@@ -448,6 +517,10 @@ impl Drop for WasapiSink {
 
 /// Lists render endpoints.
 pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
+    // Enumeration can run on any thread (UI, control loop), so COM must be up here too.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
     let enumerator: IMMDeviceEnumerator = unsafe {
         CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
     }

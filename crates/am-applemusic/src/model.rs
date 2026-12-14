@@ -173,6 +173,20 @@ impl<T> Default for ResourceList<T> {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct SearchResponse {
+    /// Apple nests the per-type lists under `results`.
+    pub results: SearchResponseBody,
+}
+
+impl SearchResponse {
+    /// The per-type lists.
+    pub fn body(self) -> SearchResponseBody {
+        self.results
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SearchResponseBody {
     pub songs: Option<ResourceList<SongResource>>,
     pub albums: Option<ResourceList<AlbumResource>>,
     pub artists: Option<ResourceList<ArtistResource>>,
@@ -293,9 +307,17 @@ mod tests {
 
     #[test]
     fn search_response_parses_partial_types() {
-        let json = r#"{"songs":{"data":[{"id":"1","attributes":{"name":"a"}}],"next":"/v1/next"}}"#;
+        let json = r#"{"results":{"songs":{"data":[{"id":"1","attributes":{"name":"a"}}],"next":"/v1/next"}}}"#;
         let resp: SearchResponse = serde_json::from_str(json).expect("search");
-        assert_eq!(resp.songs.expect("songs").data.len(), 1);
-        assert!(resp.albums.is_none());
+        let body = resp.body();
+        assert_eq!(body.songs.expect("songs").data.len(), 1);
+        assert!(body.albums.is_none());
+    }
+
+    #[test]
+    fn empty_search_envelope_is_tolerated() {
+        let resp: SearchResponse = serde_json::from_str(r#"{"results":{}}"#).expect("search");
+        let body = resp.body();
+        assert!(body.songs.is_none());
     }
 }

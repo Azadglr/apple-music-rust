@@ -122,9 +122,11 @@ name = "am-applemusic"
 version = "0.1.0"
 dependencies = [
  "am-audio",
+ "am-config",
  "am-core",
  "am-fairplay",
  "am-output",
+ "anyhow",
  "async-trait",
  "base64 0.22.1",
  "bytes",

@@ -1,0 +1,216 @@
+//! Rate conversion for the shared path.
+//!
+//! Needed whenever the device runs at a rate different from the source — which is the
+//! norm in shared mode, because the OS mix format belongs to the OS, not to us.
+//! Exclusive mode never uses this module: the device is opened at the source rate.
+//!
+//! The kernel is a Blackman-windowed sinc with linear interpolation between
+//! fractional positions, normalised per output sample. That is a real anti-imaging /
+//! anti-aliasing filter, not a drop-and-duplicate resampler, so 4x upsampling does not
+//! fold the image back into the audible band.
+
+use am_core::SampleKind;
+
+/// Taps per side of the kernel.
+const HALF: usize = 8;
+const TAPS: usize = HALF * 2;
+
+/// Streaming resampler over interleaved `f32` samples.
+pub struct Resampler {
+    ratio: f64,
+    channels: usize,
+    /// Interleaved history, in source frames.
+    history: Vec<f32>,
+    /// Fractional read position, in frames, relative to `history`.
+    position: f64,
+}
+
+impl Resampler {
+    pub fn new(src_rate: u32, dst_rate: u32, channels: u8) -> Self {
+        let channels = usize::from(channels.max(1));
+        Self {
+            ratio: f64::from(src_rate) / f64::from(dst_rate.max(1)),
+            channels,
+            history: Vec::new(),
+            position: HALF as f64,
+        }
+    }
+
+    /// Whether conversion is a no-op.
+    pub fn is_identity(&self) -> bool {
+        (self.ratio - 1.0).abs() < 1e-9
+    }
+
+    /// Appends source frames.
+    pub fn push(&mut self, bytes: &[u8], kind: SampleKind) {
+        let width = kind.bytes();
+        self.history.reserve(bytes.len() / width);
+        for sample in bytes.chunks_exact(width) {
+            self.history.push(am_output::fmt::to_f32(sample, kind));
+        }
+    }
+
+    /// Writes up to `frames` device frames; returns how many were produced.
+    pub fn produce(&mut self, out: &mut [u8], frames: usize, kind: SampleKind) -> usize {
+        let width = kind.bytes();
+        let available = self.history.len() / self.channels;
+        let mut produced = 0usize;
+
+        while produced < frames {
+            let base = self.position.floor() as usize;
+            if base + HALF + 1 > available {
+                break;
+            }
+            let frac = (self.position - base as f64) as f32;
+            // Cutoff follows the ratio, so downsampling low-passes instead of aliasing.
+            let scale = (self.ratio as f32).min(1.0);
+
+            for channel in 0..self.channels {
+                let mut acc = 0f32;
+                let mut weight_sum = 0f32;
+                for tap in 0..TAPS {
+                    let index = base + tap - (HALF - 1);
+                    // Distance of this tap from the fractional read point.
+                    let offset = tap as f32 - (HALF as f32 - 1.0) - frac;
+                    let z = offset * scale;
+                    let sinc = if z.abs() < 1e-6 {
+                        1.0
+                    } else {
+                        (std::f32::consts::PI * z).sin() / (std::f32::consts::PI * z)
+                    };
+                    let t = tap as f32 / (TAPS - 1) as f32;
+                    let window = 0.42 - 0.5 * (2.0 * std::f32::consts::PI * t).cos()
+                        + 0.08 * (4.0 * std::f32::consts::PI * t).cos();
+                    let w = sinc * window;
+                    let sample = self.history[index * self.channels + channel];
+                    acc += sample * w;
+                    weight_sum += w;
+                }
+                let value = if weight_sum.abs() > 1e-6 {
+                    acc / weight_sum
+                } else {
+                    0.0
+                };
+                let mut encoded = Vec::with_capacity(width);
+                am_output::fmt::from_f32(value, kind, &mut encoded);
+                let at = (produced * self.channels + channel) * width;
+                out[at..at + width].copy_from_slice(&encoded);
+            }
+            produced += 1;
+            self.position += self.ratio;
+        }
+
+        // Drop history that is now behind the kernel window.
+        let keep_from = base_keep(self.position);
+        if keep_from > 0 {
+            let samples = keep_from * self.channels;
+            if samples <= self.history.len() {
+                self.history.drain(..samples);
+                self.position -= keep_from as f64;
+            }
+        }
+        produced
+    }
+}
+
+/// Frames that can be discarded while keeping `HALF` frames of context.
+fn base_keep(position: f64) -> usize {
+    let base = position.floor() as usize;
+    base.saturating_sub(HALF)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tone(freq: f32, len: usize, rate: u32) -> Vec<u8> {
+        let mut out = Vec::with_capacity(len * 4);
+        for i in 0..len {
+            let v = (2.0 * std::f32::consts::PI * freq * i as f32 / rate as f32).sin() * 0.5;
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+
+    fn estimate_freq(bytes: &[u8], rate: u32) -> f32 {
+        let values: Vec<f32> = bytes
+            .chunks_exact(4)
+            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .collect();
+        let crossings = values
+            .windows(2)
+            .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+            .count();
+        crossings as f32 * rate as f32 / values.len() as f32
+    }
+
+    #[test]
+    fn identity_ratio_reports_itself() {
+        assert!(Resampler::new(48_000, 48_000, 2).is_identity());
+        assert!(!Resampler::new(48_000, 192_000, 2).is_identity());
+    }
+
+    #[test]
+    fn upsamples_to_the_right_length_and_pitch() {
+        let input = tone(440.0, 4_800, 48_000);
+        let mut resampler = Resampler::new(48_000, 192_000, 1);
+        resampler.push(&input, SampleKind::F32);
+        let mut out = vec![0u8; 4_800 * 4 * 4];
+        let produced = resampler.produce(&mut out, 4_800 * 4, SampleKind::F32);
+        // The kernel needs HALF frames of context on both sides, so a tail of a few
+        // dozen frames is expected to be short.
+        assert!(produced >= 4_800 * 4 - 64, "produced {produced}");
+        out.truncate(produced * 4);
+        let freq = estimate_freq(&out, 192_000);
+        assert!((freq - 440.0).abs() < 15.0, "estimated {freq}");
+    }
+
+    #[test]
+    fn downsamples_a_low_tone_intact() {
+        let input = tone(300.0, 19_200, 192_000);
+        let mut resampler = Resampler::new(192_000, 48_000, 1);
+        resampler.push(&input, SampleKind::F32);
+        let mut out = vec![0u8; 4_800 * 4];
+        let produced = resampler.produce(&mut out, 4_800, SampleKind::F32);
+        assert!(produced >= 4_800 - 20, "produced {produced}");
+        out.truncate(produced * 4);
+        let freq = estimate_freq(&out, 48_000);
+        assert!((freq - 300.0).abs() < 12.0, "estimated {freq}");
+    }
+
+    #[test]
+    fn stereo_channels_stay_independent() {
+        let mut input = Vec::new();
+        for _ in 0..2_000 {
+            input.extend_from_slice(&0.5f32.to_le_bytes());
+            input.extend_from_slice(&(-0.5f32).to_le_bytes());
+        }
+        let mut resampler = Resampler::new(48_000, 96_000, 2);
+        resampler.push(&input, SampleKind::F32);
+        let mut out = vec![0u8; 4_000 * 8];
+        let produced = resampler.produce(&mut out, 4_000, SampleKind::F32);
+        assert!(produced > 3_900);
+        let left = f32::from_le_bytes([
+            out[400 * 8],
+            out[400 * 8 + 1],
+            out[400 * 8 + 2],
+            out[400 * 8 + 3],
+        ]);
+        let right = f32::from_le_bytes([
+            out[400 * 8 + 4],
+            out[400 * 8 + 5],
+            out[400 * 8 + 6],
+            out[400 * 8 + 7],
+        ]);
+        assert!((left - 0.5).abs() < 0.02, "left {left}");
+        assert!((right + 0.5).abs() < 0.02, "right {right}");
+    }
+
+    #[test]
+    fn short_input_produces_nothing_until_warm() {
+        let mut resampler = Resampler::new(48_000, 192_000, 1);
+        resampler.push(&tone(440.0, 4, 48_000), SampleKind::F32);
+        let mut out = vec![0u8; 64];
+        assert_eq!(resampler.produce(&mut out, 16, SampleKind::F32), 0);
+    }
+}

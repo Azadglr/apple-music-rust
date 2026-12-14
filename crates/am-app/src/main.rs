@@ -85,6 +85,33 @@ fn main() -> Result<()> {
             .unwrap_or(2.0);
         return runtime.block_on(probe(&config, &session_store, &id, seconds));
     }
+    if let Some(index) = args.iter().position(|a| a == "--play") {
+        let id = args
+            .get(index + 1)
+            .context("--play needs a song id")?
+            .clone();
+        let seconds = args
+            .iter()
+            .position(|a| a == "--seconds")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(8.0);
+        let exclusive = args.iter().any(|a| a == "--exclusive");
+        return runtime.block_on(play_headless(
+            &config,
+            &session_store,
+            &id,
+            seconds,
+            exclusive,
+        ));
+    }
+    if let Some(index) = args.iter().position(|a| a == "--search") {
+        let term = args
+            .get(index + 1)
+            .context("--search needs a term")?
+            .clone();
+        return runtime.block_on(search(&config, &session_store, &term));
+    }
 
     tracing::info!(version = VERSION, os = std::env::consts::OS, "starting");
 
@@ -234,7 +261,7 @@ async fn login(
 
     let info = am_applemusic::account::validate(&client)
         .await
-        .context("l'account non è valido")?;
+        .context("l'account non Ã¨ valido")?;
     let mut session = am_applemusic::Session::new(cookie, client.credentials().developer_token);
     session.storefront = Some(info.storefront.clone());
     session.wrapper_url = config.apple_music.wrapper_url.clone();
@@ -300,7 +327,7 @@ async fn probe(
     }
     let key_source = build_key_source(config, Some(&session))?;
 
-    println!("Sonda su {} ({:.1}s)…", song_id, seconds);
+    println!("Sonda su {} ({:.1}s)â€¦", song_id, seconds);
     let report = am_applemusic::account::probe(&client, key_source.as_ref(), song_id, seconds)
         .await
         .context("sonda fallita")?;
@@ -314,6 +341,147 @@ async fn probe(
             "DA VERIFICARE"
         }
     );
+    Ok(())
+}
+
+/// Plays a resolved track through the real engine for `seconds` and reports progress.
+///
+/// Unlike `probe`, this exercises the sink, the decoder threads and the path report â€”
+/// the same code the UI drives.
+async fn play_headless(
+    config: &Config,
+    store: &am_applemusic::SessionStore,
+    song_id: &str,
+    seconds: f64,
+    exclusive: bool,
+) -> Result<()> {
+    let Some(session) = store.load() else {
+        bail!("nessuna sessione salvata: esegui --login");
+    };
+    let client = build_client(
+        config,
+        session
+            .storefront
+            .clone()
+            .map(Storefront::new)
+            .unwrap_or_default(),
+    )?;
+    client.set_credentials(session.credentials());
+    if session.needs_refresh(TOKEN_SKEW) {
+        client.sign_in().await?;
+    }
+    let key_source = build_key_source(config, Some(&session))?;
+
+    let source = am_applemusic::AppleTrackSource::open(
+        &client,
+        song_id,
+        key_source.as_ref(),
+        None,
+        true,
+        None,
+        |_, _| {},
+    )
+    .await
+    .context("risoluzione del brano fallita")?;
+    let quality = am_audio::TrackSource::quality(&source);
+    println!(
+        "sorgente: {} Hz Â· {} ch Â· {:?}",
+        quality.sample_rate,
+        quality.channels.count(),
+        quality.codec
+    );
+
+    let engine_config = EngineConfig {
+        mode: if exclusive || config.audio.output_mode == OutputMode::Exclusive {
+            am_output::OpenMode::Exclusive
+        } else {
+            am_output::OpenMode::Shared
+        },
+        device: config.audio.device.clone(),
+        buffer_frames: config.audio.buffer_frames,
+        volume: config.audio.volume,
+        allow_fallback: config.audio.exclusive_fallback,
+    };
+    let (engine, events) = Engine::spawn(engine_config).context("motore audio")?;
+    engine.load(Box::new(source), true);
+
+    let deadline = std::time::Instant::now() + Duration::from_secs_f64(seconds);
+    let mut last = 0u64;
+    while std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        while let Ok(event) = events.try_recv() {
+            match event {
+                am_audio::Event::Position {
+                    position_ms,
+                    duration_ms,
+                } => {
+                    last = position_ms;
+                    let total = duration_ms
+                        .map(|d| format!("{:.1}s", d as f64 / 1000.0))
+                        .unwrap_or_else(|| "?".into());
+                    println!("posizione {:.1}s / {}", position_ms as f64 / 1000.0, total);
+                }
+                am_audio::Event::Prepared { path, .. } => {
+                    println!(
+                        "percorso: bit_perfect={} | uscita {:?} | {}",
+                        path.is_bit_perfect(),
+                        path.sink_format,
+                        path.summary()
+                    );
+                }
+                am_audio::Event::Warning(text) => println!("avviso: {text}"),
+                am_audio::Event::Error(text) => println!("errore: {text}"),
+                am_audio::Event::TransportChanged(transport) => {
+                    println!("trasporto: {transport:?}")
+                }
+                am_audio::Event::TrackEnded => println!("brano terminato"),
+            }
+        }
+    }
+    engine.shutdown();
+    if last == 0 {
+        bail!("la riproduzione non Ã¨ avanzata");
+    }
+    println!(
+        "OK: riproduzione avanzata fino a {:.1}s",
+        last as f64 / 1000.0
+    );
+    Ok(())
+}
+
+/// Catalog search from the command line, to confirm the session works end to end.
+async fn search(config: &Config, store: &am_applemusic::SessionStore, term: &str) -> Result<()> {
+    let Some(session) = store.load() else {
+        bail!("nessuna sessione salvata: esegui --login");
+    };
+    let client = build_client(
+        config,
+        session
+            .storefront
+            .clone()
+            .map(Storefront::new)
+            .unwrap_or_default(),
+    )?;
+    client.set_credentials(session.credentials());
+    if session.needs_refresh(TOKEN_SKEW) {
+        client.sign_in().await?;
+    }
+    let results = client.search(term, "songs,albums", 10).await?;
+    let songs = results.songs.map(|list| list.data).unwrap_or_default();
+    let albums = results.albums.map(|list| list.data).unwrap_or_default();
+    println!("{} brani, {} album per «{term}»", songs.len(), albums.len());
+    for song in songs.iter().take(5) {
+        println!(
+            "  {} â€” {}  (id {})",
+            song.attributes.name, song.attributes.artist_name, song.id
+        );
+    }
+    for album in albums.iter().take(5) {
+        println!(
+            "  album: {} â€” {}",
+            album.attributes.name, album.attributes.artist_name
+        );
+    }
     Ok(())
 }
 
@@ -372,7 +540,10 @@ OPZIONI:
     --cookie <valore>   valore del cookie media-user-token
     --cookie-file <f>   file cookies.txt in formato Netscape
     --whoami            verifica la sessione salvata
+    --search <testo>    cerca nel catalogo con la sessione salvata
     --probe <id>        prova il percorso lossless su un brano
+    --play <id>         riproduce un brano sul motore reale per N secondi
+    --exclusive         con --play forza l'accesso esclusivo
     --seconds <n>       secondi da decodificare nella sonda (default 2)
     --storefront <XX>   forza lo storefront (due lettere, es. it)
     --version, -V       stampa la versione

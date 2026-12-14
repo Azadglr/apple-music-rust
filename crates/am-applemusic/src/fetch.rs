@@ -20,6 +20,7 @@ use reqwest::header::RANGE;
 use reqwest::Client;
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
+use url::Url;
 
 use am_core::SourceQuality;
 use am_fairplay::Template;
@@ -42,6 +43,8 @@ pub struct FetchReport {
 pub struct FetchJob<'a> {
     pub http: Client,
     pub master_url: String,
+    /// Song id, needed by key services that handshake per track.
+    pub adam_id: String,
     /// `Some` forces a rendition, `None` picks the best one.
     pub quality: Option<SourceQuality>,
     pub keys: &'a dyn crate::key_source::KeySource,
@@ -78,7 +81,10 @@ pub async fn fetch_track(
     };
 
     // 2. media playlist.
-    let media_text = get_text(&job.http, &chosen.uri).await?;
+    let master_base = Url::parse(&job.master_url)?;
+    let rendition_url = resolve(&master_base, &chosen.uri)?;
+    let media_text = get_text(&job.http, &rendition_url).await?;
+    let media_base = Url::parse(&rendition_url)?;
     let media = manifest::parse_media(&media_text);
     if media.segments.is_empty() {
         return Err(AppleError::Manifest(
@@ -86,13 +92,14 @@ pub async fn fetch_track(
         ));
     }
 
-    // 3. keys, in segment order.
-    let templates = resolve_templates(job.keys, &media).await?;
+    // 3. templates, resolved lazily per key and cached.
+    let mut templates: std::collections::HashMap<String, Template> =
+        std::collections::HashMap::new();
 
     // 4. init segment, retyped once.
     let mut init = Vec::new();
     if let Some(map) = &media.map {
-        let raw = get_bytes(&job.http, map).await?;
+        let raw = get_range(&job.http, &resolve(&media_base, map)?, media.map_range).await?;
         let entry = fmp4::parse_init(&raw)?;
         let target = alac_fourcc(entry.format)?;
         init = fmp4::retype_init(&raw, target, true)?;
@@ -113,11 +120,21 @@ pub async fn fetch_track(
     report.bytes += init.len() as u64;
 
     for (index, segment) in media.segments.iter().enumerate() {
-        let raw = get_segment(&job.http, segment).await?;
+        let raw = get_segment(&job.http, segment, &media_base).await?;
         let Some((fragment, _end)) = fmp4::parse_fragment(&raw, 0)? else {
             break;
         };
-        let Some(template) = templates.get(index).and_then(|t| t.as_ref()) else {
+        let template = match &segment.key {
+            Some(key) => {
+                if !templates.contains_key(key) {
+                    let template = job.keys.template(&job.adam_id, key).await?;
+                    templates.insert(key.clone(), template);
+                }
+                templates.get(key)
+            }
+            None => None,
+        };
+        let Some(template) = template else {
             // No key for this fragment: write it through untouched.
             file.write_all(&raw).await?;
             report.fragments += 1;
@@ -164,23 +181,26 @@ fn alac_fourcc(entry: fmp4::FourCc) -> Result<fmp4::FourCc> {
     }
 }
 
-async fn resolve_templates(
-    keys: &dyn crate::key_source::KeySource,
-    media: &MediaPlaylist,
-) -> Result<Vec<Option<Template>>> {
-    let mut out = Vec::with_capacity(media.keys.len());
-    for uri in &media.keys {
-        out.push(Some(keys.template("", uri).await?));
+/// Resolves `uri` against `base`, keeping absolute uris untouched.
+fn resolve(base: &Url, uri: &str) -> Result<String> {
+    if let Ok(absolute) = Url::parse(uri) {
+        return Ok(absolute.to_string());
     }
-    Ok(out)
+    Ok(base.join(uri)?.to_string())
 }
 
-async fn get_segment(http: &Client, segment: &Segment) -> Result<Bytes> {
-    match segment.range {
-        None => Ok(Bytes::from(get_bytes(http, &segment.uri).await?)),
+async fn get_segment(http: &Client, segment: &Segment, base: &Url) -> Result<Bytes> {
+    let url = resolve(base, &segment.uri)?;
+    get_range(http, &url, segment.range).await
+}
+
+/// GETs `url`, optionally restricted to a byte range.
+async fn get_range(http: &Client, url: &str, range: Option<(u64, Option<u64>)>) -> Result<Bytes> {
+    match range {
+        None => Ok(Bytes::from(get_bytes(http, url).await?)),
         Some((len, None)) => {
             let resp = http
-                .get(&segment.uri)
+                .get(url)
                 .header(RANGE, format!("bytes=0-{}", len - 1))
                 .send()
                 .await?;
@@ -195,7 +215,7 @@ async fn get_segment(http: &Client, segment: &Segment) -> Result<Bytes> {
         Some((len, Some(off))) => {
             let end = off + len - 1;
             let resp = http
-                .get(&segment.uri)
+                .get(url)
                 .header(RANGE, format!("bytes={off}-{end}"))
                 .send()
                 .await?;
@@ -231,7 +251,10 @@ pub fn rewrite_fragment(
         if b.fourcc == *b"trun" {
             body = shift_trun_offsets(&body, removed)?;
         }
-        out.extend_from_slice(&b.header_len.to_be_bytes());
+        // 32-bit box header: size then type.
+        let size = u32::try_from(8 + body.len())
+            .map_err(|_| AppleError::Manifest("box too large".into()))?;
+        out.extend_from_slice(&size.to_be_bytes());
         out.extend_from_slice(&b.fourcc);
         out.extend_from_slice(&body);
     }

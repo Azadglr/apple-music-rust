@@ -158,11 +158,14 @@ pub fn parse_init(data: &[u8]) -> Result<SampleEntry> {
         return Err(AppleError::Manifest("sample entry too short".into()));
     }
     let body = entry.body(stsd_body);
-    let format: FourCc = [body[4], body[5], body[6], body[7]];
+    // The fourcc lives in the box header, not the body.
+    let format: FourCc = entry.fourcc;
     let channels = u16::from_be_bytes([body[16], body[17]]);
     let sample_size = u16::from_be_bytes([body[18], body[19]]);
     let sample_rate = u32::from_be_bytes([body[24], body[25], body[26], body[27]]) >> 16;
-    let alac_cookie = (&format == b"alac").then(|| body[28..].to_vec());
+    // An encrypted Apple entry still carries the real `alac` box with its config; that
+    // box *is* the magic cookie the decoder needs after retyping.
+    let alac_cookie = alac_child(body, 28);
 
     Ok(SampleEntry {
         format,
@@ -172,6 +175,15 @@ pub fn parse_init(data: &[u8]) -> Result<SampleEntry> {
         alac_cookie,
         encrypted: &format == b"enca",
     })
+}
+
+/// Full bytes of a child `alac` box, if the sample entry has one.
+fn alac_child(body: &[u8], from: usize) -> Option<Vec<u8>> {
+    boxes(body, from, body.len())
+        .ok()?
+        .into_iter()
+        .find(|b| b.fourcc == *b"alac")
+        .map(|b| body[b.start..b.end()].to_vec())
 }
 
 /// Retypes `enca` to `alac` (or another codec) and strips the `sinf` child.
@@ -197,7 +209,8 @@ pub fn retype_init(data: &[u8], target: FourCc, keep_cookie: bool) -> Result<Vec
     if stsd.body(&out).len() < 8 {
         return Err(AppleError::Manifest("stsd too short".into()));
     }
-    let entries = boxes(&out, stsd.start + stsd.header_len, stsd.end())?;
+    // Skip the stsd version/flags and entry count before the entries.
+    let entries = boxes(&out, stsd.start + stsd.header_len + 8, stsd.end())?;
     let entry = entries
         .into_iter()
         .next()
@@ -206,23 +219,76 @@ pub fn retype_init(data: &[u8], target: FourCc, keep_cookie: bool) -> Result<Vec
         return Err(AppleError::Manifest("sample entry too short".into()));
     }
 
-    // Rebuild the entry: header + audio fields + new fourcc + kept payload.
-    let mut new_entry: Vec<u8> = Vec::new();
-    new_entry.extend_from_slice(&16u32.to_be_bytes());
+    let body = entry.body(&out);
+    // Audio sample entry body: 6 reserved + 2 data-ref + 8 version/vendor + 2 channels
+    // + 2 sample size + 2 compression + 2 packet + 4 rate = 28 bytes, then children.
+    let cookie = if keep_cookie {
+        alac_child(body, 28).unwrap_or_else(|| synth_alac_box(body))
+    } else {
+        synth_alac_box(body)
+    };
+
+    let mut new_entry = Vec::with_capacity(8 + 28 + cookie.len());
+    new_entry.extend_from_slice(&((8 + 28 + cookie.len()) as u32).to_be_bytes());
     new_entry.extend_from_slice(&target);
-    new_entry.extend_from_slice(&entry.body(&out)[8..28]);
-    if keep_cookie {
-        new_entry.extend_from_slice(&entry.body(&out)[28..]);
+    new_entry.extend_from_slice(&body[..28]);
+    new_entry.extend_from_slice(&cookie);
+
+    // stsd body: version/flags (4) + entry count (4) + the single entry.
+    let mut new_stsd_body = Vec::with_capacity(8 + new_entry.len());
+    new_stsd_body.extend_from_slice(&stsd.body(&out)[..4]);
+    new_stsd_body.extend_from_slice(&1u32.to_be_bytes());
+    new_stsd_body.extend_from_slice(&new_entry);
+
+    // Every ancestor's declared size has to follow the delta.
+    let delta = new_stsd_body.len() as i64 - stsd.body_len as i64;
+    let mut patched = out.clone();
+    for ancestor in [&moov, &trak, &mdia, &minf, &stbl, &stsd] {
+        let old = u32::from_be_bytes([
+            patched[ancestor.start],
+            patched[ancestor.start + 1],
+            patched[ancestor.start + 2],
+            patched[ancestor.start + 3],
+        ]);
+        let updated = i64::from(old) + delta;
+        let updated =
+            u32::try_from(updated).map_err(|_| AppleError::Manifest("box size overflow".into()))?;
+        patched[ancestor.start..ancestor.start + 4].copy_from_slice(&updated.to_be_bytes());
     }
 
-    let mut rebuilt = Vec::new();
-    rebuilt.extend_from_slice(&out[..stsd.start + stsd.header_len]);
-    rebuilt.extend_from_slice(&16u32.to_be_bytes());
-    rebuilt.extend_from_slice(&1u32.to_be_bytes());
-    rebuilt.extend_from_slice(&new_entry);
-    let after = stsd.end();
-    rebuilt.extend_from_slice(&out[after..]);
+    let mut rebuilt = Vec::with_capacity(patched.len() + delta.max(0) as usize);
+    rebuilt.extend_from_slice(&patched[..stsd.start + stsd.header_len]);
+    rebuilt.extend_from_slice(&new_stsd_body);
+    rebuilt.extend_from_slice(&patched[stsd.end()..]);
     Ok(rebuilt)
+}
+
+/// Synthesises a minimal `alac` box from the entry's audio fields.
+///
+/// Used when the source carries no nested config (already-clear files), so the caller
+/// always ends up with a decodable entry.
+fn synth_alac_box(body: &[u8]) -> Vec<u8> {
+    let channels = u16::from_be_bytes([body[16], body[17]]);
+    let depth = u16::from_be_bytes([body[18], body[19]]);
+    let rate = u32::from_be_bytes([body[24], body[25], body[26], body[27]]) >> 16;
+    let depth = if depth == 0 || depth > 32 { 16 } else { depth } as u8;
+
+    let mut out = Vec::with_capacity(36);
+    out.extend_from_slice(&36u32.to_be_bytes());
+    out.extend_from_slice(b"alac");
+    out.extend_from_slice(&[0, 0, 0, 0]); // version/flags
+    out.extend_from_slice(&4096u32.to_be_bytes()); // frame length
+    out.push(0); // compatible version
+    out.push(depth);
+    out.push(40); // pb
+    out.push(10); // mb
+    out.push(14); // kb
+    out.push(channels.min(8) as u8);
+    out.extend_from_slice(&255u16.to_be_bytes()); // max run
+    out.extend_from_slice(&0u32.to_be_bytes()); // max frame bytes
+    out.extend_from_slice(&0u32.to_be_bytes()); // average bit rate
+    out.extend_from_slice(&rate.to_be_bytes());
+    out
 }
 
 /// One audio fragment.
@@ -260,39 +326,38 @@ pub fn parse_fragment(data: &[u8], start: usize) -> Result<Option<(Fragment, usi
         descend(data, &traf, *b"tfhd").ok_or_else(|| AppleError::Manifest("no tfhd".into()))?;
 
     let trun_body = trun.body(data);
-    let (sample_count, data_offset) = parse_trun(trun_body)?;
+    let (mut sample_sizes, data_offset) = parse_trun(trun_body)?;
     let tfhd_body = tfhd.body(data);
-    let base_data_offset = parse_tfhd_base(tfhd_body);
+    let (base_data_offset, default_sample_size) = parse_tfhd(tfhd_body);
+    if default_sample_size != 0 {
+        for size in &mut sample_sizes {
+            if *size == 0 {
+                *size = default_sample_size;
+            }
+        }
+    }
 
     let senc = descend(data, &traf, *b"senc").map(|b| (b.start + b.header_len, b.body_len));
 
     // The mdat that follows the moof carries the payload.
     let moof_end = moof.end();
-    let mdat = descend(
-        data,
-        &BoxRef {
-            fourcc: *b"mdat",
-            start: moof_end,
-            header_len: 0,
-            body_len: 0,
-        },
-        *b"mdat",
-    )
-    .ok_or_else(|| AppleError::Manifest("no mdat after moof".into()))?;
-    let _ = mdat;
     let mdat_box = boxes(data, moof_end, data.len())?
         .into_iter()
         .next()
         .filter(|b| b.fourcc == *b"mdat")
         .ok_or_else(|| AppleError::Manifest("missing mdat".into()))?;
 
-    let payload = base_data_offset.unwrap_or(mdat_box.start + mdat_box.header_len) + data_offset;
+    // `data_offset` is relative to `base_data_offset`, or to the start of the `moof`
+    // when the base is absent.
+    let base = base_data_offset.unwrap_or(moof.start);
+    let payload = base + data_offset;
+    let _ = default_sample_size;
 
     Ok(Some((
         Fragment {
             moof: data[moof.start..moof.end()].to_vec(),
             data_offset: payload,
-            sample_sizes: sample_count,
+            sample_sizes,
             mdat_payload: mdat_box.start + mdat_box.header_len,
             mdat_len: mdat_box.body_len,
             senc,
@@ -310,9 +375,25 @@ fn parse_trun(body: &[u8]) -> Result<(Vec<u32>, usize)> {
     let count = u32::from_be_bytes([body[4], body[5], body[6], body[7]]);
     let mut sizes = Vec::new();
     let mut off = 8;
+
+    // Field order is fixed by the spec: data_offset, first_sample_flags, then entries.
+    let data_offset = if flags & 0x1 != 0 {
+        if off + 4 > body.len() {
+            return Err(AppleError::Manifest("trun data_offset truncated".into()));
+        }
+        let value =
+            u32::from_be_bytes([body[off], body[off + 1], body[off + 2], body[off + 3]]) as usize;
+        off += 4;
+        value
+    } else {
+        0
+    };
+    if flags & 0x4 != 0 {
+        off += 4; // first_sample_flags
+    }
+
     for _ in 0..count {
         let size = if flags & 0x200 != 0 {
-            // sample_size_present in the low 32 bits of the flags
             if off + 4 > body.len() {
                 return Err(AppleError::Manifest("trun entry truncated".into()));
             }
@@ -328,57 +409,52 @@ fn parse_trun(body: &[u8]) -> Result<(Vec<u32>, usize)> {
             off += 4;
         }
         if flags & 0x800 != 0 {
-            // sample_composition_time_offset
             off += 4;
         }
     }
-    // data_offset is the last field when present.
-    let data_offset = if flags & 0x1 != 0 {
-        if off + 4 > body.len() {
-            return Err(AppleError::Manifest("trun data_offset truncated".into()));
-        }
-        u32::from_be_bytes([body[off], body[off + 1], body[off + 2], body[off + 3]]) as usize
-    } else {
-        0
-    };
     Ok((sizes, data_offset))
 }
 
-/// Reads `base_data_offset` from a `tfhd` body.
-fn parse_tfhd_base(body: &[u8]) -> Option<usize> {
-    if body.len() < 4 {
-        return None;
+/// Reads `base_data_offset` and `default_sample_size` from a `tfhd` body.
+///
+/// Layout: version/flags, track_ID, then the optional fields in flag order.
+fn parse_tfhd(body: &[u8]) -> (Option<usize>, u32) {
+    if body.len() < 8 {
+        return (None, 0);
     }
     let flags = u32::from_be_bytes([body[0], body[1], body[2], body[3]]);
-    if flags & 0x1 == 0 {
-        return None;
-    }
-    let mut off = 4;
+    let mut off = 8; // version/flags + track_ID
+    let base = if flags & 0x1 != 0 {
+        if off + 8 > body.len() {
+            return (None, 0);
+        }
+        let value = u64::from_be_bytes([
+            body[off],
+            body[off + 1],
+            body[off + 2],
+            body[off + 3],
+            body[off + 4],
+            body[off + 5],
+            body[off + 6],
+            body[off + 7],
+        ]);
+        off += 8;
+        Some(value as usize)
+    } else {
+        None
+    };
     if flags & 0x2 != 0 {
         off += 4;
     }
     if flags & 0x8 != 0 {
         off += 4;
     }
-    if flags & 0x10 != 0 {
-        off += 4;
-    }
-    if flags & 0x20 != 0 {
-        off += 4;
-    }
-    if off + 8 > body.len() {
-        return None;
-    }
-    Some(u64::from_be_bytes([
-        body[off],
-        body[off + 1],
-        body[off + 2],
-        body[off + 3],
-        body[off + 4],
-        body[off + 5],
-        body[off + 6],
-        body[off + 7],
-    ]) as usize)
+    let default_size = if flags & 0x10 != 0 && off + 4 <= body.len() {
+        u32::from_be_bytes([body[off], body[off + 1], body[off + 2], body[off + 3]])
+    } else {
+        0
+    };
+    (base, default_size)
 }
 
 #[cfg(test)]
