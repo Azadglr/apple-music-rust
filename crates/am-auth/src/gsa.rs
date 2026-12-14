@@ -63,6 +63,98 @@ fn frontend_refusal(status: u16, stage: &str, body: &str) -> AuthError {
     )
 }
 
+/// Reads one entry out of the GrandSlam URL bag.
+pub async fn bag_url(
+    http: &reqwest::Client,
+    state: &crate::adi::State,
+    now: u64,
+    key: &str,
+) -> Result<String, AuthError> {
+    let mut request = headers();
+    anisette(&mut request, state, now);
+    let response = http.get(LOOKUP).headers(request).send().await?;
+    let status = response.status().as_u16();
+    let body = response.text().await?;
+    if status != 200 {
+        return Err(frontend_refusal(status, "bag", &body));
+    }
+    let answer = Answer::text(&body);
+    answer
+        .string(key)
+        .ok_or_else(|| AuthError::Unexpected(200, format!("bag senza {key}")))
+}
+
+/// Submits the six digit trusted-device code, as the Windows client does.
+pub async fn submit_code(
+    http: &reqwest::Client,
+    state: &crate::adi::State,
+    now: u64,
+    url: &str,
+    identity_token: &str,
+    code: &str,
+) -> Result<(), AuthError> {
+    let mut request = headers();
+    anisette(&mut request, state, now);
+    request.insert(
+        "X-Apple-Identity-Token",
+        reqwest::header::HeaderValue::from_str(identity_token)
+            .map_err(|_| AuthError::Unexpected(200, "token identità".into()))?,
+    );
+    request.insert(
+        "X-Apple-App-Info",
+        reqwest::header::HeaderValue::from_static("com.apple.gs.xcode.auth"),
+    );
+    request.insert(
+        reqwest::header::USER_AGENT,
+        reqwest::header::HeaderValue::from_static("Xcode"),
+    );
+    request.insert(
+        "X-Xcode-Version",
+        reqwest::header::HeaderValue::from_static("27.2 (27B52)"),
+    );
+    request.insert(
+        "security-code",
+        reqwest::header::HeaderValue::from_str(code)
+            .map_err(|_| AuthError::Unexpected(200, "codice".into()))?,
+    );
+    request.insert(
+        reqwest::header::ACCEPT,
+        reqwest::header::HeaderValue::from_static("text/x-xml-plist"),
+    );
+    let response = http.get(url).headers(request).send().await?;
+    let status = response.status().as_u16();
+    let body = response.text().await?;
+    if status != 200 {
+        return Err(frontend_refusal(status, "codice", &body));
+    }
+    let answer = Answer::text(&body);
+    let verdict = answer.code().or_else(|| answer.hsc());
+    if verdict.unwrap_or(0) != 0 {
+        return Err(AuthError::Unexpected(
+            200,
+            format!("codice non confermato ({verdict:?})"),
+        ));
+    }
+    Ok(())
+}
+
+/// The account session decrypted from `spd`.
+pub fn session_from(
+    answer: &Answer,
+    session_key: &[u8],
+) -> Result<crate::session::Session, AuthError> {
+    let blob = answer
+        .bytes("spd")
+        .ok_or_else(|| AuthError::Unexpected(200, "manca spd".into()))?;
+    crate::session::open(&blob, session_key)
+}
+
+/// The complete answer plus the account session it carries.
+pub struct Complete {
+    pub answer: Answer,
+    pub session: crate::session::Session,
+}
+
 /// Everything the GrandSlam body carries besides the SRP values.
 pub struct Cpd {
     pub client_time: String,
@@ -176,7 +268,9 @@ fn envelope(request: &str) -> String {
 /// Reads `<key>`/`<data>` or `<key>`/`<string>`/`<integer>` out of a plist answer.
 pub struct Answer {
     body: String,
+    #[allow(dead_code)]
     session_id: Option<String>,
+    #[allow(dead_code)]
     scnt: Option<String>,
     status_code: Option<u16>,
 }
@@ -208,19 +302,23 @@ impl Answer {
         }
     }
 
+    #[allow(dead_code)]
     pub fn session_id(&self) -> Option<&str> {
         self.session_id.as_deref()
     }
 
+    #[allow(dead_code)]
     pub fn scnt(&self) -> Option<&str> {
         self.scnt.as_deref()
     }
 
+    #[allow(dead_code)]
     pub fn status_code(&self) -> Option<u16> {
         self.status_code
     }
 
     /// `Status.au`, which says whether Apple wants a trusted device or an SMS code.
+    #[allow(dead_code)]
     pub fn au(&self) -> Option<String> {
         self.string("au")
     }
@@ -393,7 +491,7 @@ pub async fn sign_in(
     password: &str,
     state: &crate::adi::State,
     now: u64,
-) -> Result<Answer, AuthError> {
+) -> Result<Complete, AuthError> {
     let client = srp::Client::new(email, password);
     let public = client.public_minimal();
     // The session has to exist first: Apple ties the SRP exchange to the lookup.
@@ -465,7 +563,10 @@ pub async fn sign_in(
     // A non-zero status is a verdict, not a challenge: hand it to the caller.
     if let Some(code) = init.code() {
         if code != 0 {
-            return Ok(init);
+            return Err(AuthError::Unexpected(
+                200,
+                format!("init rifiutato: ec={code} {:?}", init.message()),
+            ));
         }
     }
     let iterations = init
@@ -502,5 +603,7 @@ pub async fn sign_in(
     if status != 200 {
         return Err(frontend_refusal(status, "complete", &body));
     }
-    Ok(Answer::with_response(&body, &headers, status))
+    let answer = Answer::with_response(&body, &headers, status);
+    let session = session_from(&answer, &proof.session_key)?;
+    Ok(Complete { answer, session })
 }

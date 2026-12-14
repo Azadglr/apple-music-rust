@@ -15,6 +15,7 @@ mod gsa;
 mod http;
 pub mod sap;
 mod sap_tables;
+mod session;
 pub mod srp;
 mod token;
 
@@ -49,12 +50,12 @@ impl From<reqwest::Error> for AuthError {
 /// A sign-in that has passed the password step and is waiting for a code.
 #[derive(Debug, Clone)]
 pub struct PendingTwoFactor {
-    /// Session id Apple assigned to this attempt.
-    pub session_id: String,
-    /// Anti-replay token to echo back.
-    pub scnt: String,
-    /// Where the code can be sent, when Apple offers options.
-    pub options: Vec<String>,
+    /// Identity token authorising the verification step.
+    pub identity_token: String,
+    /// Endpoint that accepts the six digit code.
+    pub validate_url: String,
+    /// True when Apple already pushed the code to the trusted devices.
+    pub code_sent: bool,
 }
 
 /// Completed sign-in.
@@ -113,38 +114,33 @@ impl SignIn {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
-        let answer = gsa::sign_in(&self.http, &self.email, &self.password, &device, now).await?;
-        match answer.code() {
-            None | Some(0) => {
-                let dsid = answer
-                    .string("dsid")
-                    .or_else(|| answer.string("dsPrsID"))
-                    .ok_or_else(|| {
-                        AuthError::Unexpected(
-                            200,
-                            format!(
-                                "due fattori: au={:?} hsc={:?} stato={:?} sessione={:?} scnt={}",
-                                answer.au(),
-                                answer.hsc(),
-                                answer.status_code(),
-                                answer.session_id().map(|value| value.len()),
-                                answer.scnt().is_some(),
-                            ),
-                        )
-                    })?;
-                let signed = self.finish_with_dsid(dsid, answer.string("fn")).await?;
-                Ok(Outcome::Done(signed))
-            }
-            // Wrong password, unknown account, and locked accounts.
-            Some(-5000) | Some(-1) => Err(AuthError::BadCredentials),
-            Some(-21669) | Some(-22421) => Err(AuthError::TwoFactorRequired),
-            Some(-21728) | Some(-21760) => Err(AuthError::AccountLocked(
-                answer.message().unwrap_or_default(),
-            )),
-            Some(_) => Err(AuthError::AccountLocked(
-                answer.message().unwrap_or_else(|| "stato inatteso".into()),
-            )),
+        let complete = gsa::sign_in(&self.http, &self.email, &self.password, &device, now).await?;
+        let answer = complete.answer;
+        let session = complete.session;
+        if session.status_code == Some(409) || answer.hsc() == Some(409) {
+            let adsid = session
+                .adsid
+                .clone()
+                .ok_or_else(|| AuthError::Unexpected(200, "sessione senza adsid".into()))?;
+            let idms = session
+                .gs_idms_token
+                .clone()
+                .ok_or_else(|| AuthError::Unexpected(200, "sessione senza token".into()))?;
+            use base64::Engine as _;
+            let identity_token =
+                base64::engine::general_purpose::STANDARD.encode(format!("{adsid}:{idms}"));
+            let validate_url = gsa::bag_url(&self.http, &device, now, "validateCode").await?;
+            return Ok(Outcome::TwoFactor(PendingTwoFactor {
+                identity_token,
+                validate_url,
+                code_sent: true,
+            }));
         }
+        let dsid = session
+            .dsid
+            .ok_or_else(|| AuthError::Unexpected(200, "sessione senza dsid".into()))?;
+        let signed = self.finish_with_dsid(dsid, answer.string("fn")).await?;
+        Ok(Outcome::Done(signed))
     }
 
     /// SAP setup, then the retried sign-in carrying the signature.
@@ -183,31 +179,7 @@ impl SignIn {
         fastauth::Answer::parse(&bytes)
     }
 
-    /// Submits the six digit code and finishes the sign-in.
-    pub async fn verify(
-        self,
-        pending: PendingTwoFactor,
-        code: &str,
-    ) -> Result<SignedIn, AuthError> {
-        let response = self
-            .http
-            .post(http::VERIFY_CODE)
-            .headers(http::headers()?)
-            .header("X-Apple-ID-Session-Id", &pending.session_id)
-            .header("scnt", &pending.scnt)
-            .json(&serde_json::json!({ "securityCode": { "code": code } }))
-            .send()
-            .await?;
-        let status = response.status().as_u16();
-        let body = response.text().await?;
-        match status {
-            200 | 201 | 204 => self.finish(body).await,
-            400 | 401 => Err(AuthError::BadTwoFactorCode),
-            other => Err(interpret(other, &body)),
-        }
-    }
-
-    /// Turns a successful auth answer into a media-user-token.
+    /// Exchanges the account id for the store token.
     async fn finish_with_dsid(
         self,
         dsid: String,
@@ -221,29 +193,32 @@ impl SignIn {
         })
     }
 
-    async fn finish(self, body: String) -> Result<SignedIn, AuthError> {
-        let value: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-        let dsid = value
-            .pointer("/dsInfo/dsPersonId")
-            .and_then(|v| v.as_str().or_else(|| v.as_i64().map(|_| "")))
-            .map(|s| s.to_string())
-            .or_else(|| {
-                value
-                    .pointer("/dsInfo/dsPersonId")
-                    .and_then(|v| v.as_i64())
-                    .map(|n| n.to_string())
-            })
-            .ok_or_else(|| AuthError::Unexpected(200, "manca dsPersonId".into()))?;
-        let display_name = value
-            .pointer("/dsInfo/fullName")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        let token = token::exchange(&self.http, &dsid, &self.email).await?;
-        Ok(SignedIn {
-            media_user_token: token.token,
-            storefront: token.storefront,
-            display_name,
-        })
+    /// Submits the six digit code and finishes the sign-in.
+    pub async fn verify(
+        self,
+        pending: PendingTwoFactor,
+        code: &str,
+    ) -> Result<SignedIn, AuthError> {
+        let device = self
+            .device
+            .clone()
+            .ok_or_else(|| AuthError::Unexpected(0, "stato del dispositivo mancante".into()))?;
+        let now = now_seconds();
+        gsa::submit_code(
+            &self.http,
+            &device,
+            now,
+            &pending.validate_url,
+            &pending.identity_token,
+            code,
+        )
+        .await?;
+        // After the code is accepted the exchange starts over.
+        match self.begin().await? {
+            Outcome::Done(signed) => Ok(signed),
+            Outcome::TwoFactor(_) => Err(AuthError::BadTwoFactorCode),
+            Outcome::NeedsSetup(step) => Err(AuthError::AccountLocked(step)),
+        }
     }
 }
 
@@ -297,4 +272,12 @@ fn interpret(status: u16, body: &str) -> AuthError {
     } else {
         AuthError::Unexpected(status, summary(body))
     }
+}
+
+/// Current time in seconds since the epoch.
+fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
 }

@@ -37,6 +37,8 @@ pub struct Proof {
     pub client_public: String,
     pub client_proof: String,
     pub server_proof: String,
+    /// Shared session key, used to decrypt the account session blob.
+    pub session_key: Vec<u8>,
 }
 
 impl Proof {
@@ -220,6 +222,7 @@ impl Client {
             client_public: engine.encode(self.a_public.to_bytes_be()),
             client_proof: engine.encode(&m1),
             server_proof: engine.encode(&m2),
+            session_key,
         })
     }
 }
