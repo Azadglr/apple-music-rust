@@ -182,6 +182,7 @@ pub struct Answer {
 }
 
 impl Answer {
+    #[allow(dead_code)]
     pub fn text(body: &str) -> Self {
         Self {
             body: body.to_string(),
@@ -233,6 +234,7 @@ impl Answer {
         rest[start..end].trim().parse().ok()
     }
 
+    #[allow(dead_code)]
     pub fn body(&self) -> &str {
         &self.body
     }
