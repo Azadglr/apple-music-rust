@@ -19,6 +19,11 @@ pub struct StoreSession {
     /// Cookie header for the play/audio host, when known.
     #[serde(default)]
     pub cookie: Option<String>,
+    /// True when this session was minted by the Windows fast Store login. Store
+    /// and FPS requests for such a session use the Windows user agent and the
+    /// Windows ADI headers.
+    #[serde(default)]
+    pub windows: bool,
 }
 
 impl StoreSession {
@@ -34,12 +39,18 @@ impl StoreSession {
             password_token: password_token.into(),
             storefront: storefront.into(),
             cookie: None,
+            windows: false,
         }
     }
 
     pub fn with_cookie(mut self, cookie: impl Into<String>) -> Self {
         let cookie = cookie.into();
         self.cookie = (!cookie.is_empty()).then_some(cookie);
+        self
+    }
+
+    pub fn with_windows(mut self, windows: bool) -> Self {
+        self.windows = windows;
         self
     }
 

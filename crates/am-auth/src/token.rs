@@ -8,7 +8,7 @@ use crate::store::StoreSession;
 
 const FAST: &str = "https://auth.itunes.apple.com/auth/v1/native";
 const FAST_NATIVE: &str = "https://auth.itunes.apple.com/auth/v1/native/fast";
-const WINDOWS_AGENT: &str = "AMPLibraryAgent/1.7 (Windows 10.0.26300 x64; x64) \
+pub(crate) const WINDOWS_AGENT: &str = "AMPLibraryAgent/1.7 (Windows 10.0.26300 x64; x64) \
 Chromium/158.0.4370.45 build/156 (dt:2)";
 
 fn escape(value: &str) -> String {
@@ -343,6 +343,7 @@ pub async fn fast_exchange_with_jar(
         device,
         store,
         now,
+        true,
     )
     .await?;
     let cookie = reqwest::Url::parse("https://play.itunes.apple.com/")
@@ -350,7 +351,8 @@ pub async fn fast_exchange_with_jar(
         .and_then(|url| jar.cookies(&url))
         .and_then(|value| value.to_str().ok().map(|text| text.to_string()));
     let store_session = StoreSession::new(guid, account_dsid, password_token, storefront.clone())
-        .with_cookie(cookie.unwrap_or_default());
+        .with_cookie(cookie.unwrap_or_default())
+        .with_windows(true);
     Ok(StoreLogin {
         token: StoreToken {
             token: media,
@@ -496,6 +498,7 @@ async fn exchange_inner(
         state,
         store,
         now,
+        false,
     )
     .await?;
     let cookie = jar
@@ -539,6 +542,7 @@ async fn media_token(
     _state: &crate::adi::State,
     store: &crate::adi::State,
     now: u64,
+    windows: bool,
 ) -> Result<String, AuthError> {
     // The password token is bound to the guid used at login.
     let play_guid = guid.to_string();
@@ -585,13 +589,17 @@ async fn media_token(
             crate::adi::machine_header(store),
         );
         put(&mut request, "Accept-Language", "en-US".into());
-        let agent = store
-            .user_agent
-            .clone()
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| {
-                "Music/6.0 Android/14 model/Pixel 8 Pro build/UQ1A.240205.004 (dt:66)".into()
-            });
+        let agent = if windows {
+            WINDOWS_AGENT.to_string()
+        } else {
+            store
+                .user_agent
+                .clone()
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| {
+                    "Music/6.0 Android/14 model/Pixel 8 Pro build/UQ1A.240205.004 (dt:66)".into()
+                })
+        };
         put(&mut request, "User-Agent", agent);
     }
     if let Some(jar) = jar {
@@ -693,6 +701,7 @@ pub async fn media_token_for(
         state,
         store,
         now,
+        false,
     )
     .await
 }
@@ -731,6 +740,7 @@ pub async fn media_from_store_credentials(
         state,
         store,
         now,
+        session.windows,
     )
     .await?;
     Ok(StoreToken {

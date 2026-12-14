@@ -814,6 +814,9 @@ impl App {
                         self.login_password.clear();
                         self.login_code.clear();
                         self.pending_2fa = None;
+                        if let Some(warning) = &signed.store_warning {
+                            tracing::warn!(%warning, "login Store con ripiego");
+                        }
                         self.error = signed
                             .store_warning
                             .map(|warning| format!("Accesso riuscito, ma {warning}"));
@@ -833,6 +836,7 @@ impl App {
                     }
                     Err(error) => {
                         self.pending_2fa = None;
+                        tracing::warn!(%error, "login fallito");
                         self.error = Some(error);
                     }
                 }

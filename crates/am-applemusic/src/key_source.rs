@@ -29,6 +29,7 @@ pub trait KeySource: Send + Sync {
 pub struct FpsKeySource {
     http: Client,
     store_device: am_auth::adi::State,
+    windows_device: Option<am_auth::adi::State>,
     session: SessionStore,
     cert_path: PathBuf,
     cert: tokio::sync::OnceCell<Vec<u8>>,
@@ -44,10 +45,18 @@ impl FpsKeySource {
         Self {
             http,
             store_device,
+            windows_device: None,
             session,
             cert_path,
             cert: tokio::sync::OnceCell::new(),
         }
+    }
+
+    /// Adds the Windows GrandSlam ADI state used by sessions minted through the
+    /// Windows fast Store login.
+    pub fn with_windows_device(mut self, device: am_auth::adi::State) -> Self {
+        self.windows_device = Some(device);
+        self
     }
 
     async fn certificate(&self) -> Result<Vec<u8>> {
@@ -84,9 +93,17 @@ impl KeySource for FpsKeySource {
             AppleError::KeySource("sessione store assente: accedi con email e password".into())
         })?;
         let cert = self.certificate().await?;
-        am_auth::fps::fetch_content_key(&self.http, &self.store_device, store, &cert, adam_id, uri)
-            .await
-            .map_err(|error| AppleError::KeySource(error.to_string()))
+        am_auth::fps::fetch_content_key(
+            &self.http,
+            &self.store_device,
+            self.windows_device.as_ref(),
+            store,
+            &cert,
+            adam_id,
+            uri,
+        )
+        .await
+        .map_err(|error| AppleError::KeySource(error.to_string()))
     }
 
     fn describe(&self) -> String {

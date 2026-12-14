@@ -64,32 +64,53 @@ fn now_seconds() -> u64 {
 pub async fn fetch_content_key(
     http: &reqwest::Client,
     store_state: &adi::State,
+    windows_device: Option<&adi::State>,
     session: &StoreSession,
     cert_der: &[u8],
     adam_id: &str,
     key_uri: &str,
 ) -> Result<ContentKey, AuthError> {
     let now = now_seconds();
-    let agent = store_state
-        .user_agent
-        .clone()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| DEFAULT_AGENT.to_string());
+    let windows = session.windows;
+    let windows_state =
+        if windows {
+            Some(windows_device.ok_or_else(|| {
+                AuthError::Unexpected(200, "FPS: manca lo stato ADI Windows".into())
+            })?)
+        } else {
+            None
+        };
+    let agent = if windows {
+        crate::token::WINDOWS_AGENT.to_string()
+    } else {
+        store_state
+            .user_agent
+            .clone()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| DEFAULT_AGENT.to_string())
+    };
 
     // The FPS request is signed by a store-scoped SAP session. The SAP setup itself
     // carries the store client's user agent/language headers.
-    let sap_headers = vec![
-        ("User-Agent".to_string(), agent.clone()),
-        ("Accept-Language".to_string(), "en-US".to_string()),
-    ];
-    let sap_session = sap::open_platform(
-        http,
-        SAP_CERT_URL,
-        SAP_SETUP_URL,
-        sap::Platform::Android,
-        &sap_headers,
-    )
-    .await?;
+    let sap_session = if windows {
+        // The Windows playback request does not carry a SAP action signature.
+        None
+    } else {
+        let sap_headers = vec![
+            ("User-Agent".to_string(), agent.clone()),
+            ("Accept-Language".to_string(), "en-US".to_string()),
+        ];
+        Some(
+            sap::open_platform(
+                http,
+                SAP_CERT_URL,
+                SAP_SETUP_URL,
+                sap::Platform::Android,
+                &sap_headers,
+            )
+            .await?,
+        )
+    };
 
     let mut rng = am_fps::rng::OsRng;
     let materials = am_fps::generator::build_spc(cert_der, key_uri, &Default::default(), &mut rng)
@@ -111,7 +132,10 @@ pub async fn fetch_content_key(
     });
     let body = serde_json::to_vec(&payload)
         .map_err(|error| AuthError::Unexpected(200, format!("FPS payload: {error}")))?;
-    let signature = sap_session.sign(&body)?;
+    let signature = match &sap_session {
+        Some(session) => Some(session.sign(&body)?),
+        None => None,
+    };
 
     let mut request = http
         .post(FPS_URL)
@@ -122,11 +146,27 @@ pub async fn fetch_content_key(
         .header("X-Token", &session.password_token)
         .header("User-Agent", agent)
         .header("X-Apple-AMD", adi::otp_header(store_state, now)?)
-        .header("X-Apple-AMD-M", adi::machine_header(store_state))
-        .header(
+        .header("X-Apple-AMD-M", adi::machine_header(store_state));
+    if let Some(state) = windows_state {
+        request = request
+            .header("X-Apple-I-MD", adi::otp_header(state, now)?)
+            .header("X-Apple-I-MD-M", adi::machine_header(state))
+            .header("X-Apple-Tz", "28800")
+            .header("Cache-Control", "no-cache");
+        if let Some(rinfo) = state
+            .routing_info
+            .as_deref()
+            .filter(|value| !value.is_empty())
+        {
+            request = request.header("X-Apple-I-MD-RINFO", rinfo);
+        }
+    }
+    if let Some(signature) = signature {
+        request = request.header(
             "X-Apple-ActionSignature",
             base64::engine::general_purpose::STANDARD.encode(&signature),
         );
+    }
     if let Some(cookie) = session.cookie.as_deref().filter(|value| !value.is_empty()) {
         request = request.header("Cookie", cookie);
     }

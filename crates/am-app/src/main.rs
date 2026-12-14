@@ -358,12 +358,19 @@ fn build_key_source(
     })?;
     let device = am_auth::adi::State::from_json(&device_text)
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    Ok(Arc::new(am_applemusic::FpsKeySource::new(
+    let mut source = am_applemusic::FpsKeySource::new(
         reqwest::Client::new(),
         device,
         session.clone(),
         paths.data_dir.join("fps_cert.der"),
-    )))
+    );
+    let windows_path = paths.data_dir.join("auth_device.json");
+    if let Ok(text) = std::fs::read_to_string(&windows_path) {
+        if let Ok(state) = am_auth::adi::State::from_json(&text) {
+            source = source.with_windows_device(state);
+        }
+    }
+    Ok(Arc::new(source))
 }
 
 // -- account commands -----------------------------------------------------
