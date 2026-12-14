@@ -26,7 +26,7 @@ pub fn decrypt(blob: &[u8], session_key: &[u8]) -> Result<Vec<u8>, AuthError> {
     }
     let key = hmac(session_key, b"extra data key:");
     let iv = hmac(session_key, b"extra data iv:");
-    let cipher = aes::Aes128::new_from_slice(&key[..16]).map_err(|_| bad("chiave spd"))?;
+    let cipher = aes::Aes256::new_from_slice(&key).map_err(|_| bad("chiave spd"))?;
     let mut out = Vec::with_capacity(blob.len());
     let mut previous = [0u8; 16];
     previous.copy_from_slice(&iv[..16]);
