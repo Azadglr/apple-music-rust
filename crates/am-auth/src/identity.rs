@@ -198,4 +198,47 @@ mod tests {
         let second = DeviceIdentity::from_android_id("0123456789ABCDEF").unwrap();
         assert_eq!(first, second);
     }
+
+    #[test]
+    fn reference_derivation_for_android_id() {
+        // F2/F4/device-id/store-guid/hardware/UA come from hiro's identity
+        // helpers; F1 is this project's structural substitute (not the
+        // device-key-engine digest). The fixed vector catches accidental
+        // changes to the segment layout and to the shared derivations.
+        let identity = DeviceIdentity::from_android_id("0123456789abcdef").unwrap();
+        assert_eq!(
+            identity.guid,
+            "7b19e20af5ac14d58b84ca5006dac55102c3.8e806658064b34.00000000000000.d74bb16dff8e29.00000000000000.00000000000000"
+        );
+        assert_eq!(identity.device_id, "6bb5272f-f3ad-e28a-90b5-3b61f715fecc");
+        assert_eq!(identity.store_guid(), "60698ADC506C");
+        assert_eq!(
+            hex(&identity.hardware_hash()),
+            "98fb60ddd94345f5f462ea0bace0f1d62d3eac62"
+        );
+        assert_eq!(
+            identity.user_agent(),
+            "Music/6.0 Android/13 model/Pixel 7 build/TQ3A.230805.001 (dt:66)"
+        );
+        assert_eq!(
+            identity.client_info(),
+            "<Pixel 7> <Android;13;TQ3A.230805.001> <com.apple.AuthKit/1 (com.apple.android.music/6.0)>"
+        );
+    }
+
+    #[test]
+    fn existing_guid_is_preserved() {
+        let identity = DeviceIdentity::from_android_id("0123456789abcdef").unwrap();
+        let text = serde_json::json!({
+            "android_id": identity.android_id,
+            "guid": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbb.00000000000000.cccccccccccccc.00000000000000.00000000000000",
+            "device_id": identity.device_id,
+        })
+        .to_string();
+        let loaded = DeviceIdentity::from_json(&text).unwrap();
+        assert_eq!(
+            loaded.guid,
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbb.00000000000000.cccccccccccccc.00000000000000.00000000000000"
+        );
+    }
 }

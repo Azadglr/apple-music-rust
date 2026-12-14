@@ -259,10 +259,19 @@ Verifica eseguita:
   `cargo fmt --all --check`.
 - Provisioning live da directory vuota: profili Windows e Store creati e parsabili,
   stato Store (272) e GrandSlam (208) coerenti; `identity.json` generato.
+- Vettore fisso per `android_id=0123456789abcdef`: F2, F4, device id, store GUID,
+  hardware hash e user-agent coincidono con le formule di Hiro; F1 resta il digest
+  strutturale del progetto ed è coperto dal test.
 - Con il profilo Windows nativo una richiesta GSA con credenziali finte arriva al
   controllo account (`ec=-20970`), non a un rifiuto del dispositivo; con il profilo
   Store nativo il login classico con credenziali finte risponde `errorCode=-20101`
   (credenziali), non un errore di dispositivo.
+- Confronto con la vecchia build v2: la v2 contiene tutti i 18 campi del profilo
+  dispositivo (GUID, device id, hash locali e stato ADI); la build nativa non contiene
+  nessuno dei campi identificativi, solo stringhe generiche condivise (`extra_data`
+  a zeri e lo user-agent Android di default).
+- `--probe 1488408568 --seconds 3` con la nuova build e i profili esistenti: ALAC
+  44100/24, FairPlay nativo, esito OK.
 - La prova completa con un account reale su un PC/cartella dati puliti è ancora da fare:
   serve la password dell'account e va eseguita dalla UI.
 
