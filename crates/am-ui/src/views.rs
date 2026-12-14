@@ -671,6 +671,50 @@ pub fn account(app: &App) -> Element<'_, Message> {
         gap(4),
         caption("Il motore nativo copre solo il primo frammento senza un servizio di chiavi; Hiro richiede Python e un login una volta sola."),
         gap(12),
+        text("Email Apple ID").size(13),
+        gap(4),
+        text_input("nome@esempio.com", app.login_email())
+            .on_input(Message::LoginEmailChanged)
+            .padding(10),
+        gap(8),
+        text("Password").size(13),
+        gap(4),
+        text_input("password", app.login_password())
+            .on_input(Message::LoginPasswordChanged)
+            .secure(true)
+            .on_submit(Message::LoginSubmit)
+            .padding(10),
+        gap(8),
+        if app.awaiting_code() {
+            column![
+                text("Codice a due fattori").size(13),
+                gap(4),
+                text_input("123456", app.login_code())
+                    .on_input(Message::LoginCodeChanged)
+                    .on_submit(Message::LoginCodeSubmit)
+                    .padding(10),
+                gap(8),
+                button(text("Conferma codice"))
+                    .on_press(Message::LoginCodeSubmit)
+                    .style(theme::primary)
+                    .padding([9, 18]),
+            ]
+            .spacing(2)
+        } else {
+            column![
+                button(text(if app.account_busy() {
+                    "Accesso in corso..."
+                } else {
+                    "Accedi con email e password"
+                }))
+                .on_press(Message::LoginSubmit)
+                .style(theme::primary)
+                .padding([9, 18]),
+            ]
+        },
+        gap(14),
+        caption("La password non lascia il computer: l'accesso usa SRP, come il sito Apple."),
+        gap(16),
         text("Cookie media-user-token").size(13),
         gap(4),
         text_input("incolla qui il valore del cookie", app.cookie_input())

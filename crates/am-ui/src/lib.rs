@@ -176,6 +176,12 @@ pub enum Message {
     },
     OpenAccount,
     CookieChanged(String),
+    LoginEmailChanged(String),
+    LoginPasswordChanged(String),
+    LoginCodeChanged(String),
+    LoginSubmit,
+    LoginStarted(Result<am_auth::Outcome, String>),
+    LoginCodeSubmit,
     WrapperChanged(String),
     ConnectAccount,
     AccountConnected(Box<ConnectedAccount>),
@@ -246,6 +252,10 @@ pub struct App {
     error: Option<String>,
     progress: Option<(u64, Option<u64>)>,
     cookie_input: String,
+    login_email: String,
+    login_password: String,
+    login_code: String,
+    pending_2fa: Option<am_auth::PendingTwoFactor>,
     wrapper_input: String,
     account_busy: bool,
     account_note: Option<String>,
@@ -291,6 +301,10 @@ impl App {
             error: None,
             progress: None,
             cookie_input: String::new(),
+            login_email: String::new(),
+            login_password: String::new(),
+            login_code: String::new(),
+            pending_2fa: None,
             wrapper_input: config.apple_music.wrapper_url.clone().unwrap_or_default(),
             account_busy: false,
             account_note: None,
@@ -787,6 +801,68 @@ impl App {
                 self.account_note = Some("disconnesso: nessuna sessione salvata".into());
                 self.status = Some("Sessione rimossa".into());
             }
+            Message::LoginEmailChanged(value) => self.login_email = value,
+            Message::LoginPasswordChanged(value) => self.login_password = value,
+            Message::LoginCodeChanged(value) => self.login_code = value,
+            Message::LoginSubmit => {
+                let email = self.login_email.trim().to_string();
+                let password = self.login_password.clone();
+                if email.is_empty() || password.is_empty() {
+                    self.error = Some("servono email e password".into());
+                    return Task::none();
+                }
+                self.account_busy = true;
+                return Task::perform(
+                    async move {
+                        let client =
+                            am_auth::SignIn::new(email, password).map_err(|e| e.to_string())?;
+                        client.begin().await.map_err(|e| e.to_string())
+                    },
+                    Message::LoginStarted,
+                );
+            }
+            Message::LoginStarted(result) => {
+                self.account_busy = false;
+                match result {
+                    Ok(am_auth::Outcome::Done(signed)) => {
+                        self.login_password.clear();
+                        self.login_code.clear();
+                        self.pending_2fa = None;
+                        self.cookie_input = signed.media_user_token;
+                        return Task::done(Message::ConnectAccount);
+                    }
+                    Ok(am_auth::Outcome::TwoFactor(pending)) => {
+                        self.pending_2fa = Some(pending);
+                        self.status = Some("inserisci il codice a due fattori".into());
+                    }
+                    Err(error) => {
+                        self.pending_2fa = None;
+                        self.error = Some(error);
+                    }
+                }
+            }
+            Message::LoginCodeSubmit => {
+                let Some(pending) = self.pending_2fa.clone() else {
+                    return Task::none();
+                };
+                let email = self.login_email.trim().to_string();
+                let code = self.login_code.trim().to_string();
+                if code.is_empty() {
+                    return Task::none();
+                }
+                self.account_busy = true;
+                return Task::perform(
+                    async move {
+                        let client = am_auth::SignIn::new(email, "").map_err(|e| e.to_string())?;
+                        client
+                            .verify(pending, &code)
+                            .await
+                            .map(am_auth::Outcome::Done)
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::LoginStarted,
+                );
+            }
             Message::SetEngine(engine) => {
                 self.services.config.lock().apple_music.engine = engine.clone();
                 self.status = Some(match engine.as_str() {
@@ -1067,6 +1143,22 @@ impl App {
     }
 
     /// Debug panel on or off.
+    pub(crate) fn login_email(&self) -> &str {
+        &self.login_email
+    }
+
+    pub(crate) fn login_password(&self) -> &str {
+        &self.login_password
+    }
+
+    pub(crate) fn login_code(&self) -> &str {
+        &self.login_code
+    }
+
+    pub(crate) fn awaiting_code(&self) -> bool {
+        self.pending_2fa.is_some()
+    }
+
     pub(crate) fn playlists(&self) -> &[am_core::Playlist] {
         &self.playlists
     }

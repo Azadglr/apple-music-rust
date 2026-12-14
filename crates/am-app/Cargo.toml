@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "am-app"
 version.workspace = true
 edition.workspace = true
@@ -19,6 +19,7 @@ am-audio.workspace = true
 am-output.workspace = true
 am-platform.workspace = true
 am-applemusic.workspace = true
+am-auth.workspace = true
 am-catalog.workspace = true
 am-ui.workspace = true
 anyhow.workspace = true
@@ -33,3 +34,4 @@ windows = { version = "0.58", features = [
     "Win32_Foundation",
     "Win32_System_Console",
 ] }
+

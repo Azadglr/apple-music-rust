@@ -10,6 +10,7 @@ members = [
     "crates/am-analysis",
     "crates/am-automix",
     "crates/am-applemusic",
+    "crates/am-auth",
     "crates/am-catalog",
     "crates/am-local",
     "crates/am-meta",
@@ -36,6 +37,7 @@ am-audio = { path = "crates/am-audio" }
 am-analysis = { path = "crates/am-analysis" }
 am-automix = { path = "crates/am-automix" }
 am-applemusic = { path = "crates/am-applemusic" }
+am-auth = { path = "crates/am-auth" }
 am-catalog = { path = "crates/am-catalog" }
 am-local = { path = "crates/am-local" }
 am-meta = { path = "crates/am-meta" }
@@ -45,6 +47,8 @@ am-ui = { path = "crates/am-ui" }
 anyhow = "1"
 async-trait = "0.1"
 base64 = "0.22"
+num-bigint = "0.4"
+num-traits = "0.2"
 bytes = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 cpal = "0.15"
@@ -90,5 +94,9 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+
+
+
 
 

@@ -140,6 +140,20 @@ fn main() -> Result<()> {
     if args.iter().any(|a| a == "--login") {
         return runtime.block_on(login(&args, &config, &session_store));
     }
+    if args.iter().any(|a| a == "--login-password") {
+        let email = args
+            .iter()
+            .position(|a| a == "--email")
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+            .context("--login-password needs --email")?;
+        let password = match std::env::var("AM_PASSWORD") {
+            Ok(value) if !value.is_empty() => value,
+            _ => rpassword_prompt("password Apple ID: ")?,
+        };
+        return runtime.block_on(login_with_password(&session_store, &email, password));
+    }
+
     if args.iter().any(|a| a == "--whoami") {
         return runtime.block_on(whoami(&session_store));
     }
@@ -813,6 +827,49 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
     Ok(())
 }
 
+/// Reads a line from the terminal without echoing it.
+fn rpassword_prompt(label: &str) -> Result<String> {
+    print!("{label}");
+    use std::io::Write as _;
+    std::io::stdout().flush().ok();
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .context("lettura password")?;
+    Ok(line.trim_end_matches(['\r', '\n']).to_string())
+}
+
+/// Full sign-in: password, optional 2FA code, token persisted.
+async fn login_with_password(
+    store: &am_applemusic::SessionStore,
+    email: &str,
+    password: String,
+) -> Result<()> {
+    let sign_in =
+        am_auth::SignIn::new(email, password).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let outcome = sign_in
+        .begin()
+        .await
+        .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+    let signed = match outcome {
+        am_auth::Outcome::Done(signed) => signed,
+        am_auth::Outcome::TwoFactor(pending) => {
+            println!("serve il codice a due fattori (6 cifre)");
+            let code = rpassword_prompt("codice: ")?;
+            am_auth::SignIn::new(email, "")
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?
+                .verify(pending, code.trim())
+                .await
+                .map_err(|e| anyhow::anyhow!(e.to_string()))?
+        }
+    };
+    let mut session = am_applemusic::Session::new(signed.media_user_token, "pending");
+    session.storefront = signed.storefront.clone();
+    store.save(&session).context("salvataggio della sessione")?;
+    println!("accesso riuscito");
+    Ok(())
+}
+
 fn cookie_argument(args: &[String]) -> Result<Option<String>> {
     if let Ok(value) = std::env::var("AM_COOKIE") {
         if !value.trim().is_empty() {
@@ -867,6 +924,7 @@ OPZIONI:
                         AM_COOKIE, cookies.txt o stdin)
     --cookie <valore>   valore del cookie media-user-token
     --cookie-file <f>   file cookies.txt in formato Netscape
+    --login-password    accesso con email e password (2FA richiesto)
     --whoami            verifica la sessione salvata
     --logout            elimina la sessione salvata
     --devices           elenca le uscite audio con i formati dichiarati
