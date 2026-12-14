@@ -8,11 +8,14 @@ use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
 
 use crate::AuthError;
 
+#[allow(dead_code)]
 pub const URL: &str = "https://auth.itunes.apple.com/auth/v1/native/fast";
 
+#[allow(dead_code)]
 const AGENT: &str = "AMPLibraryAgent/1.7 (Windows 10.0.26300 x64; x64) \
 Chromium/158.0.4370.45 build/156 (dt:2)";
 
+#[allow(dead_code)]
 pub fn headers() -> Result<HeaderMap, AuthError> {
     let mut headers = HeaderMap::new();
     headers.insert(
@@ -33,6 +36,7 @@ fn escape(value: &str) -> String {
 }
 
 /// Builds the plist body for a password sign-in.
+#[allow(dead_code)]
 pub fn payload(email: &str, password: &str, guid: &str) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
@@ -58,10 +62,12 @@ pub fn payload(email: &str, password: &str, guid: &str) -> String {
 }
 
 /// Decoded answer.
+#[allow(dead_code)]
 pub struct Answer {
     body: String,
 }
 
+#[allow(dead_code)]
 impl Answer {
     pub fn parse(bytes: &[u8]) -> Result<Self, AuthError> {
         Ok(Self {

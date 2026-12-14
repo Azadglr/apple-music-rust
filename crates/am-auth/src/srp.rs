@@ -29,6 +29,16 @@ pub struct Client {
     password: String,
 }
 
+impl Proof {
+    /// M1 as raw bytes.
+    pub fn client_proof_bytes(&self) -> Vec<u8> {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD
+            .decode(&self.client_proof)
+            .unwrap_or_default()
+    }
+}
+
 /// Proof values the server needs.
 pub struct Proof {
     pub client_public: String,
@@ -72,6 +82,11 @@ impl Client {
     pub fn public_value(&self) -> String {
         use base64::Engine as _;
         base64::engine::general_purpose::STANDARD.encode(pad(&self.a_public, 256))
+    }
+
+    /// Padded `A` bytes, raw, for a plist `data` field.
+    pub fn public_bytes(&self) -> Vec<u8> {
+        pad(&self.a_public, 256)
     }
 
     /// Server-side SRP calculation, mirrored from the RFC.

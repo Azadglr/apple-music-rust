@@ -8,6 +8,7 @@
 //! player uses.
 
 mod fastauth;
+mod gsa;
 mod http;
 pub mod sap;
 mod sap_tables;
@@ -66,6 +67,7 @@ pub struct SignIn {
     email: String,
     password: String,
     http: reqwest::Client,
+    #[allow(dead_code)]
     state: Option<srp::Client>,
 }
 
@@ -91,63 +93,32 @@ impl SignIn {
         })
     }
 
-    /// Password step against the iTunes endpoint the Windows client uses.
-    ///
-    /// `idmsa.apple.com` answers 503 to a client without anisette; this endpoint does not.
-    pub async fn begin(mut self) -> Result<Outcome, AuthError> {
-        let guid = uuid::Uuid::new_v4()
-            .to_string()
-            .to_uppercase()
-            .replace('-', "");
-        let body = fastauth::payload(&self.email, &self.password, &guid);
-        let response = self
-            .http
-            .post(fastauth::URL)
-            .headers(fastauth::headers()?)
-            .body(body.clone())
-            .send()
-            .await?;
-        let status = response.status().as_u16();
-        // The SAP retry is tied to this attempt: echo the session headers back.
-        let attempt_session = header(response.headers(), "x-apple-id-session-id");
-        let attempt_scnt = header(response.headers(), "scnt");
-        let bytes = response.bytes().await?;
-        if status != 200 {
-            return Err(interpret(status, &String::from_utf8_lossy(&bytes)));
+    /// Password step through GrandSlam SRP.
+    pub async fn begin(self) -> Result<Outcome, AuthError> {
+        let answer = gsa::sign_in(&self.http, &self.email, &self.password).await?;
+        match answer.code() {
+            None | Some(0) => {
+                let dsid = answer
+                    .string("dsid")
+                    .or_else(|| answer.string("dsPrsID"))
+                    .ok_or_else(|| AuthError::Unexpected(200, "manca dsid".into()))?;
+                let signed = self.finish_with_dsid(dsid, answer.string("fn")).await?;
+                Ok(Outcome::Done(signed))
+            }
+            // Wrong password and locked accounts.
+            Some(-5000) => Err(AuthError::BadCredentials),
+            Some(-21669) | Some(-22421) => Err(AuthError::TwoFactorRequired),
+            Some(-21728) | Some(-21760) => Err(AuthError::AccountLocked(
+                answer.message().unwrap_or_default(),
+            )),
+            Some(_) => Err(AuthError::AccountLocked(
+                answer.message().unwrap_or_else(|| "stato inatteso".into()),
+            )),
         }
-        let mut answer = fastauth::Answer::parse(&bytes)?;
-        // Apple wants this device registered first: run the SAP handshake and retry the
-        // very same body with its signature in the header.
-        if answer.action().is_some_and(|action| action.contains("SP")) {
-            answer = self
-                .register_device(
-                    body.as_bytes(),
-                    attempt_session.clone(),
-                    attempt_scnt.clone(),
-                )
-                .await?;
-        }
-        if answer.allowed() && answer.dsid().is_some() {
-            let dsid = answer.dsid().unwrap_or_default();
-            let signed = self.finish_with_dsid(dsid, answer.display_name()).await?;
-            return Ok(Outcome::Done(signed));
-        }
-        if let Some(action) = answer.action() {
-            return Ok(Outcome::NeedsSetup(action));
-        }
-        if answer.needs_two_factor() {
-            let pending = PendingTwoFactor {
-                session_id: answer.session_id().unwrap_or_default(),
-                scnt: answer.scnt().unwrap_or_default(),
-                options: vec!["trusteddevice".into()],
-            };
-            self.state = None;
-            return Ok(Outcome::TwoFactor(pending));
-        }
-        Err(AuthError::BadCredentials)
     }
 
     /// SAP setup, then the retried sign-in carrying the signature.
+    #[allow(dead_code)]
     async fn register_device(
         &self,
         body: &[u8],
