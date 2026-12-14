@@ -21,7 +21,7 @@ tracing.workspace = true
 anyhow.workspace = true
 parking_lot.workspace = true
 am-local.workspace = true
-hound.workspace = true
+hound = "3.5"
 
 [[example]]
 name = "devcheck"

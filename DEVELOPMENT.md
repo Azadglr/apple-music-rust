@@ -64,6 +64,8 @@ cosa è in corso, cosa manca, cosa è rotto e cosa non è verificabile senza un 
 | `format_matches_source` onesto (prima sempre vero) | ✅ | `bit_perfect=false` quando converte |
 | Kit di verifica fuori linea: `rendercheck` scrive l'uscita del packer in un WAV | ✅ | confronto RMS canale per canale con la sorgente |
 | Resampler a guadagno unitario verificato (−24,084 dB in ingresso e in uscita) | ✅ | tono 1 kHz, 48→48 e 48→192 |
+| **Formato dei campioni decodificati** (ALAC esce a 32 bit, noi dichiaravamo 24) | ✅ **corretto** | file 24 bit: canali e livelli identici alla sorgente |
+| Apertura di file lossless senza larghezza dichiarata | ✅ | ALAC/FLAC → S24, canali sconosciuti → stereo |
 | Badge di qualità nei risultati di ricerca (misurata dal manifest) | ✅ | `--scan` usa la stessa sonda |
 | Hi-Res 24-bit/192 kHz: decifratura, decodifica, bit-perfect | ✅ **provato** (primo frammento) | `--probe` e `--play --exclusive` su id 268443097 |
 

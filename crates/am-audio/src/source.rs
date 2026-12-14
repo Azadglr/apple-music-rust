@@ -3,7 +3,7 @@
 //! The engine never knows whether audio comes from a local file or from Apple
 //! Music: it only sees [`TrackSource`]. Implementations are expected to be cheap to
 //! *open* and to block only in [`TrackSource::read`], which runs on the decoder
-//! thread — never on the audio callback.
+//! thread Ã¢â‚¬â€ never on the audio callback.
 //!
 //! The `FileTrackSource` here is a thin wrapper over Symphonia. Its job is to hand
 //! out samples **in the container's native sample kind**, so the engine can decide
@@ -122,12 +122,15 @@ impl FileTrackSource {
         let source_hint = source_hint.filter(|h| h.codec == codec);
         let sample_kind = match sample_kind_from(&codec_params) {
             Some(kind) => kind,
-            None => source_hint.map(|h| h.sample_kind).ok_or_else(|| {
-                EngineError::UnsupportedFormat(format!(
-                    "{:?} sample width",
-                    codec_params.bits_per_sample
-                ))
-            })?,
+            None => match source_hint.map(|h| h.sample_kind) {
+                Some(kind) => kind,
+                // Lossless decoders hand back 32 bit regardless of the real depth, and the
+                // converter re-encodes to whatever we declare, so 24 bit is the safe claim.
+                None => match codec {
+                    Codec::Alac | Codec::Flac => SampleKind::S24,
+                    _ => SampleKind::S16,
+                },
+            },
         };
         let sample_rate = codec_params
             .sample_rate
@@ -141,7 +144,8 @@ impl FileTrackSource {
                 n => ChannelLayout::Multi(n as u8),
             })
             .or(source_hint.map(|h| h.channels))
-            .ok_or_else(|| EngineError::UnsupportedFormat("unknown channel layout".into()))?;
+            // Lossless codecs are mono or stereo; assume stereo rather than refuse the file.
+            .unwrap_or(ChannelLayout::Stereo);
 
         let duration = match (codec_params.n_frames, codec_params.sample_rate) {
             (Some(frames), Some(rate)) if rate > 0 => {
@@ -294,41 +298,43 @@ fn sample_kind_from(params: &symphonia::core::codecs::CodecParameters) -> Option
 }
 
 /// Serialises a decoded buffer into `out` in `kind` (already the native kind).
+/// Encodes a decoded buffer **in `kind`**, whatever the decoder handed back.
+///
+/// The decoder buffer type and the declared format do not always agree: ALAC decodes to
+/// 32 bit samples even for a 24 bit stream. Writing the raw buffer would then leave the
+/// sink reading three byte frames out of four byte data, which sounds like noise and
+/// shifts the channels.
 fn write_samples(buf: &AudioBufferRef, kind: SampleKind, out: &mut Vec<u8>) {
     use symphonia::core::audio::AudioBufferRef as B;
     macro_rules! planar {
-        ($variant:ident, $ty:ty, $encode:expr) => {{
+        ($variant:ident, $ty:ty, $to_f32:expr) => {{
             if let B::$variant(src) = buf {
                 let src: &symphonia::core::audio::AudioBuffer<$ty> = src;
-                out.reserve(src.frames() * src.spec().channels.count());
+                let convert: fn($ty) -> f32 = $to_f32;
+                out.reserve(src.frames() * src.spec().channels.count() * kind.bytes());
+                let mut encoded = Vec::with_capacity(kind.bytes());
                 for frame in 0..src.frames() {
                     for ch in 0..src.spec().channels.count() {
-                        $encode(src.chan(ch)[frame], out);
+                        encoded.clear();
+                        am_output::fmt::from_f32(convert(src.chan(ch)[frame]), kind, &mut encoded);
+                        out.extend_from_slice(&encoded);
                     }
                 }
                 return;
             }
         }};
     }
-    planar!(U8, u8, |v: u8, out: &mut Vec<u8>| out.push(v));
-    planar!(S8, i8, |v: i8, out: &mut Vec<u8>| out.push(v as u8));
-    planar!(S16, i16, |v: i16, out: &mut Vec<u8>| out
-        .extend_from_slice(&v.to_le_bytes()));
+    planar!(U8, u8, |v: u8| (f32::from(v) - 128.0) / 128.0);
+    planar!(S8, i8, |v: i8| f32::from(v) / 128.0);
+    planar!(S16, i16, |v: i16| f32::from(v) / 32_768.0);
     planar!(
         S24,
         symphonia::core::sample::i24,
-        |v: symphonia::core::sample::i24, out: &mut Vec<u8>| {
-            let raw = (v.inner() as u32) << 8;
-            out.extend_from_slice(&raw.to_le_bytes()[1..4]);
-        }
+        |v: symphonia::core::sample::i24| { v.inner() as f32 / 8_388_608.0 }
     );
-    planar!(S32, i32, |v: i32, out: &mut Vec<u8>| out
-        .extend_from_slice(&v.to_le_bytes()));
-    planar!(F32, f32, |v: f32, out: &mut Vec<u8>| out
-        .extend_from_slice(&v.to_le_bytes()));
-    planar!(F64, f64, |v: f64, out: &mut Vec<u8>| out
-        .extend_from_slice(&v.to_le_bytes()));
-    let _ = kind;
+    planar!(S32, i32, |v: i32| (f64::from(v) / 2_147_483_648.0) as f32);
+    planar!(F32, f32, |v: f32| v);
+    planar!(F64, f64, |v: f64| v as f32);
 }
 
 fn describe_probe(e: symphonia::core::errors::Error) -> String {
@@ -338,6 +344,38 @@ fn describe_probe(e: symphonia::core::errors::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 32 bit decoder buffer must come out as three byte samples when 24 bit is asked.
+    #[test]
+    fn samples_follow_the_requested_kind() {
+        use symphonia::core::audio::{AudioBuffer, Channels, SignalSpec};
+
+        let spec = SignalSpec::new(48_000, Channels::FRONT_LEFT | Channels::FRONT_RIGHT);
+        let mut buffer = AudioBuffer::<i32>::new(2, spec);
+        buffer.render_reserved(Some(2));
+        buffer.chan_mut(0)[0] = 1_073_741_824; // +0.5
+        buffer.chan_mut(0)[1] = -1_073_741_824; // -0.5
+        buffer.chan_mut(1)[0] = 536_870_912; // +0.25
+        buffer.chan_mut(1)[1] = -536_870_912; // -0.25
+
+        let mut out = Vec::new();
+        write_samples(
+            &AudioBufferRef::S32(std::borrow::Cow::Owned(buffer)),
+            SampleKind::S24,
+            &mut out,
+        );
+
+        assert_eq!(out.len(), 4 * 3, "one three byte sample per value");
+        let read = |at: usize| {
+            let raw =
+                i32::from(out[at]) | (i32::from(out[at + 1]) << 8) | (i32::from(out[at + 2]) << 16);
+            (raw << 8) >> 8
+        };
+        // Interleaved: L0, R0, L1, R1.
+        assert!((read(0) - 4_194_304).abs() < 64, "left {}", read(0));
+        assert!((read(3) - 2_097_152).abs() < 64, "right {}", read(3));
+        assert!((read(6) + 4_194_304).abs() < 64, "left {}", read(6));
+    }
 
     /// Writes a short WAV and checks that read() reproduces it byte for byte.
     fn write_wav(dir: &Path, kind: SampleKind) -> PathBuf {

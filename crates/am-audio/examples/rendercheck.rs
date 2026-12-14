@@ -22,7 +22,29 @@ fn main() -> anyhow::Result<()> {
         .and_then(|v| v.parse().ok())
         .unwrap_or(192_000);
 
-    let source = FileTrackSource::open(&input)?;
+    // Lossless files carry no bit depth in a way the prober can trust, so hint it.
+    let hinted = am_core::SourceQuality::new(
+        am_core::Codec::Alac,
+        am_core::SampleKind::S24,
+        48_000,
+        am_core::ChannelLayout::Stereo,
+    );
+    let source = if input.ends_with(".m4a") {
+        FileTrackSource::open_with_hint(
+            &input,
+            Some(am_audio::source::SourceHint::from_quality(&hinted)),
+        )?
+    } else {
+        FileTrackSource::open(&input)?
+    };
+    let source_quality = am_audio::TrackSource::quality(&source);
+    let frame_bytes =
+        usize::from(source_quality.channels.count()) * source_quality.sample_kind.bytes();
+    let bits = u16::from(source_quality.sample_kind.bytes() as u8) * 8;
+    let float = matches!(
+        source_quality.sample_kind,
+        am_core::SampleKind::F32 | am_core::SampleKind::F64
+    );
     let deck = Deck::start(Box::new(source), 1 << 20);
     // Let the decoder prefill so the first reads are not empty.
     for _ in 0..600 {
@@ -39,10 +61,14 @@ fn main() -> anyhow::Result<()> {
     let (mut packer, _slot) = MixerPacker::new(mixer.clone(), sink);
 
     let spec = hound::WavSpec {
-        channels: 2,
+        channels: u16::from(source_quality.channels.count()),
         sample_rate: rate,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
+        bits_per_sample: bits,
+        sample_format: if float {
+            hound::SampleFormat::Float
+        } else {
+            hound::SampleFormat::Int
+        },
     };
     let mut writer = hound::WavWriter::create(&output, spec)?;
     let mut buffer = vec![0u8; 1920 * 8];
@@ -50,13 +76,28 @@ fn main() -> anyhow::Result<()> {
     while total < frames {
         let want = (frames - total).min(1920);
         let produced = packer.fill(&mut buffer, want);
-        // 16 bit stereo: four bytes per frame, not the sink's eight.
-        for frame in buffer[..produced * 4].chunks_exact(4) {
-            // The packer emits the source sample kind (16 bit here), not the sink's.
-            let left = i16::from_le_bytes(frame[0..2].try_into()?);
-            let right = i16::from_le_bytes(frame[2..4].try_into()?);
-            writer.write_sample(left)?;
-            writer.write_sample(right)?;
+        // The packer emits the source sample kind, frame by frame.
+        for frame in buffer[..produced * frame_bytes].chunks_exact(frame_bytes) {
+            for sample in frame.chunks_exact(source_quality.sample_kind.bytes()) {
+                match source_quality.sample_kind {
+                    am_core::SampleKind::S16 => {
+                        writer.write_sample(i16::from_le_bytes(sample.try_into()?))?
+                    }
+                    am_core::SampleKind::S24 => {
+                        let raw = i32::from(sample[0])
+                            | (i32::from(sample[1]) << 8)
+                            | (i32::from(sample[2]) << 16);
+                        writer.write_sample((raw << 8) >> 8)?
+                    }
+                    am_core::SampleKind::S32 => {
+                        writer.write_sample(i32::from_le_bytes(sample.try_into()?))?
+                    }
+                    am_core::SampleKind::F32 => {
+                        writer.write_sample(f32::from_le_bytes(sample.try_into()?))?
+                    }
+                    _ => writer.write_sample(i16::from(sample[0]))?,
+                }
+            }
         }
         total += produced;
         if produced < want {
