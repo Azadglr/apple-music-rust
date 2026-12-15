@@ -550,6 +550,38 @@ pub fn settings(app: &App) -> Element<'_, Message> {
     .padding(14)
     .style(theme::card);
 
+    let connection = container(
+        column![
+            text("Connessione").size(16),
+            gap(8),
+            row![
+                text("Modalità connessione lenta").size(13),
+                Space::with_width(Length::Fill),
+                button(text(if config.apple_music.cache_track_in_ram {
+                    "attiva"
+                } else {
+                    "disattiva"
+                }))
+                .on_press(Message::ToggleSlowNetwork)
+                .style(theme::flat)
+                .padding([5, 10]),
+            ]
+            .align_y(Alignment::Center),
+            caption(
+                "Tiene in RAM i segmenti già scaricati del brano corrente: tornando \
+                 indietro non vengono riscaricati. Utile con una connessione lenta, ma \
+                 occupa più memoria (soprattutto con brani Hi-Res)."
+            ),
+            caption(
+                "Si applica subito ai segmenti successivi; premi «Salva impostazioni» \
+                 per mantenerla tra un riavvio e l'altro.",
+            ),
+        ]
+        .spacing(2),
+    )
+    .padding(14)
+    .style(theme::card);
+
     let automix = container(
         column![
             row![
@@ -619,6 +651,7 @@ pub fn settings(app: &App) -> Element<'_, Message> {
         heading("Impostazioni"),
         gap(12),
         audio,
+        connection,
         automix,
         library,
         gap(12),

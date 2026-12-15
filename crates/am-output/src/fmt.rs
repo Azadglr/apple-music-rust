@@ -86,31 +86,42 @@ pub fn to_f32(bytes: &[u8], kind: SampleKind) -> f32 {
 ///
 /// Integer targets clamp instead of wrapping, which is what makes the path safe
 /// when a decoder overshoots slightly past full scale.
-pub fn from_f32(sample: f32, kind: SampleKind, out: &mut Vec<u8>) {
+pub fn encode_f32(sample: f32, kind: SampleKind) -> ([u8; 8], usize) {
+    let mut out = [0u8; 8];
     match kind {
         SampleKind::U8 => {
             let v = (clamp_unit(sample, -1.0, 1.0) * 128.0 + 128.0).round();
-            out.push(v.clamp(0.0, 255.0) as u8);
+            out[0] = v.clamp(0.0, 255.0) as u8;
         }
         SampleKind::S16 => {
             let v = (clamp_unit(sample, -1.0, 1.0) * 32_768.0).round();
-            out.extend_from_slice(&(v.clamp(-32_768.0, 32_767.0) as i16).to_le_bytes());
+            out[..2].copy_from_slice(&(v.clamp(-32_768.0, 32_767.0) as i16).to_le_bytes());
         }
         SampleKind::S24 => {
             let v = (clamp_unit(sample, -1.0, 1.0) * 8_388_608.0).round();
             let raw = (v.clamp(-8_388_608.0, 8_388_607.0) as i32 as u32) << 8;
             // 24-bit samples are stored in the low three bytes of the shifted word.
-            out.extend_from_slice(&raw.to_le_bytes()[1..4]);
+            out[..3].copy_from_slice(&raw.to_le_bytes()[1..4]);
         }
         SampleKind::S32 => {
             let v = (clamp_unit(sample, -1.0, 1.0) * 2_147_483_648.0).round();
-            out.extend_from_slice(
+            out[..4].copy_from_slice(
                 &(v.clamp(-2_147_483_648.0, 2_147_483_647.0) as i32).to_le_bytes(),
             );
         }
-        SampleKind::F32 => out.extend_from_slice(&sample.to_le_bytes()),
-        SampleKind::F64 => out.extend_from_slice(&f64::from(sample).to_le_bytes()),
+        SampleKind::F32 => out[..4].copy_from_slice(&sample.to_le_bytes()),
+        SampleKind::F64 => out[..8].copy_from_slice(&f64::from(sample).to_le_bytes()),
     }
+    (out, kind.bytes())
+}
+
+/// Encodes one `f32` sample into an existing growable buffer.
+///
+/// The realtime paths use [`encode_f32`] with a stack buffer; this Vec version
+/// remains for setup, tests and offline conversion.
+pub fn from_f32(sample: f32, kind: SampleKind, out: &mut Vec<u8>) {
+    let (encoded, len) = encode_f32(sample, kind);
+    out.extend_from_slice(&encoded[..len]);
 }
 
 /// Converts an interleaved buffer in place-free fashion.

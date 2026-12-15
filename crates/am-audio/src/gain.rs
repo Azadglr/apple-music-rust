@@ -17,9 +17,8 @@ pub fn apply(buf: &mut [u8], kind: SampleKind, gain: f32) {
     let width = kind.bytes();
     for sample in buf.chunks_exact_mut(width) {
         let scaled = am_output::fmt::to_f32(sample, kind) * gain;
-        let mut tmp = Vec::with_capacity(width);
-        am_output::fmt::from_f32(scaled, kind, &mut tmp);
-        sample.copy_from_slice(&tmp);
+        let (encoded, len) = am_output::fmt::encode_f32(scaled, kind);
+        sample.copy_from_slice(&encoded[..len]);
     }
 }
 
@@ -32,9 +31,8 @@ pub fn mix_frame(a: &[u8], b: &[u8], kind: SampleKind, ga: f32, gb: f32, out: &m
     for (i, slot) in out.chunks_exact_mut(width).enumerate() {
         let sa = am_output::fmt::to_f32(&a[i * width..(i + 1) * width], kind);
         let sb = am_output::fmt::to_f32(&b[i * width..(i + 1) * width], kind);
-        let mut tmp = Vec::with_capacity(width);
-        am_output::fmt::from_f32(sa * ga + sb * gb, kind, &mut tmp);
-        slot.copy_from_slice(&tmp);
+        let (encoded, len) = am_output::fmt::encode_f32(sa * ga + sb * gb, kind);
+        slot.copy_from_slice(&encoded[..len]);
     }
 }
 

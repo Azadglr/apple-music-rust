@@ -43,6 +43,7 @@ impl AppleTrackSource {
         preferred: Option<SourceQuality>,
         prefer_high_res: bool,
         max_bytes: Option<u64>,
+        ram_cache: Option<Arc<crate::stream::RamCachePolicy>>,
     ) -> Result<Self> {
         let runtime = tokio::runtime::Handle::current();
         let handle = crate::stream::open_stream(
@@ -52,6 +53,7 @@ impl AppleTrackSource {
             preferred,
             prefer_high_res,
             max_bytes,
+            ram_cache,
         )
         .await?;
         Ok(Self {

@@ -16,12 +16,12 @@ exclusive_fallback = true
 [apple_music]
 storefront = "it"
 language = "it-IT"
-# "wrapper" usa il servizio di chiavi; "embedded" il contesto preshare incorporato
-key_source = "wrapper"
-wrapper_url = "http://127.0.0.1:12340"
 download_concurrency = 4
 token_refresh_skew = 600
 prefer_high_res = true
+# Modalità connessione lenta: tiene in RAM i segmenti del brano corrente per
+# non riscaricarli quando torni indietro. Spenta di default; usa più memoria.
+cache_track_in_ram = false
 
 [automix]
 enabled = true

@@ -48,6 +48,7 @@ pub use error::{AppleError, Result};
 pub use key_source::{FpsKeySource, KeySource};
 pub use model::{AlbumResource, ArtistResource, PlaylistResource, SearchResponse, SongResource};
 pub use session::{Session, SessionStore};
+pub use stream::RamCachePolicy;
 pub use track::AppleTrackSource;
 
 /// Default `l=` language.

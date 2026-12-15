@@ -129,6 +129,7 @@ pub async fn probe(
         Some(declared),
         true,
         Some(bound),
+        None,
     )
     .await?;
     let decoded = am_audio::TrackSource::quality(&source);

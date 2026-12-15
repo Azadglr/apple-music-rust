@@ -61,6 +61,8 @@ where
     let sample_bytes = source_kind.bytes();
     let channels = usize::from(config.channels);
     let frame_bytes = sample_bytes * channels;
+    // Reused across callbacks: allocating in the audio callback can cause dropouts.
+    let mut scratch = Vec::<u8>::new();
 
     let stream = device
         .build_output_stream::<T, _, _>(
@@ -70,8 +72,11 @@ where
                 // device sample type only on this final hop.
                 // `data` is interleaved samples, so the frame count needs dividing.
                 let frames = data.len() / channels.max(1);
-                let mut scratch = vec![0u8; frames * frame_bytes];
-                let got = packer.fill(&mut scratch, frames);
+                let bytes = frames * frame_bytes;
+                if scratch.len() < bytes {
+                    scratch.resize(bytes, 0);
+                }
+                let got = packer.fill(&mut scratch[..bytes], frames);
                 if got < frames {
                     u_cb.fetch_add((frames - got) as u64, Ordering::Relaxed);
                 }

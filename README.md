@@ -35,10 +35,16 @@ I dettagli, le fonti e i limiti sono in [docs/FEASIBILITY.md](docs/FEASIBILITY.m
 - **Streaming**: i frammenti HLS vengono scaricati, decifrati e passati al decoder uno
   alla volta con un canale limitato; il brano parte dopo il primo frammento e la RAM
   resta costante. Il seek riapre il flusso dal segmento che contiene il punto richiesto.
+- **Modalità connessione lenta**: opzionale e **spenta di default** (Impostazioni →
+  Connessione → Modalità connessione lenta). Tiene in RAM i segmenti già scaricati e
+  decifrati del brano corrente, così tornando indietro non vengono riscaricati; si
+  attiva a caldo e vale dai segmenti successivi. Usa più memoria, soprattutto su
+  Hi-Res.
 - **Qualità misurata**: ogni brano riporta la resa reale letta dal manifest
   (`alac` 16/24-bit, 44.1–192 kHz, Atmos, AAC). Nessun badge inventato.
 - **Motore audio indipendente**: thread di decodifica, ring buffer lock-free, callback
-  di output senza allocazioni.
+  di output senza allocazioni; il seek è sfumato in ingresso e in uscita per evitare
+  click sul taglio.
 - **Bit-Perfect Mode**: nessun DSP, nessun volume digitale, nessun resampling quando la
   sorgente e il dispositivo coincidono e la modalità è esclusiva.
 - **Backend**: WASAPI esclusivo su Windows, ALSA `hw:` su Linux, condiviso via CPAL.
@@ -61,7 +67,18 @@ I dettagli, le fonti e i limiti sono in [docs/FEASIBILITY.md](docs/FEASIBILITY.m
 ## Requisiti
 
 - Rust stabile ≥ 1.82.
-- Windows 10/11 con MSVC, oppure Linux con `libasound2-dev` e `pkg-config`.
+- Windows 10/11 con MSVC, oppure Linux con le dipendenze di compilazione di Iced/ALSA.
+  Su Debian/Ubuntu:
+
+  ```bash
+  sudo apt-get install -y build-essential libasound2-dev pkg-config libxkbcommon-dev \
+    libwayland-dev libxrandr-dev libx11-dev libxi-dev libxcursor-dev \
+    libvulkan-dev mesa-vulkan-drivers
+  ```
+
+  (Su Fedora i pacchetti equivalenti sono `gcc`, `alsa-lib-devel`, `pkgconf-pkg-config`,
+  `libxkbcommon-devel`, `wayland-devel`, `libXrandr-devel`, `libX11-devel`,
+  `libXi-devel`, `libXcursor-devel`, `vulkan-loader-devel`.)
 - Account Apple Music con abbonamento attivo.
 - Connessione a internet al primo accesso, per il provisioning del dispositivo.
 

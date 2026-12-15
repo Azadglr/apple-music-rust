@@ -102,6 +102,8 @@ pub fn open(
     let worker = state.clone();
     let mut packer = packer;
     let frame_bytes = format.frame_bytes();
+    // Reuse the write buffer instead of allocating on every ALSA write.
+    let mut buf = vec![0u8; frame_bytes * 1024];
 
     let handle = std::thread::Builder::new()
         .name("alsa-writer".into())
@@ -113,7 +115,6 @@ pub fn open(
                 std::thread::sleep(std::time::Duration::from_millis(2));
                 continue;
             }
-            let mut buf = vec![0u8; frame_bytes * 1024];
             let got = packer.fill(&mut buf, 1024);
             if got == 0 {
                 std::thread::sleep(std::time::Duration::from_millis(1));

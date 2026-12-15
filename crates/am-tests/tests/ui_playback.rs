@@ -66,6 +66,7 @@ async fn services(dir: &std::path::Path) -> Arc<Services> {
         },
         platform: PlatformInfo::current(),
         key_source: Arc::new(NoKeySource),
+        ram_cache: Arc::new(am_applemusic::RamCachePolicy::new(false)),
         apple: Arc::new(parking_lot::RwLock::new(None)),
         session: am_applemusic::SessionStore::new(dir.join("session.json")),
         storefront: parking_lot::Mutex::new(am_core::Storefront::default()),
@@ -182,6 +183,23 @@ async fn logout_removes_the_session_file() {
 
     assert!(store.load().is_none(), "la sessione ÃƒÂ¨ rimasta su disco");
 }
+#[tokio::test]
+async fn slow_network_toggle_updates_the_live_cache_policy() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let services = services(dir.path()).await;
+    assert!(!services.config.lock().apple_music.cache_track_in_ram);
+    assert!(!services.ram_cache.enabled());
+
+    let (mut app, _task) = App::new(services.clone());
+    let _ = app.dispatch(Message::ToggleSlowNetwork);
+    assert!(services.config.lock().apple_music.cache_track_in_ram);
+    assert!(services.ram_cache.enabled());
+
+    let _ = app.dispatch(Message::ToggleSlowNetwork);
+    assert!(!services.config.lock().apple_music.cache_track_in_ram);
+    assert!(!services.ram_cache.enabled());
+}
+
 /// Control messages must stay cheap while audio plays, otherwise the UI lags behind.
 #[tokio::test]
 async fn control_messages_stay_responsive() {

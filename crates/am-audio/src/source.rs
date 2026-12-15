@@ -349,12 +349,11 @@ fn write_samples(buf: &AudioBufferRef, kind: SampleKind, out: &mut Vec<u8>) {
                 let src: &symphonia::core::audio::AudioBuffer<$ty> = src;
                 let convert: fn($ty) -> f32 = $to_f32;
                 out.reserve(src.frames() * src.spec().channels.count() * kind.bytes());
-                let mut encoded = Vec::with_capacity(kind.bytes());
                 for frame in 0..src.frames() {
                     for ch in 0..src.spec().channels.count() {
-                        encoded.clear();
-                        am_output::fmt::from_f32(convert(src.chan(ch)[frame]), kind, &mut encoded);
-                        out.extend_from_slice(&encoded);
+                        let (encoded, len) =
+                            am_output::fmt::encode_f32(convert(src.chan(ch)[frame]), kind);
+                        out.extend_from_slice(&encoded[..len]);
                     }
                 }
                 return;

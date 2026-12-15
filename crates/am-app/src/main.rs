@@ -316,6 +316,9 @@ fn main() -> Result<()> {
     let (engine, events) = Engine::spawn(engine_config).context("cannot start the audio engine")?;
 
     let apple_slot = Arc::new(parking_lot::RwLock::new(apple));
+    let ram_cache = Arc::new(am_applemusic::RamCachePolicy::new(
+        config.apple_music.cache_track_in_ram,
+    ));
 
     let services = Arc::new(Services {
         catalog: Catalog::with_shared(db, apple_slot.clone()),
@@ -325,6 +328,7 @@ fn main() -> Result<()> {
         paths,
         platform: am_platform::PlatformInfo::current(),
         key_source,
+        ram_cache,
         apple: apple_slot,
         session: session_store,
         storefront: parking_lot::Mutex::new(storefront),
@@ -506,6 +510,9 @@ async fn play_headless(
         client.sign_in().await?;
     }
     let key_source = build_key_source(store)?;
+    let ram_cache = Some(Arc::new(am_applemusic::RamCachePolicy::new(
+        config.apple_music.cache_track_in_ram,
+    )));
 
     let source = am_applemusic::AppleTrackSource::open(
         &client,
@@ -514,6 +521,7 @@ async fn play_headless(
         None,
         true,
         None,
+        ram_cache,
     )
     .await
     .context("risoluzione del brano fallita")?;

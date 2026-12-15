@@ -109,6 +109,10 @@ pub struct AppleMusicConfig {
     pub token_refresh_skew: u64,
     /// Prefer the highest advertised tier instead of a user ceiling.
     pub prefer_high_res: bool,
+    /// Slow-connection mode: keep the downloaded segments of the current stream
+    /// (clear fMP4) in RAM, so seeking backwards does not download them again.
+    /// Off by default because it can use a lot of memory on long Hi-Res tracks.
+    pub cache_track_in_ram: bool,
 }
 
 impl Default for AppleMusicConfig {
@@ -119,6 +123,7 @@ impl Default for AppleMusicConfig {
             download_concurrency: 4,
             token_refresh_skew: 600,
             prefer_high_res: true,
+            cache_track_in_ram: false,
         }
     }
 }
@@ -431,6 +436,7 @@ mod tests {
         assert!(!cfg.audio.clone().normalized().1);
         assert!(cfg.automix.enabled);
         assert_eq!(cfg.audio.output_mode, OutputMode::Shared);
+        assert!(!cfg.apple_music.cache_track_in_ram);
     }
 
     #[test]

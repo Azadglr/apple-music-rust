@@ -4,18 +4,21 @@
 //! source. Its worker downloads each segment, resolves its FairPlay key (with key
 //! rotation), decrypts every sample and pushes the clear `moof`+`mdat` bytes into a
 //! small bounded channel. Symphonia sees a non-seekable byte stream: it parses the
-//! init segment once and then demuxes fragments as they arrive. Memory stays bounded
-//! by the channel capacity (a few fragments), independent of the track length.
+//! init segment once and then demuxes fragments as they arrive. By default memory stays
+//! bounded by the channel capacity (a few fragments), independent of the track length.
+//! The opt-in "slow connection" mode adds a per-track segment cache in RAM so backward
+//! seeks on the same track reuse already decrypted fragments.
 //!
 //! Seeking reopens the stream at the segment that contains the target time; the
 //! caller then drops the decoded frames before the exact position.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
+use parking_lot::Mutex as SharedMutex;
 use reqwest::Client;
 use symphonia::core::io::MediaSource;
 use tokio::sync::mpsc;
@@ -29,6 +32,73 @@ use crate::error::{AppleError, Result};
 use crate::fetch::{self, PreparedPlaylist};
 use crate::key_source::KeySource;
 use crate::manifest::Segment;
+
+/// Whether the current app instance keeps downloaded segments in RAM.
+///
+/// The setting is read by every active stream on each segment, so toggling it in
+/// the settings applies to subsequent segments without reopening the track.
+#[derive(Default)]
+pub struct RamCachePolicy {
+    enabled: AtomicBool,
+    caches: SharedMutex<Vec<Weak<SegmentCache>>>,
+}
+
+impl RamCachePolicy {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled: AtomicBool::new(enabled),
+            caches: SharedMutex::new(Vec::new()),
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled.load(Ordering::Acquire)
+    }
+
+    /// Toggles the mode live. Disabling also releases every segment currently cached.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Release);
+        if !enabled {
+            self.clear();
+        }
+    }
+
+    pub fn clear(&self) {
+        let mut caches = self.caches.lock();
+        caches.retain(|cache| match cache.upgrade() {
+            Some(cache) => {
+                cache.clear();
+                true
+            }
+            None => false,
+        });
+    }
+
+    fn register(&self, cache: &Arc<SegmentCache>) {
+        let mut caches = self.caches.lock();
+        caches.retain(|candidate| candidate.upgrade().is_some());
+        caches.push(Arc::downgrade(cache));
+    }
+}
+
+#[derive(Default)]
+struct SegmentCache {
+    segments: SharedMutex<HashMap<usize, Arc<Vec<u8>>>>,
+}
+
+impl SegmentCache {
+    fn get(&self, index: usize) -> Option<Arc<Vec<u8>>> {
+        self.segments.lock().get(&index).cloned()
+    }
+
+    fn insert(&self, index: usize, bytes: Arc<Vec<u8>>) {
+        self.segments.lock().insert(index, bytes);
+    }
+
+    fn clear(&self) {
+        self.segments.lock().clear();
+    }
+}
 
 /// A clear fMP4 byte stream plus the counters the UI can read.
 pub struct StreamHandle {
@@ -56,14 +126,14 @@ impl Drop for WorkerGuard {
 }
 
 enum StreamItem {
-    Bytes(Vec<u8>),
+    Bytes(Arc<Vec<u8>>),
     Error(String),
 }
 
 /// Blocking byte stream over a bounded async channel.
 struct MediaStream {
     receiver: Mutex<Option<mpsc::Receiver<StreamItem>>>,
-    pending: Vec<u8>,
+    pending: Option<Arc<Vec<u8>>>,
     offset: usize,
 }
 
@@ -71,7 +141,7 @@ impl MediaStream {
     fn new(receiver: mpsc::Receiver<StreamItem>) -> Self {
         Self {
             receiver: Mutex::new(Some(receiver)),
-            pending: Vec::new(),
+            pending: None,
             offset: 0,
         }
     }
@@ -83,17 +153,19 @@ impl Read for MediaStream {
             return Ok(0);
         }
         loop {
-            if self.offset < self.pending.len() {
-                let take = buffer.len().min(self.pending.len() - self.offset);
-                buffer[..take].copy_from_slice(&self.pending[self.offset..self.offset + take]);
-                self.offset += take;
-                if self.offset >= self.pending.len() {
-                    // Drop the consumed segment allocation instead of retaining its
-                    // capacity until the next segment arrives.
-                    self.pending = Vec::new();
-                    self.offset = 0;
+            if let Some(pending) = &self.pending {
+                if self.offset < pending.len() {
+                    let take = buffer.len().min(pending.len() - self.offset);
+                    buffer[..take].copy_from_slice(&pending[self.offset..self.offset + take]);
+                    self.offset += take;
+                    if self.offset >= pending.len() {
+                        // The SegmentCache, if enabled, owns its own Arc; otherwise the
+                        // consumed segment is freed here immediately.
+                        self.pending = None;
+                        self.offset = 0;
+                    }
+                    return Ok(take);
                 }
-                return Ok(take);
             }
             let item = {
                 let mut guard = self
@@ -107,7 +179,7 @@ impl Read for MediaStream {
             };
             match item {
                 Some(StreamItem::Bytes(bytes)) => {
-                    self.pending = bytes;
+                    self.pending = Some(bytes);
                     self.offset = 0;
                 }
                 Some(StreamItem::Error(error)) => return Err(io::Error::other(error)),
@@ -149,6 +221,8 @@ pub struct StreamPlan {
     duration: Duration,
     starts: Vec<Duration>,
     key_cache: tokio::sync::Mutex<HashMap<String, ContentKey>>,
+    ram_cache: Option<Arc<RamCachePolicy>>,
+    cache: Option<Arc<SegmentCache>>,
 }
 
 impl StreamPlan {
@@ -171,6 +245,73 @@ impl StreamPlan {
         self.open_at(start_index, None).await
     }
 
+    fn cache_enabled(&self) -> bool {
+        self.ram_cache
+            .as_ref()
+            .is_some_and(|policy| policy.enabled())
+    }
+
+    fn cached_segment(&self, index: usize) -> Option<Arc<Vec<u8>>> {
+        if !self.cache_enabled() {
+            return None;
+        }
+        self.cache.as_ref()?.get(index)
+    }
+
+    fn cache_segment(&self, index: usize, clear: &Arc<Vec<u8>>) {
+        if !self.cache_enabled() {
+            return;
+        }
+        if let Some(cache) = &self.cache {
+            cache.insert(index, clear.clone());
+        }
+    }
+
+    async fn key_for(&self, uri: &str) -> Result<ContentKey> {
+        if let Some(key) = self.key_cache.lock().await.get(uri).cloned() {
+            return Ok(key);
+        }
+        let key = self.keys.key(&self.adam_id, uri).await?;
+        self.key_cache
+            .lock()
+            .await
+            .insert(uri.to_string(), key.clone());
+        Ok(key)
+    }
+
+    async fn clear_segment(&self, index: usize) -> Result<Arc<Vec<u8>>> {
+        if let Some(cached) = self.cached_segment(index) {
+            tracing::debug!(segment = index, "segment served from RAM cache");
+            return Ok(cached);
+        }
+        let segment = self.segments.get(index).ok_or_else(|| {
+            AppleError::Manifest(format!("segment {index} outside the media playlist"))
+        })?;
+        let raw = fetch::get_segment(&self.http, segment, &self.media_base).await?;
+        let key = match &segment.key {
+            Some(uri) => Some(self.key_for(uri).await?),
+            None => None,
+        };
+        let clear = match key {
+            Some(key) => {
+                // Sample decryption is CPU-bound; keep it off the two Tokio worker
+                // threads that also serve auth, manifests and the UI.
+                let tencs = self.tencs.clone();
+                let decrypted =
+                    tokio::task::spawn_blocking(move || fetch::decrypt_segment(&raw, &key, &tencs))
+                        .await
+                        .map_err(|error| {
+                            AppleError::FairPlay(format!("decrypt task: {error}"))
+                        })??;
+                decrypted.bytes
+            }
+            None => raw.to_vec(),
+        };
+        let clear = Arc::new(clear);
+        self.cache_segment(index, &clear);
+        Ok(clear)
+    }
+
     async fn open_at(
         self: &Arc<Self>,
         start_index: usize,
@@ -184,7 +325,7 @@ impl StreamPlan {
         let initial = self.init.len() as u64;
         bytes.store(initial, Ordering::Relaxed);
         sender
-            .send(StreamItem::Bytes(self.init.clone()))
+            .send(StreamItem::Bytes(Arc::new(self.init.clone())))
             .await
             .map_err(|_| AppleError::FairPlay("stream channel closed".into()))?;
         let worker = Worker {
@@ -194,7 +335,6 @@ impl StreamPlan {
             bytes: bytes.clone(),
             written: initial,
             max_bytes,
-            key_cache: HashMap::new(),
         };
         let worker = tokio::spawn(worker.run());
         let worker = WorkerGuard {
@@ -230,58 +370,21 @@ struct Worker {
     bytes: Arc<AtomicU64>,
     written: u64,
     max_bytes: Option<u64>,
-    key_cache: HashMap<String, ContentKey>,
 }
 
 impl Worker {
     async fn run(mut self) {
         let plan = self.plan.clone();
-        for segment in plan.segments.iter().skip(self.start_index) {
+        for index in self.start_index..plan.segments.len() {
             if self.max_bytes.is_some_and(|limit| self.written >= limit) {
                 break;
             }
-            let raw = match fetch::get_segment(&plan.http, segment, &plan.media_base).await {
-                Ok(raw) => raw,
+            let clear = match plan.clear_segment(index).await {
+                Ok(clear) => clear,
                 Err(error) => {
                     let _ = self.sender.send(StreamItem::Error(error.to_string())).await;
                     return;
                 }
-            };
-            let key = match &segment.key {
-                Some(uri) => match self.key_for(uri).await {
-                    Ok(content) => Some(content),
-                    Err(error) => {
-                        let _ = self.sender.send(StreamItem::Error(error.to_string())).await;
-                        return;
-                    }
-                },
-                None => None,
-            };
-            let clear = match key {
-                Some(key) => {
-                    // Sample decryption is CPU-bound; keep it off the two Tokio worker
-                    // threads that also serve auth, manifests and the UI.
-                    let tencs = plan.tencs.clone();
-                    match tokio::task::spawn_blocking(move || {
-                        fetch::decrypt_segment(&raw, &key, &tencs)
-                    })
-                    .await
-                    {
-                        Ok(Ok(decrypted)) => decrypted.bytes,
-                        Ok(Err(error)) => {
-                            let _ = self.sender.send(StreamItem::Error(error.to_string())).await;
-                            return;
-                        }
-                        Err(error) => {
-                            let _ = self
-                                .sender
-                                .send(StreamItem::Error(format!("decrypt task: {error}")))
-                                .await;
-                            return;
-                        }
-                    }
-                }
-                None => raw.to_vec(),
             };
             self.written += clear.len() as u64;
             self.bytes.store(self.written, Ordering::Relaxed);
@@ -290,24 +393,6 @@ impl Worker {
             }
         }
         tracing::debug!(bytes = self.written, "streaming fetch finished");
-    }
-
-    async fn key_for(&mut self, uri: &str) -> Result<ContentKey> {
-        if let Some(key) = self.key_cache.get(uri) {
-            return Ok(key.clone());
-        }
-        if let Some(key) = self.plan.key_cache.lock().await.get(uri).cloned() {
-            self.key_cache.insert(uri.to_string(), key.clone());
-            return Ok(key);
-        }
-        let key = self.plan.keys.key(&self.plan.adam_id, uri).await?;
-        self.plan
-            .key_cache
-            .lock()
-            .await
-            .insert(uri.to_string(), key.clone());
-        self.key_cache.insert(uri.to_string(), key.clone());
-        Ok(key)
     }
 }
 
@@ -319,6 +404,7 @@ pub async fn open_stream(
     preferred: Option<SourceQuality>,
     prefer_high_res: bool,
     max_bytes: Option<u64>,
+    ram_cache: Option<Arc<RamCachePolicy>>,
 ) -> Result<StreamHandle> {
     let song = client.song(song_id).await?;
     let master_url = song
@@ -344,6 +430,11 @@ pub async fn open_stream(
         elapsed += Duration::from_secs_f64(segment.duration.unwrap_or(0.0).max(0.0));
     }
     let total = duration.max(elapsed);
+    let cache = ram_cache.as_ref().map(|policy| {
+        let cache = Arc::new(SegmentCache::default());
+        policy.register(&cache);
+        cache
+    });
     let plan = Arc::new(StreamPlan {
         http,
         keys,
@@ -356,6 +447,8 @@ pub async fn open_stream(
         duration: total,
         starts,
         key_cache: tokio::sync::Mutex::new(HashMap::new()),
+        ram_cache,
+        cache,
     });
     plan.open_at(0, max_bytes).await
 }
@@ -363,6 +456,50 @@ pub async fn open_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use am_core::{ChannelLayout, Codec, SampleKind};
+
+    struct NoKeys;
+
+    #[async_trait::async_trait]
+    impl KeySource for NoKeys {
+        async fn key(&self, _adam_id: &str, _uri: &str) -> Result<ContentKey> {
+            Err(AppleError::KeySource(
+                "unexpected key request in cache test".into(),
+            ))
+        }
+
+        fn describe(&self) -> String {
+            "no keys".into()
+        }
+    }
+
+    fn test_plan(ram_cache: Arc<RamCachePolicy>, cache: Arc<SegmentCache>) -> Arc<StreamPlan> {
+        Arc::new(StreamPlan {
+            http: Client::new(),
+            keys: Arc::new(NoKeys),
+            adam_id: "test".into(),
+            media_base: url::Url::parse("http://127.0.0.1:9/").expect("url"),
+            segments: vec![Segment {
+                uri: "segment.mp4".into(),
+                range: None,
+                duration: Some(15.0),
+                key: None,
+            }],
+            init: Vec::new(),
+            tencs: HashMap::new(),
+            quality: SourceQuality::new(
+                Codec::Alac,
+                SampleKind::S24,
+                44_100,
+                ChannelLayout::Stereo,
+            ),
+            duration: Duration::from_secs(15),
+            starts: vec![Duration::ZERO],
+            key_cache: tokio::sync::Mutex::new(HashMap::new()),
+            ram_cache: Some(ram_cache),
+            cache: Some(cache),
+        })
+    }
 
     #[test]
     fn media_stream_is_not_seekable() {
@@ -375,18 +512,83 @@ mod tests {
     #[test]
     fn media_stream_delivers_bytes_then_eof() {
         let (tx, rx) = mpsc::channel(1);
-        tx.try_send(StreamItem::Bytes(vec![1, 2, 3])).unwrap();
+        tx.try_send(StreamItem::Bytes(Arc::new(vec![1, 2, 3])))
+            .unwrap();
         drop(tx);
         let mut stream = MediaStream::new(rx);
         let mut buffer = [0u8; 8];
         assert_eq!(stream.read(&mut buffer).unwrap(), 3);
         assert_eq!(&buffer[..3], &[1, 2, 3]);
-        assert_eq!(
-            stream.pending.capacity(),
-            0,
-            "a consumed segment must release its allocation"
+        assert!(
+            stream.pending.is_none(),
+            "a consumed segment must be released"
         );
         assert_eq!(stream.read(&mut buffer).unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn cached_segment_avoids_the_network_and_is_cleared_when_disabled() {
+        let policy = Arc::new(RamCachePolicy::new(true));
+        let cache = Arc::new(SegmentCache::default());
+        policy.register(&cache);
+        cache.insert(0, Arc::new(vec![7, 8, 9]));
+        let plan = test_plan(policy.clone(), cache.clone());
+
+        let clear = plan.clear_segment(0).await.expect("cached segment");
+        assert_eq!(*clear, vec![7, 8, 9]);
+
+        policy.set_enabled(false);
+        assert!(
+            cache.get(0).is_none(),
+            "disabling the mode must release cached segments"
+        );
+        assert!(plan.cached_segment(0).is_none());
+    }
+
+    #[tokio::test]
+    async fn disabled_policy_ignores_an_already_filled_cache() {
+        let policy = Arc::new(RamCachePolicy::new(false));
+        let cache = Arc::new(SegmentCache::default());
+        policy.register(&cache);
+        cache.insert(0, Arc::new(vec![1, 2, 3]));
+        let plan = test_plan(policy, cache);
+        assert!(plan.cached_segment(0).is_none());
+    }
+
+    #[test]
+    fn enabling_the_mode_mid_playback_starts_caching_future_segments() {
+        let policy = Arc::new(RamCachePolicy::new(false));
+        let cache = Arc::new(SegmentCache::default());
+        policy.register(&cache);
+        let plan = test_plan(policy.clone(), cache);
+        let bytes = Arc::new(vec![4, 5, 6]);
+
+        plan.cache_segment(0, &bytes);
+        assert!(plan.cached_segment(0).is_none());
+
+        policy.set_enabled(true);
+        plan.cache_segment(0, &bytes);
+        assert_eq!(
+            *plan.cached_segment(0).expect("cached segment"),
+            vec![4, 5, 6]
+        );
+    }
+
+    #[test]
+    fn toggling_off_twice_keeps_clearing_active_caches() {
+        let policy = Arc::new(RamCachePolicy::new(false));
+        let cache = Arc::new(SegmentCache::default());
+        policy.register(&cache);
+
+        policy.set_enabled(true);
+        cache.insert(0, Arc::new(vec![1, 2, 3]));
+        policy.set_enabled(false);
+        assert!(cache.get(0).is_none());
+
+        policy.set_enabled(true);
+        cache.insert(0, Arc::new(vec![4, 5, 6]));
+        policy.set_enabled(false);
+        assert!(cache.get(0).is_none());
     }
 
     #[test]

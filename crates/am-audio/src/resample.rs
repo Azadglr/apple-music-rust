@@ -37,7 +37,9 @@ impl Resampler {
         Self {
             ratio: f64::from(src_rate) / f64::from(dst_rate.max(1)),
             channels,
-            history: Vec::new(),
+            // Reserve enough for the kernel context and ordinary device callbacks so
+            // the realtime callback does not grow this Vec during playback.
+            history: Vec::with_capacity((INPUT_LOOKAHEAD + 8_192) * channels),
             position: HALF as f64,
             input_credit: INPUT_LOOKAHEAD as f64,
         }
@@ -122,10 +124,9 @@ impl Resampler {
                 } else {
                     0.0
                 };
-                let mut encoded = Vec::with_capacity(width);
-                am_output::fmt::from_f32(value, kind, &mut encoded);
+                let (encoded, _) = am_output::fmt::encode_f32(value, kind);
                 let at = (produced * self.channels + channel) * width;
-                out[at..at + width].copy_from_slice(&encoded);
+                out[at..at + width].copy_from_slice(&encoded[..width]);
             }
             produced += 1;
             self.position += self.ratio;
@@ -274,5 +275,66 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn chunked_resampling_is_sample_identical_to_a_single_pass() {
+        let src_rate = 44_100u32;
+        let dst_rate = 192_000u32;
+        let total_source = 1_000_000usize;
+        let source: Vec<u8> = (0..total_source)
+            .flat_map(|index| {
+                let value = (2.0 * std::f32::consts::PI * 440.0 * index as f32 / src_rate as f32)
+                    .sin()
+                    * 0.5;
+                value.to_le_bytes()
+            })
+            .collect();
+        let sizes = [480usize, 512, 1024, 2048, 960];
+        let callbacks = 1_000usize;
+
+        let mut streaming = Resampler::new(src_rate, dst_rate, 1);
+        let mut cursor = 0usize;
+        let mut streamed = Vec::new();
+        for (index, frames) in sizes.iter().copied().cycle().take(callbacks).enumerate() {
+            let needed = streaming.input_frames_to_pull(frames);
+            assert!(
+                cursor + needed <= total_source,
+                "source exhausted at callback {index}"
+            );
+            streaming.push(&source[cursor * 4..(cursor + needed) * 4], SampleKind::F32);
+            cursor += needed;
+            let mut out = vec![0u8; frames * 4];
+            let produced = streaming.produce(&mut out, frames, SampleKind::F32);
+            assert_eq!(produced, frames);
+            streamed.extend_from_slice(&out);
+        }
+
+        let mut reference = Resampler::new(src_rate, dst_rate, 1);
+        reference.push(&source[..cursor * 4], SampleKind::F32);
+        let mut expected = vec![0u8; streamed.len()];
+        let produced = reference.produce(&mut expected, streamed.len() / 4, SampleKind::F32);
+        assert_eq!(produced, streamed.len() / 4);
+        let decode = |bytes: &[u8]| f32::from_le_bytes(bytes.try_into().expect("f32"));
+        let mut max_difference = 0f32;
+        let mut max_step = 0f32;
+        let mut previous: Option<f32> = None;
+        for (left, right) in streamed.chunks_exact(4).zip(expected.chunks_exact(4)) {
+            let value = decode(left);
+            let expected_value = decode(right);
+            max_difference = max_difference.max((value - expected_value).abs());
+            if let Some(previous) = previous {
+                max_step = max_step.max((value - previous).abs());
+            }
+            previous = Some(value);
+        }
+        assert!(
+            max_difference < 1e-3,
+            "chunking changed a sample by {max_difference}"
+        );
+        assert!(
+            max_step < 0.05,
+            "a discontinuity of {max_step} appeared in the resampled tone"
+        );
     }
 }

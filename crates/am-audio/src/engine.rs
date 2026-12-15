@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use am_core::SourceQuality;
+use am_core::{SampleKind, SourceQuality};
 use am_output::{AudioSink, DeviceFormat, DeviceInfo, OpenMode, OpenRequest, Packer};
 use parking_lot::Mutex;
 
@@ -28,6 +28,9 @@ use crate::source::{FileTrackSource, TrackSource};
 
 /// How often the control loop emits a position event.
 const TICK: Duration = Duration::from_millis(100);
+
+/// Short fade used on both sides of a seek so the hard splice is not audible.
+const SEEK_FADE_MS: u64 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Transport {
@@ -267,7 +270,16 @@ impl Deck {
                         Ok(n) => {
                             let mut rest = &buf[..n];
                             while !rest.is_empty() && !f.load(Ordering::Acquire) {
+                                // Held across the push: the control thread takes the same
+                                // lock while clearing the ring and posting a seek, so a
+                                // chunk decoded before the seek cannot land after the
+                                // clear and cancel the fade-in.
+                                let request = s.lock();
+                                if request.is_some() {
+                                    break;
+                                }
                                 let written = r.push(rest);
+                                drop(request);
                                 if written == 0 {
                                     std::thread::sleep(Duration::from_millis(1));
                                     continue;
@@ -348,6 +360,10 @@ pub struct Mixer {
     volume: f32,
     scratch_a: Vec<u8>,
     scratch_b: Vec<u8>,
+    seek_gain: f32,
+    seek_step: f32,
+    seek_target: f32,
+    seek_hold: bool,
 }
 
 impl Mixer {
@@ -359,21 +375,93 @@ impl Mixer {
             volume,
             scratch_a: Vec::new(),
             scratch_b: Vec::new(),
+            seek_gain: 1.0,
+            seek_step: 0.0,
+            seek_target: 1.0,
+            seek_hold: false,
+        }
+    }
+
+    /// Starts a short fade to silence before the queued audio is dropped for a seek.
+    pub fn begin_seek_fade_out(&mut self, frames: u64) {
+        self.seek_target = 0.0;
+        self.seek_step = 1.0 / frames.max(1) as f32;
+        self.seek_hold = false;
+    }
+
+    /// Holds at silence after the ring is cleared, then fades in once new audio arrives.
+    pub fn begin_seek_fade_in(&mut self, frames: u64) {
+        self.seek_gain = 0.0;
+        self.seek_target = 1.0;
+        self.seek_step = 1.0 / frames.max(1) as f32;
+        self.seek_hold = true;
+    }
+
+    /// True once a fade-out has reached silence.
+    pub fn seek_faded_out(&self) -> bool {
+        self.seek_gain <= 0.0001
+    }
+
+    fn apply_seek_gain(
+        &mut self,
+        out: &mut [u8],
+        frames: usize,
+        kind: SampleKind,
+        frame_bytes: usize,
+    ) {
+        if self.seek_gain >= 1.0 && self.seek_target >= 1.0 && !self.seek_hold {
+            return;
+        }
+        if self.seek_hold {
+            if frames == 0 {
+                return;
+            }
+            self.seek_hold = false;
+        }
+        if frames == 0 || frame_bytes == 0 {
+            return;
+        }
+        let end = (frames * frame_bytes).min(out.len());
+        if self.seek_target <= 0.0 && self.seek_gain <= 0.0 {
+            out[..end].fill(0);
+            self.seek_step = 0.0;
+            return;
+        }
+        for frame in out[..end].chunks_exact_mut(frame_bytes) {
+            if self.seek_gain <= 0.0 {
+                frame.fill(0);
+            } else if self.seek_gain < 1.0 - f32::EPSILON {
+                crate::gain::apply(frame, kind, self.seek_gain);
+            }
+            if self.seek_gain < self.seek_target {
+                self.seek_gain = (self.seek_gain + self.seek_step).min(self.seek_target);
+            } else if self.seek_gain > self.seek_target {
+                self.seek_gain = (self.seek_gain - self.seek_step).max(self.seek_target);
+            }
+            if (self.seek_gain - self.seek_target).abs() <= f32::EPSILON {
+                self.seek_step = 0.0;
+            }
         }
     }
 
     /// Pops frames from the single active deck, applying the current volume.
     fn pull(&mut self, out: &mut [u8], frames: usize) -> usize {
-        let Some(deck) = self.a.as_ref() else {
-            return 0;
+        let (got, fb, kind) = {
+            let Some(deck) = self.a.as_ref() else {
+                return 0;
+            };
+            let fb = deck.frame_bytes().max(1);
+            let want = frames * fb;
+            let got = deck.ring.pop(&mut out[..want]);
+            deck.consumed
+                .fetch_add((got / fb) as u64, Ordering::Relaxed);
+            (got, fb, deck.quality.sample_kind)
         };
-        let fb = deck.frame_bytes().max(1);
-        let want = frames * fb;
-        let got = deck.ring.pop(&mut out[..want]);
-        deck.consumed
-            .fetch_add((got / fb) as u64, Ordering::Relaxed);
-        if (self.volume - 1.0).abs() > f32::EPSILON {
-            crate::gain::apply(&mut out[..got], deck.quality.sample_kind, self.volume);
+        if got > 0 {
+            if (self.volume - 1.0).abs() > f32::EPSILON {
+                crate::gain::apply(&mut out[..got], kind, self.volume);
+            }
+            self.apply_seek_gain(&mut out[..got], got / fb, kind, fb);
         }
         got / fb
     }
@@ -434,6 +522,14 @@ impl Mixer {
         }
         self.scratch_a = sa;
         self.scratch_b = sb;
+        if frames_out > 0 {
+            self.apply_seek_gain(
+                &mut out[..frames_out * fb],
+                frames_out,
+                a.quality.sample_kind,
+                fb,
+            );
+        }
         frames_out
     }
 }
@@ -444,6 +540,9 @@ pub struct MixerPacker {
     /// Actual sink format, filled in once the stream is open.
     sink: Arc<Mutex<am_output::DeviceFormat>>,
     bridge: Option<Bridge>,
+    /// Reused bridge buffers so the audio callback does not allocate.
+    scratch: Vec<u8>,
+    converted: Vec<u8>,
 }
 
 impl MixerPacker {
@@ -458,6 +557,8 @@ impl MixerPacker {
                 mixer,
                 sink: sink.clone(),
                 bridge: None,
+                scratch: Vec::new(),
+                converted: Vec::new(),
             },
             sink,
         )
@@ -478,33 +579,6 @@ impl Packer for MixerPacker {
     fn fill(&mut self, out: &mut [u8], frames: usize) -> usize {
         let mut mixer = self.mixer.lock();
         let sink = *self.sink.lock();
-        if std::env::var_os("AM_DEBUG_FILL").is_some() {
-            static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-            let start = START.get_or_init(std::time::Instant::now);
-            static ASKED: AtomicU64 = AtomicU64::new(0);
-            let total = ASKED.fetch_add(frames as u64, std::sync::atomic::Ordering::Relaxed)
-                + frames as u64;
-            let ms = start.elapsed().as_millis().max(1);
-            if ms % 1000 < 30 {
-                eprintln!("ask/s ≈ {}", total as u128 * 1000 / ms);
-            }
-            let ring = mixer.a.as_ref().map(|d| d.ring.len()).unwrap_or(0);
-            let finished = mixer
-                .a
-                .as_ref()
-                .map(|d| d.finished.load(std::sync::atomic::Ordering::Relaxed))
-                .unwrap_or(false);
-            let consumed = mixer
-                .a
-                .as_ref()
-                .map(|d| d.consumed.load(std::sync::atomic::Ordering::Relaxed))
-                .unwrap_or(0);
-            eprintln!(
-                "fill frames={frames} out={} ring={ring} consumed={consumed} finished={finished} ms={}",
-                out.len(),
-                start.elapsed().as_millis()
-            );
-        }
         let needs_bridge = mixer.a.as_ref().is_some_and(|deck| {
             deck.quality.sample_rate != sink.sample_rate
                 || usize::from(deck.quality.channels.count()) != usize::from(sink.channels)
@@ -556,27 +630,28 @@ impl Packer for MixerPacker {
         // instead of growing by a fixed pad on every callback.
         let needed = bridge.resampler.input_frames_to_pull(frames);
         let fb = deck.frame_bytes();
-        let mut scratch = vec![0u8; needed * fb];
+        self.scratch.clear();
+        self.scratch.resize(needed * fb, 0);
         let got = if mixer.fade.is_some() && mixer.b.is_some() {
-            mixer.pull_mixed(&mut scratch, needed)
+            mixer.pull_mixed(&mut self.scratch, needed)
         } else {
-            mixer.pull(&mut scratch, needed)
+            mixer.pull(&mut self.scratch, needed)
         };
         if got < needed {
             bridge.resampler.refund_input(needed.saturating_sub(got));
         }
-        bridge.resampler.push(&scratch[..got * fb], bridge.src_kind);
+        bridge
+            .resampler
+            .push(&self.scratch[..got * fb], bridge.src_kind);
 
         let width = bridge.src_kind.bytes();
-        let mut converted = vec![0u8; frames * src_channels * width];
+        self.converted.clear();
+        self.converted.resize(frames * src_channels * width, 0);
         let produced = bridge
             .resampler
-            .produce(&mut converted, frames, bridge.src_kind);
+            .produce(&mut self.converted, frames, bridge.src_kind);
 
         // `pull` counted input frames; what actually plays is the output. Re-account so the
-        if std::env::var_os("AM_DEBUG_FILL").is_some() {
-            eprintln!("bridge got={got} produced={produced} of {frames}");
-        }
         // position tracks the audio instead of the resampler's backlog.
         let audible = (produced as f64 * ratio).round() as i64;
         let delta = audible - got as i64;
@@ -586,7 +661,7 @@ impl Packer for MixerPacker {
                 Some((value as i64 + delta).max(0) as u64)
             });
         map_channels(
-            &converted,
+            &self.converted,
             produced,
             bridge.src_kind,
             src_channels,
@@ -759,16 +834,39 @@ fn control_loop(
                     m.a.as_ref().map(|deck| {
                         let frames =
                             (to.as_secs_f64() * f64::from(deck.quality.sample_rate)) as u64;
-                        (deck.clone(), frames)
+                        (deck.clone(), frames, deck.quality.sample_rate.max(1))
                     })
                 };
-                if let Some((deck, frames)) = target_frames {
+                if let Some((deck, frames, source_rate)) = target_frames {
+                    let fade_frames = (u64::from(source_rate) * SEEK_FADE_MS / 1000).max(1);
+                    if ctl.transport == Transport::Playing && ctl.sink.is_some() {
+                        ctl.mixer.lock().begin_seek_fade_out(fade_frames);
+                        let sink_rate = ctl
+                            .sink
+                            .as_ref()
+                            .map(|sink| sink.format().sample_rate)
+                            .unwrap_or(source_rate)
+                            .max(1);
+                        let callback_ms =
+                            u64::from(ctl.config.buffer_frames) * 1000 / u64::from(sink_rate);
+                        let deadline = Instant::now()
+                            + Duration::from_millis(SEEK_FADE_MS + callback_ms * 2 + 10);
+                        while !ctl.mixer.lock().seek_faded_out() {
+                            if Instant::now() >= deadline {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(1));
+                        }
+                    }
                     // Drop what is queued and move the cursor now, so the position and the
                     // audio agree immediately instead of after the ring drains.
+                    let mut request = deck.seek_request.lock();
                     deck.ring.clear();
                     deck.consumed.store(frames, Ordering::Relaxed);
                     deck.finished.store(false, Ordering::Relaxed);
-                    *deck.seek_request.lock() = Some(to);
+                    *request = Some(to);
+                    drop(request);
+                    ctl.mixer.lock().begin_seek_fade_in(fade_frames);
                 }
             }
             Ok(Command::Queue(path)) => match FileTrackSource::open(&path) {
@@ -876,14 +974,6 @@ fn load_deck(
         None => PathReport::empty(),
     };
 
-    if std::env::var_os("AM_DEBUG_FILL").is_some() {
-        eprintln!(
-            "load_deck: volume={} mode={:?} device={:?}",
-            ctl.config.volume,
-            ctl.config.mode,
-            ctl.device.as_ref().map(|d| &d.name)
-        );
-    }
     // Re-open the sink for this source's format, so a matching one can be exact.
     ensure_sink(ctl, &quality, events);
     if let Some(sink) = ctl.sink.as_ref() {
@@ -959,12 +1049,6 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
         fallback: ctl.device.as_ref().and_then(|d| d.best_format()),
         volume: ctl.volume.clone(),
     };
-    if std::env::var_os("AM_DEBUG_FILL").is_some() {
-        eprintln!(
-            "sink request mode={:?} wanted={:?} fallback={:?}",
-            mode, wanted, request.fallback
-        );
-    }
     let (packer, sink_format) = MixerPacker::new(ctl.mixer.clone(), wanted);
     let packer = Box::new(packer);
     match am_output::open(&request, packer) {
@@ -1094,6 +1178,33 @@ mod tests {
 
         assert_eq!(frames, 16);
         assert_eq!(out, data, "the pure path must not touch a single sample");
+    }
+
+    #[test]
+    fn seek_fade_mutes_then_ramps_the_new_audio() {
+        let mut data = Vec::new();
+        for _ in 0..4 {
+            data.extend_from_slice(&4000i16.to_le_bytes());
+            data.extend_from_slice(&0i16.to_le_bytes());
+        }
+        let deck = Deck::start(Box::new(PatternSource::new(data)), 8192);
+        wait_for_fill(&deck, 16);
+
+        let mut mixer = Mixer::new(1.0);
+        mixer.a = Some(deck);
+        let mut out = vec![0u8; 2 * 4];
+        let left = |bytes: &[u8]| i16::from_le_bytes([bytes[0], bytes[1]]);
+
+        mixer.begin_seek_fade_out(2);
+        assert_eq!(mixer.pull(&mut out, 2), 2);
+        assert_eq!(left(&out[0..2]), 4000);
+        assert_eq!(left(&out[4..6]), 2000);
+        assert!(mixer.seek_faded_out());
+
+        mixer.begin_seek_fade_in(2);
+        assert_eq!(mixer.pull(&mut out, 2), 2);
+        assert_eq!(left(&out[0..2]), 0);
+        assert_eq!(left(&out[4..6]), 2000);
     }
 
     #[test]

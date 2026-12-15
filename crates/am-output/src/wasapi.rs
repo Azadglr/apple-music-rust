@@ -582,9 +582,6 @@ fn render_loop(
         scratch.resize(available as usize * source_bytes * channels, 0);
         let got = packer.fill(&mut scratch, available as usize);
         if got < available as usize {
-            if state.underruns.load(Ordering::Relaxed) < 3 {
-                eprintln!("# underrun got={got} available={available}");
-            }
             state
                 .underruns
                 .fetch_add(u64::from(available) - got as u64, Ordering::Relaxed);
@@ -596,16 +593,13 @@ fn render_loop(
                 target.copy_from_slice(&scratch[..got * frame_bytes]);
             } else {
                 // Different sample type or digital volume: convert on the way out.
-                let mut encoded = [0u8; 8];
                 for sample in 0..got * channels {
                     let at = sample * source_bytes;
                     let value =
                         super::fmt::to_f32(&scratch[at..at + source_bytes], source_kind) * gain;
-                    encoded.fill(0);
-                    let mut out = Vec::with_capacity(8);
-                    super::fmt::from_f32(value, format.sample_kind, &mut out);
+                    let (encoded, len) = super::fmt::encode_f32(value, format.sample_kind);
                     let to = sample * format.sample_kind.bytes();
-                    target[to..to + out.len()].copy_from_slice(&out);
+                    target[to..to + len].copy_from_slice(&encoded[..len]);
                 }
             }
         }

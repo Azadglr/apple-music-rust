@@ -351,3 +351,83 @@ Limite noto: un seek lontano deve ancora scaricare e decifrare il segmento HLS c
 contiene il punto (i segmenti Apple durano circa 7-15 s). Il collo di bottiglia è la
 rete, non più la coda del resampler; per ridurlo ancora servirebbe un seek a livello di
 campione dentro il singolo `moof`/`mdat`.
+
+## Aggiornamento 2026-12-15 (nona parte): cache in RAM e percorso audio in tempo reale
+
+Richiesta principale: una modalita "connessione lenta" che tenga in RAM i segmenti del
+brano corrente, cosi tornando indietro non vengono riscaricati. Doveva essere spenta di
+default per non cambiare il comportamento normale. Nella stessa segnalazione sono stati
+descritti piccoli rumori all'inizio di alcuni segmenti e a ogni seek.
+
+### Cache dei segmenti
+
+- Nuovo campo `cache_track_in_ram` in `[apple_music]`, `false` di default. I file di
+  configurazione esistenti senza il campo continuano a caricare con il valore spento.
+- `RamCachePolicy` e la cache privata `SegmentCache` sono in `am-applemusic::stream`.
+  Ogni `StreamPlan` registra la propria cache nella policy condivisa; il worker la
+  consulta **prima** di download, richiesta della chiave e decifratura. Dopo una
+  decifratura riuscita il segmento chiaro viene inserito nella cache.
+- La cache vive nel `StreamPlan`, quindi sopravvive alle riaperture del seek. I byte
+  sono `Arc<Vec<u8>>`: il worker, il canale e il segmento in riproduzione condividono
+  la stessa allocazione, senza copie. Il `MediaStream` rilascia il proprio `Arc` appena
+  il segmento e' stato consumato.
+- La policy e' condivisa con `Services.ram_cache`; il toggle in Impostazioni aggiorna
+  subito policy e configurazione, senza riaprire il brano. Spegnendola, tutte le cache
+  registrate vengono svuotate; accendendola, vale dai segmenti successivi.
+- Nuova scheda **Connessione -> Modalita connessione lenta**, con avviso sull'uso di
+  memoria (soprattutto Hi-Res) e nota sul salvataggio esplicito.
+- `docs/config.example.toml` e' stato aggiornato (e ripulito dei vecchi campi wrapper).
+
+Verifica della cache su un brano Apple reale: dopo aver letto i primi 16 secondi con la
+modalita attiva, un seek indietro a 2 secondi e' stato servito dalla cache (log dei
+segmenti 0 e 1) in circa 5,4 ms per il primo blocco di 4096 frame. I test unitari
+coprono cache hit senza rete, cache ignorata a modalita spenta e attivazione a caldo.
+
+### Rumori su segmenti e seek
+
+Analisi:
+
+- il callback audio condiviso allocava sul heap a ogni callback (`let mut scratch =
+  vec![...]` in `am-output::shared`), e il bridge `MixerPacker` allocava nuovamente
+  `scratch` e `converted` a ogni callback;
+- `Resampler::produce` creava un `Vec` per **ogni campione di ogni canale** per
+  convertire il float nel formato sorgente; anche i contatori di `AM_DEBUG_FILL`
+  facevano lookup di variabili d'ambiente dentro il callback;
+- il percorso esclusivo WASAPI allocava un `Vec` per campione nelle conversioni;
+- il seek svuotava il ring e riattaccava il nuovo audio senza dissolvenza.
+
+Correzioni:
+
+- `fmt::encode_f32` scrive in un buffer a stack da 8 byte; resampler, gain, decoder e
+  conversioni WASAPI non allocano piu' per campione.
+- `MixerPacker` riusa i buffer del bridge; il sink condiviso riusa lo scratch del
+  callback; `Resampler` prealloca la cronologia. Rimossi i controlli `AM_DEBUG_FILL`
+  dal percorso audio e il controllo d'ambiente per ogni fill.
+- Il writer ALSA esclusivo riusa lo stesso buffer di 1024 frame invece di allocarlo
+  a ogni scrittura.
+- Aggiunto `tests/realtime_alloc.rs`: dopo il warm-up, 2000 fill del bridge
+  44.1 kHz -> 192 kHz producono **zero allocazioni** sul heap.
+- Aggiunto un confronto campione per campione tra resampling a blocchi e in un'unica
+  passata: differenza massima 4,5e-7 (qualche ULP su ampiezza 0,5) e nessun passo oltre
+  7,5e-3, cioe' il valore atteso della sinusoide di prova.
+- Seek: dissolvenza lineare di 8 ms in uscita prima di svuotare il ring, attesa con
+  timeout legato alla durata del buffer del sink, quindi dissolvenza in ingresso solo
+  quando arriva audio nuovo. Test dedicato `seek_fade_mutes_then_ramps_the_new_audio`.
+
+Verifica:
+
+- 65 secondi di riproduzione reale mutata (volume 0) sul dispositivo condiviso 192 kHz,
+  sia per ALAC 44.1/24 sia per Hi-Res 192/24, attraversando piu' confini di segmento:
+  `underrun=0`, ring stabile a 131072 byte.
+- Confronto PCM decodificato intorno al confine del primo segmento: nessuna
+  discontinuita o campione anomalo.
+- `cargo test --workspace`, clippy e fmt verdi (dopo le modifiche finali).
+
+Limiti noti:
+
+- la cache e' solo in RAM, per il brano corrente, senza tetto di memoria: l'avviso
+  nell'interfaccia e' esplicito;
+- con la modalita spenta il comportamento e la memoria restano quelli di prima
+  (canale da un segmento, cronologia del resampler limitata).
+- La build Linux non e' stata eseguita su questa macchina (non c'e' WSL/Docker); le
+  modifiche sono cross-platform e la CI compila e testa anche su Ubuntu.

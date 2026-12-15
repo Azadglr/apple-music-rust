@@ -78,6 +78,8 @@ pub struct Services {
     pub paths: Paths,
     pub platform: PlatformInfo,
     pub key_source: Arc<dyn am_applemusic::KeySource>,
+    /// Shared live switch for slow-connection RAM caching, read by every stream.
+    pub ram_cache: Arc<am_applemusic::RamCachePolicy>,
     /// Shared with the catalog, so connecting an account is visible everywhere.
     pub apple: Arc<parking_lot::RwLock<Option<Arc<am_applemusic::AppleClient>>>>,
     pub session: am_applemusic::SessionStore,
@@ -146,6 +148,7 @@ pub enum Message {
     SeekReleased,
     SetVolume(f32),
     ToggleDebug,
+    ToggleSlowNetwork,
     ToggleShuffle,
     CycleRepeat,
     ToggleAutomix,
@@ -530,6 +533,19 @@ impl App {
                 if !on {
                     self.stats = None;
                 }
+            }
+            Message::ToggleSlowNetwork => {
+                let enabled = {
+                    let mut config = self.services.config.lock();
+                    config.apple_music.cache_track_in_ram = !config.apple_music.cache_track_in_ram;
+                    config.apple_music.cache_track_in_ram
+                };
+                self.services.ram_cache.set_enabled(enabled);
+                self.status = Some(if enabled {
+                    "Modalità connessione lenta attivata".into()
+                } else {
+                    "Modalità connessione lenta disattivata".into()
+                });
             }
             Message::ToggleShuffle => self.shuffle = !self.shuffle,
             Message::CycleRepeat => {
@@ -1006,6 +1022,7 @@ impl App {
         }
         let apple = self.services.apple.read().clone();
         let keys = self.services.key_source.clone();
+        let ram_cache = self.services.ram_cache.clone();
         let Some(apple) = apple else {
             self.error = Some("Apple Music non è connesso".into());
             return Task::none();
@@ -1021,6 +1038,7 @@ impl App {
                     None,
                     true,
                     None,
+                    Some(ram_cache),
                 )
                 .await;
                 match source {
