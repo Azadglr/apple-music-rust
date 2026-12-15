@@ -217,7 +217,7 @@ pub struct UiConfig {
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
-            dark: true,
+            dark: false,
             scale: 1.0,
             show_diagnostics: false,
             debug: false,

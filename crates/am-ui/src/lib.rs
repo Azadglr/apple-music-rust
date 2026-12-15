@@ -1,4 +1,4 @@
-//! Iced user interface.
+//! rust-glass desktop interface with Tokio-powered asynchronous tasks.
 //!
 //! ## Boundaries
 //!
@@ -9,11 +9,13 @@
 //!
 //! ## Layout
 //!
-//! Sidebar, content, player bar. The player bar is a fixed region with its own
-//! background layer, which is what keeps it legible over scrolling artwork.
+//! A black global navigation bar, frosted sub-navigation and player bar, and
+//! edge-to-edge light and dark content tiles.
 
-mod theme;
-mod views;
+mod glass;
+mod task;
+
+pub use task::Task;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -27,11 +29,7 @@ use am_config::{Config, Paths};
 use am_core::{Album, Artwork, Id, Playlist, QualityTier, Track};
 use am_output::DeviceInfo;
 use am_platform::PlatformInfo;
-use iced::widget::{column, container, image, row, scrollable, text, Space};
-use iced::{Element, Length, Subscription, Task};
 use parking_lot::Mutex;
-
-pub use theme::Palette;
 
 /// Shared slot used to carry a decoded source through a `Clone`-able message.
 #[derive(Clone, Default)]
@@ -175,6 +173,7 @@ pub enum Message {
         url: String,
         bytes: Vec<u8>,
     },
+    ArtworksLoaded(Vec<(String, Vec<u8>)>),
     OpenAccount,
     LoginEmailChanged(String),
     LoginPasswordChanged(String),
@@ -244,8 +243,9 @@ pub struct App {
     dark: bool,
     path: PathReport,
     devices: Vec<DeviceInfo>,
-    lyrics: Vec<String>,
-    artwork: HashMap<String, image::Handle>,
+    lyrics: Vec<am_applemusic::lyrics::LyricLine>,
+    artwork_bytes: HashMap<String, Vec<u8>>,
+    detail_artwork: Option<Artwork>,
     status: Option<String>,
     error: Option<String>,
     progress: Option<(u64, Option<u64>)>,
@@ -295,7 +295,8 @@ impl App {
             path: PathReport::empty(),
             devices: Vec::new(),
             lyrics: Vec::new(),
-            artwork: HashMap::new(),
+            artwork_bytes: HashMap::new(),
+            detail_artwork: None,
             status: None,
             error: None,
             progress: None,
@@ -365,7 +366,14 @@ impl App {
                 );
             }
             Message::PlaylistsLoaded(result) => match result {
-                Ok(playlists) => self.playlists = playlists,
+                Ok(playlists) => {
+                    let artworks: Vec<Artwork> = playlists
+                        .iter()
+                        .filter_map(|playlist| playlist.artwork.clone())
+                        .collect();
+                    self.playlists = playlists;
+                    return self.prefetch_artworks(artworks);
+                }
                 Err(error) => self.error = Some(error),
             },
             Message::SearchChanged(value) => self.search = value,
@@ -388,8 +396,22 @@ impl App {
                         .take(40)
                         .map(|t| t.id.0.clone())
                         .collect();
+                    let mut artworks: Vec<Artwork> = results
+                        .albums
+                        .iter()
+                        .filter_map(|album| album.artwork.clone())
+                        .collect();
+                    artworks.extend(
+                        results
+                            .playlists
+                            .iter()
+                            .filter_map(|playlist| playlist.artwork.clone()),
+                    );
                     self.results = Some(results);
-                    return self.probe_qualities(ids);
+                    return Task::batch([
+                        self.probe_qualities(ids),
+                        self.prefetch_artworks(artworks),
+                    ]);
                 }
                 Err(e) => self.error = Some(e),
             },
@@ -445,7 +467,8 @@ impl App {
                 Ok((album, tracks)) => {
                     self.detail_title = album.title.clone();
                     self.detail_tracks = tracks;
-                    return self.load_artwork(album.artwork.clone().as_ref());
+                    self.detail_artwork = album.artwork.clone();
+                    return self.load_artwork(album.artwork.as_ref());
                 }
                 Err(e) => self.error = Some(e),
             },
@@ -463,7 +486,8 @@ impl App {
                 Ok((playlist, tracks)) => {
                     self.detail_title = playlist.name.clone();
                     self.detail_tracks = tracks;
-                    return self.load_artwork(playlist.artwork.clone().as_ref());
+                    self.detail_artwork = playlist.artwork.clone();
+                    return self.load_artwork(playlist.artwork.as_ref());
                 }
                 Err(e) => self.error = Some(e),
             },
@@ -627,7 +651,19 @@ impl App {
             }
             Message::LyricsLoaded(result) => match result {
                 Ok(lrc) => {
-                    self.lyrics = lrc.lines().map(str::to_string).collect();
+                    self.lyrics = am_applemusic::lyrics::parse_lrc(&lrc);
+                    if self.lyrics.is_empty() {
+                        self.lyrics = lrc
+                            .lines()
+                            .filter(|line| !line.trim().is_empty())
+                            .map(|line| am_applemusic::lyrics::LyricLine {
+                                begin: 0.0,
+                                end: None,
+                                text: line.to_string(),
+                                word_timed: false,
+                            })
+                            .collect();
+                    }
                     if self.lyrics.is_empty() {
                         self.status = Some("Nessun testo disponibile".into());
                     }
@@ -684,9 +720,12 @@ impl App {
             Message::ImportFolder => {
                 let path = self.folder_input.trim().to_string();
                 if path.is_empty() {
-                    self.status =
-                        Some("incolla il percorso di una cartella nelle impostazioni".into());
-                    return Task::none();
+                    self.status = Some(
+                        "Incolla il percorso di una cartella nelle impostazioni e premi \
+                         «Importa cartella»."
+                            .into(),
+                    );
+                    return self.navigate(Screen::Settings);
                 }
                 return Task::done(Message::FolderPicked(Some(PathBuf::from(path))));
             }
@@ -714,7 +753,16 @@ impl App {
             }
             Message::FolderPicked(None) => {}
             Message::ArtworkLoaded { url, bytes } => {
-                self.artwork.insert(url, image::Handle::from_bytes(bytes));
+                if !bytes.is_empty() {
+                    self.artwork_bytes.insert(url, bytes);
+                }
+            }
+            Message::ArtworksLoaded(items) => {
+                for (url, bytes) in items {
+                    if !bytes.is_empty() {
+                        self.artwork_bytes.insert(url, bytes);
+                    }
+                }
             }
             Message::OpenAccount => {
                 return self.navigate(Screen::Account);
@@ -1103,7 +1151,7 @@ impl App {
             return Task::none();
         };
         let url = artwork.sized(512);
-        if self.artwork.contains_key(&url) {
+        if self.artwork_bytes.contains_key(&url) {
             return Task::none();
         }
         Task::perform(
@@ -1122,8 +1170,34 @@ impl App {
         )
     }
 
-    fn tier(&self) -> QualityTier {
-        QualityTier::from_source(self.path.source.as_ref())
+    /// Loads many thumbnails at once after a search or a playlist refresh.
+    fn prefetch_artworks(&mut self, artworks: Vec<Artwork>) -> Task<Message> {
+        let mut urls: Vec<String> = artworks
+            .iter()
+            .map(|artwork| artwork.sized(512))
+            .filter(|url| !self.artwork_bytes.contains_key(url))
+            .collect();
+        urls.sort();
+        urls.dedup();
+        if urls.is_empty() {
+            return Task::none();
+        }
+        Task::perform(
+            async move {
+                let mut loaded = Vec::new();
+                for url in urls {
+                    if let Ok(response) = reqwest::get(&url).await {
+                        if let Ok(bytes) = response.bytes().await {
+                            if !bytes.is_empty() {
+                                loaded.push((url, bytes.to_vec()));
+                            }
+                        }
+                    }
+                }
+                loaded
+            },
+            Message::ArtworksLoaded,
+        )
     }
 
     /// Sends a message through the real update loop, for tests and automation.
@@ -1139,121 +1213,6 @@ impl App {
     /// Transport state, for tests.
     pub fn transport_state(&self) -> Transport {
         self.transport
-    }
-
-    /// Tier to badge a track with: the measured one, or the hint read from its manifest.
-    pub(crate) fn tier_of(&self, track: &Track) -> QualityTier {
-        let measured = track.tier();
-        if measured != QualityTier::Unknown {
-            return measured;
-        }
-        self.quality_hint
-            .get(track.id.as_str())
-            .copied()
-            .unwrap_or(QualityTier::Unknown)
-    }
-
-    pub(crate) fn folder_input(&self) -> &str {
-        &self.folder_input
-    }
-
-    /// Debug panel on or off.
-    pub(crate) fn login_email(&self) -> &str {
-        &self.login_email
-    }
-
-    pub(crate) fn login_password(&self) -> &str {
-        &self.login_password
-    }
-
-    pub(crate) fn login_code(&self) -> &str {
-        &self.login_code
-    }
-
-    pub(crate) fn awaiting_code(&self) -> bool {
-        self.pending_2fa.is_some()
-    }
-
-    pub(crate) fn playlists(&self) -> &[am_core::Playlist] {
-        &self.playlists
-    }
-
-    pub(crate) fn debug(&self) -> bool {
-        self.debug
-    }
-
-    /// Latest live numbers, when the debug panel is on.
-    pub(crate) fn stats(&self) -> Option<&LiveStats> {
-        self.stats.as_ref()
-    }
-
-    // -- view ------------------------------------------------------------
-
-    fn view(&self) -> Element<'_, Message> {
-        let content = match &self.screen {
-            Screen::Home => views::home(self),
-            Screen::Browse => views::browse(self),
-            Screen::Search => views::search(self),
-            Screen::Library => views::library(self),
-            Screen::Album(_) => views::detail(self, true),
-            Screen::Playlist(_) => views::detail(self, false),
-            Screen::Artist(_) => views::artist(self),
-            Screen::Queue => views::queue(self),
-            Screen::Lyrics => views::lyrics(self),
-            Screen::Settings => views::settings(self),
-            Screen::Devices => views::devices(self),
-            Screen::Diagnostics => views::diagnostics(self),
-            Screen::Account => views::account(self),
-            Screen::FullPlayer => views::full_player(self),
-        };
-
-        let body: Element<Message> = if matches!(self.screen, Screen::FullPlayer) {
-            content
-        } else {
-            row![
-                views::sidebar(self),
-                container(content)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .padding(24)
-            ]
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-        };
-
-        let mut page = column![container(body).height(Length::Fill)];
-        if let Some(status) = &self.status {
-            page = page.push(views::status_bar(status, false));
-        }
-        if let Some(error) = &self.error {
-            page = page.push(views::status_bar(error, true));
-        }
-        if !matches!(self.screen, Screen::FullPlayer) {
-            page = page.push(views::player_bar(self));
-        }
-        container(page)
-            .style(theme::page)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-    }
-
-    fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
-            iced::time::every(Duration::from_millis(80)).map(|_| Message::Tick),
-            iced::keyboard::on_key_press(|key, _modifiers| {
-                use iced::keyboard::Key;
-                Some(Message::KeysPressed(vec![match key {
-                    Key::Named(iced::keyboard::key::Named::Space) => "space".into(),
-                    Key::Named(iced::keyboard::key::Named::Escape) => "escape".into(),
-                    Key::Named(iced::keyboard::key::Named::ArrowLeft) => "left".into(),
-                    Key::Named(iced::keyboard::key::Named::ArrowRight) => "right".into(),
-                    Key::Character(c) => c.to_lowercase(),
-                    _ => return None,
-                }]))
-            }),
-        ])
     }
 }
 
@@ -1286,16 +1245,13 @@ async fn load_library(catalog: Catalog, _db: am_db::Db) -> LibrarySnapshot {
     }
 }
 
-/// Starts the UI. `services` is shared with the app shell.
-pub fn run(services: Arc<Services>) -> iced::Result {
-    iced::application(|_: &App| theme::title().to_string(), App::update, App::view)
-        .theme(|app: &App| theme::theme(app.dark))
-        .subscription(App::subscription)
-        .window_size((1200.0, 780.0))
-        .run_with(move || App::new(services))
+/// Starts the rust-glass UI. `services` is shared with the app shell.
+pub fn run(services: Arc<Services>) -> Result<(), String> {
+    glass::run(services)
 }
 
-// Small helpers used by the views.
+// Accessors used by the glass frontend.
+#[allow(dead_code)]
 impl App {
     pub(crate) fn screen(&self) -> &Screen {
         &self.screen
@@ -1366,8 +1322,12 @@ impl App {
         &self.devices
     }
 
-    pub(crate) fn lyrics(&self) -> &[String] {
+    pub(crate) fn lyrics(&self) -> &[am_applemusic::lyrics::LyricLine] {
         &self.lyrics
+    }
+
+    pub(crate) fn detail_artwork(&self) -> Option<&Artwork> {
+        self.detail_artwork.as_ref()
     }
 
     pub(crate) fn queue(&self) -> &[Track] {
@@ -1376,11 +1336,6 @@ impl App {
 
     pub(crate) fn search_term(&self) -> &str {
         &self.search
-    }
-
-    pub(crate) fn artwork_for(&self, artwork: Option<&Artwork>) -> Option<image::Handle> {
-        let url = artwork?.sized(512);
-        self.artwork.get(&url).cloned()
     }
 
     pub(crate) fn config(&self) -> Config {
@@ -1393,10 +1348,6 @@ impl App {
 
     pub(crate) fn progress(&self) -> Option<(u64, Option<u64>)> {
         self.progress
-    }
-
-    pub(crate) fn history_len(&self) -> usize {
-        self.history.len()
     }
 
     pub(crate) fn account_busy(&self) -> bool {
@@ -1459,37 +1410,4 @@ async fn login_client(
         }
     }
     Ok(sign_in)
-}
-
-/// `Space` between blocks.
-pub(crate) fn gap(px: u16) -> Space {
-    Space::with_height(Length::Fixed(f32::from(px)))
-}
-
-/// Row spacer.
-pub(crate) fn hgap(px: u16) -> Space {
-    Space::with_width(Length::Fixed(f32::from(px)))
-}
-
-/// Small caption.
-pub(crate) fn caption(text_value: impl Into<String>) -> Element<'static, Message> {
-    text(text_value.into()).size(12).style(theme::dim).into()
-}
-
-/// Section title.
-pub(crate) fn heading(text_value: impl Into<String>) -> Element<'static, Message> {
-    text(text_value.into()).size(26).into()
-}
-
-/// Vertical scroller with consistent padding.
-pub(crate) fn scroll<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    scrollable(content).height(Length::Fill).into()
-}
-
-/// A separator line.
-pub(crate) fn rule() -> Element<'static, Message> {
-    container(Space::with_height(Length::Fixed(1.0)))
-        .width(Length::Fill)
-        .style(theme::divider)
-        .into()
 }

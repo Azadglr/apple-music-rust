@@ -66,10 +66,34 @@ fn attach_console() {
 
 #[cfg(not(windows))]
 fn attach_console() {}
+
+/// Keeps glibc from hoarding per-thread arenas and multi-MB Hi-Res segments.
+///
+/// The UI's Tokio runtime uses worker threads, so glibc gives each
+/// worker its own arena. Once the dynamic mmap threshold has grown, freed Hi-Res
+/// fragment buffers stay in those arenas instead of returning to the OS; on a
+/// 16-core machine RSS reached ~190 MB. Capping the arenas and pinning the
+/// mmap/trim thresholds keeps it flat (~50 MB during a 45 s Hi-Res playback).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn tune_allocator() {
+    const KB: i32 = 1024;
+    // SAFETY: mallopt only adjusts glibc allocator parameters; it is called once
+    // before any worker thread is spawned.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * KB);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 128 * KB);
+    }
+}
+
+#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+fn tune_allocator() {}
+
 /// Refresh the developer token this long before it expires.
 const TOKEN_SKEW: Duration = Duration::from_secs(600);
 
 fn main() -> Result<()> {
+    tune_allocator();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // A windowed build has no console of its own; borrow the parent one for CLI runs.
     if !args.is_empty() {

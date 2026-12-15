@@ -429,5 +429,84 @@ Limiti noti:
   nell'interfaccia e' esplicito;
 - con la modalita spenta il comportamento e la memoria restano quelli di prima
   (canale da un segmento, cronologia del resampler limitata).
-- La build Linux non e' stata eseguita su questa macchina (non c'e' WSL/Docker); le
-  modifiche sono cross-platform e la CI compila e testa anche su Ubuntu.
+- La build Linux non era stata eseguita su questa macchina (non c'e' WSL/Docker);
+  la verifica e' stata fatta il 2026-12-15, vedi la decima parte.
+
+## Aggiornamento 2026-12-15 (decima parte): build Linux verificata
+
+Ambiente: Fedora 45 (KDE Plasma, Wayland), Rust stabile 1.100.1, ALSA + PipeWire.
+
+Correzioni necessarie per compilare e avviare su Linux:
+
+- `am-output/src/alsa_hw.rs` non compilava con `alsa` 0.9: `Format::S24LE3` non
+  esiste (ora `S243LE`, 24 bit impacchettati), `is_running` aveva il receiver
+  sbagliato, `alsa::card::Iter::new()` restituisce gia' l'iteratore,
+  `PCM::hw_free` e `PollDescriptors::default` non esistono nella crate.
+  `probe_formats` ora apre un handle per candidato, perche' la crate non espone
+  `snd_pcm_hw_free`.
+- La chiave dei dispositivi esclusivi era `hw:CARD=<nome>`; `snd_card_get_name`
+  restituisce il nome descrittivo (che puo' contenere spazi), non l'id ALSA.
+  Ora la chiave e' `hw:<indice>`.
+- README: percorso di configurazione Linux corretto in
+  `~/.config/applemusicrust/config.toml`.
+
+Verifica eseguita:
+
+- `cargo build --release -p am-app`: binario ELF x86-64 in
+  `target/release/apple-music-rust`, librerie condivise risolte.
+- `cargo test --workspace`: tutti i test verdi, nessun fallimento.
+- `cargo fmt --all --check`: pulito.
+- Avvio GUI su Wayland: finestra creata e processo vivo fino al timeout.
+- `--devices --exclusive`: cinque card ALSA elencate con chiavi `hw:0`..`hw:4`.
+- `--play-file` in condiviso: il motore avanza a circa 1,0x, zero underrun.
+- `--play-file` in esclusivo su `hw:0` con un WAV 32-bit/48 kHz: sink
+  S32/48 kHz, verdetto `bit_perfect=true`. Il WAV 16-bit viene rifiutato perche'
+  quella card accetta solo S32_LE.
+
+Limiti Linux noti:
+
+- l'esclusiva non ripiega sul formato della card quando il dispositivo non
+  accetta il formato sorgente: l'apertura fallisce e il motore prova il
+  condiviso con la stessa chiave `hw:N`, che il backend condiviso non trova.
+  Servono il ripiego di formato e una chiave valida per il condiviso.
+- Con PipeWire il dispositivo puo' essere occupato (per esempio il FiiO K11):
+  l'esclusiva fallisce con `Device or resource busy`.
+- I formati elencati dal backend condiviso sono quelli del plugin ALSA/CPAL
+  (`default`, `pipewire`), non le capacita' della card.
+
+## Aggiornamento 2026-12-15 (undicesima parte): RAM su Linux e sample rate reale
+
+### Memoria su Linux
+
+- Causa all'epoca, con l'interfaccia Iced: glibc creava un'arena per ciascun worker
+  del suo runtime Tokio (sedici thread) e, superata la soglia dinamica di mmap,
+  non restituiva al sistema i buffer
+  da piu' megabyte dei segmenti Hi-Res. Dopo pochi brani l'RSS del processo arrivava
+  a ~190 MB; un'istanza appena avviata stava a ~44 MB.
+- Correzione: `tune_allocator()` in `am-app` (solo Linux/glibc) chiama `mallopt`
+  prima di creare i runtime: `M_ARENA_MAX=2`, `M_MMAP_THRESHOLD=128 KiB`,
+  `M_TRIM_THRESHOLD=128 KiB`. Su Windows non cambia nulla.
+- Misura con `--play 268443097 --seconds 45` (ALAC 24/192): prima RSS da 92 MB a
+  112 MB durante la riproduzione; dopo 48 MB stabili. GUI appena avviata: ~44 MB
+  RSS, ~8 MB anonimi.
+
+### 48 kHz sul FiiO con EasyEffects/PipeWire
+
+- L'app seleziona il brano ALAC 24/192 e chiede 192000 Hz al sink condiviso; nel
+  log: `sorgente alac 192000 Hz/24 bit | uscita S24 192000 Hz | bit_perfect=false`.
+- Il FiiO restava a 48 kHz perche' il grafo PipeWire stava a 48 kHz: GPU Screen
+  Recorder catturava in continuo il monitor del FiiO con un nodo a 48 kHz
+  (`node.rate=1/48000`). Verificato sul sistema: con `clock.force-rate=192000` il
+  FiiO passa a 192 kHz anche con GSR e EasyEffects attivi; riportando il valore a 0
+  torna a 48 kHz. `force-rate` e' un'impostazione di runtime; per renderla
+  persistente si limita `default.clock.allowed-rates` a `[ 192000 ]` con
+  `default.clock.rate = 192000` (verificato: dopo il reset di `force-rate` il grafo
+  resta a 192000). In alternativa si libera la cattura a 48 kHz.
+- EasyEffects applica un equalizzatore: modifica i campioni, quindi non puo' essere
+  bit-perfect per definizione. L'app lo segnala correttamente (`bit_perfect=false`).
+- L'esclusiva ALSA e' stata verificata a 192 kHz su una card libera con un WAV
+  S32/192 (`bit_perfect=true`); sul FiiO l'apertura fallisce con
+  `Device or resource busy` finche' PipeWire lo tiene aperto (GSR/registrazioni).
+- Uscita pratica: con EasyEffects, per avere 192 kHz fino al DAC serve il grafo a
+  192 kHz (forzato a runtime o liberando la cattura a 48 kHz); per il bit-perfect
+  serve l'esclusiva senza EasyEffects.

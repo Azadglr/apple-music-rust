@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use alsa::pcm::{Access, Format, HwParams, PCM};
-use alsa::{Direction, PollDescriptors, ValueOr};
+use alsa::{Direction, ValueOr};
 
 use super::{
     AudioSink, DeviceFormat, DeviceInfo, OpenMode, OpenRequest, OutputError, Packer, SinkCaps,
@@ -28,7 +28,7 @@ pub fn alsa_format(kind: SampleKind) -> Format {
     match kind {
         SampleKind::U8 => Format::U8,
         SampleKind::S16 => Format::S16LE,
-        SampleKind::S24 => Format::S24LE3,
+        SampleKind::S24 => Format::S243LE,
         SampleKind::S32 => Format::S32LE,
         SampleKind::F32 => Format::FloatLE,
         SampleKind::F64 => Format::Float64LE,
@@ -60,7 +60,7 @@ pub fn open(
             message: format!("{e}"),
         })?;
         hwp.set_channels(u32::from(request.format.channels))
-            .map_err(|e| OutputError::FormatRejected(request.format))?;
+            .map_err(|_| OutputError::FormatRejected(request.format))?;
         // Nearest is only a fallback; `actual_rate` below tells the truth.
         hwp.set_rate(request.format.sample_rate, ValueOr::Nearest)
             .map_err(|_| OutputError::FormatRejected(request.format))?;
@@ -146,7 +146,6 @@ pub fn open(
     Ok(Box::new(AlsaSink {
         format,
         state,
-        card,
         handle: Some(handle),
     }))
 }
@@ -154,7 +153,6 @@ pub fn open(
 pub struct AlsaSink {
     format: DeviceFormat,
     state: Arc<SinkState>,
-    card: String,
     handle: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -181,7 +179,7 @@ impl AudioSink for AlsaSink {
         1024.0 / self.format.sample_rate as f32 * 1000.0
     }
 
-    fn is_running(&mut self) -> bool {
+    fn is_running(&self) -> bool {
         self.state.running.load(Ordering::Relaxed)
     }
 
@@ -225,13 +223,16 @@ impl Drop for AlsaSink {
 /// Lists hardware cards, one entry per card.
 pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
     let mut out = Vec::new();
-    for card in alsa::card::Iter::new().map_err(|e| OutputError::Backend {
-        backend: "alsa",
-        message: format!("{e}"),
-    })? {
+    for card in alsa::card::Iter::new() {
+        let card = card.map_err(|e| OutputError::Backend {
+            backend: "alsa",
+            message: format!("{e}"),
+        })?;
         let name = card.get_name().unwrap_or_default();
         let index = card.get_index();
-        let key = format!("hw:CARD={name}");
+        // `snd_card_get_name` is the descriptive name (it can contain spaces), not
+        // the ALSA card id; the numeric index is always a valid `hw:` selector.
+        let key = format!("hw:{index}");
         out.push(DeviceInfo {
             name: format!("{name} (#{index})"),
             key,
@@ -248,10 +249,9 @@ pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
 /// Probe the formats an `hw:` node accepts, one `hw_params` round per candidate.
 ///
 /// Slow (opens the device), so it is called from the manager, not on a timer.
+/// The `alsa` crate does not expose `snd_pcm_hw_free`, so each candidate opens
+/// its own handle: a handle that already has hw_params cannot be reconfigured.
 pub fn probe_formats(device: &str) -> Vec<DeviceFormat> {
-    let Ok(pcm) = PCM::new(device, Direction::Playback, true) else {
-        return Vec::new();
-    };
     let mut out = Vec::new();
     for kind in [
         SampleKind::S16,
@@ -261,6 +261,9 @@ pub fn probe_formats(device: &str) -> Vec<DeviceFormat> {
     ] {
         for rate in [44_100u32, 48_000, 88_200, 96_000, 176_400, 192_000] {
             for channels in [1u8, 2] {
+                let Ok(pcm) = PCM::new(device, Direction::Playback, true) else {
+                    continue;
+                };
                 let Ok(hwp) = HwParams::any(&pcm) else {
                     continue;
                 };
@@ -282,11 +285,9 @@ pub fn probe_formats(device: &str) -> Vec<DeviceFormat> {
                         out.push(f);
                     }
                 }
-                let _ = pcm.hw_free();
             }
         }
     }
-    let _ = PollDescriptors::default();
     out
 }
 

@@ -2,7 +2,7 @@
 
 Client desktop nativo per Apple Music, scritto in Rust, per Windows e Linux.
 Lossless e Hi-Res Lossless fino a 24-bit/192 kHz, uscita bit-perfect quando il percorso
-audio lo consente, automix con analisi BPM/tonalità, interfaccia Iced.
+audio lo consente, automix con analisi BPM/tonalità e interfaccia desktop `rust-glass`.
 
 > Stato: **alpha funzionante**. Brano intero in streaming a frammenti, lossless e Hi-Res,
 > con uscita bit-perfect verificata su 24-bit/48 kHz e 24-bit/192 kHz. FairPlay è gestito
@@ -66,8 +66,8 @@ I dettagli, le fonti e i limiti sono in [docs/FEASIBILITY.md](docs/FEASIBILITY.m
 
 ## Requisiti
 
-- Rust stabile ≥ 1.82.
-- Windows 10/11 con MSVC, oppure Linux con le dipendenze di compilazione di Iced/ALSA.
+- Rust stabile ≥ 1.90.
+- Windows 10/11 con MSVC, oppure Linux con le dipendenze di compilazione di `rust-glass`/WGPU e ALSA.
   Su Debian/Ubuntu:
 
   ```bash
@@ -106,7 +106,31 @@ terminale nuovo dopo averla aggiunta, oppure usa il percorso completo del binari
 launcher `avvia.cmd` non richiede cargo.
 
 Configurazione: `%APPDATA%\apple-music-rust\AppleMusicRust\config.toml`
-(Windows) o `~/.config/apple-music-rust/config.toml` (Linux).
+(Windows) o `~/.config/applemusicrust/config.toml` (Linux).
+
+### Nota Linux: sample rate, EasyEffects e bit-perfect
+
+In uscita condivisa l'app chiede al backend il sample rate e il formato della
+sorgente, ma il suono passa comunque da PipeWire/PulseAudio. Il rate che arriva al
+DAC dipende da chi gestisce il grafo:
+
+- EasyEffects (o qualunque equalizzatore) modifica i campioni: non può essere
+  bit-perfect per definizione, anche se il grafo resta a 192 kHz. In Diagnostica
+  il verdetto è `non bit-perfect`, con le voci del mixer di sistema e
+  dell'accesso non esclusivo.
+- Un programma che cattura il monitor del DAC, per esempio GPU Screen Recorder,
+  può tenere il grafo a 48 kHz: in quel caso il FiiO mostra 48 kHz anche se il
+  brano è 192 kHz. Per riportare il grafo a 192 kHz si può forzare a runtime con
+  `pw-metadata -n settings 0 clock.force-rate 192000` (vale fino al riavvio di
+  PipeWire), oppure fissarlo in modo persistente in
+  `~/.config/pipewire/pipewire.conf.d/99-samplerate.conf` con
+  `default.clock.rate = 192000` e `default.clock.allowed-rates = [ 192000 ]`
+  (in quel caso tutto l'audio del sistema viene risamplerato a 192 kHz).
+  In alternativa, rimuovi la cattura del monitor dal programma di registrazione.
+- Per il **bit-perfect** serve Uscita esclusiva (Impostazioni → Audio), il
+  dispositivo `hw:` del DAC, volume al 100% e nessun DSP/EQ. Il DAC non deve
+  essere tenuto aperto da PipeWire o da altri programmi, altrimenti l'apertura
+  fallisce con `Device or resource busy`.
 
 ## Accedere all'account
 
@@ -129,7 +153,7 @@ apple-music-rust --whoami            # verifica la sessione
 apple-music-rust --probe <id-brano>  # prova il percorso lossless e misura il PCM
 ```
 
-Da interfaccia: **Account** nella barra laterale, inserisci email e password (e il codice
+Da interfaccia: **Account** nella barra superiore, inserisci email e password (e il codice
 a due fattori se richiesto), premi **Accedi**.
 
 La sessione è salvata in `session.json` nella directory dati con permessi del solo
@@ -156,7 +180,7 @@ crates/
   am-local       scansione e import
   am-meta        tag e artwork
   am-platform    informazioni di piattaforma, media control
-  am-ui          interfaccia Iced
+  am-ui          interfaccia rust-glass; Tokio gestisce i task asincroni
   am-tests       test di integrazione fra crate (scansione → catalogo → motore)
   am-app         binario
 ```

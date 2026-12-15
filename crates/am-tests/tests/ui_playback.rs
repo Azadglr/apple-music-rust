@@ -132,7 +132,7 @@ async fn ui_playback_runs_at_real_time() {
         .await
         .expect("insert");
 
-    // The catalog lookup runs inside an iced task; feed its result directly so the test
+    // The catalog lookup runs inside an async task; feed its result directly so the test
     // can stay synchronous and still exercise the UI's load handling.
     let _ = app.dispatch(Message::LocalPathReady {
         track: Box::new(local_track()),
