@@ -98,6 +98,8 @@ pub struct AlbumResource {
     pub id: String,
     #[serde(default)]
     pub attributes: AlbumAttributes,
+    #[serde(default)]
+    pub relationships: ResourceRelationships,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -136,6 +138,8 @@ pub struct PlaylistResource {
     pub id: String,
     #[serde(default)]
     pub attributes: PlaylistAttributes,
+    #[serde(default)]
+    pub relationships: ResourceRelationships,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -192,6 +196,16 @@ impl<T> Default for ResourceList<T> {
     }
 }
 
+/// Relationships included by Apple's album and playlist detail endpoints.
+///
+/// Apple puts tracks here, not under `attributes`. The latter is still retained in
+/// the resource models because some amp-api responses have historically used it.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ResourceRelationships {
+    pub tracks: ResourceList<SongResource>,
+}
+
 /// Search response: Apple nests per result type.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -237,12 +251,38 @@ pub struct LyricsBody {
 }
 
 impl SongResource {
+    /// Catalog id used by the stream resolver.
+    ///
+    /// Library songs have an `i.*` identifier which the catalog endpoint does not
+    /// understand. Apple includes the corresponding catalog id in `playParams`.
+    pub fn playback_id(&self) -> &str {
+        let is_library = self.id.starts_with("i.")
+            || self.kind.as_deref() == Some("library-songs")
+            || self
+                .attributes
+                .play_params
+                .as_ref()
+                .and_then(|params| params.is_library)
+                .unwrap_or(false);
+        if is_library {
+            if let Some(catalog_id) = self
+                .attributes
+                .play_params
+                .as_ref()
+                .and_then(|params| params.catalog_id.as_deref())
+            {
+                return catalog_id;
+            }
+        }
+        &self.id
+    }
+
     /// Converts to the domain type. `qualities` is left empty: it is measured on
     /// the manifest, not here.
     pub fn to_track(&self) -> Track {
         let a = &self.attributes;
         Track {
-            id: Id::new(self.id.clone()),
+            id: Id::new(self.playback_id()),
             title: a.name.clone(),
             artist: a.artist_name.clone(),
             album: a.album_name.clone(),
@@ -260,6 +300,15 @@ impl SongResource {
 }
 
 impl AlbumResource {
+    /// Included tracks, accepting both Apple's standard shape and the legacy one.
+    pub fn track_list(&self) -> &ResourceList<SongResource> {
+        if self.relationships.tracks.data.is_empty() && !self.attributes.tracks.data.is_empty() {
+            &self.attributes.tracks
+        } else {
+            &self.relationships.tracks
+        }
+    }
+
     pub fn to_album(&self) -> Album {
         let a = &self.attributes;
         Album {
@@ -270,6 +319,17 @@ impl AlbumResource {
             track_count: a.track_count,
             release_date: a.release_date.clone(),
             best_quality: None,
+        }
+    }
+}
+
+impl PlaylistResource {
+    /// Included tracks, accepting both Apple's standard shape and the legacy one.
+    pub fn track_list(&self) -> &ResourceList<SongResource> {
+        if self.relationships.tracks.data.is_empty() && !self.attributes.tracks.data.is_empty() {
+            &self.attributes.tracks
+        } else {
+            &self.relationships.tracks
         }
     }
 }
@@ -342,5 +402,54 @@ mod tests {
         let resp: SearchResponse = serde_json::from_str(r#"{"results":{}}"#).expect("search");
         let body = resp.body();
         assert!(body.songs.is_none());
+    }
+
+    #[test]
+    fn playlist_tracks_come_from_relationships() {
+        let json = r#"{
+          "id": "p.example",
+          "attributes": {"name": "Personal"},
+          "relationships": {
+            "tracks": {
+              "data": [{
+                "id": "i.library",
+                "type": "library-songs",
+                "attributes": {
+                  "name": "Library song",
+                  "artistName": "Artist",
+                  "playParams": {
+                    "id": "i.library",
+                    "catalogId": "123456",
+                    "isLibrary": true
+                  }
+                }
+              }],
+              "next": "/v1/me/library/playlists/p.example/tracks?offset=1"
+            }
+          }
+        }"#;
+        let resource: PlaylistResource = serde_json::from_str(json).expect("playlist");
+        assert_eq!(resource.track_list().data.len(), 1);
+        assert!(resource.track_list().next.is_some());
+        assert_eq!(
+            resource.track_list().data[0].to_track().id.as_str(),
+            "123456"
+        );
+    }
+
+    #[test]
+    fn album_tracks_accept_the_legacy_attribute_shape() {
+        let resource: AlbumResource = serde_json::from_str(
+            r#"{
+              "id": "album",
+              "attributes": {
+                "name": "Album",
+                "tracks": {"data": [{"id": "song", "attributes": {"name": "Song"}}]}
+              }
+            }"#,
+        )
+        .expect("album");
+        assert_eq!(resource.track_list().data.len(), 1);
+        assert_eq!(resource.track_list().data[0].to_track().id.as_str(), "song");
     }
 }

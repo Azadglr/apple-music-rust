@@ -9,15 +9,18 @@
 //!
 //! ## Layout
 //!
-//! A black global navigation bar, frosted sub-navigation and player bar, and
-//! edge-to-edge light and dark content tiles.
+//! Content stays in the foreground while refractive navigation, controls and the
+//! mini player float above it. Wide windows use a glass sidebar; compact windows
+//! use the native liquid tab bar and keep the mini player above it.
 
 mod glass;
 mod task;
+mod theme;
+mod widgets;
 
 pub use task::Task;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -74,6 +77,8 @@ pub struct Services {
     pub events: Mutex<std::sync::mpsc::Receiver<Event>>,
     pub config: Mutex<Config>,
     pub paths: Paths,
+    /// Shared connection pool for artwork downloads.
+    pub artwork_http: reqwest::Client,
     pub platform: PlatformInfo,
     pub key_source: Arc<dyn am_applemusic::KeySource>,
     /// Shared live switch for slow-connection RAM caching, read by every stream.
@@ -83,6 +88,11 @@ pub struct Services {
     pub session: am_applemusic::SessionStore,
     pub storefront: Mutex<am_core::Storefront>,
 }
+
+pub(crate) const ARTWORK_THUMBNAIL_SIZE: u32 = 256;
+pub(crate) const ARTWORK_DETAIL_SIZE: u32 = 512;
+const ARTWORK_DOWNLOAD_CONCURRENCY: usize = 8;
+const ARTWORK_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Screen {
@@ -124,8 +134,24 @@ pub enum Message {
     OpenAlbum(String),
     AlbumLoaded(Result<(Album, Vec<Track>), String>),
     OpenPlaylist(String),
-    PlaylistLoaded(Result<(Playlist, Vec<Track>), String>),
+    PlaylistLoaded {
+        id: String,
+        result: Result<(Playlist, Vec<Track>, Option<String>), String>,
+    },
+    LoadPlaylistPage {
+        id: String,
+        next: String,
+    },
+    PlaylistPageLoaded {
+        id: String,
+        result: Result<(Vec<Track>, Option<String>), String>,
+    },
     PlayTrack(Box<Track>),
+    PlayTracks {
+        tracks: Vec<Track>,
+        start: usize,
+    },
+    QueueAdd(Vec<Track>),
     TrackReady {
         track: Box<Track>,
         source: SourceSlot,
@@ -169,6 +195,7 @@ pub enum Message {
     ImportFolder,
     FolderPicked(Option<PathBuf>),
     FolderChanged(String),
+    PrefetchArtworks(Vec<Artwork>),
     ArtworkLoaded {
         url: String,
         bytes: Vec<u8>,
@@ -225,6 +252,7 @@ pub struct App {
     library: LibrarySnapshot,
     detail_tracks: Vec<Track>,
     detail_title: String,
+    detail_loading: bool,
     queue: Vec<Track>,
     queue_index: usize,
     now: Option<Track>,
@@ -245,6 +273,7 @@ pub struct App {
     devices: Vec<DeviceInfo>,
     lyrics: Vec<am_applemusic::lyrics::LyricLine>,
     artwork_bytes: HashMap<String, Vec<u8>>,
+    artwork_pending: HashSet<String>,
     detail_artwork: Option<Artwork>,
     status: Option<String>,
     error: Option<String>,
@@ -276,6 +305,7 @@ impl App {
             library: LibrarySnapshot::default(),
             detail_tracks: Vec::new(),
             detail_title: String::new(),
+            detail_loading: false,
             queue: Vec::new(),
             queue_index: 0,
             now: None,
@@ -296,6 +326,7 @@ impl App {
             devices: Vec::new(),
             lyrics: Vec::new(),
             artwork_bytes: HashMap::new(),
+            artwork_pending: HashSet::new(),
             detail_artwork: None,
             status: None,
             error: None,
@@ -339,6 +370,10 @@ impl App {
         }
     }
 
+    fn viewing_playlist(&self, id: &str) -> bool {
+        matches!(&self.screen, Screen::Playlist(current) if current == id)
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Navigate(screen) => {
@@ -367,6 +402,7 @@ impl App {
             }
             Message::PlaylistsLoaded(result) => match result {
                 Ok(playlists) => {
+                    tracing::info!(count = playlists.len(), "playlist account caricate");
                     let artworks: Vec<Artwork> = playlists
                         .iter()
                         .filter_map(|playlist| playlist.artwork.clone())
@@ -374,7 +410,10 @@ impl App {
                     self.playlists = playlists;
                     return self.prefetch_artworks(artworks);
                 }
-                Err(error) => self.error = Some(error),
+                Err(error) => {
+                    tracing::error!(%error, "caricamento playlist account fallito");
+                    self.error = Some(error);
+                }
             },
             Message::SearchChanged(value) => self.search = value,
             Message::SearchSubmitted => {
@@ -397,14 +436,23 @@ impl App {
                         .map(|t| t.id.0.clone())
                         .collect();
                     let mut artworks: Vec<Artwork> = results
-                        .albums
+                        .tracks
                         .iter()
-                        .filter_map(|album| album.artwork.clone())
+                        .take(30)
+                        .filter_map(|track| track.artwork.clone())
                         .collect();
+                    artworks.extend(
+                        results
+                            .albums
+                            .iter()
+                            .take(15)
+                            .filter_map(|album| album.artwork.clone()),
+                    );
                     artworks.extend(
                         results
                             .playlists
                             .iter()
+                            .take(10)
                             .filter_map(|playlist| playlist.artwork.clone()),
                     );
                     self.results = Some(results);
@@ -431,6 +479,11 @@ impl App {
             }
             Message::LibraryLoaded(snapshot) => self.library = *snapshot,
             Message::OpenAlbum(id) => {
+                self.detail_loading = true;
+                self.detail_tracks.clear();
+                self.detail_title.clear();
+                self.detail_artwork = None;
+                self.error = None;
                 let catalog = self.services.catalog.clone_refs();
                 return Task::batch([
                     self.navigate(Screen::Album(id.clone())),
@@ -465,33 +518,149 @@ impl App {
             }
             Message::AlbumLoaded(result) => match result {
                 Ok((album, tracks)) => {
+                    self.detail_loading = false;
                     self.detail_title = album.title.clone();
                     self.detail_tracks = tracks;
                     self.detail_artwork = album.artwork.clone();
                     return self.load_artwork(album.artwork.as_ref());
                 }
-                Err(e) => self.error = Some(e),
+                Err(e) => {
+                    self.detail_loading = false;
+                    self.error = Some(e);
+                }
             },
             Message::OpenPlaylist(id) => {
+                tracing::info!(playlist_id = %id, "apertura playlist");
+                self.detail_loading = true;
+                self.detail_tracks.clear();
+                self.detail_artwork = None;
+                self.error = None;
+                let known = self
+                    .playlists
+                    .iter()
+                    .find(|playlist| playlist.id.0 == id)
+                    .or_else(|| {
+                        self.results.as_ref().and_then(|results| {
+                            results
+                                .playlists
+                                .iter()
+                                .find(|playlist| playlist.id.0 == id)
+                        })
+                    });
+                self.detail_title = known
+                    .map(|playlist| playlist.name.clone())
+                    .unwrap_or_else(|| "Playlist".into());
+                self.detail_artwork = known.and_then(|playlist| playlist.artwork.clone());
                 let catalog = self.services.catalog.clone_refs();
+                let result_id = id.clone();
                 return Task::batch([
                     self.navigate(Screen::Playlist(id.clone())),
                     Task::perform(
-                        async move { catalog.apple_playlist(&id).await.map_err(|e| e.to_string()) },
-                        Message::PlaylistLoaded,
+                        async move {
+                            catalog
+                                .apple_playlist_first_page(&id)
+                                .await
+                                .map_err(|e| e.to_string())
+                        },
+                        move |result| Message::PlaylistLoaded {
+                            id: result_id,
+                            result,
+                        },
                     ),
                 ]);
             }
-            Message::PlaylistLoaded(result) => match result {
-                Ok((playlist, tracks)) => {
-                    self.detail_title = playlist.name.clone();
-                    self.detail_tracks = tracks;
-                    self.detail_artwork = playlist.artwork.clone();
-                    return self.load_artwork(playlist.artwork.as_ref());
+            Message::PlaylistLoaded { id, result } => {
+                if !self.viewing_playlist(&id) {
+                    return Task::none();
                 }
-                Err(e) => self.error = Some(e),
-            },
+                match result {
+                    Ok((playlist, tracks, next)) => {
+                        tracing::info!(
+                            playlist_id = %id,
+                            count = tracks.len(),
+                            has_more = next.is_some(),
+                            "prima pagina playlist caricata"
+                        );
+                        self.detail_title = playlist.name.clone();
+                        self.detail_tracks = tracks;
+                        self.detail_artwork = playlist.artwork.clone();
+                        self.detail_loading = next.is_some();
+                        let artwork = self.load_artwork(playlist.artwork.as_ref());
+                        if let Some(next) = next {
+                            return Task::batch([
+                                artwork,
+                                Task::done(Message::LoadPlaylistPage { id, next }),
+                            ]);
+                        }
+                        return artwork;
+                    }
+                    Err(error) => {
+                        self.detail_loading = false;
+                        tracing::error!(playlist_id = %id, %error, "caricamento playlist fallito");
+                        self.error = Some(error);
+                    }
+                }
+            }
+            Message::LoadPlaylistPage { id, next } => {
+                if !self.viewing_playlist(&id) {
+                    return Task::none();
+                }
+                let personal = id.starts_with("p.");
+                let catalog = self.services.catalog.clone_refs();
+                return Task::perform(
+                    async move {
+                        catalog
+                            .apple_playlist_track_page(&next, personal)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    move |result| Message::PlaylistPageLoaded { id, result },
+                );
+            }
+            Message::PlaylistPageLoaded { id, result } => {
+                if !self.viewing_playlist(&id) {
+                    return Task::none();
+                }
+                match result {
+                    Ok((tracks, next)) => {
+                        tracing::info!(
+                            playlist_id = %id,
+                            count = tracks.len(),
+                            has_more = next.is_some(),
+                            "pagina playlist aggiunta"
+                        );
+                        self.detail_tracks.extend(tracks);
+                        self.detail_loading = next.is_some();
+                        if let Some(next) = next {
+                            return Task::done(Message::LoadPlaylistPage { id, next });
+                        }
+                    }
+                    Err(error) => {
+                        self.detail_loading = false;
+                        tracing::error!(playlist_id = %id, %error, "pagina playlist fallita");
+                        self.error = Some(error);
+                    }
+                }
+            }
             Message::PlayTrack(track) => return self.play(*track),
+            Message::PlayTracks { tracks, start } => {
+                if tracks.is_empty() {
+                    return Task::none();
+                }
+                self.queue_index = start.min(tracks.len() - 1);
+                let track = tracks[self.queue_index].clone();
+                self.queue = tracks;
+                return self.play(track);
+            }
+            Message::QueueAdd(tracks) => {
+                let count = tracks.len();
+                self.queue.extend(tracks);
+                self.status = Some(if count == 1 {
+                    "Brano aggiunto alla coda".into()
+                } else {
+                    format!("{count} brani aggiunti alla coda")
+                });
+            }
             Message::TrackReady { track, source } => {
                 if let Some(decoded) = source.take() {
                     self.services.engine.load(decoded, true);
@@ -752,13 +921,16 @@ impl App {
                 );
             }
             Message::FolderPicked(None) => {}
+            Message::PrefetchArtworks(artworks) => return self.prefetch_artworks(artworks),
             Message::ArtworkLoaded { url, bytes } => {
+                self.artwork_pending.remove(&url);
                 if !bytes.is_empty() {
                     self.artwork_bytes.insert(url, bytes);
                 }
             }
             Message::ArtworksLoaded(items) => {
                 for (url, bytes) in items {
+                    self.artwork_pending.remove(&url);
                     if !bytes.is_empty() {
                         self.artwork_bytes.insert(url, bytes);
                     }
@@ -1150,54 +1322,42 @@ impl App {
         let Some(artwork) = artwork else {
             return Task::none();
         };
-        let url = artwork.sized(512);
-        if self.artwork_bytes.contains_key(&url) {
+        let url = artwork.sized(ARTWORK_DETAIL_SIZE);
+        if self.artwork_bytes.contains_key(&url) || self.artwork_pending.contains(&url) {
             return Task::none();
         }
-        Task::perform(
-            async move {
-                let bytes = match reqwest::get(&url).await {
-                    Ok(response) => response
-                        .bytes()
-                        .await
-                        .map(|b| b.to_vec())
-                        .unwrap_or_default(),
-                    Err(_) => Vec::new(),
-                };
-                (url, bytes)
-            },
-            |(url, bytes)| Message::ArtworkLoaded { url, bytes },
-        )
+        self.artwork_pending.insert(url.clone());
+        let client = self.services.artwork_http.clone();
+        Task::perform(download_artwork(client, url), |(url, bytes)| {
+            Message::ArtworkLoaded { url, bytes }
+        })
     }
 
     /// Loads many thumbnails at once after a search or a playlist refresh.
     fn prefetch_artworks(&mut self, artworks: Vec<Artwork>) -> Task<Message> {
-        let mut urls: Vec<String> = artworks
+        let mut unique = HashSet::new();
+        let urls: Vec<String> = artworks
             .iter()
-            .map(|artwork| artwork.sized(512))
-            .filter(|url| !self.artwork_bytes.contains_key(url))
+            .map(|artwork| artwork.sized(ARTWORK_THUMBNAIL_SIZE))
+            .filter(|url| {
+                !self.artwork_bytes.contains_key(url)
+                    && !self.artwork_pending.contains(url)
+                    && unique.insert(url.clone())
+            })
             .collect();
-        urls.sort();
-        urls.dedup();
         if urls.is_empty() {
             return Task::none();
         }
-        Task::perform(
-            async move {
-                let mut loaded = Vec::new();
-                for url in urls {
-                    if let Ok(response) = reqwest::get(&url).await {
-                        if let Ok(bytes) = response.bytes().await {
-                            if !bytes.is_empty() {
-                                loaded.push((url, bytes.to_vec()));
-                            }
-                        }
-                    }
-                }
-                loaded
-            },
-            Message::ArtworksLoaded,
-        )
+        self.artwork_pending.extend(urls.iter().cloned());
+        let client = self.services.artwork_http.clone();
+        use futures_util::StreamExt;
+        let downloads = futures_util::stream::iter(urls.into_iter().map(move |url| {
+            let client = client.clone();
+            download_artwork(client, url)
+        }))
+        .buffer_unordered(ARTWORK_DOWNLOAD_CONCURRENCY)
+        .map(|(url, bytes)| Message::ArtworkLoaded { url, bytes });
+        Task::stream(downloads)
     }
 
     /// Sends a message through the real update loop, for tests and automation.
@@ -1214,6 +1374,29 @@ impl App {
     pub fn transport_state(&self) -> Transport {
         self.transport
     }
+}
+
+/// Fetches one image without allowing a stalled CDN connection to occupy a worker
+/// forever. Failures leave the existing placeholder in place and are retried on the
+/// next explicit load instead of poisoning the cache.
+async fn download_artwork(client: reqwest::Client, url: String) -> (String, Vec<u8>) {
+    let result = tokio::time::timeout(ARTWORK_DOWNLOAD_TIMEOUT, async {
+        let response = client.get(&url).send().await?.error_for_status()?;
+        response.bytes().await
+    })
+    .await;
+    let bytes = match result {
+        Ok(Ok(bytes)) => bytes.to_vec(),
+        Ok(Err(error)) => {
+            tracing::debug!(%url, error = %am_core::error_chain(&error), "artwork download failed");
+            Vec::new()
+        }
+        Err(_) => {
+            tracing::debug!(%url, "artwork download timed out");
+            Vec::new()
+        }
+    };
+    (url, bytes)
 }
 
 /// Maps the configured profile string.

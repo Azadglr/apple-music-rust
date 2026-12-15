@@ -350,6 +350,10 @@ fn main() -> Result<()> {
         events: parking_lot::Mutex::new(events),
         config: parking_lot::Mutex::new(config),
         paths,
+        artwork_http: reqwest::Client::builder()
+            .pool_max_idle_per_host(8)
+            .build()
+            .context("cannot create the artwork HTTP client")?,
         platform: am_platform::PlatformInfo::current(),
         key_source,
         ram_cache,
@@ -359,6 +363,7 @@ fn main() -> Result<()> {
     });
 
     let result = am_ui::run(services);
+    tracing::info!(?result, "UI returned");
     engine.shutdown();
     result.map_err(|e| anyhow::anyhow!("ui: {e}"))
 }

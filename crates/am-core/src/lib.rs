@@ -391,6 +391,25 @@ pub fn parse_group_numeric(part: &str) -> Option<u32> {
     part.parse::<u32>().ok()
 }
 
+/// Formats an error and its immediate causes without hiding TLS/proxy failures.
+///
+/// Kept transport-agnostic so every crate can show the same actionable message.
+pub fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut message = error.to_string();
+    let mut source = error.source();
+    let mut depth = 0;
+    while let Some(cause) = source {
+        message.push_str(": ");
+        message.push_str(&cause.to_string());
+        source = cause.source();
+        depth += 1;
+        if depth == 4 {
+            break;
+        }
+    }
+    message
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

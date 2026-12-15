@@ -15,6 +15,7 @@
 //! a token refresh once, and 404 is returned as-is because it usually means "not
 //! licensed in this storefront".
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -343,15 +344,18 @@ impl AppleClient {
                 &format!("/v1/catalog/{sf}/albums/{id}"),
                 &[
                     ("include", "tracks".to_string()),
+                    ("limit[tracks]", "100".to_string()),
                     ("l", self.config.language.clone()),
                 ],
                 false,
                 None,
             )
             .await?;
-        list.data
+        let resource = list
+            .data
             .pop()
-            .ok_or_else(|| AppleError::NoRendition(id.to_string()))
+            .ok_or_else(|| AppleError::NoRendition(id.to_string()))?;
+        self.with_all_album_tracks(resource).await
     }
 
     pub async fn artist(&self, id: &str) -> Result<ArtistResource> {
@@ -385,6 +389,17 @@ impl AppleClient {
     }
 
     pub async fn playlist(&self, id: &str) -> Result<PlaylistResource> {
+        let resource = self.playlist_first_page(id).await?;
+        self.with_all_playlist_tracks(resource, is_library_playlist_id(id))
+            .await
+    }
+
+    /// First page of a catalog or personal playlist. The UI uses this to show tracks
+    /// immediately instead of waiting for every page of a large playlist.
+    pub async fn playlist_first_page(&self, id: &str) -> Result<PlaylistResource> {
+        if is_library_playlist_id(id) {
+            return self.library_playlist_first_page(id).await;
+        }
         let sf = self.config.storefront.0.clone();
         let mut list: crate::model::ResourceList<PlaylistResource> = self
             .request(
@@ -392,15 +407,101 @@ impl AppleClient {
                 &format!("/v1/catalog/{sf}/playlists/{id}"),
                 &[
                     ("include", "tracks".to_string()),
+                    ("limit[tracks]", "100".to_string()),
                     ("l", self.config.language.clone()),
                 ],
                 false,
                 None,
             )
             .await?;
-        list.data
+        let resource = list
+            .data
             .pop()
-            .ok_or_else(|| AppleError::NoRendition(id.to_string()))
+            .ok_or_else(|| AppleError::NoRendition(id.to_string()))?;
+        Ok(resource)
+    }
+
+    /// One of the signed-in account's own playlists, including every track page.
+    pub async fn library_playlist(&self, id: &str) -> Result<PlaylistResource> {
+        let resource = self.library_playlist_first_page(id).await?;
+        self.with_all_playlist_tracks(resource, true).await
+    }
+
+    async fn library_playlist_first_page(&self, id: &str) -> Result<PlaylistResource> {
+        let mut list: crate::model::ResourceList<PlaylistResource> = self
+            .request(
+                Method::GET,
+                &format!("/v1/me/library/playlists/{id}"),
+                &[
+                    ("include", "tracks".to_string()),
+                    ("limit[tracks]", "100".to_string()),
+                    ("l", self.config.language.clone()),
+                ],
+                true,
+                None,
+            )
+            .await?;
+        let resource = list
+            .data
+            .pop()
+            .ok_or_else(|| AppleError::NoRendition(id.to_string()))?;
+        Ok(resource)
+    }
+
+    /// One relative `next` page returned by a playlist relationship.
+    pub async fn playlist_track_page(
+        &self,
+        next: &str,
+        needs_account: bool,
+    ) -> Result<crate::model::ResourceList<SongResource>> {
+        self.request(Method::GET, next, &[], needs_account, None)
+            .await
+    }
+
+    async fn with_all_album_tracks(&self, mut resource: AlbumResource) -> Result<AlbumResource> {
+        let tracks = self
+            .fetch_track_pages(resource.track_list().clone(), false)
+            .await?;
+        resource.relationships.tracks = tracks;
+        Ok(resource)
+    }
+
+    async fn with_all_playlist_tracks(
+        &self,
+        mut resource: PlaylistResource,
+        needs_account: bool,
+    ) -> Result<PlaylistResource> {
+        let tracks = self
+            .fetch_track_pages(resource.track_list().clone(), needs_account)
+            .await?;
+        resource.relationships.tracks = tracks;
+        Ok(resource)
+    }
+
+    /// Follows Apple's relative `next` links without dropping tracks after the first
+    /// hundred. A repeated link is ignored rather than spinning forever on a bad proxy.
+    async fn fetch_track_pages(
+        &self,
+        first: crate::model::ResourceList<SongResource>,
+        needs_account: bool,
+    ) -> Result<crate::model::ResourceList<SongResource>> {
+        let mut result = crate::model::ResourceList {
+            data: first.data,
+            next: None,
+            href: first.href,
+        };
+        let mut next = first.next;
+        let mut seen = HashSet::new();
+        while let Some(path) = next {
+            if !seen.insert(path.clone()) {
+                tracing::warn!(%path, "Apple playlist pagination loop ignored");
+                break;
+            }
+            let page = self.playlist_track_page(&path, needs_account).await?;
+            result.data.extend(page.data);
+            next = page.next;
+        }
+        Ok(result)
     }
 
     /// Personalized recommendations (needs the account cookie).
@@ -487,6 +588,10 @@ impl AppleClient {
     }
 }
 
+fn is_library_playlist_id(id: &str) -> bool {
+    id.starts_with("p.")
+}
+
 async fn decode<T: DeserializeOwned>(response: Response) -> Result<T> {
     let bytes = response.bytes().await?;
     Ok(serde_json::from_slice(&bytes)?)
@@ -519,8 +624,87 @@ mod tests {
     }
 
     #[test]
+    fn personal_playlist_ids_are_not_catalog_ids() {
+        assert!(is_library_playlist_id("p.8Wx6L7ZUM0b8WRr"));
+        assert!(!is_library_playlist_id("pl.u-example"));
+    }
+
+    #[test]
     fn missing_user_token_is_reported() {
         let client = AppleClient::new(ClientConfig::default()).expect("client");
         assert!(client.headers(true).is_err());
+    }
+
+    #[tokio::test]
+    async fn personal_playlist_uses_library_api_and_follows_track_pages() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server");
+        let address = listener.local_addr().expect("server address");
+        let bodies = vec![
+            serde_json::json!({
+                "data": [{
+                    "id": "p.1",
+                    "attributes": {"name": "Personal"},
+                    "relationships": {"tracks": {
+                        "data": [{
+                            "id": "i.one",
+                            "type": "library-songs",
+                            "attributes": {
+                                "name": "One",
+                                "playParams": {"catalogId": "101", "isLibrary": true}
+                            }
+                        }],
+                        "next": "/v1/me/library/playlists/p.1/tracks?offset=1"
+                    }}
+                }]
+            })
+            .to_string(),
+            serde_json::json!({
+                "data": [{"id": "102", "attributes": {"name": "Two"}}]
+            })
+            .to_string(),
+        ];
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for body in bodies {
+                let (mut socket, _) = listener.accept().await.expect("connection");
+                let mut buffer = [0u8; 4096];
+                let read = socket.read(&mut buffer).await.expect("request");
+                let request = String::from_utf8_lossy(&buffer[..read]);
+                requests.push(request.lines().next().unwrap_or_default().to_string());
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("response");
+            }
+            requests
+        });
+
+        let client = AppleClient::new(ClientConfig {
+            host: format!("http://{address}"),
+            timeout: Duration::from_secs(2),
+            ..ClientConfig::default()
+        })
+        .expect("client");
+        client.set_credentials(Credentials::new("developer"));
+        client.set_user_token("user");
+        let playlist = client.playlist("p.1").await.expect("playlist");
+        let tracks = playlist.track_list();
+        assert_eq!(tracks.data.len(), 2);
+        assert_eq!(tracks.data[0].to_track().id.as_str(), "101");
+        assert_eq!(tracks.data[1].to_track().id.as_str(), "102");
+        assert!(tracks.next.is_none());
+
+        let requests = server.await.expect("server task");
+        assert!(requests[0].starts_with("GET /v1/me/library/playlists/p.1?"));
+        assert!(requests[1].starts_with("GET /v1/me/library/playlists/p.1/tracks?offset=1 "));
     }
 }

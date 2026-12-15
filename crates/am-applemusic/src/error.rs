@@ -4,7 +4,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum AppleError {
-    #[error("http: {0}")]
+    #[error("http: {}", am_core::error_chain(.0))]
     Http(#[from] reqwest::Error),
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),

@@ -655,6 +655,7 @@ impl Packer for MixerPacker {
         // position tracks the audio instead of the resampler's backlog.
         let audible = (produced as f64 * ratio).round() as i64;
         let delta = audible - got as i64;
+        #[allow(deprecated)]
         let _ = deck
             .consumed
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {

@@ -19,6 +19,7 @@ am-platform.workspace = true
 am-applemusic.workspace = true
 async-trait.workspace = true
 parking_lot.workspace = true
+reqwest.workspace = true
 hound.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

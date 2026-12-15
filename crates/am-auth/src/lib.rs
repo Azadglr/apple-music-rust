@@ -50,7 +50,7 @@ pub enum AuthError {
 
 impl From<reqwest::Error> for AuthError {
     fn from(error: reqwest::Error) -> Self {
-        AuthError::Transport(error.to_string())
+        AuthError::Transport(am_core::error_chain(&error))
     }
 }
 

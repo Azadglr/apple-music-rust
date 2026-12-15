@@ -226,8 +226,7 @@ impl Catalog {
         let resource = apple.album(id).await?;
         let album = resource.to_album();
         let tracks = resource
-            .attributes
-            .tracks
+            .track_list()
             .data
             .iter()
             .map(|s| s.to_track())
@@ -267,25 +266,41 @@ impl Catalog {
     ) -> Result<(am_core::Playlist, Vec<Track>), CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         let resource = apple.playlist(id).await?;
-        let playlist = am_core::Playlist {
-            id: Id::new(resource.id.clone()),
-            name: resource.attributes.name.clone(),
-            description: resource
-                .attributes
-                .description
-                .as_ref()
-                .map(|d| d.text().to_string()),
-            artwork: resource.attributes.artwork.as_ref().map(|a| a.to_artwork()),
-            track_count: resource.attributes.track_count,
-        };
+        let playlist = playlist_from_resource(&resource);
         let tracks = resource
-            .attributes
-            .tracks
+            .track_list()
             .data
             .iter()
             .map(|s| s.to_track())
             .collect();
         Ok((playlist, tracks))
+    }
+
+    /// First hundred tracks and the following page, for progressive display.
+    pub async fn apple_playlist_first_page(
+        &self,
+        id: &str,
+    ) -> Result<(am_core::Playlist, Vec<Track>, Option<String>), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let resource = apple.playlist_first_page(id).await?;
+        let playlist = playlist_from_resource(&resource);
+        let page = resource.track_list();
+        let tracks = page.data.iter().map(|song| song.to_track()).collect();
+        let next = page.next.clone();
+        Ok((playlist, tracks, next))
+    }
+
+    /// A following track page. `personal` selects the account credentials required
+    /// by library playlists; catalog playlists use the public developer token.
+    pub async fn apple_playlist_track_page(
+        &self,
+        next: &str,
+        personal: bool,
+    ) -> Result<(Vec<Track>, Option<String>), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let page = apple.playlist_track_page(next, personal).await?;
+        let tracks = page.data.iter().map(|song| song.to_track()).collect();
+        Ok((tracks, page.next))
     }
 
     /// Favourites of one kind, local only. Apple favourites are mirrored by the caller.
@@ -338,6 +353,20 @@ impl Catalog {
             })
             .collect();
         Ok(am_applemusic::lyrics::to_lrc(&lines))
+    }
+}
+
+fn playlist_from_resource(resource: &am_applemusic::PlaylistResource) -> am_core::Playlist {
+    am_core::Playlist {
+        id: Id::new(resource.id.clone()),
+        name: resource.attributes.name.clone(),
+        description: resource
+            .attributes
+            .description
+            .as_ref()
+            .map(|d| d.text().to_string()),
+        artwork: resource.attributes.artwork.as_ref().map(|a| a.to_artwork()),
+        track_count: resource.attributes.track_count,
     }
 }
 

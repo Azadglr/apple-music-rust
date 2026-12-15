@@ -64,6 +64,7 @@ async fn services(dir: &std::path::Path) -> Arc<Services> {
             artwork_cache: dir.join("artwork"),
             token_cache: dir.join("tokens"),
         },
+        artwork_http: reqwest::Client::new(),
         platform: PlatformInfo::current(),
         key_source: Arc::new(NoKeySource),
         ram_cache: Arc::new(am_applemusic::RamCachePolicy::new(false)),
