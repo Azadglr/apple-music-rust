@@ -57,6 +57,10 @@ pub enum Event {
     },
     /// The active track finished.
     TrackEnded,
+    /// The current track cannot be opened or decoded; another one may still play.
+    TrackFailed(String),
+    /// The output device refused the stream or went away; retrying is pointless.
+    OutputFailed(String),
     /// Non-fatal problem worth surfacing.
     Warning(String),
     /// Live numbers for the diagnostics panel.
@@ -229,6 +233,8 @@ pub struct Deck {
     label: String,
     /// Set once the deck end has been reported upward.
     reported: AtomicBool,
+    /// Why decoding stopped early, when it did.
+    failure: Arc<Mutex<Option<String>>>,
 }
 
 impl Deck {
@@ -241,8 +247,11 @@ impl Deck {
         let consumed = Arc::new(AtomicU64::new(0));
         let seek_request = Arc::new(Mutex::new(None));
 
+        let failure = Arc::new(Mutex::new(None));
+
         let r = ring.clone();
         let f = finished.clone();
+        let broken = failure.clone();
         let s = seek_request.clone();
         let handle = std::thread::Builder::new()
             .name("audio-decode".into())
@@ -289,6 +298,7 @@ impl Deck {
                         }
                         Err(e) => {
                             tracing::warn!(%e, "decode error");
+                            *broken.lock() = Some(e.to_string());
                             f.store(true, Ordering::Release);
                             break;
                         }
@@ -306,6 +316,7 @@ impl Deck {
             handle: Mutex::new(handle),
             label,
             reported: AtomicBool::new(false),
+            failure,
         })
     }
 
@@ -823,7 +834,7 @@ fn control_loop(
             Ok(Command::LoadFile(path, autoplay)) => match FileTrackSource::open(&path) {
                 Ok(src) => load_deck(Box::new(src), &mut ctl, &events, autoplay),
                 Err(e) => {
-                    let _ = events.send(Event::Error(e.to_string()));
+                    let _ = events.send(Event::TrackFailed(e.to_string()));
                 }
             },
             Ok(Command::LoadSource(source, autoplay)) => {
@@ -924,7 +935,7 @@ fn control_loop(
 fn report_position(ctl: &mut Control, events: &Sender<Event>) {
     let error = ctl.sink.as_ref().and_then(|sink| sink.last_error());
     if error.is_some() && error != ctl.last_sink_error {
-        let _ = events.send(Event::Error(error.clone().unwrap_or_default()));
+        let _ = events.send(Event::OutputFailed(error.clone().unwrap_or_default()));
         ctl.last_sink_error = error;
     }
     let m = ctl.mixer.lock();
@@ -933,7 +944,10 @@ fn report_position(ctl: &mut Control, events: &Sender<Event>) {
         && deck.buffered_frames() == 0
         && !deck.reported.swap(true, Ordering::AcqRel)
     {
-        let _ = events.send(Event::TrackEnded);
+        let _ = events.send(match deck.failure.lock().clone() {
+            Some(reason) => Event::TrackFailed(reason),
+            None => Event::TrackEnded,
+        });
     }
     let rate = u64::from(deck.quality.sample_rate);
     let position_ms = deck.position_frames() * 1000 / rate.max(1);
@@ -1077,7 +1091,7 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
                     return;
                 }
             }
-            let _ = events.send(Event::Error(e.to_string()));
+            let _ = events.send(Event::OutputFailed(e.to_string()));
         }
     }
 }
@@ -1370,5 +1384,53 @@ mod tests {
             .resampler
             .history_frames();
         assert!(history <= 512, "resampler retained {history} source frames");
+    }
+
+    /// Source whose very first read hits a corrupt packet.
+    struct CorruptSource;
+
+    impl TrackSource for CorruptSource {
+        fn describe(&self) -> String {
+            "corrupt".into()
+        }
+
+        fn quality(&self) -> SourceQuality {
+            PatternSource::new(Vec::new()).quality
+        }
+
+        fn duration(&self) -> Option<Duration> {
+            None
+        }
+
+        fn read(&mut self, _out: &mut [u8]) -> Result<usize> {
+            Err(crate::error::EngineError::Decode("corrupt packet".into()))
+        }
+
+        fn seek(&mut self, _to: Duration) -> Result<()> {
+            Ok(())
+        }
+
+        fn is_exhausted(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn a_decode_error_is_not_reported_as_the_end_of_the_track() {
+        let (engine, events) = Engine::spawn(EngineConfig::default()).expect("engine");
+        engine.load(Box::new(CorruptSource), true);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match events.recv_timeout(left).expect("no end-of-deck event") {
+                Event::TrackFailed(reason) => {
+                    assert!(reason.contains("corrupt packet"), "{reason}");
+                    break;
+                }
+                Event::TrackEnded => panic!("decode error reported as a normal end"),
+                _ => {}
+            }
+        }
+        engine.shutdown();
     }
 }

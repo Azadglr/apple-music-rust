@@ -6,13 +6,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use am_audio::{Engine, EngineConfig};
+use am_audio::{Engine, EngineConfig, Event, Transport};
 use am_catalog::Catalog;
 use am_config::{Config, Paths};
 use am_core::{SourceQuality, Track};
 use am_db::Db;
 use am_platform::PlatformInfo;
-use am_ui::{App, Message, Services};
+use am_ui::{App, Message, Services, Task};
 
 struct NoKeySource;
 
@@ -231,4 +231,186 @@ async fn control_messages_stay_responsive() {
         average < Duration::from_millis(20),
         "dispatch lento: {average:?}"
     );
+}
+
+/// Services whose engine events are written by the test, plus two tracks in the catalog.
+async fn scripted_services(
+    dir: &std::path::Path,
+) -> (Arc<Services>, std::sync::mpsc::Sender<Event>) {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mut services = Arc::try_unwrap(services(dir).await)
+        .ok()
+        .expect("unshared services");
+    services.events = parking_lot::Mutex::new(receiver);
+    for id in [1, 2] {
+        let wav = dir.join(format!("{id}.wav"));
+        write_stereo_wav(&wav, 480);
+        services
+            .catalog
+            .db()
+            .upsert_local_track(&am_db::LocalTrack {
+                id,
+                path: wav.display().to_string(),
+                title: "t".into(),
+                artist: "a".into(),
+                album: "b".into(),
+                album_artist: None,
+                track_number: None,
+                disc_number: None,
+                year: None,
+                genre: None,
+                duration_ms: Some(10),
+                codec: am_core::Codec::Pcm,
+                sample_kind: am_core::SampleKind::S16,
+                sample_rate: 48_000,
+                channels: 2,
+                bitrate: None,
+                size_bytes: 100,
+            })
+            .await
+            .expect("insert");
+    }
+    (Arc::new(services), sender)
+}
+
+fn queued(id: u32) -> Track {
+    Track {
+        id: am_core::Id::new(format!("local:{id}")),
+        ..local_track()
+    }
+}
+
+fn play_tracks(app: &mut App, ids: &[u32]) {
+    let _ = app.dispatch(Message::PlayTracks {
+        tracks: ids.iter().copied().map(queued).collect(),
+        start: 0,
+    });
+}
+
+async fn messages(task: Task<Message>) -> Vec<Message> {
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    task.spawn(sender);
+    let mut out = Vec::new();
+    while let Some(message) = receiver.recv().await {
+        out.push(message);
+    }
+    out
+}
+
+fn loads(messages: &[Message], wanted: &str) -> bool {
+    messages.iter().any(|message| {
+        matches!(message, Message::LocalPathReady { track, .. } if track.id.as_str() == wanted)
+    })
+}
+
+#[tokio::test]
+async fn track_end_starts_the_next_queued_track() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (services, _events) = scripted_services(dir.path()).await;
+    let (mut app, _task) = App::new(services);
+    play_tracks(&mut app, &[1, 2]);
+
+    let task = app.dispatch(Message::Engine(Event::TrackEnded));
+
+    assert_eq!(app.queue_index(), 1);
+    assert!(loads(&messages(task).await, "local:2"));
+}
+
+#[tokio::test]
+async fn tick_keeps_the_tasks_started_by_engine_events() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (services, events) = scripted_services(dir.path()).await;
+    let (mut app, _task) = App::new(services);
+    play_tracks(&mut app, &[1, 2]);
+    events.send(Event::TrackEnded).expect("event");
+
+    let task = app.dispatch(Message::Tick);
+
+    assert!(loads(&messages(task).await, "local:2"));
+}
+
+#[tokio::test]
+async fn repeat_one_restarts_and_the_end_of_the_queue_stops() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (services, _events) = scripted_services(dir.path()).await;
+    let (mut app, _task) = App::new(services);
+    play_tracks(&mut app, &[1]);
+    let _ = app.dispatch(Message::CycleRepeat);
+    let _ = app.dispatch(Message::CycleRepeat);
+
+    let task = app.dispatch(Message::Engine(Event::TrackEnded));
+    assert_eq!(app.queue_index(), 0);
+    assert!(loads(&messages(task).await, "local:1"));
+
+    let _ = app.dispatch(Message::CycleRepeat);
+    let task = app.dispatch(Message::Engine(Event::TrackEnded));
+    assert_eq!(app.transport_state(), Transport::Ended);
+    assert!(messages(task).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_track_is_skipped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (services, _events) = scripted_services(dir.path()).await;
+    let (mut app, _task) = App::new(services);
+    play_tracks(&mut app, &[1, 2]);
+
+    let task = app.dispatch(Message::Engine(Event::TrackFailed("bad frame".into())));
+
+    assert_eq!(app.queue_index(), 1);
+    assert!(app.error_message().expect("error").contains("bad frame"));
+    assert!(loads(&messages(task).await, "local:2"));
+}
+
+#[tokio::test]
+async fn a_track_that_cannot_be_resolved_is_skipped_once() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (services, _events) = scripted_services(dir.path()).await;
+    let (mut app, _task) = App::new(services);
+    play_tracks(&mut app, &[1, 2, 1]);
+    let failed = || Message::TrackFailed {
+        track: Box::new(queued(1)),
+        error: "no rendition".into(),
+    };
+
+    let _ = app.dispatch(failed());
+    assert_eq!(app.queue_index(), 1);
+
+    // A late answer for a track that is no longer current changes nothing.
+    let _ = app.dispatch(failed());
+    assert_eq!(app.queue_index(), 1);
+}
+
+#[tokio::test]
+async fn repeated_failures_stop_playback() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (services, _events) = scripted_services(dir.path()).await;
+    let (mut app, _task) = App::new(services);
+    play_tracks(&mut app, &[1, 2, 1, 2, 1, 2]);
+
+    for _ in 0..3 {
+        let _ = app.dispatch(Message::Engine(Event::TrackFailed("bad frame".into())));
+    }
+    assert_eq!(app.queue_index(), 3);
+    let task = app.dispatch(Message::Engine(Event::TrackFailed("bad frame".into())));
+
+    assert_eq!(app.queue_index(), 3);
+    assert_eq!(app.transport_state(), Transport::Idle);
+    assert!(app.error_message().expect("error").contains("interrotta"));
+    assert!(messages(task).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_output_failure_stops_without_skipping() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (services, _events) = scripted_services(dir.path()).await;
+    let (mut app, _task) = App::new(services);
+    play_tracks(&mut app, &[1, 2]);
+
+    let task = app.dispatch(Message::Engine(Event::OutputFailed("device gone".into())));
+
+    assert_eq!(app.queue_index(), 0);
+    assert_eq!(app.transport_state(), Transport::Idle);
+    assert!(app.error_message().expect("error").contains("device gone"));
+    assert!(messages(task).await.is_empty());
 }

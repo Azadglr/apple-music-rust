@@ -242,6 +242,9 @@ pub struct LibrarySnapshot {
     pub local_folders: Vec<String>,
 }
 
+/// Failed tracks skipped in a row before playback stops.
+const MAX_CONSECUTIVE_SKIPS: u32 = 3;
+
 pub struct App {
     services: Arc<Services>,
     screen: Screen,
@@ -255,6 +258,8 @@ pub struct App {
     detail_loading: bool,
     queue: Vec<Track>,
     queue_index: usize,
+    /// Failed tracks skipped since one last played to its end or was chosen by hand.
+    skipped: u32,
     now: Option<Track>,
     transport: Transport,
     position_ms: u64,
@@ -308,6 +313,7 @@ impl App {
             detail_loading: false,
             queue: Vec::new(),
             queue_index: 0,
+            skipped: 0,
             now: None,
             transport: Transport::Idle,
             position_ms: 0,
@@ -642,11 +648,15 @@ impl App {
                     }
                 }
             }
-            Message::PlayTrack(track) => return self.play(*track),
+            Message::PlayTrack(track) => {
+                self.skipped = 0;
+                return self.play(*track);
+            }
             Message::PlayTracks { tracks, start } => {
                 if tracks.is_empty() {
                     return Task::none();
                 }
+                self.skipped = 0;
                 self.queue_index = start.min(tracks.len() - 1);
                 let track = tracks[self.queue_index].clone();
                 self.queue = tracks;
@@ -676,7 +686,10 @@ impl App {
                 self.position_ms = 0;
             }
             Message::TrackFailed { track, error } => {
-                self.error = Some(format!("{}: {error}", track.title));
+                // A late answer for a track the user already left changes nothing.
+                if self.now.as_ref().is_some_and(|now| now.id == track.id) {
+                    return self.skip_failed(&error);
+                }
             }
             Message::TogglePlay => match self.transport {
                 Transport::Playing => {
@@ -686,12 +699,14 @@ impl App {
             },
             Message::Pause => self.services.engine.pause(),
             Message::Next => {
+                self.skipped = 0;
                 self.queue_index = (self.queue_index + 1).min(self.queue.len().saturating_sub(1));
                 if let Some(next) = self.queue.get(self.queue_index).cloned() {
                     return self.play(next);
                 }
             }
             Message::Previous => {
+                self.skipped = 0;
                 self.queue_index = self.queue_index.saturating_sub(1);
                 if let Some(previous) = self.queue.get(self.queue_index).cloned() {
                     return self.play(previous);
@@ -1200,26 +1215,67 @@ impl App {
                     volume,
                 });
             }
-            Event::TrackEnded => match self.repeat {
-                Repeat::One => match self.now.clone() {
-                    Some(track) => return self.play(track),
-                    None => return Task::none(),
-                },
-                _ => {
-                    if self.queue_index + 1 < self.queue.len() {
-                        self.queue_index += 1;
-                        if let Some(next) = self.queue.get(self.queue_index).cloned() {
-                            return self.play(next);
+            Event::TrackEnded => {
+                self.skipped = 0;
+                match self.repeat {
+                    Repeat::One => match self.now.clone() {
+                        Some(track) => return self.play(track),
+                        None => return Task::none(),
+                    },
+                    _ => {
+                        if self.queue_index + 1 < self.queue.len() {
+                            self.queue_index += 1;
+                            if let Some(next) = self.queue.get(self.queue_index).cloned() {
+                                return self.play(next);
+                            }
+                        } else {
+                            self.transport = Transport::Ended;
                         }
-                    } else {
-                        self.transport = Transport::Ended;
                     }
                 }
-            },
+            }
             Event::Warning(text) => self.status = Some(text),
             Event::Error(text) => self.error = Some(text),
+            Event::TrackFailed(reason) => return self.skip_failed(&reason),
+            Event::OutputFailed(reason) => {
+                tracing::warn!(%reason, "uscita audio non disponibile");
+                self.error = Some(reason);
+                self.stop_playback();
+            }
         }
         Task::none()
+    }
+
+    /// Moves past the current track after it failed, giving up after
+    /// [`MAX_CONSECUTIVE_SKIPS`] so a systematic fault cannot run down the queue.
+    fn skip_failed(&mut self, reason: &str) -> Task<Message> {
+        let Some(track) = self.now.clone() else {
+            self.error = Some(reason.to_string());
+            return Task::none();
+        };
+        tracing::warn!(track_id = %track.id.0, %reason, "brano non riproducibile");
+        self.error = Some(format!("{}: {reason}", track.title));
+        if self.skipped < MAX_CONSECUTIVE_SKIPS {
+            if let Some(next) = self.queue.get(self.queue_index + 1).cloned() {
+                self.skipped += 1;
+                self.queue_index += 1;
+                return self.play(next);
+            }
+        } else {
+            self.error = Some(format!(
+                "Riproduzione interrotta: troppi brani non riproducibili di seguito. {}: {reason}",
+                track.title
+            ));
+        }
+        self.skipped = 0;
+        self.stop_playback();
+        Task::none()
+    }
+
+    /// Stops the engine and leaves the queue where it is.
+    fn stop_playback(&mut self) {
+        self.services.engine.stop();
+        self.transport = Transport::Idle;
     }
 
     /// Starts a track, resolving an Apple stream first when needed.
@@ -1380,6 +1436,21 @@ impl App {
     /// Current position in milliseconds (scrub cursor included).
     pub fn position(&self) -> u64 {
         self.position_ms()
+    }
+
+    /// Position of the current track in the queue, for tests.
+    pub fn queue_index(&self) -> usize {
+        self.queue_index
+    }
+
+    /// The track the UI considers current, for tests.
+    pub fn now_playing(&self) -> Option<&Track> {
+        self.now.as_ref()
+    }
+
+    /// The error shown to the user, for tests.
+    pub fn error_message(&self) -> Option<&str> {
+        self.error.as_deref()
     }
 
     /// Transport state, for tests.

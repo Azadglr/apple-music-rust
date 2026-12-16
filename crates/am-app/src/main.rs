@@ -609,7 +609,9 @@ async fn play_headless(
                     );
                 }
                 am_audio::Event::Warning(text) => println!("avviso: {text}"),
-                am_audio::Event::Error(text) => println!("errore: {text}"),
+                am_audio::Event::Error(text)
+                | am_audio::Event::TrackFailed(text)
+                | am_audio::Event::OutputFailed(text) => println!("errore: {text}"),
                 am_audio::Event::TransportChanged(transport) => {
                     println!("trasporto: {transport:?}")
                 }
@@ -799,7 +801,9 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
                     "stats: frame={frames_written} buffer={ring_bytes} underrun={underruns} volume={volume:.2}",
                 ),
                 am_audio::Event::Warning(w) => println!("avviso: {w}"),
-                am_audio::Event::Error(e) => println!("errore: {e}"),
+                am_audio::Event::Error(e)
+                | am_audio::Event::TrackFailed(e)
+                | am_audio::Event::OutputFailed(e) => println!("errore: {e}"),
                 _ => {}
             }
         }

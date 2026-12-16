@@ -60,7 +60,7 @@ async fn import_search_and_play() {
                 progressed = true;
                 break;
             }
-            Ok(Event::Error(_)) => break,
+            Ok(Event::Error(_) | Event::TrackFailed(_) | Event::OutputFailed(_)) => break,
             _ => {}
         }
     }

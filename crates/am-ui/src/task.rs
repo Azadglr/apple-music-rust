@@ -64,7 +64,8 @@ impl<T: Send + 'static> Task<T> {
         Self { futures, streams }
     }
 
-    pub(crate) fn spawn(self, output: UnboundedSender<T>) {
+    /// Starts every future and stream, sending their messages to `output`.
+    pub fn spawn(self, output: UnboundedSender<T>) {
         for future in self.futures {
             let output = output.clone();
             tokio::spawn(async move {
