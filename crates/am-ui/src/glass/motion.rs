@@ -1,0 +1,217 @@
+//! Plays an animated cover: the H.264 file is decoded by Media Foundation on a
+//! thread of its own, and only the latest frame is kept.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use rust_glass::Waker;
+
+pub(super) struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Decoding stops when this is dropped.
+pub(super) struct MotionPlayer {
+    frame: Arc<Mutex<Option<Frame>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl MotionPlayer {
+    pub fn start(video: Vec<u8>, waker: Option<Waker>) -> Self {
+        let frame = Arc::new(Mutex::new(None));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (out, stopped) = (frame.clone(), stop.clone());
+        std::thread::spawn(move || {
+            let publish = |next: Frame| {
+                *out.lock() = Some(next);
+                if let Some(waker) = &waker {
+                    waker.wake();
+                }
+            };
+            if let Err(error) = platform::play(&video, &stopped, publish) {
+                tracing::warn!(%error, "animated cover not played");
+            }
+        });
+        Self { frame, stop }
+    }
+
+    /// The frame decoded since the last call, if any.
+    pub fn take_frame(&self) -> Option<Frame> {
+        self.frame.lock().take()
+    }
+}
+
+impl Drop for MotionPlayer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+#[cfg(windows)]
+mod platform {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+
+    use windows::core::{Result, GUID, HSTRING};
+    use windows::Win32::Media::MediaFoundation::*;
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+
+    use super::Frame;
+
+    const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
+
+    /// Deletes the file Media Foundation reads from.
+    struct TempFile(std::path::PathBuf);
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    pub(super) fn play(
+        video: &[u8],
+        stop: &AtomicBool,
+        publish: impl Fn(Frame),
+    ) -> std::result::Result<(), String> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let name = format!(
+            "am-cover-{}-{}.mp4",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let file = TempFile(std::env::temp_dir().join(name));
+        std::fs::write(&file.0, video).map_err(|e| e.to_string())?;
+        // SAFETY: COM and Media Foundation are started on this thread before use.
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED)
+                .ok()
+                .map_err(|e| e.to_string())?;
+            MFStartup(MF_VERSION, MFSTARTUP_LITE).map_err(|e| e.to_string())?;
+            decode(&file.0, stop, publish).map_err(|e| e.to_string())
+        }
+    }
+
+    unsafe fn open(path: &std::path::Path) -> Result<(IMFSourceReader, u32, u32)> {
+        let mut attributes = None;
+        MFCreateAttributes(&mut attributes, 1)?;
+        let attributes = attributes.expect("attributes were just created");
+        attributes.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)?;
+        let reader = MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), &attributes)?;
+        let wanted = MFCreateMediaType()?;
+        wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+        wanted.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+        reader.SetCurrentMediaType(VIDEO, None, &wanted)?;
+        let size = reader
+            .GetCurrentMediaType(VIDEO)?
+            .GetUINT64(&MF_MT_FRAME_SIZE)?;
+        Ok((reader, (size >> 32) as u32, size as u32))
+    }
+
+    unsafe fn decode(
+        path: &std::path::Path,
+        stop: &AtomicBool,
+        publish: impl Fn(Frame),
+    ) -> Result<()> {
+        let (reader, width, height) = open(path)?;
+        let mut start = Instant::now();
+        let mut decoded = false;
+        while !stop.load(Ordering::Relaxed) {
+            let (mut flags, mut time, mut sample) = (0u32, 0i64, None);
+            reader.ReadSample(
+                VIDEO,
+                0,
+                None,
+                Some(&mut flags),
+                Some(&mut time),
+                Some(&mut sample),
+            )?;
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                if !decoded {
+                    break;
+                }
+                reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(0i64))?;
+                start = Instant::now();
+                decoded = false;
+                continue;
+            }
+            let Some(sample) = sample else { continue };
+            decoded = true;
+            // Times are in units of 100 ns.
+            let due = start + Duration::from_nanos(time.max(0) as u64 * 100);
+            std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            let buffer = sample.ConvertToContiguousBuffer()?;
+            let (mut data, mut length) = (std::ptr::null_mut(), 0u32);
+            buffer.Lock(&mut data, None, Some(&mut length))?;
+            let bytes = std::slice::from_raw_parts(data, length as usize);
+            let frame = rgba(bytes, width, height);
+            buffer.Unlock()?;
+            if let Some(frame) = frame {
+                publish(frame);
+            }
+        }
+        Ok(())
+    }
+
+    /// RGB32 is stored as blue, green, red and an unused byte.
+    fn rgba(bytes: &[u8], width: u32, height: u32) -> Option<Frame> {
+        let length = width as usize * height as usize * 4;
+        let mut rgba = bytes.get(..length)?.to_vec();
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+            pixel[3] = 255;
+        }
+        Some(Frame {
+            width,
+            height,
+            rgba,
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn blue_and_red_trade_places() {
+            let frame = rgba(&[1, 2, 3, 0, 9, 9, 9, 9], 1, 1).expect("frame");
+            assert_eq!(frame.rgba, [3, 2, 1, 255]);
+        }
+
+        /// Needs a real cover video: set AM_COVER_MP4 to one.
+        #[test]
+        #[ignore]
+        fn decodes_a_downloaded_cover() {
+            let path = std::env::var("AM_COVER_MP4").expect("AM_COVER_MP4");
+            let video = std::fs::read(path).expect("video");
+            let stop = AtomicBool::new(false);
+            let frames = std::cell::RefCell::new(Vec::new());
+            play(&video, &stop, |frame| {
+                let mut frames = frames.borrow_mut();
+                frames.push((frame.width, frame.height));
+                if frames.len() == 30 {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            })
+            .expect("decode");
+            let frames = frames.into_inner();
+            println!("{} frames of {:?}", frames.len(), frames.first());
+            assert_eq!(frames.len(), 30);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod platform {
+    use std::sync::atomic::AtomicBool;
+
+    use super::Frame;
+
+    pub(super) fn play(_: &[u8], _: &AtomicBool, _: impl Fn(Frame)) -> Result<(), String> {
+        Err("animated covers need Media Foundation".into())
+    }
+}

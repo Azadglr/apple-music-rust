@@ -13,9 +13,14 @@
 //! mini player float above it. Wide windows use a glass sidebar; compact windows
 //! use the native liquid tab bar and keep the mini player above it.
 
+mod artwork_disk;
 mod chrome;
 mod collections;
 mod glass;
+mod home;
+mod playlist_view;
+mod queue;
+mod song_tone;
 mod task;
 mod theme;
 mod widgets;
@@ -61,6 +66,9 @@ impl SourceSlot {
         self.0.lock().take()
     }
 }
+
+/// Where the animated cover of a song lands once downloaded.
+pub type MotionSlot = Arc<Mutex<Option<Vec<u8>>>>;
 
 /// Live numbers shown by the debug panel.
 #[derive(Debug, Clone)]
@@ -140,10 +148,27 @@ pub enum Message {
     SearchDone(Result<SearchResults, String>),
     QualitiesLoaded(Vec<(String, QualityTier)>),
     LoadPlaylists,
+    LoadHome,
+    HomeLoaded(Result<Vec<am_applemusic::home::HomeSection>, String>),
+    HomePage {
+        index: usize,
+        first: usize,
+    },
+    PlayStation(String),
+    StationLoaded(Result<Vec<Track>, String>),
     PlaylistsLoaded(Result<Vec<am_core::Playlist>, String>),
     RefreshLibrary,
     LibraryLoaded(Box<LibrarySnapshot>),
     OpenAlbum(String),
+    LoadTrackLinks(String),
+    TrackLinksLoaded {
+        id: String,
+        result: Result<am_applemusic::client::SongLinks, String>,
+    },
+    OpenArtistPage {
+        id: String,
+        name: String,
+    },
     AlbumLoaded(Result<(Album, Vec<Track>), String>),
     OpenPlaylist(String),
     PlaylistLoaded {
@@ -186,6 +211,7 @@ pub enum Message {
     ToggleDebug,
     ToggleSlowNetwork,
     ToggleShuffle,
+    PlayShuffled(Vec<Track>),
     CycleRepeat,
     ToggleAutomix,
     SetProfile(Profile),
@@ -195,13 +221,11 @@ pub enum Message {
     DevicesLoaded(Result<Vec<DeviceInfo>, String>),
     SelectDevice(String),
     LoadLyrics(String),
-    LyricsLoaded(Result<String, String>),
+    LyricsLoaded(Result<Vec<am_applemusic::lyrics::LyricLine>, String>),
     Tick,
     Engine(Event),
     ScrubberMoved(f32),
     ToggleDiagnostics,
-    SaveConfig,
-    ConfigSaved(Result<(), String>),
     ScanLibrary,
     Scanned(Result<String, String>),
     ImportFolder,
@@ -213,6 +237,10 @@ pub enum Message {
         bytes: Vec<u8>,
     },
     ArtworksLoaded(Vec<(String, Vec<u8>)>),
+    /// The interface freed these images; they can be loaded again.
+    ArtworksEvicted(Vec<String>),
+    /// Downloads the animated cover of a song into the slot.
+    LoadMotion(String, MotionSlot),
     OpenAccount,
     LoginEmailChanged(String),
     LoginPasswordChanged(String),
@@ -230,6 +258,7 @@ pub enum Message {
     ToggleFavourite(Box<Track>),
     OpenArtist(String),
     PlaylistNameChanged(String),
+    SetPlaylistSort(String, playlist_view::PlaylistSort),
     CreatePlaylist,
     PlaylistCreated(Result<i64, String>),
     AddToPlaylist {
@@ -269,6 +298,7 @@ pub struct LibrarySnapshot {
 const MAX_CONSECUTIVE_SKIPS: u32 = 3;
 
 pub struct App {
+    home: home::Home,
     services: Arc<Services>,
     screen: Screen,
     history: Vec<Screen>,
@@ -278,7 +308,11 @@ pub struct App {
     library: LibrarySnapshot,
     detail_tracks: Vec<Track>,
     detail_title: String,
+    /// Catalog ids behind the names of the current track.
+    track_links: Option<(String, am_applemusic::client::SongLinks)>,
     detail_loading: bool,
+    /// Size of the open playlist as Apple reports it, before every track is here.
+    detail_total: Option<u32>,
     queue: Vec<Track>,
     queue_index: usize,
     /// Failed tracks skipped since one last played to its end or was chosen by hand.
@@ -292,6 +326,8 @@ pub struct App {
     debug: bool,
     stats: Option<LiveStats>,
     shuffle: bool,
+    /// The queue in its own order, while shuffle is on.
+    unshuffled: Option<Vec<Track>>,
     repeat: Repeat,
     automix: bool,
     profile: Profile,
@@ -300,7 +336,11 @@ pub struct App {
     path: PathReport,
     devices: Vec<DeviceInfo>,
     lyrics: Vec<am_applemusic::lyrics::LyricLine>,
-    artwork_bytes: HashMap<String, Vec<u8>>,
+    /// Apple answered that the current song has no lyrics.
+    lyrics_missing: bool,
+    /// Addresses whose image the interface already holds.
+    artwork_loaded: HashSet<String>,
+    recently_added: Vec<Track>,
     artwork_pending: HashSet<String>,
     detail_artwork: Option<Artwork>,
     status: Option<String>,
@@ -323,13 +363,19 @@ pub struct App {
     /// Recently played tracks, newest first.
     played: Vec<Track>,
     local_playlists: Vec<am_db::Playlist>,
+    local_covers: HashMap<i64, Artwork>,
     playlist_name: String,
+    /// What `config.toml` last received, to write it only when a setting changes.
+    saved_config: String,
 }
 
 impl App {
     pub fn new(services: Arc<Services>) -> (Self, Task<Message>) {
         let config = services.config.lock().clone();
+        let covers = services.paths.artwork_cache.clone();
+        std::thread::spawn(move || artwork_disk::prune(&covers, artwork_disk::LIMIT));
         let app = Self {
+            home: Default::default(),
             services,
             screen: Screen::Home,
             history: Vec::new(),
@@ -339,7 +385,9 @@ impl App {
             library: LibrarySnapshot::default(),
             detail_tracks: Vec::new(),
             detail_title: String::new(),
+            track_links: None,
             detail_loading: false,
+            detail_total: None,
             queue: Vec::new(),
             queue_index: 0,
             skipped: 0,
@@ -352,6 +400,7 @@ impl App {
             debug: config.ui.debug,
             stats: None,
             shuffle: false,
+            unshuffled: None,
             repeat: Repeat::Off,
             automix: config.automix.enabled,
             profile: profile_from(&config.automix.profile),
@@ -360,7 +409,9 @@ impl App {
             path: PathReport::empty(),
             devices: Vec::new(),
             lyrics: Vec::new(),
-            artwork_bytes: HashMap::new(),
+            lyrics_missing: false,
+            artwork_loaded: HashSet::new(),
+            recently_added: Vec::new(),
             artwork_pending: HashSet::new(),
             detail_artwork: None,
             status: None,
@@ -380,15 +431,41 @@ impl App {
             favourite_ids: HashSet::new(),
             played: Vec::new(),
             local_playlists: Vec::new(),
+            local_covers: HashMap::new(),
             playlist_name: String::new(),
+            saved_config: format!("{config:?}"),
         };
         (
             app,
             Task::batch([
                 Task::done(Message::RefreshLibrary),
                 Task::done(Message::LoadDevices),
+                Task::done(Message::LoadHome),
             ]),
         )
+    }
+
+    /// Writes the settings to disk as soon as they differ from the last write.
+    /// Runs on every tick, so dragging a slider costs one write per tick at most.
+    pub(crate) fn save_config_if_changed(&mut self) {
+        let config = self.services.config.lock().clone();
+        let snapshot = format!("{config:?}");
+        if snapshot == self.saved_config {
+            return;
+        }
+        // Recorded even on failure, so one bad write is not retried every tick.
+        self.saved_config = snapshot;
+        let path = &self.services.paths.config_file;
+        // A file that does not parse was loaded as defaults: keep a copy of it.
+        if path.exists() && am_config::Config::load_strict(path).is_err() {
+            if let Err(error) = std::fs::copy(path, path.with_extension("toml.bak")) {
+                self.error = Some(format!("Impostazioni non salvate: {error}"));
+                return;
+            }
+        }
+        if let Err(error) = config.save(path) {
+            self.error = Some(format!("Impostazioni non salvate: {error}"));
+        }
     }
 
     fn navigate(&mut self, screen: Screen) -> Task<Message> {
@@ -426,7 +503,11 @@ impl App {
             Message::Navigate(screen) => {
                 if matches!(screen, Screen::Home) {
                     let task = self.navigate(screen);
-                    return Task::batch([task, Task::done(Message::LoadPlaylists)]);
+                    return Task::batch([
+                        task,
+                        Task::done(Message::LoadPlaylists),
+                        Task::done(Message::LoadHome),
+                    ]);
                 }
                 return self.navigate(screen);
             }
@@ -443,12 +524,30 @@ impl App {
                 self.status = None;
                 self.error = None;
             }
+            Message::LoadHome => return self.load_home(),
+            Message::HomeLoaded(result) => {
+                self.home_loaded(result);
+                let artworks: Vec<Artwork> = self
+                    .home
+                    .sections
+                    .iter()
+                    .take(2)
+                    .flat_map(|section| section.items.iter().take(5))
+                    .filter_map(|item| item.artwork.clone())
+                    .collect();
+                return self.prefetch_artworks(artworks);
+            }
+            Message::HomePage { index, first } => {
+                self.home.pages.insert(index, first);
+            }
+            Message::PlayStation(id) => return self.play_station(id),
+            Message::StationLoaded(result) => return self.station_loaded(result),
             Message::LoadPlaylists => {
                 let catalog = self.services.catalog.clone_refs();
                 return Task::perform(
                     async move {
                         catalog
-                            .library_playlists(50)
+                            .library_playlists(100)
                             .await
                             .map_err(|e| e.to_string())
                     },
@@ -532,7 +631,54 @@ impl App {
                     Message::LibraryLoaded(Box::new(r))
                 });
             }
-            Message::LibraryLoaded(snapshot) => self.library = *snapshot,
+            Message::LibraryLoaded(snapshot) => {
+                self.library = *snapshot;
+                // Local rows are numbered as they are imported: the highest is
+                // newest. Sorted here rather than at every frame.
+                self.recently_added = self.library.tracks.clone();
+                self.recently_added.sort_by_key(|track| {
+                    std::cmp::Reverse(am_catalog::local_row(track.id.as_str()))
+                });
+            }
+            Message::LoadTrackLinks(id) => {
+                if am_catalog::is_local(&id) {
+                    return Task::none();
+                }
+                let catalog = self.services.catalog.clone_refs();
+                let track = id.clone();
+                return Task::perform(
+                    async move { catalog.song_links(&track).await.map_err(|e| e.to_string()) },
+                    move |result| Message::TrackLinksLoaded {
+                        id: id.clone(),
+                        result,
+                    },
+                );
+            }
+            Message::TrackLinksLoaded { id, result } => match result {
+                Ok(links) => self.track_links = Some((id, links)),
+                // The names stay usable through their local fallbacks.
+                Err(error) => tracing::warn!(%error, "collegamenti del brano non disponibili"),
+            },
+            Message::OpenArtistPage { id, name } => {
+                self.detail_loading = true;
+                self.detail_tracks.clear();
+                self.detail_title = name.clone();
+                self.detail_artwork = None;
+                self.error = None;
+                let catalog = self.services.catalog.clone_refs();
+                return Task::batch([
+                    self.navigate(Screen::Artist(name.clone())),
+                    Task::perform(
+                        async move {
+                            catalog
+                                .apple_artist(&id, &name)
+                                .await
+                                .map_err(|e| e.to_string())
+                        },
+                        Message::AlbumLoaded,
+                    ),
+                ]);
+            }
             Message::OpenAlbum(id) => {
                 self.detail_loading = true;
                 self.detail_tracks.clear();
@@ -641,6 +787,7 @@ impl App {
                         );
                         self.detail_title = playlist.name.clone();
                         self.detail_tracks = tracks;
+                        self.detail_total = playlist.track_count;
                         self.detail_artwork = playlist.artwork.clone();
                         self.detail_loading = next.is_some();
                         let artwork = self.load_artwork(playlist.artwork.as_ref());
@@ -665,10 +812,11 @@ impl App {
                 }
                 let personal = id.starts_with("p.");
                 let catalog = self.services.catalog.clone_refs();
+                let total = self.detail_total;
                 return Task::perform(
                     async move {
                         catalog
-                            .apple_playlist_track_page(&next, personal)
+                            .apple_playlist_track_block(&next, total, personal)
                             .await
                             .map_err(|e| e.to_string())
                     },
@@ -704,19 +852,11 @@ impl App {
                 self.skipped = 0;
                 return self.play(*track);
             }
-            Message::PlayTracks { tracks, start } => {
-                if tracks.is_empty() {
-                    return Task::none();
-                }
-                self.skipped = 0;
-                self.queue_index = start.min(tracks.len() - 1);
-                let track = tracks[self.queue_index].clone();
-                self.queue = tracks;
-                return self.play(track);
-            }
+            Message::PlayTracks { tracks, start } => return self.play_tracks(tracks, start),
+            Message::PlayShuffled(tracks) => return self.play_shuffled(tracks),
             Message::QueueAdd(tracks) => {
                 let count = tracks.len();
-                self.queue.extend(tracks);
+                self.enqueue(tracks);
                 self.status = Some(if count == 1 {
                     "Brano aggiunto alla coda".into()
                 } else {
@@ -756,8 +896,7 @@ impl App {
             Message::Pause => self.services.engine.pause(),
             Message::Next => {
                 self.skipped = 0;
-                self.queue_index = (self.queue_index + 1).min(self.queue.len().saturating_sub(1));
-                if let Some(next) = self.queue.get(self.queue_index).cloned() {
+                if let Some(next) = self.advance() {
                     return self.play(next);
                 }
             }
@@ -811,7 +950,7 @@ impl App {
                     "Modalità connessione lenta disattivata".into()
                 });
             }
-            Message::ToggleShuffle => self.shuffle = !self.shuffle,
+            Message::ToggleShuffle => self.toggle_shuffle(),
             Message::CycleRepeat => {
                 self.repeat = match self.repeat {
                     Repeat::Off => Repeat::All,
@@ -849,6 +988,7 @@ impl App {
                 self.devices.clear();
                 return Task::done(Message::LoadDevices);
             }
+            Message::SetPlaylistSort(id, sort) => self.set_playlist_sort(id, sort),
             Message::ToggleTheme => {
                 self.dark = !self.dark;
                 self.services.config.lock().ui.dark = self.dark;
@@ -890,27 +1030,15 @@ impl App {
                 );
             }
             Message::LyricsLoaded(result) => match result {
-                Ok(lrc) => {
-                    self.lyrics = am_applemusic::lyrics::parse_lrc(&lrc);
-                    if self.lyrics.is_empty() {
-                        self.lyrics = lrc
-                            .lines()
-                            .filter(|line| !line.trim().is_empty())
-                            .map(|line| am_applemusic::lyrics::LyricLine {
-                                begin: 0.0,
-                                end: None,
-                                text: line.to_string(),
-                                word_timed: false,
-                            })
-                            .collect();
-                    }
-                    if self.lyrics.is_empty() {
-                        self.status = Some("Nessun testo disponibile".into());
-                    }
+                Ok(lines) => {
+                    // An empty list is shown by the lyrics page itself.
+                    self.lyrics_missing = lines.is_empty();
+                    self.lyrics = lines;
                 }
                 Err(e) => self.error = Some(e),
             },
             Message::Tick => {
+                self.save_config_if_changed();
                 let events: Vec<Event> = {
                     let receiver = self.services.events.lock();
                     let mut drained = Vec::new();
@@ -933,18 +1061,6 @@ impl App {
                 self.services.config.lock().ui.show_diagnostics = true;
                 return self.navigate(Screen::Diagnostics);
             }
-            Message::SaveConfig => {
-                let config = self.services.config.lock().clone();
-                let path = self.services.paths.config_file.clone();
-                return Task::perform(
-                    async move { config.save(&path).map_err(|e| e.to_string()) },
-                    Message::ConfigSaved,
-                );
-            }
-            Message::ConfigSaved(result) => match result {
-                Ok(()) => self.status = Some("Impostazioni salvate".into()),
-                Err(e) => self.error = Some(e),
-            },
             Message::ScanLibrary => {
                 return Task::perform(
                     async move { Ok("Scansione avviata".to_string()) },
@@ -998,15 +1114,37 @@ impl App {
             Message::ArtworkLoaded { url, bytes } => {
                 self.artwork_pending.remove(&url);
                 if !bytes.is_empty() {
-                    self.artwork_bytes.insert(url, bytes);
+                    self.artwork_loaded.insert(url);
                 }
             }
             Message::ArtworksLoaded(items) => {
                 for (url, bytes) in items {
                     self.artwork_pending.remove(&url);
                     if !bytes.is_empty() {
-                        self.artwork_bytes.insert(url, bytes);
+                        self.artwork_loaded.insert(url);
                     }
+                }
+            }
+            Message::LoadMotion(song, slot) => {
+                let Some(client) = self.services.apple.read().clone() else {
+                    return Task::none();
+                };
+                return Task::perform(
+                    async move {
+                        client.motion_video(&song).await.unwrap_or_else(|error| {
+                            tracing::warn!(%error, %song, "no animated cover");
+                            None
+                        })
+                    },
+                    move |video| {
+                        *slot.lock() = Some(video.unwrap_or_default());
+                        Message::Tick
+                    },
+                );
+            }
+            Message::ArtworksEvicted(urls) => {
+                for url in urls {
+                    self.artwork_loaded.remove(&url);
                 }
             }
             Message::OpenAccount => {
@@ -1094,12 +1232,17 @@ impl App {
                             Some(format!("connesso · storefront {}", payload.storefront));
                         self.status = Some("Account connesso".into());
                         self.cookie_input.clear();
-                        reload = Task::done(Message::LoadPlaylists);
+                        self.home = Default::default();
+                        reload = Task::batch([
+                            Task::done(Message::LoadPlaylists),
+                            Task::done(Message::LoadHome),
+                        ]);
                     }
                 }
                 return reload;
             }
             Message::DisconnectAccount => {
+                self.home = Default::default();
                 *self.services.apple.write() = None;
                 let _ = self.services.session.clear();
                 // Drop every trace, otherwise the field would offer the old token back.
@@ -1278,16 +1421,10 @@ impl App {
                         Some(track) => return self.play(track),
                         None => return Task::none(),
                     },
-                    _ => {
-                        if self.queue_index + 1 < self.queue.len() {
-                            self.queue_index += 1;
-                            if let Some(next) = self.queue.get(self.queue_index).cloned() {
-                                return self.play(next);
-                            }
-                        } else {
-                            self.transport = Transport::Ended;
-                        }
-                    }
+                    _ => match self.advance() {
+                        Some(next) => return self.play(next),
+                        None => self.transport = Transport::Ended,
+                    },
                 }
             }
             Event::Warning(text) => self.status = Some(text),
@@ -1347,6 +1484,7 @@ impl App {
             Task::none()
         };
         self.lyrics.clear();
+        self.lyrics_missing = false;
         if let Some(row) = am_catalog::local_row(track.id.as_str()) {
             let catalog = self.services.catalog.clone_refs();
             let load = Task::perform(
@@ -1447,12 +1585,13 @@ impl App {
             return Task::none();
         };
         let url = artwork.sized(ARTWORK_DETAIL_SIZE);
-        if self.artwork_bytes.contains_key(&url) || self.artwork_pending.contains(&url) {
+        if self.artwork_loaded.contains(&url) || self.artwork_pending.contains(&url) {
             return Task::none();
         }
         self.artwork_pending.insert(url.clone());
         let client = self.services.artwork_http.clone();
-        Task::perform(download_artwork(client, url), |(url, bytes)| {
+        let dir = self.services.paths.artwork_cache.clone();
+        Task::perform(download_artwork(client, dir, url), |(url, bytes)| {
             Message::ArtworkLoaded { url, bytes }
         })
     }
@@ -1464,7 +1603,7 @@ impl App {
             .iter()
             .map(|artwork| artwork.sized(ARTWORK_THUMBNAIL_SIZE))
             .filter(|url| {
-                !self.artwork_bytes.contains_key(url)
+                !self.artwork_loaded.contains(url)
                     && !self.artwork_pending.contains(url)
                     && unique.insert(url.clone())
             })
@@ -1474,10 +1613,11 @@ impl App {
         }
         self.artwork_pending.extend(urls.iter().cloned());
         let client = self.services.artwork_http.clone();
+        let dir = self.services.paths.artwork_cache.clone();
         use futures_util::StreamExt;
         let downloads = futures_util::stream::iter(urls.into_iter().map(move |url| {
             let client = client.clone();
-            download_artwork(client, url)
+            download_artwork(client, dir.clone(), url)
         }))
         .buffer_unordered(ARTWORK_DOWNLOAD_CONCURRENCY)
         .map(|(url, bytes)| Message::ArtworkLoaded { url, bytes });
@@ -1518,7 +1658,10 @@ impl App {
 /// Fetches one image without allowing a stalled CDN connection to occupy a worker
 /// forever. Failures leave the existing placeholder in place and are retried on the
 /// next explicit load instead of poisoning the cache.
-async fn download_artwork(client: reqwest::Client, url: String) -> (String, Vec<u8>) {
+async fn download_artwork(client: reqwest::Client, dir: PathBuf, url: String) -> (String, Vec<u8>) {
+    if let Some(bytes) = artwork_disk::read(&dir, &url).await {
+        return (url, bytes);
+    }
     let result = tokio::time::timeout(ARTWORK_DOWNLOAD_TIMEOUT, async {
         let response = client.get(&url).send().await?.error_for_status()?;
         response.bytes().await
@@ -1535,6 +1678,9 @@ async fn download_artwork(client: reqwest::Client, url: String) -> (String, Vec<
             Vec::new()
         }
     };
+    if !bytes.is_empty() {
+        artwork_disk::write(&dir, &url, &bytes).await;
+    }
     (url, bytes)
 }
 
@@ -1644,6 +1790,15 @@ impl App {
         &self.devices
     }
 
+    /// Whether the current song has lyrics to show.
+    pub(crate) fn lyrics_available(&self) -> bool {
+        !self.lyrics_missing
+            && self
+                .now
+                .as_ref()
+                .is_some_and(|track| track.has_lyrics && !am_catalog::is_local(track.id.as_str()))
+    }
+
     pub(crate) fn lyrics(&self) -> &[am_applemusic::lyrics::LyricLine] {
         &self.lyrics
     }
@@ -1654,6 +1809,13 @@ impl App {
 
     pub(crate) fn queue(&self) -> &[Track] {
         &self.queue
+    }
+
+    pub(crate) fn links_for(&self, track: &Track) -> Option<&am_applemusic::client::SongLinks> {
+        self.track_links
+            .as_ref()
+            .filter(|(id, _)| *id == track.id.0)
+            .map(|(_, links)| links)
     }
 
     pub(crate) fn search_term(&self) -> &str {

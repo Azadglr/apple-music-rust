@@ -1,4 +1,5 @@
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -10,9 +11,7 @@ use tokio::sync::oneshot;
 use crate::chrome::{self, WindowHandle, TITLE_BAR};
 use crate::theme::{self, colors, rounded, spacing, typography, Metrics};
 use crate::widgets;
-use crate::{
-    App, Message, Repeat, Screen, Services, Task, ARTWORK_DETAIL_SIZE, ARTWORK_THUMBNAIL_SIZE,
-};
+use crate::{App, Message, Screen, Services, Task, ARTWORK_DETAIL_SIZE, ARTWORK_THUMBNAIL_SIZE};
 use rust_glass::Waker;
 
 const NAV_ITEMS: [(Icon, &str); 5] = [
@@ -102,13 +101,62 @@ const GENRES: [Genre; 10] = [
     },
 ];
 
+mod artwork;
+mod big_player;
 mod collections;
+mod glow;
+mod home;
+mod logo;
+mod lyrics;
+mod marquee;
+mod motion;
 mod player;
+mod playlists;
 mod shell;
 
 type SharedApp = Arc<Mutex<App>>;
 type SharedWaker = Arc<Mutex<Option<Waker>>>;
-type PendingArtwork = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+type PendingArtwork = Arc<Mutex<Vec<DecodedArtwork>>>;
+
+/// A cover ready for the renderer.
+struct DecodedArtwork {
+    url: String,
+    image: image::RgbaImage,
+    backdrop: image::RgbaImage,
+    color: Color,
+}
+
+fn decode_artwork(url: String, bytes: &[u8]) -> Option<DecodedArtwork> {
+    let decoded = image::load_from_memory(bytes).ok()?;
+    // `thumbnail` also enlarges, which would cost four times the memory for the
+    // small covers.
+    let image = if decoded.width() > 512 || decoded.height() > 512 {
+        decoded.thumbnail(512, 512).to_rgba8()
+    } else {
+        decoded.to_rgba8()
+    };
+    let backdrop = lyrics::backdrop(&decoded);
+    Some(DecodedArtwork {
+        url,
+        image,
+        color: crate::song_tone::dominant(&backdrop),
+        backdrop,
+    })
+}
+
+/// Decodes away from the interface thread, then asks for a frame.
+fn spawn_decode(url: String, bytes: Vec<u8>, pending: &PendingArtwork, waker: &SharedWaker) {
+    let (pending, waker) = (pending.clone(), waker.clone());
+    tokio::task::spawn_blocking(move || {
+        let Some(artwork) = decode_artwork(url, &bytes) else {
+            return;
+        };
+        pending.lock().push(artwork);
+        if let Some(waker) = waker.lock().clone() {
+            waker.wake();
+        }
+    });
+}
 
 fn dispatch_message(
     app: &SharedApp,
@@ -119,10 +167,12 @@ fn dispatch_message(
 ) {
     match &message {
         Message::ArtworkLoaded { url, bytes } => {
-            pending_artwork.lock().push((url.clone(), bytes.clone()));
+            spawn_decode(url.clone(), bytes.clone(), pending_artwork, waker);
         }
         Message::ArtworksLoaded(artworks) => {
-            pending_artwork.lock().extend(artworks.iter().cloned());
+            for (url, bytes) in artworks {
+                spawn_decode(url.clone(), bytes.clone(), pending_artwork, waker);
+            }
         }
         _ => {}
     }
@@ -183,6 +233,8 @@ async fn dispatch_loop(
             }
         }
     }
+    // A change made right before closing has not seen a tick yet.
+    app.lock().save_config_if_changed();
 }
 
 struct GlassApp {
@@ -190,13 +242,20 @@ struct GlassApp {
     input: UnboundedSender<Message>,
     waker: SharedWaker,
     pending_artwork: PendingArtwork,
-    images: HashMap<String, ImageId>,
-    artwork_requested: HashSet<String>,
+    lyrics_view: lyrics::LyricsView,
+    glow: glow::Glow,
+    covers: artwork::ArtworkCache,
+    /// Thumbnails already asked for, so a frame does not ask twice.
+    artwork_requested: RefCell<HashSet<String>>,
     window: Option<WindowHandle>,
     seeking: bool,
     nav_index: usize,
     library_tab: usize,
     text_editing: bool,
+    /// Track whose artist and album ids were last asked for.
+    links_requested: Option<String>,
+    playlist_view: crate::playlist_view::PlaylistView,
+    big_player: big_player::BigPlayer,
 }
 
 impl GlassApp {
@@ -204,42 +263,69 @@ impl GlassApp {
         let _ = self.input.send(message);
     }
 
+    fn cover(&self, artwork: &am_core::Artwork) -> Option<&artwork::Cover> {
+        self.covers
+            .get(&artwork.sized(ARTWORK_DETAIL_SIZE))
+            .or_else(|| self.covers.get(&artwork.sized(ARTWORK_THUMBNAIL_SIZE)))
+    }
+
+    /// The image of something on screen. A missing one is asked for, as it may
+    /// have been freed since it was first loaded.
     fn artwork(&self, artwork: Option<&am_core::Artwork>) -> Option<ImageId> {
         let artwork = artwork?;
-        self.images
-            .get(&artwork.sized(ARTWORK_DETAIL_SIZE))
-            .or_else(|| self.images.get(&artwork.sized(ARTWORK_THUMBNAIL_SIZE)))
-            .copied()
+        if let Some(cover) = self.cover(artwork) {
+            return Some(cover.image);
+        }
+        let key = artwork.sized(ARTWORK_THUMBNAIL_SIZE);
+        if self.artwork_requested.borrow_mut().insert(key) {
+            self.send(Message::PrefetchArtworks(vec![artwork.clone()]));
+        }
+        None
+    }
+
+    /// The image for a row of a list, which may be scrolled out of sight: it is
+    /// kept and asked for only through `request_visible_artwork`.
+    fn listed_artwork(&self, artwork: Option<&am_core::Artwork>) -> Option<ImageId> {
+        let artwork = artwork?;
+        self.covers
+            .peek(&artwork.sized(ARTWORK_DETAIL_SIZE))
+            .or_else(|| self.covers.peek(&artwork.sized(ARTWORK_THUMBNAIL_SIZE)))
+            .map(|cover| cover.image)
     }
 
     fn upload_artwork(&mut self, ctx: &mut Context) {
+        let evicted = self.covers.next_frame(artwork::CAPACITY);
+        if !evicted.is_empty() {
+            let mut urls = Vec::with_capacity(evicted.len());
+            for (url, cover) in evicted {
+                ctx.remove_image(cover.image);
+                if let Some(backdrop) = cover.backdrop {
+                    ctx.remove_image(backdrop);
+                }
+                self.artwork_requested.get_mut().remove(&url);
+                urls.push(url);
+            }
+            self.send(Message::ArtworksEvicted(urls));
+        }
         let pending = std::mem::take(&mut *self.pending_artwork.lock());
-        for (url, bytes) in pending {
-            if self.images.contains_key(&url) {
+        for artwork in pending {
+            if self.covers.contains(&artwork.url) {
                 continue;
             }
-            let Ok(decoded) = image::load_from_memory(&bytes) else {
-                continue;
-            };
-            let image = decoded.thumbnail(512, 512).to_rgba8();
-            let (width, height) = image.dimensions();
-            let id = ctx.add_image(width, height, image.into_raw());
-            self.images.insert(url, id);
+            let (width, height) = artwork.image.dimensions();
+            let id = ctx.add_image(width, height, artwork.image.into_raw());
+            let (width, height) = artwork.backdrop.dimensions();
+            let soft = ctx.add_image(width, height, artwork.backdrop.into_raw());
+            self.covers.insert(artwork.url.clone(), id, Some(soft));
+            self.covers.set_color(&artwork.url, artwork.color);
         }
     }
 
     /// Requests a thumbnail once, when its row actually enters the viewport.
     /// Large playlists therefore cost a handful of image requests, not thousands.
     fn request_visible_artwork(&mut self, visible: bool, artwork: Option<&am_core::Artwork>) {
-        let Some(artwork) = artwork.filter(|_| visible) else {
-            return;
-        };
-        if self.artwork(Some(artwork)).is_some() {
-            return;
-        }
-        let key = artwork.sized(ARTWORK_THUMBNAIL_SIZE);
-        if self.artwork_requested.insert(key) {
-            self.send(Message::PrefetchArtworks(vec![artwork.clone()]));
+        if visible {
+            self.artwork(artwork);
         }
     }
 
@@ -296,7 +382,7 @@ impl GlassApp {
                     response.rect.center(),
                     21.0,
                     Icon::User,
-                    surface.text_color(),
+                    crate::song_tone::text(surface.text_color()),
                 );
                 ui.ctx.focusable(response.id);
                 ui.ctx.access_label(response.id, "Account");
@@ -324,7 +410,8 @@ impl GlassApp {
                 self.draw_detail(ui, app, metrics)
             }
             Screen::Queue => self.draw_queue(ui, app),
-            Screen::Lyrics => self.draw_lyrics(ui, app),
+            // A full-bleed page of its own, drawn by `draw_lyrics`.
+            Screen::Lyrics => {}
             Screen::Settings => self.draw_settings(ui, app),
             Screen::Devices => self.draw_devices(ui, app),
             Screen::Diagnostics => self.draw_diagnostics(ui, app),
@@ -446,45 +533,31 @@ impl GlassApp {
     }
 
     fn draw_home(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        widgets::page_title(ui, "Ascolta", Some("Il tuo mondo, in musica."), app.dark);
-        self.hero(
+        widgets::page_title(ui, "Home", None, app.dark);
+        if self.draw_shelves(ui, app, metrics) {
+            return;
+        }
+        if app.home.loading {
+            ui.secondary("Carico la tua Home…");
+            return;
+        }
+        widgets::empty_state(
             ui,
-            app,
-            HeroContent {
-                eyebrow: "APPLE MUSIC",
-                title: "La musica, al centro.",
-                subtitle: "Copertine, artisti e storie sonore: tutto il resto resta sullo sfondo.",
-                color: colors::CONTENT_MAGENTA,
-                action: "Esplora ora",
-                destination: Screen::Browse,
-            },
+            "La tua Home è vuota",
+            "Collega Apple Music per vedere playlist consigliate e classifiche.",
+            app.dark,
         );
-        widgets::section_title(ui, "Esplora per genere", app.dark);
-        self.draw_genres(ui, metrics, 4);
+        ui.space(spacing::MD);
+        if ui
+            .add(Button::new("Collega Apple Music").icon(Icon::User))
+            .clicked()
+        {
+            self.send(Message::Navigate(Screen::Account));
+        }
         if !app.library.albums.is_empty() {
             ui.space(spacing::XXL);
             widgets::section_title(ui, "Aggiunti di recente", app.dark);
             self.draw_albums(ui, &app.library.albums, 10, metrics);
-        } else {
-            ui.space(spacing::XXL);
-            widgets::empty_state(
-                ui,
-                "La tua libreria inizia qui",
-                "Importa la tua musica oppure esplora il catalogo Apple Music.",
-                app.dark,
-            );
-            ui.space(spacing::MD);
-            if ui
-                .add(Button::new("Importa musica").icon(Icon::Folder))
-                .clicked()
-            {
-                self.send(Message::Navigate(Screen::Settings));
-            }
-        }
-        if !app.playlists.is_empty() {
-            ui.space(spacing::XXL);
-            widgets::section_title(ui, "Le tue playlist", app.dark);
-            self.draw_playlists(ui, &app.playlists, 5, metrics);
         }
     }
 
@@ -610,130 +683,6 @@ impl GlassApp {
         }
     }
 
-    fn draw_detail(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        let width = ui.available_width();
-        let height = if metrics.compact { 330.0 } else { 290.0 };
-        let area = ui.allocate(vec2(width, height));
-        let artwork = self.artwork(app.detail_artwork.as_ref());
-        if artwork.is_some() {
-            widgets::cover(ui, area, artwork, rounded::TILE, app.dark);
-        } else {
-            ui.painter()
-                .fill(area, Corner::Radius(rounded::TILE), colors::CONTENT_PURPLE);
-            ui.painter().icon(
-                area.center(),
-                height * 0.65,
-                Icon::Music,
-                Color::white(0.18),
-            );
-        }
-        // The only gradient in the interface: a photographic scrim for legibility.
-        ui.painter().gradient(
-            area,
-            Corner::Radius(rounded::TILE),
-            Color::TRANSPARENT,
-            colors::canvas(app.dark).alpha(0.96),
-            vec2(0.0, 1.0),
-        );
-        ui.in_rect(
-            "detail-back",
-            rect(area.min.x + 16.0, area.min.y + 16.0, 48.0, 48.0),
-            |ui| {
-                if ui
-                    .add(Button::icon_only(Icon::ChevronLeft).clear())
-                    .clicked()
-                {
-                    self.send(Message::Back);
-                }
-            },
-        );
-        let title = if app.detail_title.is_empty() {
-            "Dettagli"
-        } else {
-            &app.detail_title
-        };
-        let artist = app
-            .detail_tracks
-            .first()
-            .map(|track| track.artist.as_str())
-            .unwrap_or("Apple Music");
-        widgets::text(
-            ui,
-            vec2(area.min.x + 24.0, area.max.y - 112.0),
-            &widgets::fitted(title, width - 48.0, typography::TITLE_ALBUM),
-            typography::TITLE_ALBUM,
-            Weight::Bold,
-            colors::label(app.dark),
-        );
-        widgets::text(
-            ui,
-            vec2(area.min.x + 24.0, area.max.y - 76.0),
-            artist,
-            typography::SUBTITLE,
-            Weight::Regular,
-            colors::secondary(app.dark),
-        );
-        let quality = app
-            .detail_tracks
-            .iter()
-            .find_map(|track| track.tier().badge());
-        let meta = if app.detail_loading {
-            format!("{} brani · caricamento…", app.detail_tracks.len())
-        } else {
-            match quality {
-                Some(quality) => format!("{} brani · {quality}", app.detail_tracks.len()),
-                None => format!("{} brani · Apple Music", app.detail_tracks.len()),
-            }
-        };
-        widgets::text(
-            ui,
-            vec2(area.min.x + 24.0, area.max.y - 38.0),
-            &meta,
-            typography::META,
-            Weight::Semibold,
-            colors::secondary(app.dark),
-        );
-
-        ui.space(spacing::XL);
-        let play_width = (width - 152.0).clamp(140.0, 230.0);
-        ui.horizontal_centered(|ui| {
-            ui.add_enabled(!app.detail_tracks.is_empty(), |ui| {
-                let old_height = ui.ctx.theme.control_height;
-                ui.ctx.theme.control_height = 64.0;
-                if ui.add(Button::icon_only(Icon::Flash).clear()).clicked() {
-                    self.send(Message::ToggleShuffle);
-                }
-                if widgets::solid_button(ui, "Play", Icon::Play, play_width).clicked() {
-                    self.send(Message::PlayTracks {
-                        tracks: app.detail_tracks.clone(),
-                        start: 0,
-                    });
-                }
-                if ui.add(Button::icon_only(Icon::Plus).clear()).clicked() {
-                    self.send(Message::QueueAdd(app.detail_tracks.clone()));
-                }
-                ui.ctx.theme.control_height = old_height;
-            });
-        });
-        ui.space(spacing::XXL);
-        if app.detail_tracks.is_empty() {
-            let (title, subtitle) = if app.detail_loading {
-                (
-                    "Caricamento brani…",
-                    "La prima pagina apparirà appena pronta.",
-                )
-            } else {
-                (
-                    "Nessun brano",
-                    "Questa playlist non contiene brani disponibili.",
-                )
-            };
-            widgets::empty_state(ui, title, subtitle, app.dark);
-        } else {
-            self.draw_tracks(ui, &app.detail_tracks, usize::MAX, app);
-        }
-    }
-
     fn draw_queue(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(
             ui,
@@ -767,54 +716,12 @@ impl GlassApp {
         }
     }
 
-    fn draw_lyrics(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(ui, "Testo", None, app.dark);
-        if let Some(track) = app.now.as_ref() {
-            ui.styled_text(
-                &format!("{} · {}", track.title, track.artist),
-                TextStyle::new(typography::SUBTITLE),
-                colors::secondary(app.dark),
-            );
-        }
-        ui.space(spacing::XL);
-        if app.lyrics.is_empty() {
-            widgets::empty_state(
-                ui,
-                "Testo non disponibile",
-                "Per questo brano non è stato trovato un testo sincronizzato.",
-                app.dark,
-            );
-        } else {
-            for line in &app.lyrics {
-                let position = app.position_ms as f64 / 1000.0;
-                let active = line.begin <= position + 0.05
-                    && line.end.map(|end| end >= position).unwrap_or(true);
-                ui.styled_text(
-                    &line.text,
-                    TextStyle::new(if active { 24.0 } else { 19.0 })
-                        .weight(if active {
-                            Weight::Semibold
-                        } else {
-                            Weight::Regular
-                        })
-                        .wrap(ui.available_width()),
-                    if active {
-                        colors::SYSTEM_BLUE
-                    } else {
-                        colors::secondary(app.dark)
-                    },
-                );
-                ui.space(spacing::MD);
-            }
-        }
-    }
-
     fn draw_settings(&mut self, ui: &mut Ui, app: &App) {
         let config = app.services.config.lock().clone();
         widgets::page_title(
             ui,
             "Impostazioni",
-            Some("Audio, connessione, Automix e libreria locale."),
+            Some("Le modifiche vengono applicate e salvate subito."),
             app.dark,
         );
 
@@ -930,12 +837,6 @@ impl GlassApp {
         });
         ui.space(spacing::LG);
         ui.horizontal(|ui| {
-            if ui
-                .add(Button::new("Salva impostazioni").icon(Icon::Check))
-                .clicked()
-            {
-                self.send(Message::SaveConfig);
-            }
             if ui.button("Aggiorna dispositivi").clicked() {
                 self.send(Message::LoadDevices);
             }
@@ -944,12 +845,9 @@ impl GlassApp {
             }
         });
         ui.space(spacing::SM);
-        ui.secondary(&format!("Ripetizione: {:?}", app.repeat));
+        ui.secondary(&format!("Ripetizione: {}", app.repeat.label()));
         if ui.button("Cambia ripetizione").clicked() {
             self.send(Message::CycleRepeat);
-        }
-        if app.repeat == Repeat::Off {
-            ui.caption("Ripetizione disattivata");
         }
     }
 
@@ -1104,11 +1002,9 @@ impl GlassApp {
                     .align(rust_glass::text::TextAlign::Center),
                 colors::label(app.dark),
             );
-            ui.styled_text(
-                &track.artist,
-                TextStyle::new(typography::SUBTITLE),
-                colors::secondary(app.dark),
-            );
+            let width = ui.available_width().min(560.0);
+            let row = ui.allocate(vec2(width, 22.0));
+            self.credits_line(ui, app, "full-credits", row, typography::SUBTITLE, true);
             if let Some(tier) = track.tier().badge() {
                 ui.caption(tier);
             }
@@ -1118,7 +1014,7 @@ impl GlassApp {
             let scrubber = ui.add(
                 Slider::new(&mut position, 0.0..=duration)
                     .width(ui.available_width().min(560.0))
-                    .tint(colors::SYSTEM_BLUE),
+                    .tint(crate::song_tone::accent(colors::SYSTEM_BLUE)),
             );
             if scrubber.changed() {
                 self.seeking = true;
@@ -1128,6 +1024,7 @@ impl GlassApp {
                 self.send(Message::SeekReleased);
             }
             ui.horizontal_centered(|ui| {
+                self.shuffle_button(ui, app);
                 if widgets::plain_icon(ui, Icon::Backward).clicked() {
                     self.send(Message::Previous);
                 }
@@ -1145,12 +1042,14 @@ impl GlassApp {
                 if widgets::plain_icon(ui, Icon::Forward).clicked() {
                     self.send(Message::Next);
                 }
+                self.repeat_button(ui, app);
             });
             ui.space(spacing::LG);
-            if ui
-                .add(Button::new("Mostra testo").icon(Icon::Music))
-                .clicked()
-            {
+            let show_lyrics = ui.add_enabled(app.lyrics_available(), |ui| {
+                ui.add(Button::new("Mostra testo").icon(Icon::Music))
+                    .clicked()
+            });
+            if show_lyrics {
                 self.send(Message::Navigate(Screen::Lyrics));
                 self.send(Message::LoadLyrics(track.id.0.clone()));
             }
@@ -1200,10 +1099,14 @@ impl GlassApp {
         {
             ui.grid(columns, spacing::XL, |ui, column| {
                 if let Some(album) = chunk.get(column) {
-                    let image = self.artwork(album.artwork.as_ref());
-                    if widgets::album_card(ui, &album.title, &album.artist, image, app_dark(ui))
-                        .clicked()
-                    {
+                    let image = self.listed_artwork(album.artwork.as_ref());
+                    let response =
+                        widgets::album_card(ui, &album.title, &album.artist, image, app_dark(ui));
+                    self.request_visible_artwork(
+                        response.rect.intersects(&ui.clip),
+                        album.artwork.as_ref(),
+                    );
+                    if response.clicked() {
                         self.send(Message::OpenAlbum(album.id.0.clone()));
                     }
                 }
@@ -1228,17 +1131,20 @@ impl GlassApp {
         {
             ui.grid(columns, spacing::XL, |ui, column| {
                 if let Some(playlist) = chunk.get(column) {
-                    let image = self.artwork(playlist.artwork.as_ref());
+                    let image = self.listed_artwork(playlist.artwork.as_ref());
                     let subtitle = playlist.description.as_deref().unwrap_or("Playlist");
-                    if widgets::album_card(
+                    let response = widgets::album_card(
                         ui,
                         &playlist.name,
                         &widgets::fitted(subtitle, 120.0, 14.0),
                         image,
                         app_dark(ui),
-                    )
-                    .clicked()
-                    {
+                    );
+                    self.request_visible_artwork(
+                        response.rect.intersects(&ui.clip),
+                        playlist.artwork.as_ref(),
+                    );
+                    if response.clicked() {
                         self.send(Message::OpenPlaylist(playlist.id.0.clone()));
                     }
                 }
@@ -1250,11 +1156,25 @@ impl GlassApp {
     fn draw_tracks(&mut self, ui: &mut Ui, tracks: &[am_core::Track], limit: usize, app: &App) {
         let count = tracks.len().min(limit);
         for (index, track) in tracks.iter().take(count).enumerate() {
+            let divider = index + 1 < count;
+            // A row far from the screen only takes its space. The margin keeps
+            // the next rows reachable with the keyboard.
+            let row = Rect::from_min_size(ui.next_pos(), vec2(ui.available_width(), 64.0));
+            if !row.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() {
+                let response = ui.allocate_response(row.size(), Sense::Hover);
+                if ui.ctx.popup_open(response.id.with("ctx")) {
+                    self.track_menu(ui, &response, track, app);
+                }
+                if divider {
+                    widgets::divider(ui);
+                }
+                continue;
+            }
             let active = app
                 .now
                 .as_ref()
                 .is_some_and(|current| current.id == track.id);
-            let image = self.artwork(track.artwork.as_ref());
+            let image = self.listed_artwork(track.artwork.as_ref());
             let subtitle = format!("{} · {}", track.artist, track.album);
             let meta = track
                 .tier()
@@ -1268,15 +1188,16 @@ impl GlassApp {
                 track.artwork.as_ref(),
             );
             if response.clicked() {
-                self.send(Message::PlayTracks {
-                    tracks: tracks.iter().take(count).cloned().collect(),
-                    start: index,
-                });
+                let (tracks, start) = self
+                    .playlist_view
+                    .queue_from(track, index)
+                    .unwrap_or_else(|| (tracks.iter().take(count).cloned().collect(), index));
+                self.send(Message::PlayTracks { tracks, start });
             }
             if response.rect.intersects(&ui.clip) || ui.ctx.popup_open(response.id.with("ctx")) {
                 self.track_menu(ui, &response, track, app);
             }
-            if index + 1 < count {
+            if divider {
                 widgets::divider(ui);
             }
         }
@@ -1344,7 +1265,8 @@ impl AppTrait for GlassApp {
         let height = ctx.screen.height();
         let metrics = Metrics::new(width, height);
         ctx.theme.dark = app.dark;
-        ctx.theme.accent = colors::SYSTEM_BLUE;
+        self.draw_glow(ctx, &app);
+        ctx.theme.accent = crate::song_tone::fill(colors::SYSTEM_BLUE);
         ctx.theme.title_size = typography::TITLE_LARGE;
         ctx.theme.body_size = typography::BODY;
         ctx.theme.caption_size = typography::META;
@@ -1361,32 +1283,36 @@ impl AppTrait for GlassApp {
         ctx.clear_color = colors::canvas(app.dark);
 
         let full_player = matches!(app.screen, Screen::FullPlayer);
-        region(
-            ctx,
-            "page-content",
-            rect(
-                metrics.content_x,
-                TITLE_BAR,
-                metrics.content_width,
-                height - TITLE_BAR,
-            ),
-            |ui| {
-                let content_width = ui.available_width().min(1280.0);
-                ScrollArea::new()
-                    .id("apple-music-page")
-                    .content_width(content_width)
-                    .insets(
-                        spacing::SM,
-                        if full_player {
-                            spacing::XL
-                        } else {
-                            metrics.bottom_inset
-                        },
-                    )
-                    .fade(0.0, 24.0)
-                    .show(ui, |ui| self.draw_page(ui, &app, metrics));
-            },
-        );
+        if matches!(app.screen, Screen::Lyrics) {
+            self.draw_lyrics(ctx, &app, metrics);
+        } else {
+            region(
+                ctx,
+                "page-content",
+                rect(
+                    metrics.content_x,
+                    TITLE_BAR,
+                    metrics.content_width,
+                    height - TITLE_BAR,
+                ),
+                |ui| {
+                    let content_width = ui.available_width().min(1280.0);
+                    ScrollArea::new()
+                        .id("apple-music-page")
+                        .content_width(content_width)
+                        .insets(
+                            spacing::SM,
+                            if full_player {
+                                spacing::XL
+                            } else {
+                                metrics.bottom_inset
+                            },
+                        )
+                        .fade(0.0, 24.0)
+                        .show(ui, |ui| self.draw_page(ui, &app, metrics));
+                },
+            );
+        }
 
         if metrics.sidebar {
             self.draw_sidebar(ctx, &app, height);
@@ -1399,6 +1325,7 @@ impl AppTrait for GlassApp {
                 self.draw_account_fab(ctx, &app);
             }
             self.draw_player(ctx, &app, metrics);
+            self.draw_big_player(ctx, &app);
         }
         self.draw_window_buttons(ctx);
         chrome::set_title_bar_insets(84.0, if metrics.sidebar { 0.0 } else { 72.0 });
@@ -1459,13 +1386,18 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
             input,
             waker,
             pending_artwork,
-            images: HashMap::new(),
-            artwork_requested: HashSet::new(),
+            lyrics_view: Default::default(),
+            glow: Default::default(),
+            covers: Default::default(),
+            artwork_requested: Default::default(),
             window: None,
             seeking: false,
             nav_index: 0,
             library_tab: 0,
             text_editing: false,
+            links_requested: None,
+            playlist_view: Default::default(),
+            big_player: Default::default(),
         },
     );
     tracing::info!(?result, "native event loop returned");
@@ -1567,6 +1499,43 @@ mod preview_tests {
         })
     }
 
+    #[test]
+    fn a_small_cover_is_not_enlarged() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(256, 256)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .expect("png");
+        let cover = decode_artwork("small".into(), png.get_ref()).expect("decoded");
+        assert_eq!(cover.image.dimensions(), (256, 256));
+        assert!(decode_artwork("broken".into(), b"not an image").is_none());
+    }
+
+    #[tokio::test]
+    async fn settings_are_saved_without_a_button() {
+        let mut services = services().await;
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/autosave-test");
+        std::fs::create_dir_all(&dir).expect("test directory");
+        let path = dir.join("config.toml");
+        Arc::get_mut(&mut services)
+            .expect("sole owner")
+            .paths
+            .config_file = path.clone();
+        std::fs::write(&path, "not valid toml [").expect("broken config");
+        let (mut app, _) = App::new(services.clone());
+
+        let _ = app.dispatch(Message::Tick);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not valid toml [");
+
+        let _ = app.dispatch(Message::ToggleTheme);
+        let _ = app.dispatch(Message::Tick);
+        let saved = am_config::Config::load_strict(&path).expect("saved config");
+        assert_eq!(saved.ui.dark, app.dark);
+        let backup = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();
+        assert_eq!(backup, "not valid toml [");
+        services.engine.shutdown();
+    }
+
     fn preview_app(services: Arc<Services>) -> GlassApp {
         let (mut app, _) = App::new(services);
         let tracks = (0..4).map(track).collect::<Vec<_>>();
@@ -1599,22 +1568,38 @@ mod preview_tests {
             input,
             waker: Arc::new(Mutex::new(None)),
             pending_artwork: Arc::new(Mutex::new(Vec::new())),
-            images: HashMap::new(),
-            artwork_requested: HashSet::new(),
+            lyrics_view: Default::default(),
+            glow: Default::default(),
+            covers: Default::default(),
+            artwork_requested: Default::default(),
             window: None,
             seeking: false,
             nav_index: 0,
             library_tab: 0,
             text_editing: false,
+            links_requested: None,
+            playlist_view: Default::default(),
+            big_player: Default::default(),
         }
     }
 
     fn render(app: &mut GlassApp, width: u32, height: u32, name: &str) {
         let mut headless = Headless::new(width, height, 1.0).expect("GPU headless renderer");
         app.setup(&mut headless.ctx);
-        app.images.clear();
+        app.covers = Default::default();
         let cover = headless.ctx.add_image(256, 256, cover_pixels());
-        app.images.insert("preview://cover/512/512".into(), cover);
+        let soft = lyrics::backdrop(&image::DynamicImage::ImageRgba8(
+            image::RgbaImage::from_raw(256, 256, cover_pixels()).expect("cover"),
+        ));
+        let color = crate::song_tone::dominant(&soft);
+        let soft = headless.ctx.add_image(64, 64, soft.into_raw());
+        app.covers
+            .insert("preview://cover/512/512".into(), cover, Some(soft));
+        app.covers.set_color("preview://cover/512/512", color);
+        // Long enough for the springs to settle.
+        for _ in 0..90 {
+            headless.step(app, 1.0 / 60.0, &[]);
+        }
         headless.step(app, 1.0 / 60.0, &[]);
         headless.step(app, 1.0 / 60.0, &[]);
         let pixels = headless.pixels();
@@ -1637,7 +1622,7 @@ mod preview_tests {
         use rust_glass::input::Event;
         let mut headless = Headless::new(width, height, 1.0).expect("GPU headless renderer");
         app.setup(&mut headless.ctx);
-        app.images.clear();
+        app.covers = Default::default();
         headless.step(app, 1.0 / 60.0, &[]);
         headless.step(app, 1.0 / 60.0, &[Event::PointerMoved(at)]);
         headless.step(app, 1.0 / 60.0, &[Event::SecondaryDown]);
@@ -1698,6 +1683,193 @@ mod preview_tests {
         );
         app.app.lock().screen = Screen::NewPlaylist;
         render(&mut app, 900, 600, "small-new-playlist");
+        {
+            let mut state = app.app.lock();
+            state.screen = Screen::Playlists;
+            state.local_covers.insert(1, artwork());
+        }
+        render(&mut app, 1440, 900, "desktop-playlists");
+        {
+            let mut state = app.app.lock();
+            state.screen = Screen::Playlist("db:1".into());
+            state.detail_title = "Viaggio d'estate".into();
+            state.detail_tracks = state.library.tracks.clone();
+            state.detail_artwork = Some(artwork());
+            state.detail_loading = false;
+        }
+        render(&mut app, 1440, 900, "desktop-playlist");
+        {
+            let mut state = app.app.lock();
+            state.screen = Screen::Lyrics;
+            state.lyrics = am_applemusic::lyrics::parse_ttml(&preview_lyrics());
+            state.position_ms = 68_000;
+        }
+        render(&mut app, 1440, 900, "desktop-lyrics");
+        render(&mut app, 430, 860, "compact-lyrics");
+        app.app.lock().position_ms = 82_000;
+        render(&mut app, 1280, 800, "desktop-lyrics-interlude");
         services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn render_big_player_previews() {
+        use rust_glass::input::Event;
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        for dark in [false, true] {
+            app.app.lock().dark = dark;
+            app.app.lock().path.source = Some(am_core::SourceQuality::new(
+                am_core::Codec::Alac,
+                am_core::SampleKind::S24,
+                96_000,
+                am_core::ChannelLayout::Stereo,
+            ));
+            app.big_player = Default::default();
+            let mut headless = Headless::new(1280, 800, 1.0).expect("GPU headless renderer");
+            app.setup(&mut headless.ctx);
+            app.covers = Default::default();
+            let cover = headless.ctx.add_image(256, 256, cover_pixels());
+            let soft = lyrics::backdrop(&image::DynamicImage::ImageRgba8(
+                image::RgbaImage::from_raw(256, 256, cover_pixels()).expect("cover"),
+            ));
+            let color = crate::song_tone::dominant(&soft);
+            let soft = headless.ctx.add_image(64, 64, soft.into_raw());
+            app.covers
+                .insert("preview://cover/512/512".into(), cover, Some(soft));
+            app.covers.set_color("preview://cover/512/512", color);
+            let metrics = Metrics::new(1280.0, 800.0);
+            let side = metrics.player_height - 28.0;
+            let over_cover = vec2(
+                metrics.player_x + 214.0 + side * 0.5,
+                metrics.player_y + metrics.player_height * 0.5,
+            );
+            let theme = if dark { "dark" } else { "light" };
+            let mut step = |app: &mut GlassApp, events: &[Event], frames: usize| {
+                headless.step(app, 1.0 / 60.0, events);
+                for _ in 0..frames {
+                    headless.step(app, 1.0 / 60.0, &[]);
+                }
+                headless.pixels()
+            };
+            let save = |pixels: Vec<u8>, name: &str| {
+                let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/ui-previews");
+                image::save_buffer(
+                    directory.join(format!("{name}-{theme}.png")),
+                    &pixels,
+                    1280,
+                    800,
+                    image::ColorType::Rgba8,
+                )
+                .expect("save UI preview");
+            };
+            save(
+                step(&mut app, &[Event::PointerMoved(over_cover)], 30),
+                "player-arrow",
+            );
+            step(&mut app, &[Event::PointerDown], 1);
+            save(step(&mut app, &[Event::PointerUp], 12), "big-player-glow");
+            save(step(&mut app, &[], 150), "big-player");
+        }
+        services.engine.shutdown();
+    }
+
+    /// The Home of the account saved on this computer, for a look at real shelves.
+    #[tokio::test]
+    #[ignore = "needs a GPU, a signed-in account in AM_SESSION and the network"]
+    async fn render_live_home_preview() {
+        let path = std::env::var("AM_SESSION").expect("AM_SESSION");
+        let session = am_applemusic::SessionStore::new(path)
+            .load()
+            .expect("session");
+        let client = am_applemusic::AppleClient::new(am_applemusic::ClientConfig {
+            storefront: am_core::Storefront::new(session.storefront.clone().expect("storefront")),
+            language: "it".into(),
+            ..Default::default()
+        })
+        .expect("client");
+        client.set_credentials(session.credentials());
+        client
+            .ensure_token(Duration::from_secs(600))
+            .await
+            .expect("token");
+        let sections = client.home().await.expect("home");
+
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        app.app.lock().dark = true;
+        for (width, height, name) in [(1440, 2400, "home-live"), (430, 860, "home-live-compact")] {
+            let mut headless = Headless::new(width, height, 1.0).expect("GPU headless renderer");
+            app.setup(&mut headless.ctx);
+            app.covers = Default::default();
+            for item in sections
+                .iter()
+                .flat_map(|section| section.items.iter().take(5))
+            {
+                let Some(art) = &item.artwork else { continue };
+                let url = art.sized(ARTWORK_THUMBNAIL_SIZE);
+                let bytes = reqwest::get(&url)
+                    .await
+                    .expect("cover")
+                    .bytes()
+                    .await
+                    .expect("cover bytes");
+                let Some(decoded) = decode_artwork(url.clone(), &bytes) else {
+                    continue;
+                };
+                let (w, h) = decoded.image.dimensions();
+                let id = headless.ctx.add_image(w, h, decoded.image.into_raw());
+                app.covers.insert(url, id, None);
+            }
+            app.app.lock().home.sections = sections.clone();
+            for _ in 0..90 {
+                headless.step(&mut app, 1.0 / 60.0, &[]);
+            }
+            image::save_buffer(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("../../target/ui-previews/{name}.png")),
+                &headless.pixels(),
+                width,
+                height,
+                image::ColorType::Rgba8,
+            )
+            .expect("save UI preview");
+        }
+        services.engine.shutdown();
+    }
+
+    /// Invented lines: word timing, a background vocal, a duet voice and a gap.
+    fn preview_lyrics() -> String {
+        let line = |begin: f64, voice: &str, words: &str, extra: &str| {
+            let spans: Vec<String> = words
+                .split(' ')
+                .enumerate()
+                .map(|(index, word)| {
+                    let from = begin + index as f64 * 0.6;
+                    format!(r#"<span begin="{from}" end="{}">{word}</span>"#, from + 0.6)
+                })
+                .collect();
+            format!(
+                r#"<p begin="{begin}" end="{}" ttm:agent="{voice}">{}{extra}</p>"#,
+                begin + 4.0,
+                spans.join(" ")
+            )
+        };
+        [
+            line(58.0, "v1", "Paper lanterns over the quiet harbour", ""),
+            line(62.0, "v1", "We count the windows one by one", ""),
+            line(
+                66.0,
+                "v1",
+                "And every light is calling me back home tonight",
+                r#"<span ttm:role="x-bg"><span begin="68" end="69">(back</span> <span begin="69" end="70">home)</span></span>"#,
+            ),
+            line(70.0, "v2", "I kept a candle for you", ""),
+            line(74.0, "v1", "Slow tide, silver morning", ""),
+            line(90.0, "v1", "The harbour wakes again", ""),
+            line(94.0, "v1", "And I am already there", ""),
+        ]
+        .concat()
     }
 }

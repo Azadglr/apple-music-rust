@@ -11,10 +11,7 @@ use crate::{App, Message, Screen};
 impl GlassApp {
     pub(super) fn draw_recently_added(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(ui, "Aggiunti di recente", None, app.dark);
-        // Local rows are numbered as they are imported: the highest is newest.
-        let mut tracks = app.library.tracks.clone();
-        tracks.sort_by_key(|track| std::cmp::Reverse(am_catalog::local_row(track.id.as_str())));
-        self.track_page(ui, app, &tracks, "Nessun brano importato");
+        self.track_page(ui, app, &app.recently_added, "Nessun brano importato");
     }
 
     pub(super) fn draw_favourites(&mut self, ui: &mut Ui, app: &App) {
@@ -74,34 +71,6 @@ impl GlassApp {
                 self.send(Message::OpenArtist(artist.name.clone()));
             }
             widgets::divider(ui);
-        }
-    }
-
-    pub(super) fn draw_my_playlists(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        widgets::page_title(ui, "Le mie playlist", None, app.dark);
-        if app.local_playlists.is_empty() && app.playlists.is_empty() {
-            widgets::empty_state(
-                ui,
-                "Nessuna playlist",
-                "Creane una dalla sidebar oppure collega Apple Music.",
-                app.dark,
-            );
-            return;
-        }
-        if !app.local_playlists.is_empty() {
-            widgets::section_title(ui, "Personalizzate", app.dark);
-            for playlist in &app.local_playlists {
-                let label = format!("{} · {} brani", playlist.name, playlist.items.len());
-                if widgets::plain_button(ui, &label, Icon::Star).clicked() {
-                    self.send(Message::OpenPlaylist(crate::local_playlist_id(playlist.id)));
-                }
-                widgets::divider(ui);
-            }
-            ui.space(spacing::XXL);
-        }
-        if !app.playlists.is_empty() {
-            widgets::section_title(ui, "Apple Music", app.dark);
-            self.draw_playlists(ui, &app.playlists, usize::MAX, metrics);
         }
     }
 

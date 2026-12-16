@@ -1,0 +1,164 @@
+//! Interface colors taken from the cover of the song in the player. With no
+//! song every function returns the default it was given.
+
+use std::cell::Cell;
+
+use rust_glass::prelude::Color;
+
+#[derive(Clone, Copy)]
+struct Tone {
+    color: Color,
+    /// From 0 (default colors) to 1 (the colors of the song).
+    strength: f32,
+    dark: bool,
+}
+
+thread_local! {
+    static TONE: Cell<Tone> = const {
+        Cell::new(Tone { color: Color::WHITE, strength: 0.0, dark: true })
+    };
+}
+
+/// Sets the tone for the frame being drawn.
+pub fn set(color: Color, strength: f32, dark: bool) {
+    TONE.set(Tone {
+        color,
+        strength: strength.clamp(0.0, 1.0),
+        dark,
+    });
+}
+
+/// How far the interface has moved from its default colors.
+pub fn strength() -> f32 {
+    TONE.get().strength
+}
+
+/// The dominant vivid color of a cover, or its average grey when it has none.
+pub fn dominant(cover: &image::RgbaImage) -> Color {
+    const BINS: usize = 24;
+    let mut weight = [0.0_f32; BINS];
+    let mut sum = [[0.0_f32; 3]; BINS];
+    let mut total = [0.0_f32; 3];
+    for pixel in cover.pixels() {
+        let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(|c| f32::from(c) / 255.0);
+        for (total, value) in total.iter_mut().zip([r, g, b]) {
+            *total += value;
+        }
+        let (hue, saturation, value) = Color::rgb(r, g, b).to_hsv();
+        if saturation < 0.2 || value < 0.2 {
+            continue;
+        }
+        // The hue of a `Color` may be in turns or in degrees: fold either one.
+        let turns = if hue > 1.0 { hue / 360.0 } else { hue };
+        let bin = ((turns * BINS as f32) as usize).min(BINS - 1);
+        let vivid = saturation * saturation * value;
+        weight[bin] += vivid;
+        for (sum, channel) in sum[bin].iter_mut().zip([r, g, b]) {
+            *sum += channel * vivid;
+        }
+    }
+    let pixels = (cover.width() * cover.height()).max(1) as f32;
+    let best = (0..BINS)
+        .max_by(|&a, &b| weight[a].total_cmp(&weight[b]))
+        .unwrap_or(0);
+    if weight[best] < pixels * 0.01 {
+        let [r, g, b] = total.map(|c| c / pixels);
+        let grey = 0.299 * r + 0.587 * g + 0.114 * b;
+        return Color::gray(grey);
+    }
+    let [r, g, b] = sum[best].map(|c| c / weight[best]);
+    Color::rgb(r, g, b)
+}
+
+/// The song color moved until its brightness is within `low..=high`.
+fn within(color: Color, low: f32, high: f32) -> Color {
+    let luma = color.luma();
+    if luma < low {
+        color.lerp(Color::WHITE, (low - luma) / (1.0 - luma).max(0.001))
+    } else if luma > high {
+        color.lerp(Color::BLACK, (luma - high) / luma)
+    } else {
+        color
+    }
+}
+
+/// The song color readable as text or an icon on a dark or light surface.
+fn readable(color: Color, dark: bool) -> Color {
+    if dark {
+        within(color, 0.68, 0.82)
+    } else {
+        within(color, 0.22, 0.36)
+    }
+}
+
+fn mix(base: Color, toward: Color, amount: f32) -> Color {
+    base.lerp(toward.alpha(base.a), amount)
+}
+
+/// For an accent: icons and text that stand out.
+pub fn accent(default: Color) -> Color {
+    let tone = TONE.get();
+    mix(default, readable(tone.color, tone.dark), tone.strength)
+}
+
+/// For a filled control, dark enough to carry a white label.
+pub fn fill(default: Color) -> Color {
+    let tone = TONE.get();
+    mix(default, within(tone.color, 0.3, 0.45), tone.strength)
+}
+
+/// For text and icons with a neutral default: a clear hint of the song.
+pub fn text(default: Color) -> Color {
+    let tone = TONE.get();
+    let target = readable(tone.color, default.luma() > 0.5);
+    mix(default, target, 0.4 * tone.strength)
+}
+
+/// For backgrounds, separators and highlights: a faint wash of the song.
+pub fn surface(default: Color) -> Color {
+    let tone = TONE.get();
+    mix(default, tone.color, 0.14 * tone.strength)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cover(rgb: [u8; 3]) -> image::RgbaImage {
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([rgb[0], rgb[1], rgb[2], 255]))
+    }
+
+    #[test]
+    fn without_a_song_the_defaults_stay() {
+        set(Color::rgb(1.0, 0.0, 0.0), 0.0, true);
+        let default = Color::hex(0x007AFF);
+        for color in [
+            accent(default),
+            fill(default),
+            text(default),
+            surface(default),
+        ] {
+            assert_eq!(color.to_hex(), default.to_hex());
+        }
+    }
+
+    #[test]
+    fn the_cover_color_is_found() {
+        let red = dominant(&cover([200, 20, 20]));
+        assert!(red.r > 0.7 && red.g < 0.2 && red.b < 0.2);
+        let grey = dominant(&cover([90, 90, 90]));
+        assert!((grey.r - grey.b).abs() < 0.01);
+    }
+
+    #[test]
+    fn any_cover_stays_readable() {
+        for rgb in [[0, 0, 0], [255, 255, 255], [0, 0, 255], [255, 255, 0]] {
+            let color = dominant(&cover(rgb));
+            set(color, 1.0, true);
+            assert!(accent(Color::WHITE).luma() >= 0.66);
+            assert!(fill(Color::WHITE).luma() <= 0.47);
+            set(color, 1.0, false);
+            assert!(accent(Color::WHITE).luma() <= 0.38);
+        }
+    }
+}

@@ -110,6 +110,9 @@ pub fn album_card(
     let width = ui.available_width();
     let response = ui.allocate_response(vec2(width, width + 62.0), Sense::Click);
     accessible(ui, &response, title, Corner::Radius(rounded::COVER));
+    if !response.rect.intersects(&ui.clip) {
+        return response;
+    }
     let hover = ui.ctx.animate_bool(
         response.id.with("album-hover"),
         response.hovered,
@@ -181,7 +184,7 @@ pub fn track_row(
         15.0,
         Weight::Semibold,
         if active {
-            colors::SYSTEM_BLUE
+            crate::song_tone::accent(colors::SYSTEM_BLUE)
         } else {
             colors::label(dark)
         },
@@ -210,7 +213,7 @@ pub fn track_row(
         20.0,
         if active { Icon::Music } else { Icon::Play },
         if active {
-            colors::SYSTEM_BLUE
+            crate::song_tone::accent(colors::SYSTEM_BLUE)
         } else {
             colors::label(dark)
         },
@@ -233,7 +236,12 @@ pub fn solid_button(ui: &mut Ui, label: &str, icon: Icon, width: f32) -> Respons
     let accent = ui.ctx.theme.accent;
     let height = ui.ctx.theme.control_height;
     let body = ui.ctx.theme.body_size;
-    ui.ctx.theme.accent = colors::ACTION_BLACK;
+    // Black disappears into the dark canvas.
+    ui.ctx.theme.accent = crate::song_tone::fill(if ui.ctx.theme.dark {
+        colors::SYSTEM_BLUE
+    } else {
+        colors::ACTION_BLACK
+    });
     ui.ctx.theme.control_height = 56.0;
     ui.ctx.theme.body_size = typography::BUTTON;
     let response = ui.add(Button::new(label).icon(icon).prominent().width(width));
@@ -245,7 +253,7 @@ pub fn solid_button(ui: &mut Ui, label: &str, icon: Icon, width: f32) -> Respons
 
 pub fn plain_icon(ui: &mut Ui, icon: Icon) -> Response {
     let accent = ui.ctx.theme.accent;
-    ui.ctx.theme.accent = ui.surface.text_color();
+    ui.ctx.theme.accent = crate::song_tone::text(ui.surface.text_color());
     let response = ui.add(Button::icon_only(icon).plain());
     ui.ctx.theme.accent = accent;
     response
@@ -253,7 +261,7 @@ pub fn plain_icon(ui: &mut Ui, icon: Icon) -> Response {
 
 pub fn plain_button(ui: &mut Ui, label: &str, icon: Icon) -> Response {
     let accent = ui.ctx.theme.accent;
-    ui.ctx.theme.accent = ui.surface.text_color();
+    ui.ctx.theme.accent = crate::song_tone::text(ui.surface.text_color());
     let response = ui.add(Button::new(label).icon(icon).plain());
     ui.ctx.theme.accent = accent;
     response
@@ -294,8 +302,11 @@ pub fn playback_progress(ui: &mut Ui, area: Rect, value: f32, dark: bool) {
         area.height(),
     );
     if fill.width() > 0.1 {
-        ui.painter()
-            .fill(fill, Corner::Capsule, colors::SYSTEM_BLUE);
+        ui.painter().fill(
+            fill,
+            Corner::Capsule,
+            crate::song_tone::accent(colors::SYSTEM_BLUE),
+        );
     }
 }
 

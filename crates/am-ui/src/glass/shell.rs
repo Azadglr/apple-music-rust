@@ -2,7 +2,7 @@
 
 use rust_glass::prelude::*;
 
-use super::GlassApp;
+use super::{logo, GlassApp};
 use crate::chrome::TITLE_BAR;
 use crate::theme::{colors, SIDEBAR_WIDTH};
 use crate::widgets;
@@ -62,6 +62,13 @@ fn entries(app: &App) -> Vec<Entry> {
             Screen::Playlist(crate::local_playlist_id(playlist.id)),
         )
     }));
+    entries.extend(app.playlists.iter().map(|playlist| {
+        Entry::item(
+            Icon::Music,
+            &playlist.name,
+            Screen::Playlist(playlist.id.0.clone()),
+        )
+    }));
     entries
 }
 
@@ -77,22 +84,28 @@ impl GlassApp {
             painter.fill(
                 rect(0.0, 0.0, SIDEBAR_WIDTH, height),
                 Corner::Radius(0.0),
-                background,
+                // Lets the light of the song through.
+                crate::song_tone::surface(background)
+                    .fade(1.0 - 0.45 * crate::song_tone::strength()),
             );
             painter.fill(
                 rect(SIDEBAR_WIDTH, 0.0, 1.0, height),
                 Corner::Radius(0.0),
-                separator,
+                crate::song_tone::surface(separator),
             );
         }
 
+        let logo_color = if app.dark {
+            colors::LABEL_DARK
+        } else {
+            colors::TEXT
+        };
+        let logo_color = crate::song_tone::text(logo_color);
+        logo::draw(ctx, vec2(18.0, TITLE_BAR + 4.0), logo_color);
+
         let entries = entries(app);
-        let list = rect(
-            0.0,
-            TITLE_BAR,
-            SIDEBAR_WIDTH,
-            (height - TITLE_BAR - FOOTER).max(ROW),
-        );
+        let top = TITLE_BAR + logo::HEIGHT + 20.0;
+        let list = rect(0.0, top, SIDEBAR_WIDTH, (height - top - FOOTER).max(ROW));
         region(ctx, "sidebar-list", list, |ui| {
             ui.spacing = 0.0;
             ScrollArea::new()
@@ -125,6 +138,9 @@ impl GlassApp {
         } else {
             (colors::TEXT, colors::TEXT_SECONDARY, colors::SELECTION)
         };
+        let label = crate::song_tone::text(label);
+        let secondary = crate::song_tone::text(secondary);
+        let selection = crate::song_tone::surface(selection);
 
         let mut offset = 0.0;
         let mut target = None;
@@ -169,7 +185,7 @@ impl GlassApp {
                             .fill(row, Corner::Radius(8.0), selection.alpha(0.45));
                     }
                     let tint = if selected {
-                        colors::SYSTEM_BLUE
+                        crate::song_tone::accent(colors::SYSTEM_BLUE)
                     } else {
                         secondary
                     };
@@ -189,7 +205,11 @@ impl GlassApp {
                     );
                     ui.focus_ring(response.id, row, Corner::Radius(8.0));
                     if response.clicked && !selected {
-                        self.send(Message::Navigate(screen.clone()));
+                        // A playlist has to be loaded, not only shown.
+                        self.send(match screen {
+                            Screen::Playlist(id) => Message::OpenPlaylist(id.clone()),
+                            screen => Message::Navigate(screen.clone()),
+                        });
                     }
                 }
             }

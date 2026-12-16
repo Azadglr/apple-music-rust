@@ -239,6 +239,20 @@ fn main() -> Result<()> {
             .clone();
         return runtime.block_on(search(&config, &session_store, &term));
     }
+    if let Some(index) = args.iter().position(|a| a == "--lyrics") {
+        let id = args
+            .get(index + 1)
+            .context("--lyrics needs a song id")?
+            .clone();
+        return runtime.block_on(lyrics(&config, &session_store, &id));
+    }
+    if let Some(index) = args.iter().position(|a| a == "--motion") {
+        let term = args
+            .get(index + 1)
+            .context("--motion needs a term")?
+            .clone();
+        return runtime.block_on(motion(&config, &session_store, &term));
+    }
     if let Some(index) = args.iter().position(|a| a == "--scan") {
         let term = args.get(index + 1).context("--scan needs a term")?.clone();
         return runtime.block_on(scan(&config, &session_store, &term));
@@ -680,6 +694,69 @@ async fn search(config: &Config, store: &am_applemusic::SessionStore, term: &str
     Ok(())
 }
 
+/// Asks Apple for the lyrics of a song and reports what came back, without
+/// printing the text.
+async fn lyrics(config: &Config, store: &am_applemusic::SessionStore, id: &str) -> Result<()> {
+    let Some(session) = store.load() else {
+        bail!("nessuna sessione salvata: esegui --login");
+    };
+    let client = build_client(
+        config,
+        session
+            .storefront
+            .clone()
+            .map(Storefront::new)
+            .unwrap_or_default(),
+    )?;
+    client.set_credentials(session.credentials());
+    if session.needs_refresh(TOKEN_SKEW) {
+        client.sign_in().await?;
+    }
+    let body = client.lyrics(id).await?;
+    let timed = body
+        .ttml
+        .as_deref()
+        .map(am_applemusic::lyrics::parse_ttml)
+        .unwrap_or_default();
+    println!(
+        "testo di {id}: ttml {} byte, {} righe sincronizzate, {} parola per parola, {} all'istante zero, {} con entità XML",
+        body.ttml.as_deref().map_or(0, str::len),
+        timed.len(),
+        timed.iter().filter(|line| line.word_timed).count(),
+        timed.iter().filter(|line| line.begin == 0.0).count(),
+        timed.iter().filter(|line| line.text.contains('&')).count()
+    );
+    Ok(())
+}
+
+/// Prints which of the first results for a term have an animated cover.
+async fn motion(config: &Config, store: &am_applemusic::SessionStore, term: &str) -> Result<()> {
+    let Some(session) = store.load() else {
+        bail!("nessuna sessione salvata: esegui --login");
+    };
+    let storefront = session.storefront.clone().map(Storefront::new);
+    let client = build_client(config, storefront.unwrap_or_default())?;
+    client.set_credentials(session.credentials());
+    if session.needs_refresh(TOKEN_SKEW) {
+        client.sign_in().await?;
+    }
+    let results = client.search(term, "songs", 5).await?;
+    for song in results.songs.map(|list| list.data).unwrap_or_default() {
+        let video = client.motion_artwork(&song.id).await?;
+        println!(
+            "{}  {} - {}: {}",
+            song.id,
+            song.attributes.artist_name,
+            song.attributes.name,
+            video.as_deref().unwrap_or("nessuna copertina animata")
+        );
+        if let Some(file) = client.motion_video(&song.id).await? {
+            println!("    video scaricato: {} KB", file.len() / 1024);
+        }
+    }
+    Ok(())
+}
+
 /// Prints the real available quality of the first results for a term.
 ///
 /// The point is to answer "is this lossless?" without downloading anything, and to
@@ -1020,6 +1097,7 @@ OPZIONI:
     --devices           elenca le uscite audio con i formati dichiarati
     --scan <testo>      mostra la qualità reale dei primi risultati
     --search <testo>    cerca nel catalogo con la sessione salvata
+    --lyrics <id>       controlla che Apple fornisca il testo di un brano
     --probe <id>        prova il percorso lossless su un brano
     --play <id>         riproduce un brano sul motore reale per N secondi
     --play-file <path>  come --play ma su un file locale

@@ -242,6 +242,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bytes",
+ "chrono",
  "futures-util",
  "hound",
  "parking_lot",
@@ -458,6 +459,7 @@ dependencies = [
  "futures-util",
  "image",
  "parking_lot",
+ "rand 0.8.8",
  "reqwest",
  "rust-glass",
  "serde",
@@ -467,6 +469,7 @@ dependencies = [
  "tracing",
  "windows 0.62.0",
  "windows-sys 0.61.2",
+ "zeno",
 ]
 
 [[package]]

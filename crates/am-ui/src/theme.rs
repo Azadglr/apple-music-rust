@@ -51,35 +51,27 @@ pub mod colors {
     pub const CONTENT_PURPLE: Color = Color::hex(0x8C6EE0);
 
     pub fn label(dark: bool) -> Color {
-        if dark {
-            LABEL_DARK
-        } else {
-            LABEL
-        }
+        crate::song_tone::text(if dark { LABEL_DARK } else { LABEL })
     }
 
     pub fn secondary(dark: bool) -> Color {
-        if dark {
+        crate::song_tone::text(if dark {
             LABEL_SECONDARY_DARK
         } else {
             LABEL_SECONDARY
-        }
+        })
     }
 
     pub fn canvas(dark: bool) -> Color {
-        if dark {
-            CANVAS_DARK
-        } else {
-            CANVAS
-        }
+        crate::song_tone::surface(if dark { CANVAS_DARK } else { CANVAS })
     }
 
     pub fn grouped(dark: bool) -> Color {
-        if dark {
+        crate::song_tone::surface(if dark {
             CANVAS_GROUPED_DARK
         } else {
             CANVAS_GROUPED
-        }
+        })
     }
 }
 
@@ -191,7 +183,7 @@ impl Metrics {
         };
         let right = spacing::XL;
         let content_width = (width - content_x - right).max(0.0);
-        let player_height = if compact { 64.0 } else { 84.0 };
+        let player_height = if compact { 64.0 } else { 72.0 };
         let player_width = if compact {
             (width - 16.0).max(0.0)
         } else {

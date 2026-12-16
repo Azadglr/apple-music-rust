@@ -4,9 +4,9 @@
 //! enters one of them is stored next to it: an Apple track can then be listed
 //! after a restart without asking the catalogue again.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use am_core::Track;
+use am_core::{Artwork, Track};
 use am_db::Db;
 
 use crate::{App, Message, Screen, Task};
@@ -22,6 +22,8 @@ pub struct Collections {
     pub favourites: Vec<Track>,
     pub played: Vec<Track>,
     pub playlists: Vec<am_db::Playlist>,
+    /// Cover of each local playlist: the first artwork among its tracks.
+    pub covers: HashMap<i64, Artwork>,
 }
 
 /// The playlist id used by the interface for a local playlist row.
@@ -63,10 +65,23 @@ async fn load(db: Db) -> Result<Box<Collections>, String> {
     let error = |e: am_db::DbError| e.to_string();
     let favourites = db.favourites(KIND).await.map_err(error)?;
     let played = db.recent_ids(KIND, HISTORY_LIMIT).await.map_err(error)?;
+    let playlists = db.playlists().await.map_err(error)?;
+    let mut covers = HashMap::new();
+    for playlist in &playlists {
+        let ids: Vec<String> = playlist.items.iter().map(|item| item.1.clone()).collect();
+        if let Some(cover) = resolve(&db, ids)
+            .await?
+            .into_iter()
+            .find_map(|track| track.artwork)
+        {
+            covers.insert(playlist.id, cover);
+        }
+    }
     Ok(Box::new(Collections {
         favourites: resolve(&db, favourites).await?,
         played: resolve(&db, played).await?,
-        playlists: db.playlists().await.map_err(error)?,
+        playlists,
+        covers,
     }))
 }
 
@@ -143,12 +158,14 @@ impl App {
                 self.favourites = collections.favourites;
                 self.played = collections.played;
                 self.local_playlists = collections.playlists;
+                self.local_covers = collections.covers;
                 let artwork: Vec<_> = self
                     .favourites
                     .iter()
                     .chain(&self.played)
                     .filter_map(|track| track.artwork.clone())
                     .take(24)
+                    .chain(self.local_covers.values().cloned())
                     .collect();
                 if !artwork.is_empty() {
                     return Task::done(Message::PrefetchArtworks(artwork));
