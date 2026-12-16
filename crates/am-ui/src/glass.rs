@@ -7,6 +7,7 @@ use rust_glass::prelude::*;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
+use crate::chrome::{self, WindowHandle, TITLE_BAR};
 use crate::theme::{self, colors, rounded, spacing, typography, Metrics};
 use crate::widgets;
 use crate::{
@@ -101,6 +102,10 @@ const GENRES: [Genre; 10] = [
     },
 ];
 
+mod collections;
+mod player;
+mod shell;
+
 type SharedApp = Arc<Mutex<App>>;
 type SharedWaker = Arc<Mutex<Option<Waker>>>;
 type PendingArtwork = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
@@ -187,7 +192,7 @@ struct GlassApp {
     pending_artwork: PendingArtwork,
     images: HashMap<String, ImageId>,
     artwork_requested: HashSet<String>,
-    ambient: Option<ImageId>,
+    window: Option<WindowHandle>,
     seeking: bool,
     nav_index: usize,
     library_tab: usize,
@@ -238,32 +243,6 @@ impl GlassApp {
         }
     }
 
-    fn make_ambient(&mut self, ctx: &mut Context) {
-        // A flat, duotone editorial composition gives the sidebar something real
-        // to refract even before the first cover has been downloaded.
-        let (width, height) = (160, 512);
-        let mut pixels = Vec::with_capacity(width * height * 4);
-        let shapes = [
-            (12.0, 88.0, 104.0, [240, 80, 127]),
-            (154.0, 270.0, 126.0, [91, 134, 240]),
-            (18.0, 470.0, 110.0, [230, 184, 0]),
-        ];
-        for y in 0..height {
-            for x in 0..width {
-                let mut rgb = [242, 242, 247];
-                for (cx, cy, radius, color) in shapes {
-                    let dx = x as f32 - cx;
-                    let dy = y as f32 - cy;
-                    if dx * dx + dy * dy < radius * radius {
-                        rgb = color;
-                    }
-                }
-                pixels.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 255]);
-            }
-        }
-        self.ambient = Some(ctx.add_image(width as u32, height as u32, pixels));
-    }
-
     fn destination(index: usize) -> Screen {
         match index {
             0 => Screen::Home,
@@ -285,52 +264,6 @@ impl GlassApp {
         };
         if let Some(index) = index {
             self.nav_index = index;
-        }
-    }
-
-    fn draw_sidebar(&mut self, ctx: &mut Context, app: &App, height: f32) {
-        let area = rect(16.0, 16.0, 224.0, (height - 32.0).max(300.0));
-        if let Some(image) = self.ambient {
-            ctx.background().image(
-                area,
-                Corner::Radius(28.0),
-                image,
-                rect(0.0, 0.0, 1.0, 1.0),
-                Color::white(if app.dark { 0.25 } else { 0.65 }),
-            );
-        }
-        let mut selected = self.nav_index;
-        Panel::new("liquid-sidebar", area)
-            .material(theme::raised(app.dark))
-            .padding(16.0)
-            .show(ctx, |ui| {
-                ui.spacing = spacing::MD;
-                ui.horizontal(|ui| {
-                    let icon = ui.allocate(vec2(28.0, 28.0));
-                    ui.painter()
-                        .icon(icon.center(), 25.0, Icon::Music, colors::SYSTEM_BLUE);
-                    ui.styled_text(
-                        "Music",
-                        TextStyle::new(23.0).weight(Weight::Bold),
-                        ui.surface.text_color(),
-                    );
-                });
-                ui.space(spacing::XXL);
-                nav_list(ui, &mut selected, &NAV_ITEMS);
-                let spacer = (ui.available_height() - 104.0).max(spacing::XL);
-                ui.space(spacer);
-                if widgets::plain_button(ui, "Account", Icon::User).clicked() {
-                    self.send(Message::Navigate(Screen::Account));
-                }
-                if widgets::plain_button(ui, "Impostazioni", Icon::Gear).clicked() {
-                    self.send(Message::Navigate(Screen::Settings));
-                }
-                ui.space(spacing::SM);
-                ui.caption("Apple Music · Liquid Glass");
-            });
-        if selected != self.nav_index {
-            self.nav_index = selected;
-            self.send(Message::Navigate(Self::destination(selected)));
         }
     }
 
@@ -375,122 +308,6 @@ impl GlassApp {
         );
     }
 
-    fn draw_player(&mut self, ctx: &mut Context, app: &App, metrics: Metrics) {
-        let area = rect(
-            metrics.player_x,
-            metrics.player_y,
-            metrics.player_width,
-            metrics.player_height,
-        );
-        let duration = app.duration_ms().unwrap_or(1).max(1) as f32;
-        let fraction = app.position_ms() as f32 / duration;
-        Panel::new("glass-mini-player", area)
-            .corner(Corner::Capsule)
-            .material(theme::regular(app.dark))
-            .padding(if metrics.compact { 8.0 } else { 10.0 })
-            .adaptive()
-            .show(ctx, |ui| {
-                ui.spacing = spacing::SM;
-                let inner = ui.available_width();
-                let medium = inner >= 590.0;
-                let wide = inner >= 820.0;
-                let art_size = if metrics.compact { 42.0 } else { 48.0 };
-                let text_width = if wide {
-                    205.0
-                } else if medium {
-                    170.0
-                } else {
-                    (inner - art_size - 112.0).max(90.0)
-                };
-                ui.horizontal(|ui| {
-                    if let Some(track) = app.now.as_ref() {
-                        self.draw_art(ui, track.artwork.as_ref(), art_size);
-                        ui.vertical(text_width, |ui| {
-                            ui.strong(&widgets::fitted(&track.title, text_width, 16.0));
-                            ui.secondary(&widgets::fitted(&track.artist, text_width, 14.0));
-                        });
-                    } else {
-                        self.draw_art(ui, None, art_size);
-                        ui.vertical(text_width, |ui| {
-                            ui.strong("Apple Music");
-                            ui.secondary("Scegli un brano per iniziare");
-                        });
-                    }
-
-                    ui.add_enabled(app.now.is_some(), |ui| {
-                        if !metrics.compact && widgets::plain_icon(ui, Icon::Backward).clicked() {
-                            self.send(Message::Previous);
-                        }
-                        let playing = app.transport == am_audio::Transport::Playing;
-                        if widgets::plain_icon(ui, if playing { Icon::Pause } else { Icon::Play })
-                            .clicked()
-                        {
-                            self.send(Message::TogglePlay);
-                        }
-                        if widgets::plain_icon(ui, Icon::Forward).clicked() {
-                            self.send(Message::Next);
-                        }
-                    });
-
-                    if medium {
-                        let reserved = if wide { 250.0 } else { 62.0 };
-                        let slider_width =
-                            (inner - text_width - art_size - 190.0 - reserved).clamp(90.0, 360.0);
-                        ui.vertical(slider_width, |ui| {
-                            let mut position = app.position_ms() as f32;
-                            let scrubber = ui.add(
-                                Slider::new(&mut position, 0.0..=duration)
-                                    .width(slider_width)
-                                    .tint(colors::SYSTEM_BLUE),
-                            );
-                            if scrubber.changed() {
-                                self.seeking = true;
-                                self.send(Message::ScrubberMoved(position));
-                            } else if self.seeking && !scrubber.held {
-                                self.seeking = false;
-                                self.send(Message::SeekReleased);
-                            }
-                            if wide {
-                                ui.horizontal(|ui| {
-                                    ui.caption(&am_platform::format_duration(Some(
-                                        app.position_ms(),
-                                    )));
-                                    ui.caption(&am_platform::format_duration(app.duration_ms()));
-                                });
-                            }
-                        });
-                    }
-
-                    if wide {
-                        let mut volume = app.volume;
-                        let icon = ui.allocate(vec2(24.0, 24.0));
-                        let icon_color = ui.surface.text_color();
-                        ui.painter()
-                            .icon(icon.center(), 19.0, Icon::Volume, icon_color);
-                        if ui
-                            .add(Slider::new(&mut volume, 0.0..=1.0).width(82.0))
-                            .changed()
-                        {
-                            self.send(Message::SetVolume(volume));
-                        }
-                        if widgets::plain_icon(ui, Icon::Layers).clicked() {
-                            self.send(Message::Navigate(Screen::Queue));
-                        }
-                    }
-                    if !metrics.compact && widgets::plain_icon(ui, Icon::Window).clicked() {
-                        self.send(Message::Navigate(Screen::FullPlayer));
-                    }
-                });
-                let progress = rect(
-                    area.min.x + 28.0,
-                    area.max.y - 4.0,
-                    (area.width() - 56.0).max(0.0),
-                    2.0,
-                );
-                widgets::playback_progress(ui, progress, fraction, app.dark);
-            });
-    }
-
     fn draw_art(&self, ui: &mut Ui, artwork: Option<&am_core::Artwork>, size: f32) {
         let area = ui.allocate(vec2(size, size));
         let image = self.artwork(artwork);
@@ -512,6 +329,14 @@ impl GlassApp {
             Screen::Devices => self.draw_devices(ui, app),
             Screen::Diagnostics => self.draw_diagnostics(ui, app),
             Screen::Account => self.draw_account(ui, app),
+            Screen::RecentlyAdded => self.draw_recently_added(ui, app),
+            Screen::Favourites => self.draw_favourites(ui, app),
+            Screen::History => self.draw_history(ui, app),
+            Screen::Albums => self.draw_album_page(ui, app, metrics),
+            Screen::Artists => self.draw_artists(ui, app),
+            Screen::Songs => self.draw_songs(ui, app),
+            Screen::Playlists => self.draw_my_playlists(ui, app, metrics),
+            Screen::NewPlaylist => self.draw_new_playlist(ui, app),
             Screen::FullPlayer => self.draw_full_player(ui, app),
         }
         if let Some(error) = app.error.as_deref() {
@@ -1448,6 +1273,9 @@ impl GlassApp {
                     start: index,
                 });
             }
+            if response.rect.intersects(&ui.clip) || ui.ctx.popup_open(response.id.with("ctx")) {
+                self.track_menu(ui, &response, track, app);
+            }
             if index + 1 < count {
                 widgets::divider(ui);
             }
@@ -1481,8 +1309,12 @@ fn app_dark(ui: &Ui) -> bool {
 }
 
 impl AppTrait for GlassApp {
-    fn window_created(&mut self, _window: &rust_glass::winit::window::Window) {
+    fn window_created(&mut self, window: &rust_glass::winit::window::Window) {
         tracing::info!("native window created");
+        self.window = WindowHandle::of(window);
+        if let Some(handle) = self.window {
+            handle.install(window);
+        }
     }
 
     fn close_requested(&mut self, _ctx: &mut Context) -> bool {
@@ -1500,7 +1332,6 @@ impl AppTrait for GlassApp {
         ctx.theme.control_height = 44.0;
         ctx.theme.spacing = spacing::MD;
         ctx.theme.glass_tint = 0.35;
-        self.make_ambient(ctx);
     }
 
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
@@ -1533,14 +1364,19 @@ impl AppTrait for GlassApp {
         region(
             ctx,
             "page-content",
-            rect(metrics.content_x, 0.0, metrics.content_width, height),
+            rect(
+                metrics.content_x,
+                TITLE_BAR,
+                metrics.content_width,
+                height - TITLE_BAR,
+            ),
             |ui| {
                 let content_width = ui.available_width().min(1280.0);
                 ScrollArea::new()
                     .id("apple-music-page")
                     .content_width(content_width)
                     .insets(
-                        spacing::XL,
+                        spacing::SM,
                         if full_player {
                             spacing::XL
                         } else {
@@ -1558,9 +1394,14 @@ impl AppTrait for GlassApp {
             self.draw_compact_tabs(ctx, metrics);
         }
         if !full_player {
-            self.draw_account_fab(ctx, &app);
+            // The sidebar already has an account entry.
+            if !metrics.sidebar {
+                self.draw_account_fab(ctx, &app);
+            }
             self.draw_player(ctx, &app, metrics);
         }
+        self.draw_window_buttons(ctx);
+        chrome::set_title_bar_insets(84.0, if metrics.sidebar { 0.0 } else { 72.0 });
         self.handle_keyboard(ctx);
     }
 }
@@ -1573,7 +1414,11 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
     let (input, receiver) = tokio::sync::mpsc::unbounded_channel();
     let waker = Arc::new(Mutex::new(None));
     let pending_artwork = Arc::new(Mutex::new(Vec::new()));
-    let initial_task = Task::batch([initial_task, Task::done(Message::LoadPlaylists)]);
+    let initial_task = Task::batch([
+        initial_task,
+        Task::done(Message::LoadPlaylists),
+        Task::done(Message::LoadCollections),
+    ]);
     let dispatcher_app = shared_app.clone();
     let dispatcher_input = input.clone();
     let dispatcher_waker = waker.clone();
@@ -1616,7 +1461,7 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
             pending_artwork,
             images: HashMap::new(),
             artwork_requested: HashSet::new(),
-            ambient: None,
+            window: None,
             seeking: false,
             nav_index: 0,
             library_tab: 0,
@@ -1756,7 +1601,7 @@ mod preview_tests {
             pending_artwork: Arc::new(Mutex::new(Vec::new())),
             images: HashMap::new(),
             artwork_requested: HashSet::new(),
-            ambient: None,
+            window: None,
             seeking: false,
             nav_index: 0,
             library_tab: 0,
@@ -1787,6 +1632,30 @@ mod preview_tests {
         assert!(pixels.iter().any(|channel| *channel != 255));
     }
 
+    /// Renders the page with the track menu opened at `at`.
+    fn render_menu(app: &mut GlassApp, width: u32, height: u32, at: Vec2, name: &str) {
+        use rust_glass::input::Event;
+        let mut headless = Headless::new(width, height, 1.0).expect("GPU headless renderer");
+        app.setup(&mut headless.ctx);
+        app.images.clear();
+        headless.step(app, 1.0 / 60.0, &[]);
+        headless.step(app, 1.0 / 60.0, &[Event::PointerMoved(at)]);
+        headless.step(app, 1.0 / 60.0, &[Event::SecondaryDown]);
+        for _ in 0..60 {
+            headless.step(app, 1.0 / 60.0, &[]);
+        }
+        let directory =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-previews");
+        image::save_buffer(
+            directory.join(format!("{name}.png")),
+            &headless.pixels(),
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .expect("save UI preview");
+    }
+
     #[tokio::test]
     #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
     async fn render_liquid_glass_previews() {
@@ -1807,6 +1676,28 @@ mod preview_tests {
             state.detail_artwork = Some(artwork());
         }
         render(&mut app, 390, 844, "compact-album");
+        {
+            let mut state = app.app.lock();
+            state.screen = Screen::Favourites;
+            state.favourites = state.library.tracks.clone();
+            state.favourite_ids = state.favourites.iter().map(|t| t.id.0.clone()).collect();
+            state.local_playlists = vec![am_db::Playlist {
+                id: 1,
+                name: "Viaggio d'estate".into(),
+                description: None,
+                items: Vec::new(),
+            }];
+        }
+        render(&mut app, 1440, 900, "desktop-favourites");
+        render_menu(
+            &mut app,
+            1440,
+            900,
+            vec2(600.0, 250.0),
+            "desktop-track-menu",
+        );
+        app.app.lock().screen = Screen::NewPlaylist;
+        render(&mut app, 900, 600, "small-new-playlist");
         services.engine.shutdown();
     }
 }

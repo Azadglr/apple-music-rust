@@ -29,6 +29,16 @@ pub mod colors {
     pub const LABEL_SECONDARY_DARK: Color = Color::rgba(1.0, 1.0, 1.0, 0.62);
     pub const LABEL_ON_COLOR: Color = Color::hex(0xFFFFFF);
 
+    // Window frame and sidebar.
+    pub const SIDEBAR: Color = Color::hex(0xE8E8ED);
+    pub const SIDEBAR_DARK: Color = Color::hex(0x2A2A2E);
+    pub const SEPARATOR: Color = Color::hex(0xD1D1D6);
+    pub const SEPARATOR_DARK: Color = Color::hex(0x3A3A3E);
+    pub const SELECTION: Color = Color::hex(0xD6D6DC);
+    pub const SELECTION_DARK: Color = Color::hex(0x45454B);
+    pub const TEXT: Color = Color::hex(0x202027);
+    pub const TEXT_SECONDARY: Color = Color::hex(0x777780);
+
     // Content palette: never use these values for interface state.
     pub const CONTENT_YELLOW: Color = Color::hex(0xE6B800);
     pub const CONTENT_OLIVE: Color = Color::hex(0xC9C000);
@@ -153,6 +163,9 @@ pub fn lens() -> Material {
     }
 }
 
+/// Width of the sidebar; its separator sits right after it.
+pub const SIDEBAR_WIDTH: f32 = 240.0;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Metrics {
     pub compact: bool,
@@ -171,10 +184,14 @@ impl Metrics {
     pub fn new(width: f32, height: f32) -> Self {
         let compact = width < 900.0;
         let sidebar = !compact;
-        let content_x = if sidebar { 264.0 } else { spacing::XL };
+        let content_x = if sidebar {
+            SIDEBAR_WIDTH + 28.0
+        } else {
+            spacing::XL
+        };
         let right = spacing::XL;
         let content_width = (width - content_x - right).max(0.0);
-        let player_height = if compact { 64.0 } else { 76.0 };
+        let player_height = if compact { 64.0 } else { 84.0 };
         let player_width = if compact {
             (width - 16.0).max(0.0)
         } else {
@@ -191,7 +208,7 @@ impl Metrics {
             (height - player_height - spacing::LG).max(80.0)
         };
         let tab_y = (height - 76.0).max(0.0);
-        let bottom_inset = if compact { 166.0 } else { 112.0 };
+        let bottom_inset = if compact { 166.0 } else { 120.0 };
         Self {
             compact,
             sidebar,

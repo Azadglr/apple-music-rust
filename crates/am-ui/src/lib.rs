@@ -13,10 +13,14 @@
 //! mini player float above it. Wide windows use a glass sidebar; compact windows
 //! use the native liquid tab bar and keep the mini player above it.
 
+mod chrome;
+mod collections;
 mod glass;
 mod task;
 mod theme;
 mod widgets;
+
+pub(crate) use collections::{local_playlist_id, Collections};
 
 pub use task::Task;
 
@@ -102,6 +106,14 @@ pub enum Screen {
     Library,
     Album(String),
     Artist(String),
+    RecentlyAdded,
+    Favourites,
+    History,
+    Albums,
+    Artists,
+    Songs,
+    Playlists,
+    NewPlaylist,
     Playlist(String),
     Queue,
     Lyrics,
@@ -213,6 +225,17 @@ pub enum Message {
     DisconnectAccount,
     KeysPressed(Vec<String>),
     DismissStatus,
+    LoadCollections,
+    CollectionsLoaded(Result<Box<Collections>, String>),
+    ToggleFavourite(Box<Track>),
+    OpenArtist(String),
+    PlaylistNameChanged(String),
+    CreatePlaylist,
+    PlaylistCreated(Result<i64, String>),
+    AddToPlaylist {
+        playlist: i64,
+        track: Box<Track>,
+    },
 }
 
 /// Payload of a successful sign-in.
@@ -295,6 +318,12 @@ pub struct App {
     folder_input: String,
     /// Measured tier per track id, filled in the background after a search.
     quality_hint: HashMap<String, QualityTier>,
+    favourites: Vec<Track>,
+    favourite_ids: HashSet<String>,
+    /// Recently played tracks, newest first.
+    played: Vec<Track>,
+    local_playlists: Vec<am_db::Playlist>,
+    playlist_name: String,
 }
 
 impl App {
@@ -347,6 +376,11 @@ impl App {
             account_note: None,
             folder_input: String::new(),
             quality_hint: HashMap::new(),
+            favourites: Vec::new(),
+            favourite_ids: HashSet::new(),
+            played: Vec::new(),
+            local_playlists: Vec::new(),
+            playlist_name: String::new(),
         };
         (
             app,
@@ -364,7 +398,14 @@ impl App {
         self.history.push(self.screen.clone());
         self.screen = screen.clone();
         match screen {
-            Screen::Library => Task::done(Message::RefreshLibrary),
+            Screen::Library
+            | Screen::RecentlyAdded
+            | Screen::Albums
+            | Screen::Artists
+            | Screen::Songs => Task::done(Message::RefreshLibrary),
+            Screen::Favourites | Screen::History | Screen::Playlists => {
+                Task::done(Message::LoadCollections)
+            }
             Screen::Devices => Task::done(Message::LoadDevices),
             _ => Task::none(),
         }
@@ -390,6 +431,14 @@ impl App {
                 return self.navigate(screen);
             }
             Message::Back => self.back(),
+            message @ (Message::LoadCollections
+            | Message::CollectionsLoaded(_)
+            | Message::ToggleFavourite(_)
+            | Message::OpenArtist(_)
+            | Message::PlaylistNameChanged(_)
+            | Message::CreatePlaylist
+            | Message::PlaylistCreated(_)
+            | Message::AddToPlaylist { .. }) => return self.update_collections(message),
             Message::DismissStatus => {
                 self.status = None;
                 self.error = None;
@@ -557,6 +606,9 @@ impl App {
                     .map(|playlist| playlist.name.clone())
                     .unwrap_or_else(|| "Playlist".into());
                 self.detail_artwork = known.and_then(|playlist| playlist.artwork.clone());
+                if let Some(row) = collections::local_playlist_row(&id) {
+                    return self.open_local_playlist(row);
+                }
                 let catalog = self.services.catalog.clone_refs();
                 let result_id = id.clone();
                 return Task::batch([
@@ -675,15 +727,19 @@ impl App {
                 if let Some(decoded) = source.take() {
                     self.services.engine.load(decoded, true);
                     self.status = Some(format!("Riproduzione: {}", track.title));
-                    self.now = Some(*track);
                     self.position_ms = 0;
+                    let played = self.record_play(&track);
+                    self.now = Some(*track);
+                    return played;
                 }
             }
             Message::LocalPathReady { track, path } => {
                 self.services.engine.load_file(path, true);
                 self.status = Some(format!("Riproduzione: {}", track.title));
-                self.now = Some(*track);
                 self.position_ms = 0;
+                let played = self.record_play(&track);
+                self.now = Some(*track);
+                return played;
             }
             Message::TrackFailed { track, error } => {
                 // A late answer for a track the user already left changes nothing.

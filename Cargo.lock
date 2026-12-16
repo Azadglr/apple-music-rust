@@ -461,10 +461,12 @@ dependencies = [
  "reqwest",
  "rust-glass",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "windows 0.62.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
