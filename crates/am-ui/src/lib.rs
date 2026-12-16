@@ -851,11 +851,13 @@ impl App {
                     }
                     drained
                 };
+                let mut tasks = Vec::new();
                 for event in events {
-                    self.apply_engine_event(event);
+                    tasks.push(self.apply_engine_event(event));
                 }
+                return Task::batch(tasks);
             }
-            Message::Engine(event) => self.apply_engine_event(event),
+            Message::Engine(event) => return self.apply_engine_event(event),
             Message::ToggleDiagnostics => {
                 self.services.config.lock().ui.show_diagnostics = true;
                 return self.navigate(Screen::Diagnostics);
@@ -1157,7 +1159,11 @@ impl App {
         Task::none()
     }
 
-    fn apply_engine_event(&mut self, event: Event) {
+    /// Applies one engine event and hands back the work it started.
+    ///
+    /// The returned task must be spawned by the caller: dropping it would leave the
+    /// UI on the next track while the engine keeps playing the old one (or nothing).
+    fn apply_engine_event(&mut self, event: Event) -> Task<Message> {
         match event {
             Event::TransportChanged(transport) => self.transport = transport,
             Event::Position {
@@ -1195,14 +1201,16 @@ impl App {
                 });
             }
             Event::TrackEnded => match self.repeat {
-                Repeat::One => {
-                    if let Some(track) = self.now.clone() {
-                        let _ = self.play(track);
-                    }
-                }
+                Repeat::One => match self.now.clone() {
+                    Some(track) => return self.play(track),
+                    None => return Task::none(),
+                },
                 _ => {
                     if self.queue_index + 1 < self.queue.len() {
-                        let _ = self.update(Message::Next);
+                        self.queue_index += 1;
+                        if let Some(next) = self.queue.get(self.queue_index).cloned() {
+                            return self.play(next);
+                        }
                     } else {
                         self.transport = Transport::Ended;
                     }
@@ -1211,6 +1219,7 @@ impl App {
             Event::Warning(text) => self.status = Some(text),
             Event::Error(text) => self.error = Some(text),
         }
+        Task::none()
     }
 
     /// Starts a track, resolving an Apple stream first when needed.
@@ -1220,9 +1229,12 @@ impl App {
         self.duration_ms = track.duration_ms;
         self.path = PathReport::empty();
         let art = self.load_artwork(track.artwork.clone().as_ref());
-        if track.has_lyrics && !am_catalog::is_local(track.id.as_str()) {
-            let _ = self.update(Message::LoadLyrics(track.id.0.clone()));
-        }
+        let lyrics = if track.has_lyrics && !am_catalog::is_local(track.id.as_str()) {
+            self.update(Message::LoadLyrics(track.id.0.clone()))
+        } else {
+            Task::none()
+        };
+        self.lyrics.clear();
         if let Some(row) = am_catalog::local_row(track.id.as_str()) {
             let catalog = self.services.catalog.clone_refs();
             let load = Task::perform(
@@ -1238,14 +1250,14 @@ impl App {
                     },
                 },
             );
-            return Task::batch([art, load]);
+            return Task::batch([art, lyrics, load]);
         }
         let apple = self.services.apple.read().clone();
         let keys = self.services.key_source.clone();
         let ram_cache = self.services.ram_cache.clone();
         let Some(apple) = apple else {
             self.error = Some("Apple Music non è connesso".into());
-            return Task::none();
+            return Task::batch([art, lyrics]);
         };
         let slot = SourceSlot::new();
         let slot_in = slot.clone();
@@ -1277,7 +1289,7 @@ impl App {
             },
             |message| message,
         );
-        Task::batch([art, load])
+        Task::batch([art, lyrics, load])
     }
 
     /// Resolves the real quality of `ids` in the background, a few at a time.
