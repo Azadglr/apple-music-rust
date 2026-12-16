@@ -606,13 +606,21 @@ pub fn parse_fragment(data: &[u8], start: usize) -> Result<Option<(Fragment, usi
     let Some(moof) = moof else { return Ok(None) };
     let traf = descend(data, &moof, *b"traf")
         .ok_or_else(|| AppleError::Manifest("moof without traf".into()))?;
-    let trun =
-        descend(data, &traf, *b"trun").ok_or_else(|| AppleError::Manifest("no trun".into()))?;
     let tfhd =
         descend(data, &traf, *b"tfhd").ok_or_else(|| AppleError::Manifest("no tfhd".into()))?;
 
-    let trun_body = trun.body(data);
-    let (mut sample_sizes, data_offset) = parse_trun(trun_body)?;
+    // A `traf` may split its samples over several `trun` runs, back to back in the
+    // `mdat`. The first one says where the data starts.
+    let mut truns = boxes(data, traf.start + traf.header_len, traf.end())?
+        .into_iter()
+        .filter(|b| b.fourcc == *b"trun");
+    let first = truns
+        .next()
+        .ok_or_else(|| AppleError::Manifest("no trun".into()))?;
+    let (mut sample_sizes, data_offset) = parse_trun(first.body(data))?;
+    for trun in truns {
+        sample_sizes.extend(parse_trun(trun.body(data))?.0);
+    }
     let tfhd_body = tfhd.body(data);
     let (base_data_offset, default_sample_size, sample_description_index) = parse_tfhd(tfhd_body);
     if default_sample_size != 0 {
@@ -859,5 +867,20 @@ mod tests {
         assert_eq!(fragment.sample_description_index, 2);
         assert_eq!(fragment.senc.map(|(_, len)| len), Some(8));
         assert_eq!(next, data.len());
+    }
+
+    #[test]
+    fn every_trun_of_the_traf_contributes_samples() {
+        // Some Apple tracks split a segment into runs of 16 samples.
+        let traf = [
+            mp4_box(b"tfhd", &words(&[0x02_0000, 1])),
+            mp4_box(b"trun", &words(&[0x201, 2, 0, 3, 2])),
+            mp4_box(b"trun", &words(&[0x201, 1, 5, 4])),
+        ]
+        .concat();
+        let moof = mp4_box(b"moof", &mp4_box(b"traf", &traf));
+        let data = [moof, mp4_box(b"mdat", &[0; 9])].concat();
+        let (fragment, _) = parse_fragment(&data, 0).expect("parse").expect("fragment");
+        assert_eq!(fragment.sample_sizes, [3, 2, 4]);
     }
 }

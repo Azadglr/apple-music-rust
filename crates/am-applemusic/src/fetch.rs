@@ -215,14 +215,21 @@ pub fn decrypt_segment(
             Some((start, len)) => fmp4::parse_senc_entries(raw, start, len, tenc.iv_size)?,
             None => Vec::new(),
         };
+        // Sizes that do not add up mean the tables were misread: the audio that
+        // follows would be garbage or silently missing.
+        let declared: u64 = fragment.sample_sizes.iter().map(|s| u64::from(*s)).sum();
+        if declared != fragment.mdat_len as u64 {
+            return Err(AppleError::Manifest(format!(
+                "sample sizes cover {declared} of {} mdat bytes",
+                fragment.mdat_len
+            )));
+        }
         let mut payload: Vec<u8> = Vec::with_capacity(fragment.mdat_len);
-        let mut remaining = fragment.mdat_len;
         let mut data_cursor = fragment.mdat_payload;
         for (sample_index, size) in fragment.sample_sizes.iter().enumerate() {
             let len = usize::try_from(*size)
                 .map_err(|_| AppleError::Manifest("sample too large".into()))?;
-            let take = len.min(remaining);
-            let sample = &raw[data_cursor..data_cursor + take];
+            let sample = &raw[data_cursor..data_cursor + len];
             let senc = senc_entries.get(sample_index);
             let sample_iv: Vec<u8> = match senc {
                 Some(entry) if !entry.iv.is_empty() => entry.iv.clone(),
@@ -247,8 +254,7 @@ pub fn decrypt_segment(
             )
             .map_err(|error| AppleError::FairPlay(error.to_string()))?;
             payload.extend_from_slice(&plain);
-            data_cursor += take;
-            remaining -= take;
+            data_cursor += len;
             samples += 1;
         }
         out.extend(rewrite_fragment(raw, &fragment, &payload)?);
@@ -553,5 +559,40 @@ mod tests {
         let body = words(&[0x0100_0001, 0, (-8i32) as u32]);
         let shifted = shift_trun_offsets(&body, 20).expect("shift");
         assert_eq!(shifted, words(&[0x0100_0001, 0, 12]));
+    }
+
+    #[test]
+    fn samples_that_do_not_cover_the_mdat_are_an_error() {
+        let boxed = |fourcc: &[u8; 4], body: &[u8]| {
+            let mut out = (8 + body.len() as u32).to_be_bytes().to_vec();
+            out.extend_from_slice(fourcc);
+            out.extend_from_slice(body);
+            out
+        };
+        let traf = [
+            boxed(b"tfhd", &words(&[0x02_0000, 1])),
+            boxed(b"trun", &words(&[0x201, 1, 0, 16])),
+        ]
+        .concat();
+        let raw = [
+            boxed(b"moof", &boxed(b"traf", &traf)),
+            boxed(b"mdat", &[0; 32]),
+        ]
+        .concat();
+        let key = am_auth::fps::ContentKey {
+            key: [0; 16],
+            iv: [0; 16],
+        };
+        let tenc = fmp4::Tenc {
+            is_protected: true,
+            iv_size: 0,
+            kid: [0; 16],
+            crypt_blocks: 0,
+            skip_blocks: 0,
+            constant_iv: Vec::new(),
+        };
+        let tencs = std::collections::HashMap::from([(1, tenc)]);
+        let error = decrypt_segment(&raw, &key, &tencs).expect_err("16 of 32 bytes");
+        assert!(error.to_string().contains("16 of 32"), "{error}");
     }
 }
