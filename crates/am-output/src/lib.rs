@@ -244,6 +244,20 @@ pub mod exclusive {
     #[cfg(target_os = "linux")]
     pub use crate::alsa_hw::enumerate;
 
+    /// No exclusive backend exists off Windows and Linux.
+    ///
+    /// macOS routes every stream through CoreAudio's mixer; there is no
+    /// `hw:`-style hand-off that bypasses it, so an exclusive request is
+    /// refused instead of silently opening a shared stream. The engine turns
+    /// this into a shared fallback when `allow_fallback` is set.
+    #[cfg(not(any(windows, target_os = "linux")))]
+    pub fn open(
+        _request: &OpenRequest,
+        _packer: Box<dyn Packer>,
+    ) -> Result<Box<dyn AudioSink>, OutputError> {
+        Err(OutputError::NoExclusiveBackend)
+    }
+
     /// Falls back to `fallback` when this platform has no exclusive backend.
     pub fn enumerate_or(
         _fallback: impl FnOnce() -> Result<Vec<super::DeviceInfo>, OutputError>,
