@@ -250,6 +250,31 @@ pub struct LyricsBody {
     pub has_time_synced_lyrics: Option<bool>,
 }
 
+/// The lyrics endpoint wraps the payload like every other catalog resource:
+/// `{"data":[{"attributes":{"ttml":"..."}}]}`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct LyricsResponse {
+    pub data: Vec<LyricsResource>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct LyricsResource {
+    pub attributes: LyricsBody,
+}
+
+impl LyricsResponse {
+    /// The first payload, or an empty one when the song has no lyrics.
+    pub fn into_body(self) -> LyricsBody {
+        self.data
+            .into_iter()
+            .next()
+            .map(|resource| resource.attributes)
+            .unwrap_or_default()
+    }
+}
+
 impl SongResource {
     /// Catalog id used by the stream resolver.
     ///
@@ -359,6 +384,14 @@ mod tests {
         "extendedAssetUrls": {"enhancedHls": "https://example/master.m3u8", "plus": "https://example/preview.m4a"}
       }
     }"#;
+
+    #[test]
+    fn lyrics_are_read_from_inside_the_resource() {
+        let json = r#"{"data":[{"id":"1","type":"lyrics","attributes":{"ttml":"<tt/>"}}]}"#;
+        let response: LyricsResponse = serde_json::from_str(json).expect("lyrics");
+        assert_eq!(response.into_body().ttml.as_deref(), Some("<tt/>"));
+        assert!(LyricsResponse::default().into_body().ttml.is_none());
+    }
 
     #[test]
     fn song_deserialises_and_converts() {

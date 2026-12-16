@@ -1,0 +1,354 @@
+//! The sections of the web player's Home and the charts.
+
+use am_core::{Artwork, Track};
+use reqwest::Method;
+use serde_json::Value;
+
+use crate::model::{ResourceList, SongResource};
+use crate::{AppleClient, Result};
+
+/// One shelf of Home.
+#[derive(Debug, Clone, Default)]
+pub struct HomeSection {
+    pub title: String,
+    /// The web player draws these with larger cards.
+    pub hero: bool,
+    pub items: Vec<HomeItem>,
+    /// Songs of a chart; empty for the other shelves.
+    pub tracks: Vec<Track>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemKind {
+    Playlist,
+    Album,
+    Station,
+}
+
+#[derive(Debug, Clone)]
+pub struct HomeItem {
+    pub kind: ItemKind,
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub artwork: Option<Artwork>,
+}
+
+/// What the web player asks for when it opens Home.
+const HOME_QUERY: [(&str, &str); 8] = [
+    ("name", "listen-now"),
+    ("platform", "web"),
+    ("with", "friendsMix,library,social"),
+    ("include[personal-recommendation]", "primary-content"),
+    ("include[albums]", "artists"),
+    ("extend", "editorialArtwork,editorialNotes"),
+    ("art[url]", "f"),
+    (
+        "types",
+        "activities,albums,apple-curators,artists,curators,editorial-items,library-albums,\
+         library-playlists,music-movies,music-videos,playlists,stations,tv-episodes,tv-shows,\
+         uploaded-videos,social-profiles",
+    ),
+];
+
+impl AppleClient {
+    /// Home as the web player receives it: needs the account cookie.
+    pub async fn home_json(&self) -> Result<serde_json::Value> {
+        let mut query: Vec<(&str, String)> = HOME_QUERY
+            .iter()
+            .map(|(key, value)| (*key, value.to_string()))
+            .collect();
+        query.push(("l", self.config().language.clone()));
+        // Apple refuses the request without the listener's offset, e.g. `+01:00`.
+        query.push(("timezone", chrono::Local::now().format("%:z").to_string()));
+        self.request(Method::GET, "/v1/me/recommendations", &query, true, None)
+            .await
+    }
+
+    /// Top playlists, songs, albums and city charts of the storefront.
+    pub async fn charts_json(&self) -> Result<serde_json::Value> {
+        let path = format!("/v1/catalog/{}/charts", self.config().storefront.0);
+        let query = [
+            ("types", "playlists,albums,songs".to_string()),
+            ("with", "cityCharts,dailyGlobalTopCharts".to_string()),
+            ("chart", "most-played".to_string()),
+            ("limit", "20".to_string()),
+            ("l", self.config().language.clone()),
+        ];
+        self.request(Method::GET, &path, &query, false, None).await
+    }
+}
+
+impl AppleClient {
+    /// Home followed by the charts. The charts need no account, so they are
+    /// shown even when the personal shelves cannot be read.
+    pub async fn home(&self) -> Result<Vec<HomeSection>> {
+        let (personal, charts) = tokio::join!(self.home_json(), self.charts_json());
+        let mut sections = match &personal {
+            Ok(body) => personal_sections(body),
+            Err(error) => {
+                tracing::warn!(%error, "home shelves unavailable");
+                Vec::new()
+            }
+        };
+        match charts {
+            Ok(body) => sections.extend(chart_sections(&body)),
+            Err(error) if sections.is_empty() => return Err(error),
+            Err(error) => tracing::warn!(%error, "charts unavailable"),
+        }
+        match personal {
+            Err(error) if sections.is_empty() => Err(error),
+            _ => Ok(sections),
+        }
+    }
+
+    /// The next songs of a radio station.
+    pub async fn station_tracks(&self, id: &str) -> Result<Vec<Track>> {
+        let list: ResourceList<SongResource> = self
+            .request(
+                Method::POST,
+                &format!("/v1/me/stations/next-tracks/{id}"),
+                // Without a limit a station hands out only a couple of songs.
+                &[
+                    ("limit", "10".to_string()),
+                    ("l", self.config().language.clone()),
+                ],
+                true,
+                None,
+            )
+            .await?;
+        Ok(list.data.iter().map(SongResource::to_track).collect())
+    }
+}
+
+fn text<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+}
+
+fn list<'a>(value: &'a Value, pointer: &str) -> &'a [Value] {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Apple's templates also leave the crop and the format to the caller.
+fn artwork(resource: &Value) -> Option<Artwork> {
+    let url = text(resource, "/attributes/artwork/url")?;
+    Some(Artwork {
+        url_template: url.replace("{c}", "cc").replace("{f}", "jpg"),
+        width: None,
+        height: None,
+    })
+}
+
+/// A card for what the app can open or play. Editorial pages, concerts and live
+/// radio have nowhere to lead, so they are left out.
+fn item(resource: &Value) -> Option<HomeItem> {
+    let kind = match text(resource, "/type")? {
+        "playlists" | "library-playlists" => ItemKind::Playlist,
+        "albums" => ItemKind::Album,
+        "stations" if resource.pointer("/attributes/isLive") != Some(&Value::Bool(true)) => {
+            ItemKind::Station
+        }
+        _ => return None,
+    };
+    let subtitle = match kind {
+        ItemKind::Album => text(resource, "/attributes/artistName"),
+        ItemKind::Playlist => text(resource, "/attributes/curatorName"),
+        ItemKind::Station => text(resource, "/meta/reason/stringForDisplay"),
+    };
+    Some(HomeItem {
+        subtitle: subtitle
+            .unwrap_or(match kind {
+                ItemKind::Album => "Album",
+                ItemKind::Playlist => "Playlist",
+                ItemKind::Station => "Stazione",
+            })
+            .to_string(),
+        kind,
+        id: text(resource, "/id")?.to_string(),
+        title: text(resource, "/attributes/name")?.to_string(),
+        artwork: artwork(resource),
+    })
+}
+
+fn personal_sections(body: &Value) -> Vec<HomeSection> {
+    list(body, "/data")
+        .iter()
+        .filter_map(|shelf| {
+            let items: Vec<HomeItem> = list(shelf, "/relationships/contents/data")
+                .iter()
+                .filter_map(item)
+                .collect();
+            (!items.is_empty()).then(|| HomeSection {
+                title: text(shelf, "/attributes/title/stringForDisplay")
+                    .unwrap_or("Per te")
+                    .to_string(),
+                hero: text(shelf, "/attributes/display/kind") == Some("MusicNotesHeroShelf"),
+                items,
+                tracks: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+fn chart_sections(body: &Value) -> Vec<HomeSection> {
+    let mut sections = Vec::new();
+    for key in [
+        "dailyGlobalTopCharts",
+        "playlists",
+        "cityCharts",
+        "songs",
+        "albums",
+    ] {
+        for chart in list(body, &format!("/results/{key}")) {
+            let data = list(chart, "/data");
+            let (items, tracks) = if key == "songs" {
+                let tracks = data
+                    .iter()
+                    .filter_map(|song| serde_json::from_value::<SongResource>(song.clone()).ok())
+                    .map(|song| song.to_track())
+                    .collect();
+                (Vec::new(), tracks)
+            } else {
+                (data.iter().filter_map(item).collect(), Vec::new())
+            };
+            let section = HomeSection {
+                title: text(chart, "/name").unwrap_or("Classifiche").to_string(),
+                hero: false,
+                items,
+                tracks,
+            };
+            if !section.items.is_empty() || !section.tracks.is_empty() {
+                sections.push(section);
+            }
+        }
+    }
+    sections
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn shelves_keep_what_the_app_can_open_in_apple_order() {
+        let body = json!({"data": [
+            {
+                "attributes": {
+                    "title": {"stringForDisplay": "Playlist per te"},
+                    "display": {"kind": "MusicNotesHeroShelf"}
+                },
+                "relationships": {"contents": {"data": [
+                    {"id": "pl.1", "type": "playlists", "attributes": {
+                        "name": "Mix", "curatorName": "Apple Music",
+                        "artwork": {"url": "https://a/{w}x{h}{c}.{f}"}
+                    }},
+                    {"id": "9", "type": "editorial-items", "attributes": {"name": "Guida"}},
+                    {"id": "ra.live", "type": "stations",
+                     "attributes": {"name": "Radio 1", "isLive": true}}
+                ]}}
+            },
+            {
+                "attributes": {"title": {"stringForDisplay": "Concerti"}},
+                "relationships": {"contents": {"data": [
+                    {"id": "9", "type": "editorial-items", "attributes": {}}
+                ]}}
+            }
+        ]});
+
+        let sections = personal_sections(&body);
+
+        assert_eq!(sections.len(), 1);
+        assert!(sections[0].hero);
+        assert_eq!(sections[0].items.len(), 1);
+        assert_eq!(sections[0].items[0].kind, ItemKind::Playlist);
+        assert_eq!(
+            sections[0].items[0]
+                .artwork
+                .as_ref()
+                .map(|art| art.sized(256)),
+            Some("https://a/256x256cc.jpg".to_string())
+        );
+    }
+
+    #[test]
+    fn charts_keep_songs_as_tracks() {
+        let body = json!({"results": {
+            "songs": [{"name": "Top brani", "data": [
+                {"id": "1", "type": "songs", "attributes": {"name": "Uno"}}
+            ]}],
+            "playlists": [{"name": "Top playlist", "data": [
+                {"id": "pl.2", "type": "playlists", "attributes": {"name": "Virale"}}
+            ]}]
+        }});
+
+        let sections = chart_sections(&body);
+
+        assert_eq!(sections[0].title, "Top playlist");
+        assert_eq!(sections[0].items[0].title, "Virale");
+        assert_eq!(sections[1].tracks[0].title, "Uno");
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use crate::{AppleClient, ClientConfig, SessionStore};
+
+    /// Writes the live answers to `AM_DUMP_DIR`, using the saved session.
+    #[tokio::test]
+    #[ignore = "needs a signed-in account and the network"]
+    async fn dump_home() {
+        let session = std::env::var("AM_SESSION").expect("AM_SESSION");
+        let out = std::path::PathBuf::from(std::env::var("AM_DUMP_DIR").expect("AM_DUMP_DIR"));
+        let session = SessionStore::new(session).load().expect("session");
+        let client = AppleClient::new(ClientConfig {
+            storefront: am_core::Storefront::new(session.storefront.clone().expect("storefront")),
+            language: "it".to_string(),
+            ..Default::default()
+        })
+        .expect("client");
+        client.set_credentials(session.credentials());
+        client
+            .ensure_token(std::time::Duration::from_secs(600))
+            .await
+            .expect("token");
+        match client.home().await {
+            Ok(sections) => {
+                for section in &sections {
+                    println!(
+                        "{}: {} card, {} brani",
+                        section.title,
+                        section.items.len(),
+                        section.tracks.len()
+                    );
+                }
+                let station = sections
+                    .iter()
+                    .flat_map(|section| &section.items)
+                    .find(|item| item.kind == super::ItemKind::Station);
+                if let Some(station) = station {
+                    match client.station_tracks(&station.id).await {
+                        Ok(tracks) => println!("stazione: {} brani", tracks.len()),
+                        Err(error) => println!("stazione: {error}"),
+                    }
+                }
+            }
+            Err(error) => println!("home: {error}"),
+        }
+        for (name, body) in [
+            ("home.json", client.home_json().await),
+            ("charts.json", client.charts_json().await),
+        ] {
+            match body {
+                Ok(body) => std::fs::write(out.join(name), body.to_string()).expect("write"),
+                Err(error) => println!("{name}: {error}"),
+            }
+        }
+    }
+}

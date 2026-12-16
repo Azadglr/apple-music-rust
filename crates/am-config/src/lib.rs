@@ -212,6 +212,8 @@ pub struct UiConfig {
     pub debug: bool,
     /// Column widths in the track list, persisted between runs.
     pub row_height: f32,
+    /// Order chosen for each playlist, by playlist id, as `key:direction`.
+    pub playlist_sort: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for UiConfig {
@@ -222,6 +224,7 @@ impl Default for UiConfig {
             show_diagnostics: false,
             debug: false,
             row_height: 36.0,
+            playlist_sort: Default::default(),
         }
     }
 }
@@ -484,6 +487,19 @@ mod tests {
         .expect("write");
         let cfg = Config::load_strict(&path).expect("legacy config loads");
         assert_eq!(cfg.apple_music.language, "it");
+    }
+
+    #[test]
+    fn playlist_order_survives_a_restart() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        let mut cfg = Config::default();
+        for id in ["local-playlist:3", "p.AbC123", "pl.u-xy"] {
+            cfg.ui.playlist_sort.insert(id.into(), "title:desc".into());
+        }
+        cfg.save(&path).expect("save");
+        let read = Config::load_strict(&path).expect("load");
+        assert_eq!(read.ui.playlist_sort, cfg.ui.playlist_sort);
     }
 
     #[test]

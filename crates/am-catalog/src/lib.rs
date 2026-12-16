@@ -66,6 +66,17 @@ impl Catalog {
         Self { db, apple }
     }
 
+    /// Home as Apple Music builds it for this account, with the charts.
+    pub async fn apple_home(&self) -> Result<Vec<am_applemusic::home::HomeSection>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.home().await?)
+    }
+
+    pub async fn apple_station(&self, id: &str) -> Result<Vec<Track>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.station_tracks(id).await?)
+    }
+
     /// The shared client slot.
     pub fn client_slot(&self) -> Arc<RwLock<Option<Arc<AppleClient>>>> {
         self.apple.clone()
@@ -220,6 +231,46 @@ impl Catalog {
         Ok(results)
     }
 
+    /// The artist and album ids of an Apple song.
+    pub async fn song_links(
+        &self,
+        id: &str,
+    ) -> Result<am_applemusic::client::SongLinks, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.song_links(id).await?)
+    }
+
+    /// An artist's top songs, shaped like an album so the same page shows them.
+    pub async fn apple_artist(
+        &self,
+        id: &str,
+        name: &str,
+    ) -> Result<(Album, Vec<Track>), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let artwork = apple
+            .artist(id)
+            .await?
+            .attributes
+            .artwork
+            .map(|artwork| artwork.to_artwork());
+        let tracks: Vec<Track> = apple
+            .artist_top_songs(id)
+            .await?
+            .iter()
+            .map(|song| song.to_track())
+            .collect();
+        let artist = Album {
+            id: am_core::Id::new(id),
+            title: name.to_string(),
+            artist: name.to_string(),
+            artwork: artwork.or_else(|| tracks.iter().find_map(|t| t.artwork.clone())),
+            track_count: Some(tracks.len() as u32),
+            release_date: None,
+            best_quality: None,
+        };
+        Ok((artist, tracks))
+    }
+
     /// Apple album details as domain albums plus tracks with measured qualities.
     pub async fn apple_album(&self, id: &str) -> Result<(Album, Vec<Track>), CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
@@ -290,15 +341,17 @@ impl Catalog {
         Ok((playlist, tracks, next))
     }
 
-    /// A following track page. `personal` selects the account credentials required
-    /// by library playlists; catalog playlists use the public developer token.
-    pub async fn apple_playlist_track_page(
+    /// The following block of track pages, up to `total` tracks. `personal` selects
+    /// the account credentials required by library playlists; catalog playlists use
+    /// the public developer token.
+    pub async fn apple_playlist_track_block(
         &self,
         next: &str,
+        total: Option<u32>,
         personal: bool,
     ) -> Result<(Vec<Track>, Option<String>), CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
-        let page = apple.playlist_track_page(next, personal).await?;
+        let page = apple.playlist_track_block(next, total, personal).await?;
         let tracks = page.data.iter().map(|song| song.to_track()).collect();
         Ok((tracks, page.next))
     }
@@ -332,13 +385,16 @@ impl Catalog {
     }
 
     /// Timed lyrics for an Apple song, as LRC text.
-    pub async fn lyrics(&self, song_id: &str) -> Result<String, CatalogError> {
+    pub async fn lyrics(
+        &self,
+        song_id: &str,
+    ) -> Result<Vec<am_applemusic::lyrics::LyricLine>, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         let body = apple.lyrics(song_id).await?;
         if let Some(ttml) = body.ttml {
             let lines = am_applemusic::lyrics::parse_ttml(&ttml);
             if !lines.is_empty() {
-                return Ok(am_applemusic::lyrics::to_lrc(&lines));
+                return Ok(lines);
             }
         }
         let lines: Vec<am_applemusic::lyrics::LyricLine> = body
@@ -349,10 +405,10 @@ impl Catalog {
                 begin: l.begin.unwrap_or(0.0),
                 end: l.end,
                 text: l.text,
-                word_timed: false,
+                ..Default::default()
             })
             .collect();
-        Ok(am_applemusic::lyrics::to_lrc(&lines))
+        Ok(lines)
     }
 }
 

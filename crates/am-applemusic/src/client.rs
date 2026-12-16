@@ -28,7 +28,8 @@ use serde::de::DeserializeOwned;
 use crate::auth::{self, Credentials};
 use crate::error::{AppleError, Result};
 use crate::model::{
-    AlbumResource, ArtistResource, LyricsBody, PlaylistResource, SearchResponse, SongResource,
+    AlbumResource, ArtistResource, LyricsBody, LyricsResponse, PlaylistResource, SearchResponse,
+    SongResource,
 };
 
 /// Web-flavoured API host.
@@ -336,6 +337,39 @@ impl AppleClient {
             .ok_or_else(|| AppleError::NoRendition(id.to_string()))
     }
 
+    /// The artists and the album of a catalog song, by id.
+    pub async fn song_links(&self, id: &str) -> Result<SongLinks> {
+        let sf = self.config.storefront.0.clone();
+        let body: serde_json::Value = self
+            .request(
+                Method::GET,
+                &format!("/v1/catalog/{sf}/songs/{id}"),
+                &[
+                    ("include", "artists,albums".to_string()),
+                    ("l", self.config.language.clone()),
+                ],
+                false,
+                None,
+            )
+            .await?;
+        Ok(SongLinks::parse(&body))
+    }
+
+    /// The most played songs of a catalog artist.
+    pub async fn artist_top_songs(&self, id: &str) -> Result<Vec<SongResource>> {
+        let sf = self.config.storefront.0.clone();
+        let list: crate::model::ResourceList<SongResource> = self
+            .request(
+                Method::GET,
+                &format!("/v1/catalog/{sf}/artists/{id}/view/top-songs"),
+                &[("l", self.config.language.clone())],
+                false,
+                None,
+            )
+            .await?;
+        Ok(list.data)
+    }
+
     pub async fn album(&self, id: &str) -> Result<AlbumResource> {
         let sf = self.config.storefront.0.clone();
         let mut list: crate::model::ResourceList<AlbumResource> = self
@@ -374,18 +408,24 @@ impl AppleClient {
             .ok_or_else(|| AppleError::NoRendition(id.to_string()))
     }
 
-    /// The playlists of the signed-in account.
+    /// Every playlist of the signed-in account, `limit` (at most 100) per request.
+    /// `extend=trackCount` returns each size without downloading any track.
     pub async fn library_playlists(&self, limit: u32) -> Result<Vec<PlaylistResource>> {
-        let list: crate::model::ResourceList<PlaylistResource> = self
-            .request(
-                Method::GET,
-                "/v1/me/library/playlists",
-                &[("limit", limit.to_string())],
-                true,
-                None,
-            )
-            .await?;
-        Ok(list.data)
+        let query = [
+            ("limit", limit.to_string()),
+            ("extend", "trackCount".to_string()),
+        ];
+        let mut path = "/v1/me/library/playlists".to_string();
+        let mut playlists = Vec::new();
+        let mut seen = HashSet::new();
+        while seen.insert(path.clone()) {
+            let list: crate::model::ResourceList<PlaylistResource> =
+                self.request(Method::GET, &path, &query, true, None).await?;
+            playlists.extend(list.data);
+            let Some(next) = list.next else { break };
+            path = next;
+        }
+        Ok(playlists)
     }
 
     pub async fn playlist(&self, id: &str) -> Result<PlaylistResource> {
@@ -408,6 +448,7 @@ impl AppleClient {
                 &[
                     ("include", "tracks".to_string()),
                     ("limit[tracks]", "100".to_string()),
+                    ("extend", "trackCount".to_string()),
                     ("l", self.config.language.clone()),
                 ],
                 false,
@@ -435,6 +476,7 @@ impl AppleClient {
                 &[
                     ("include", "tracks".to_string()),
                     ("limit[tracks]", "100".to_string()),
+                    ("extend", "trackCount".to_string()),
                     ("l", self.config.language.clone()),
                 ],
                 true,
@@ -456,6 +498,29 @@ impl AppleClient {
     ) -> Result<crate::model::ResourceList<SongResource>> {
         self.request(Method::GET, next, &[], needs_account, None)
             .await
+    }
+
+    /// The next block of a playlist: up to [`PARALLEL_PAGES`] pages fetched at
+    /// once and joined in order, when `total` says where the playlist ends.
+    pub async fn playlist_track_block(
+        &self,
+        next: &str,
+        total: Option<u32>,
+        needs_account: bool,
+    ) -> Result<crate::model::ResourceList<SongResource>> {
+        let paths = block_paths(next, total);
+        let pages = futures_util::future::try_join_all(
+            paths
+                .iter()
+                .map(|path| self.playlist_track_page(path, needs_account)),
+        )
+        .await?;
+        let mut block = crate::model::ResourceList::default();
+        for page in pages {
+            block.data.extend(page.data);
+            block.next = page.next;
+        }
+        Ok(block)
     }
 
     async fn with_all_album_tracks(&self, mut resource: AlbumResource) -> Result<AlbumResource> {
@@ -571,21 +636,65 @@ impl AppleClient {
 
     // -- lyrics ----------------------------------------------------------
 
-    /// Timed lyrics. Prefers TTML so word timing is preserved.
+    /// Timed lyrics: word-by-word TTML when Apple has it, line-by-line otherwise.
     pub async fn lyrics(&self, song_id: &str) -> Result<LyricsBody> {
-        let sf = self.config.storefront.0.clone();
-        self.request(
-            Method::GET,
-            &format!("/v1/catalog/{sf}/songs/{song_id}/lyrics"),
-            &[
-                ("l", self.config.language.clone()),
-                ("ext", "ttml".to_string()),
-            ],
-            false,
-            None,
-        )
-        .await
+        match self.lyrics_from("syllable-lyrics", song_id).await {
+            Ok(body) if body.ttml.is_some() => Ok(body),
+            _ => absent_as_empty(self.lyrics_from("lyrics", song_id).await),
+        }
     }
+
+    async fn lyrics_from(&self, kind: &str, song_id: &str) -> Result<LyricsBody> {
+        let sf = self.config.storefront.0.clone();
+        // Lyrics are part of the subscription: without the account token Apple
+        // refuses the request.
+        let response: LyricsResponse = self
+            .request(
+                Method::GET,
+                &format!("/v1/catalog/{sf}/songs/{song_id}/{kind}"),
+                // TTML is the default; the endpoint rejects an `ext` parameter.
+                &[("l", self.config.language.clone())],
+                true,
+                None,
+            )
+            .await?;
+        Ok(response.into_body())
+    }
+}
+
+/// Apple answers 404 ("No related resources") for a song without lyrics. That
+/// is an ordinary answer, not a failure.
+fn absent_as_empty(result: Result<LyricsBody>) -> Result<LyricsBody> {
+    match result {
+        Err(AppleError::Rejected { status: 404, .. }) => Ok(LyricsBody::default()),
+        other => other,
+    }
+}
+
+/// Playlist pages requested at once.
+const PARALLEL_PAGES: usize = 6;
+
+/// `next` and the pages after it that `total` says exist. Apple pages playlists
+/// by a plain `offset` in steps of 100.
+fn block_paths(next: &str, total: Option<u32>) -> Vec<String> {
+    let single = || vec![next.to_string()];
+    let (Some(total), Some((head, tail))) = (total, next.split_once("offset=")) else {
+        return single();
+    };
+    let end = tail.find('&').unwrap_or(tail.len());
+    let Ok(offset) = tail[..end].parse::<u32>() else {
+        return single();
+    };
+    let rest = &tail[end..];
+    let mut paths = single();
+    paths.extend(
+        (1u32..)
+            .map(|page| offset.saturating_add(page * 100))
+            .take_while(|at| *at < total)
+            .take(PARALLEL_PAGES - 1)
+            .map(|at| format!("{head}offset={at}{rest}")),
+    );
+    paths
 }
 
 fn is_library_playlist_id(id: &str) -> bool {
@@ -597,6 +706,58 @@ async fn decode<T: DeserializeOwned>(response: Response) -> Result<T> {
     Ok(serde_json::from_slice(&bytes)?)
 }
 
+/// Catalog ids behind the names a song shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SongLinks {
+    /// Id and name of each artist, in the order Apple lists them.
+    pub artists: Vec<(String, String)>,
+    pub album: Option<String>,
+}
+
+impl SongLinks {
+    fn parse(body: &serde_json::Value) -> Self {
+        let related = &body["data"][0]["relationships"];
+        let list = |key: &str| related[key]["data"].as_array().into_iter().flatten();
+        Self {
+            artists: list("artists")
+                .filter_map(|artist| {
+                    Some((
+                        artist["id"].as_str()?.to_string(),
+                        artist["attributes"]["name"].as_str()?.to_string(),
+                    ))
+                })
+                .collect(),
+            album: list("albums")
+                .find_map(|album| album["id"].as_str())
+                .map(str::to_string),
+        }
+    }
+}
+
+#[cfg(test)]
+mod song_links_tests {
+    use super::SongLinks;
+
+    #[test]
+    fn reads_artists_and_album_and_tolerates_their_absence() {
+        let body = serde_json::json!({"data": [{"relationships": {
+            "artists": {"data": [
+                {"id": "1", "attributes": {"name": "Uno"}},
+                {"id": "2", "attributes": {"name": "Due"}}
+            ]},
+            "albums": {"data": [{"id": "9"}]}
+        }}]});
+        let links = SongLinks::parse(&body);
+        assert_eq!(links.artists.len(), 2);
+        assert_eq!(links.artists[1], ("2".into(), "Due".into()));
+        assert_eq!(links.album.as_deref(), Some("9"));
+        assert_eq!(
+            SongLinks::parse(&serde_json::json!({})),
+            SongLinks::default()
+        );
+    }
+}
+
 /// Builds the `Cookie` value Apple expects for a storefront.
 pub fn account_cookie(user_token: &str, storefront: &Storefront) -> String {
     format!("media-user-token={user_token}; itcouid={storefront}")
@@ -604,6 +765,18 @@ pub fn account_cookie(user_token: &str, storefront: &Storefront) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_song_without_lyrics_is_not_an_error() {
+        let rejected = |status| {
+            super::absent_as_empty(Err(super::AppleError::Rejected {
+                status,
+                body: String::new(),
+            }))
+        };
+        assert!(rejected(404).is_ok_and(|body| body.ttml.is_none() && body.lines.is_empty()));
+        assert!(rejected(403).is_err());
+    }
+
     use super::*;
 
     #[test]
@@ -621,6 +794,23 @@ mod tests {
             account_cookie("abc", &Storefront::new("it")),
             "media-user-token=abc; itcouid=it"
         );
+    }
+
+    #[test]
+    fn playlist_blocks_stop_at_the_last_page() {
+        assert_eq!(
+            super::block_paths("/t?offset=100", Some(315)),
+            ["/t?offset=100", "/t?offset=200", "/t?offset=300"]
+        );
+        assert_eq!(
+            super::block_paths("/t?offset=100&l=it", Some(2000)).len(),
+            6
+        );
+        assert_eq!(
+            super::block_paths("/t?offset=100&l=it", Some(2000))[5],
+            "/t?offset=600&l=it"
+        );
+        assert_eq!(super::block_paths("/t?offset=100", None), ["/t?offset=100"]);
     }
 
     #[test]

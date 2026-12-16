@@ -16,6 +16,7 @@ am-output.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 bytes.workspace = true
+chrono.workspace = true
 futures-util.workspace = true
 parking_lot.workspace = true
 regex.workspace = true
