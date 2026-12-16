@@ -225,7 +225,7 @@ fn d_round(value: u8, round: usize) -> u8 {
 }
 
 fn decode_secondary(ciphertext: &[u8]) -> Result<Vec<u8>, AuthError> {
-    if ciphertext.is_empty() || ciphertext.len() % 16 != 0 {
+    if ciphertext.is_empty() || !ciphertext.len().is_multiple_of(16) {
         return Err(bad("secondary length"));
     }
     let maps = [

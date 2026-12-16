@@ -46,7 +46,7 @@ pub fn parse_ckc(data: &[u8]) -> Result<CkcMessage> {
     let mut iv = [0u8; 16];
     iv.copy_from_slice(&data[8..24]);
     let payload_len = u32::from_be_bytes(data[24..28].try_into().unwrap()) as usize;
-    if payload_len % 16 != 0 || 28 + payload_len != data.len() {
+    if !payload_len.is_multiple_of(16) || 28 + payload_len != data.len() {
         return Err(bad("CKC payload length mismatch"));
     }
     Ok(CkcMessage {

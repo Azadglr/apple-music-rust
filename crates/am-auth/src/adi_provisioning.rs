@@ -633,12 +633,7 @@ fn make_body(
 }
 
 fn rotl8(value: u8, count: u8) -> u8 {
-    let count = count & 7;
-    if count == 0 {
-        value
-    } else {
-        (value << count) | (value >> (8 - count))
-    }
+    value.rotate_left(u32::from(count))
 }
 
 fn wrap_sub_index(index: usize, offset: usize, size: usize) -> usize {

@@ -21,7 +21,7 @@ fn hmac(key: &[u8], label: &[u8]) -> Vec<u8> {
 
 /// Decrypts the blob with `session_key`, returning the plist text.
 pub fn decrypt(blob: &[u8], session_key: &[u8]) -> Result<Vec<u8>, AuthError> {
-    if blob.is_empty() || blob.len() % 16 != 0 {
+    if blob.is_empty() || !blob.len().is_multiple_of(16) {
         return Err(bad("spd non è un multiplo di 16 byte"));
     }
     let key = hmac(session_key, b"extra data key:");

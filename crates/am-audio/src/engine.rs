@@ -1301,7 +1301,9 @@ mod tests {
 
         assert!(produced >= 3900, "produced {produced} of 4000");
         let frames: Vec<(i16, i16)> = out[..produced * 4]
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|f| {
                 (
                     i16::from_le_bytes([f[0], f[1]]),

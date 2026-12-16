@@ -66,7 +66,7 @@ fn rand_decoy_tag(rng: &mut dyn ByteRng, used: &mut HashSet<u64>) -> u64 {
 
 /// Packs one TLLV block. `total` is value length plus padding (16-byte aligned).
 pub fn pack_tllv(tag: u64, value: &[u8], total: usize, rng: &mut dyn ByteRng) -> Result<Vec<u8>> {
-    if total % 16 != 0 || total < value.len() {
+    if !total.is_multiple_of(16) || total < value.len() {
         return Err(bad("invalid TLLV geometry"));
     }
     let pad_len = total - value.len();

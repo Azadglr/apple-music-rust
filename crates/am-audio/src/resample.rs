@@ -166,7 +166,9 @@ mod tests {
 
     fn estimate_freq(bytes: &[u8], rate: u32) -> f32 {
         let values: Vec<f32> = bytes
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
             .collect();
         let crossings = values
@@ -319,7 +321,12 @@ mod tests {
         let mut max_difference = 0f32;
         let mut max_step = 0f32;
         let mut previous: Option<f32> = None;
-        for (left, right) in streamed.chunks_exact(4).zip(expected.chunks_exact(4)) {
+        for (left, right) in streamed
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.as_chunks::<4>().0)
+        {
             let value = decode(left);
             let expected_value = decode(right);
             max_difference = max_difference.max((value - expected_value).abs());

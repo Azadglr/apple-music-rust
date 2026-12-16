@@ -29,7 +29,7 @@ fn decrypt_block(cipher: &Aes128, input: &[u8; 16]) -> [u8; 16] {
 pub fn aes128_ecb_encrypt(key: &[u8], data: &[u8]) -> Vec<u8> {
     let cipher = Aes128::new(&GenericArray::clone_from_slice(&block(key)));
     let mut out = Vec::with_capacity(data.len());
-    for chunk in data.chunks_exact(16) {
+    for chunk in data.as_chunks::<16>().0 {
         let block = import_block(chunk);
         out.extend_from_slice(&encrypt_block(&cipher, &block));
     }
@@ -40,7 +40,7 @@ pub fn aes128_ecb_encrypt(key: &[u8], data: &[u8]) -> Vec<u8> {
 pub fn aes128_ecb_decrypt(key: &[u8], data: &[u8]) -> Vec<u8> {
     let cipher = Aes128::new(&GenericArray::clone_from_slice(&block(key)));
     let mut out = Vec::with_capacity(data.len());
-    for chunk in data.chunks_exact(16) {
+    for chunk in data.as_chunks::<16>().0 {
         let block = import_block(chunk);
         out.extend_from_slice(&decrypt_block(&cipher, &block));
     }
@@ -58,7 +58,7 @@ pub fn aes128_cbc_encrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Vec<u8> {
     let cipher = Aes128::new(&GenericArray::clone_from_slice(&block(key)));
     let mut previous = block(iv);
     let mut out = Vec::with_capacity(data.len());
-    for chunk in data.chunks_exact(16) {
+    for chunk in data.as_chunks::<16>().0 {
         let plain = import_block(chunk);
         let mut xored = [0u8; 16];
         for index in 0..16 {
@@ -75,7 +75,7 @@ pub fn aes128_cbc_decrypt(key: &[u8], iv: &[u8], data: &[u8]) -> Vec<u8> {
     let cipher = Aes128::new(&GenericArray::clone_from_slice(&block(key)));
     let mut previous = block(iv);
     let mut out = Vec::with_capacity(data.len());
-    for chunk in data.chunks_exact(16) {
+    for chunk in data.as_chunks::<16>().0 {
         let ciphertext = import_block(chunk);
         let decrypted = decrypt_block(&cipher, &ciphertext);
         for index in 0..16 {

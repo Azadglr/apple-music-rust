@@ -209,7 +209,7 @@ pub fn build_spc(
     data_iv: &[u8],
     rng: &mut dyn ByteRng,
 ) -> Result<Vec<u8>> {
-    if tllv_bytes.is_empty() || tllv_bytes.len() % 16 != 0 {
+    if tllv_bytes.is_empty() || !tllv_bytes.len().is_multiple_of(16) {
         return Err(bad("TLLV length must be a positive multiple of 16"));
     }
     if spck.len() != 16 || data_iv.len() != 16 {
@@ -254,7 +254,10 @@ pub fn parse_spc(data: &[u8]) -> Result<ParsedSpc> {
     let mut cert_hash = [0u8; 20];
     cert_hash.copy_from_slice(&data[280..300]);
     let payload_len = u32::from_be_bytes(data[300..304].try_into().unwrap()) as usize;
-    if payload_len == 0 || payload_len % 16 != 0 || SPC_V2_HEADER_LEN + payload_len != data.len() {
+    if payload_len == 0
+        || !payload_len.is_multiple_of(16)
+        || SPC_V2_HEADER_LEN + payload_len != data.len()
+    {
         return Err(bad("SPC payload length mismatch"));
     }
     if version != SPC_V2_VERSION || reserved != 0 {

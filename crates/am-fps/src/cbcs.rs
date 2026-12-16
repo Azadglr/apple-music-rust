@@ -134,8 +134,8 @@ fn decrypt_region(
 fn cbc_decrypt(key: &[u8; 16], iv: &[u8; 16], data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len());
     let mut previous = *iv;
-    for chunk in data.chunks_exact(BLOCK) {
-        let block: [u8; 16] = chunk.try_into().expect("16-byte block");
+    for chunk in data.as_chunks::<BLOCK>().0 {
+        let block: [u8; 16] = *chunk;
         let plain = aes128_cbc_block_decrypt(key, &previous, &block);
         out.extend_from_slice(&plain);
         previous = block;

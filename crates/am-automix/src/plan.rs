@@ -439,7 +439,7 @@ mod tests {
         );
         let t = plan(&req).expect("plan");
         let beats = &req.from.beats_ms;
-        assert!(beats.contains(&t.out_start_ms) || t.out_start_ms % 1_000 == 0);
+        assert!(beats.contains(&t.out_start_ms) || t.out_start_ms.is_multiple_of(1_000));
     }
 
     #[test]
