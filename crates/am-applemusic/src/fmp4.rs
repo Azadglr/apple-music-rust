@@ -680,6 +680,11 @@ fn parse_trun(body: &[u8]) -> Result<(Vec<u32>, usize)> {
     }
 
     for _ in 0..count {
+        if flags & 0x100 != 0 {
+            // sample_duration comes first; Apple sends it on the last ALAC fragment,
+            // whose final packet is shorter than the others.
+            off += 4;
+        }
         let size = if flags & 0x200 != 0 {
             if off + 4 > body.len() {
                 return Err(AppleError::Manifest("trun entry truncated".into()));
@@ -804,5 +809,55 @@ mod tests {
         let found = boxes(&data, 0, data.len()).expect("boxes");
         assert_eq!(found[0].header_len, 16);
         assert_eq!(found[0].body_len, 4);
+    }
+
+    fn mp4_box(fourcc: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = (8 + body.len() as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(fourcc);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn words(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+
+    #[test]
+    fn trun_with_sample_duration_reads_sizes() {
+        // data_offset + duration + size: the layout of Apple's last ALAC fragment.
+        let body = words(&[0x301, 2, 100, 4096, 11, 1640, 7]);
+        let (sizes, data_offset) = parse_trun(&body).expect("trun");
+        assert_eq!(sizes, [11, 7]);
+        assert_eq!(data_offset, 100);
+    }
+
+    #[test]
+    fn trun_with_duration_and_size_without_data_offset() {
+        let body = words(&[0x300, 2, 4096, 11, 4096, 7]);
+        assert_eq!(parse_trun(&body).expect("trun").0, [11, 7]);
+    }
+
+    #[test]
+    fn trun_with_size_only() {
+        let body = words(&[0x201, 2, 100, 11, 7]);
+        assert_eq!(parse_trun(&body).expect("trun").0, [11, 7]);
+    }
+
+    #[test]
+    fn senc_inside_traf_does_not_disturb_the_fragment() {
+        let traf = [
+            mp4_box(b"tfhd", &words(&[0x02_0002, 1, 2])),
+            mp4_box(b"senc", &words(&[0, 0])),
+            mp4_box(b"trun", &words(&[0x301, 1, 0, 1640, 3])),
+        ]
+        .concat();
+        let moof = mp4_box(b"moof", &mp4_box(b"traf", &traf));
+        let data = [moof, mp4_box(b"mdat", &[1, 2, 3])].concat();
+        let (fragment, next) = parse_fragment(&data, 0).expect("parse").expect("fragment");
+        assert_eq!(fragment.sample_sizes, [3]);
+        assert_eq!(fragment.mdat_len, 3);
+        assert_eq!(fragment.sample_description_index, 2);
+        assert_eq!(fragment.senc.map(|(_, len)| len), Some(8));
+        assert_eq!(next, data.len());
     }
 }

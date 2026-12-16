@@ -378,16 +378,23 @@ fn is_encryption_box(fourcc: &fmp4::FourCc) -> bool {
 fn retarget_description(traf_body: &[u8]) -> Result<Vec<u8>> {
     let mut out = traf_body.to_vec();
     for bar in fmp4::boxes(traf_body, 0, traf_body.len())? {
-        if bar.fourcc != *b"tfhd" || bar.body_len < 12 {
+        if bar.fourcc != *b"tfhd" {
             continue;
         }
         let body = bar.body(traf_body);
-        let flags = u32::from_be_bytes([body[0], body[1], body[2], body[3]]);
+        let truncated = || AppleError::Manifest("tfhd truncated".into());
+        let flags = body.get(..4).ok_or_else(truncated)?;
+        let flags = u32::from_be_bytes([flags[0], flags[1], flags[2], flags[3]]);
         if flags & 0x2 == 0 {
             continue;
         }
-        // version/flags (4) + track_ID (4), then the index.
-        let at = bar.start + bar.header_len + 8;
+        // version/flags (4) + track_ID (4), then base_data_offset (8) when flagged,
+        // then the index.
+        let field = if flags & 0x1 != 0 { 16 } else { 8 };
+        if body.len() < field + 4 {
+            return Err(truncated());
+        }
+        let at = bar.start + bar.header_len + field;
         out[at..at + 4].copy_from_slice(&1u32.to_be_bytes());
     }
     Ok(out)
@@ -403,26 +410,17 @@ fn shift_trun_offsets(body: &[u8], removed: usize) -> Result<Vec<u8>> {
     if flags & 0x1 == 0 {
         return Ok(out);
     }
-    let mut off = 8;
-    let count = u32::from_be_bytes([out[4], out[5], out[6], out[7]]) as usize;
-    for _ in 0..count {
-        if flags & 0x200 != 0 {
-            off += 4;
-        }
-        if flags & 0x400 != 0 {
-            off += 4;
-        }
-        if flags & 0x800 != 0 {
-            off += 4;
-        }
-    }
-    if off + 4 > out.len() {
+    // data_offset is a signed field sitting right after sample_count, before any entry.
+    let Some(field) = out.get_mut(8..12) else {
         return Err(AppleError::Manifest("trun data_offset truncated".into()));
-    }
-    let value = u32::from_be_bytes([out[off], out[off + 1], out[off + 2], out[off + 3]]);
-    let shifted = u32::try_from(value as usize + removed)
-        .map_err(|_| AppleError::Manifest("offset overflow".into()))?;
-    out[off..off + 4].copy_from_slice(&shifted.to_be_bytes());
+    };
+    let value = i32::from_be_bytes([field[0], field[1], field[2], field[3]]);
+    let shifted = i64::try_from(removed)
+        .ok()
+        .and_then(|removed| i64::from(value).checked_add(removed))
+        .and_then(|shifted| i32::try_from(shifted).ok())
+        .ok_or_else(|| AppleError::Manifest("offset overflow".into()))?;
+    field.copy_from_slice(&shifted.to_be_bytes());
     Ok(out)
 }
 
@@ -504,5 +502,56 @@ mod tests {
         let out = rewrite_fragment(&[], &fragment, &[1, 2, 3]).expect("rewrite");
         assert_eq!(out.len(), 8 + 3);
         assert_eq!(&out[4..8], b"mdat");
+    }
+
+    fn words(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+
+    fn traf_with_tfhd(fields: &[u32]) -> Vec<u8> {
+        let body = words(fields);
+        let mut out = (8 + body.len() as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(b"tfhd");
+        out.extend_from_slice(&body);
+        out
+    }
+
+    #[test]
+    fn retargets_the_index_right_after_the_track_id() {
+        let out = retarget_description(&traf_with_tfhd(&[0x2, 1, 2])).expect("retarget");
+        assert_eq!(out, traf_with_tfhd(&[0x2, 1, 1]));
+    }
+
+    #[test]
+    fn retargets_the_index_after_base_data_offset() {
+        let out = retarget_description(&traf_with_tfhd(&[0x3, 1, 7, 9, 2])).expect("retarget");
+        assert_eq!(out, traf_with_tfhd(&[0x3, 1, 7, 9, 1]));
+    }
+
+    #[test]
+    fn retargets_only_the_index_when_defaults_follow() {
+        let out =
+            retarget_description(&traf_with_tfhd(&[0x1a, 1, 2, 4096, 100])).expect("retarget");
+        assert_eq!(out, traf_with_tfhd(&[0x1a, 1, 1, 4096, 100]));
+    }
+
+    #[test]
+    fn truncated_tfhd_is_an_error() {
+        assert!(retarget_description(&traf_with_tfhd(&[0x2, 1])).is_err());
+        assert!(retarget_description(&traf_with_tfhd(&[0x3, 1, 7])).is_err());
+    }
+
+    #[test]
+    fn trun_offset_is_shifted_where_it_lives_not_after_the_entries() {
+        let body = words(&[0x301, 2, 100, 4096, 11, 1640, 7]);
+        let shifted = shift_trun_offsets(&body, 20).expect("shift");
+        assert_eq!(shifted, words(&[0x301, 2, 120, 4096, 11, 1640, 7]));
+    }
+
+    #[test]
+    fn negative_trun_offset_is_shifted() {
+        let body = words(&[0x0100_0001, 0, (-8i32) as u32]);
+        let shifted = shift_trun_offsets(&body, 20).expect("shift");
+        assert_eq!(shifted, words(&[0x0100_0001, 0, 12]));
     }
 }
