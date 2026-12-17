@@ -1642,6 +1642,7 @@ mod preview_tests {
                 curator: Some("Apple Music".into()),
                 modified: Some("2026-12-01T10:00:00Z".into()),
                 copyright: None,
+                editable: true,
             });
         }
         render(&mut app, 1440, 900, "desktop-playlist");

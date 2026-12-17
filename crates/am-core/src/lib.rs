@@ -318,6 +318,9 @@ pub struct Playlist {
     /// Last change (or creation), as the ISO date Apple sends.
     pub modified: Option<String>,
     pub copyright: Option<String>,
+    /// A playlist of the account whose tracks can be changed.
+    #[serde(default)]
+    pub editable: bool,
 }
 
 /// The sound format the catalog advertises for a track.

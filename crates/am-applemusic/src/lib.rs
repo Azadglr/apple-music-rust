@@ -42,6 +42,7 @@ pub mod lyrics;
 pub mod manifest;
 pub mod model;
 pub mod motion;
+mod playlist_edit;
 pub mod search;
 pub mod session;
 pub mod stream;

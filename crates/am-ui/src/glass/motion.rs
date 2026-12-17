@@ -158,9 +158,22 @@ mod platform {
     }
 
     /// RGB32 is stored as blue, green, red and an unused byte.
+    ///
+    /// The decoder pads the picture to whole macroblocks of 16 pixels: a
+    /// 486 pixel cover arrives in rows of 496, to be cut back here.
     fn rgba(bytes: &[u8], width: u32, height: u32) -> Option<Frame> {
-        let length = width as usize * height as usize * 4;
-        let mut rgba = bytes.get(..length)?.to_vec();
+        let (columns, rows) = (width as usize, height as usize);
+        let padded = columns.next_multiple_of(16);
+        let stride = if bytes.len() >= padded * rows * 4 {
+            padded * 4
+        } else {
+            columns * 4
+        };
+        let mut rgba = Vec::with_capacity(columns * rows * 4);
+        for row in 0..rows {
+            let start = row * stride;
+            rgba.extend_from_slice(bytes.get(start..start + columns * 4)?);
+        }
         for pixel in rgba.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
             pixel[3] = 255;
@@ -180,6 +193,15 @@ mod platform {
         fn blue_and_red_trade_places() {
             let frame = rgba(&[1, 2, 3, 0, 9, 9, 9, 9], 1, 1).expect("frame");
             assert_eq!(frame.rgba, [3, 2, 1, 255]);
+        }
+
+        #[test]
+        fn the_padding_of_each_row_is_cut() {
+            let mut bytes = vec![0; 16 * 2 * 4];
+            bytes[..4].copy_from_slice(&[1, 2, 3, 0]);
+            bytes[64..68].copy_from_slice(&[4, 5, 6, 0]);
+            let frame = rgba(&bytes, 1, 2).expect("frame");
+            assert_eq!(frame.rgba, [3, 2, 1, 255, 6, 5, 4, 255]);
         }
 
         /// Needs a real cover video: set AM_COVER_MP4 to one.

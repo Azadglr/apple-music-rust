@@ -22,6 +22,7 @@ mod glass;
 mod glyphs;
 mod home;
 mod local_editor;
+mod playlist_edit;
 mod playlist_view;
 mod queue;
 mod search;
@@ -203,10 +204,12 @@ pub enum Message {
         result: Result<(Playlist, Vec<Track>, Option<String>), String>,
     },
     LoadPlaylistPage {
+        generation: u64,
         id: String,
         next: String,
     },
     PlaylistPageLoaded {
+        generation: u64,
         id: String,
         result: Result<(Vec<Track>, Option<String>), String>,
     },
@@ -301,6 +304,7 @@ pub enum Message {
         playlist: i64,
         track: Box<Track>,
     },
+    PlaylistEdit(playlist_edit::PlaylistEdit),
 }
 
 /// Payload of a successful sign-in.
@@ -351,6 +355,10 @@ pub struct App {
     detail_loading: bool,
     /// Size of the open playlist as Apple reports it, before every track is here.
     detail_total: Option<u32>,
+    /// Playlist whose tracks `detail_tracks` holds, on screen or not.
+    detail_owner: Option<String>,
+    /// Changes when the list is replaced, so older page requests are dropped.
+    detail_generation: u64,
     /// The open playlist: description and the facts under its tracks.
     detail_playlist: Option<am_core::Playlist>,
     queue: Vec<Track>,
@@ -431,6 +439,8 @@ impl App {
             track_links: None,
             detail_loading: false,
             detail_total: None,
+            detail_owner: None,
+            detail_generation: 0,
             detail_playlist: None,
             queue: Vec::new(),
             queue_index: 0,
@@ -544,8 +554,10 @@ impl App {
         }
     }
 
-    fn viewing_playlist(&self, id: &str) -> bool {
-        matches!(&self.screen, Screen::Playlist(current) if current == id)
+    /// Makes `owner` the playlist being loaded and drops older page requests.
+    fn replace_detail(&mut self, owner: Option<String>) {
+        self.detail_owner = owner;
+        self.detail_generation += 1;
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -567,6 +579,7 @@ impl App {
             }
             Message::Back => self.back(),
             Message::Editor(message) => return self.update_local_editor(message),
+            Message::PlaylistEdit(message) => return self.update_playlist_edit(message),
             message @ (Message::LoadCollections
             | Message::CollectionsLoaded(_)
             | Message::ToggleFavourite(_)
@@ -755,6 +768,7 @@ impl App {
             Message::OpenAlbum(id) => {
                 self.detail_loading = true;
                 self.detail_tracks.clear();
+                self.replace_detail(None);
                 self.detail_title.clear();
                 self.detail_artwork = None;
                 self.error = None;
@@ -807,6 +821,7 @@ impl App {
                 tracing::info!(playlist_id = %id, "apertura playlist");
                 self.detail_loading = true;
                 self.detail_tracks.clear();
+                self.replace_detail(Some(id.clone()));
                 self.detail_artwork = None;
                 self.error = None;
                 let known = self
@@ -848,7 +863,9 @@ impl App {
                 ]);
             }
             Message::PlaylistLoaded { id, result } => {
-                if !self.viewing_playlist(&id) {
+                // Kept while the user is elsewhere, or coming back would show
+                // a partial list.
+                if self.detail_owner.as_deref() != Some(id.as_str()) {
                     return Task::none();
                 }
                 match result {
@@ -859,6 +876,8 @@ impl App {
                             has_more = next.is_some(),
                             "prima pagina playlist caricata"
                         );
+                        self.replace_detail(Some(id.clone()));
+                        let generation = self.detail_generation;
                         self.detail_title = playlist.name.clone();
                         self.detail_tracks = tracks;
                         self.detail_total = playlist.track_count;
@@ -869,7 +888,11 @@ impl App {
                         if let Some(next) = next {
                             return Task::batch([
                                 artwork,
-                                Task::done(Message::LoadPlaylistPage { id, next }),
+                                Task::done(Message::LoadPlaylistPage {
+                                    generation,
+                                    id,
+                                    next,
+                                }),
                             ]);
                         }
                         return artwork;
@@ -881,8 +904,12 @@ impl App {
                     }
                 }
             }
-            Message::LoadPlaylistPage { id, next } => {
-                if !self.viewing_playlist(&id) {
+            Message::LoadPlaylistPage {
+                generation,
+                id,
+                next,
+            } => {
+                if generation != self.detail_generation {
                     return Task::none();
                 }
                 let personal = id.starts_with("p.");
@@ -895,11 +922,19 @@ impl App {
                             .await
                             .map_err(|e| e.to_string())
                     },
-                    move |result| Message::PlaylistPageLoaded { id, result },
+                    move |result| Message::PlaylistPageLoaded {
+                        generation,
+                        id,
+                        result,
+                    },
                 );
             }
-            Message::PlaylistPageLoaded { id, result } => {
-                if !self.viewing_playlist(&id) {
+            Message::PlaylistPageLoaded {
+                generation,
+                id,
+                result,
+            } => {
+                if generation != self.detail_generation {
                     return Task::none();
                 }
                 match result {
@@ -913,7 +948,11 @@ impl App {
                         self.detail_tracks.extend(tracks);
                         self.detail_loading = next.is_some();
                         if let Some(next) = next {
-                            return Task::done(Message::LoadPlaylistPage { id, next });
+                            return Task::done(Message::LoadPlaylistPage {
+                                generation,
+                                id,
+                                next,
+                            });
                         }
                     }
                     Err(error) => {

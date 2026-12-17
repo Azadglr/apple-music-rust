@@ -5,6 +5,7 @@ use rust_glass::prelude::*;
 
 use super::GlassApp;
 use crate::local_editor::EditorMessage;
+use crate::playlist_edit::PlaylistEdit;
 use crate::theme::{spacing, Metrics};
 use crate::widgets;
 use crate::{App, Message, Screen};
@@ -118,7 +119,16 @@ impl GlassApp {
         app: &App,
     ) {
         let menu = target.id.with("ctx");
+        // The menu has two faces: the actions, and the choice of a playlist.
+        let choosing = menu.with("playlists");
+        if target.secondary_clicked {
+            ui.ctx.set(choosing, false);
+        }
         context_menu(ui.ctx, target, 290.0, |ui| {
+            if ui.ctx.get::<bool>(choosing) {
+                self.playlist_choices(ui, menu, choosing, track, app);
+                return;
+            }
             if let Some(row) = am_catalog::local_row(&track.id.0) {
                 if ui
                     .add(MenuItem::new("Modifica informazioni").icon(Icon::Gear))
@@ -152,26 +162,86 @@ impl GlassApp {
                 self.send(Message::QueueAdd(vec![track.clone()]));
                 ui.ctx.set_popup(menu, false);
             }
-            for playlist in &app.local_playlists {
-                let label = format!(
-                    "Aggiungi a {}",
-                    widgets::fitted(&playlist.name, 130.0, 17.0)
-                );
-                if ui.add(MenuItem::new(&label).icon(Icon::Plus)).clicked() {
-                    self.send(Message::AddToPlaylist {
-                        playlist: playlist.id,
+            if ui
+                .add(MenuItem::new("Aggiungi a playlist…").icon(Icon::Plus))
+                .clicked()
+            {
+                ui.ctx.set(choosing, true);
+                ui.ctx.request_repaint();
+            }
+            if let Some(playlist) = app.removable_from(track) {
+                if ui
+                    .add(MenuItem::new("Rimuovi dalla playlist").destructive())
+                    .clicked()
+                {
+                    self.send(Message::PlaylistEdit(PlaylistEdit::Remove {
+                        playlist: playlist.to_string(),
                         track: Box::new(track.clone()),
-                    });
+                    }));
                     ui.ctx.set_popup(menu, false);
                 }
             }
-            if ui
-                .add(MenuItem::new("Nuova playlist…").icon(Icon::Star))
-                .clicked()
-            {
-                self.send(Message::Navigate(Screen::NewPlaylist));
-                ui.ctx.set_popup(menu, false);
-            }
         });
+    }
+
+    /// Every playlist `track` can be added to: the ones kept here and, for a
+    /// song of Apple Music, the account's.
+    fn playlist_choices(
+        &mut self,
+        ui: &mut Ui,
+        menu: Id,
+        choosing: Id,
+        track: &am_core::Track,
+        app: &App,
+    ) {
+        if ui
+            .add(MenuItem::new("Indietro").icon(Icon::ChevronLeft))
+            .clicked()
+        {
+            ui.ctx.set(choosing, false);
+            ui.ctx.request_repaint();
+        }
+        let account: Vec<&am_core::Playlist> = if am_catalog::local_row(&track.id.0).is_some() {
+            Vec::new()
+        } else {
+            app.playlists.iter().filter(|p| p.editable).collect()
+        };
+        let rows = app.local_playlists.len() + account.len();
+        // Past eight playlists the list scrolls, so the menu stays on screen.
+        let height = rows.min(8) as f32 * 38.0;
+        if rows > 0 {
+            ScrollArea::new()
+                .id("playlist-choices")
+                .height(height)
+                .show(ui, |ui| {
+                    for playlist in &app.local_playlists {
+                        let name = widgets::fitted(&playlist.name, 200.0, 17.0);
+                        if ui.add(MenuItem::new(&name).icon(Icon::Layers)).clicked() {
+                            self.send(Message::AddToPlaylist {
+                                playlist: playlist.id,
+                                track: Box::new(track.clone()),
+                            });
+                            ui.ctx.set_popup(menu, false);
+                        }
+                    }
+                    for playlist in account {
+                        let name = widgets::fitted(&playlist.name, 200.0, 17.0);
+                        if ui.add(MenuItem::new(&name).icon(Icon::Heart)).clicked() {
+                            self.send(Message::PlaylistEdit(PlaylistEdit::AddToAccount {
+                                playlist: playlist.id.0.clone(),
+                                track: Box::new(track.clone()),
+                            }));
+                            ui.ctx.set_popup(menu, false);
+                        }
+                    }
+                });
+        }
+        if ui
+            .add(MenuItem::new("Nuova playlist…").icon(Icon::Star))
+            .clicked()
+        {
+            self.send(Message::Navigate(Screen::NewPlaylist));
+            ui.ctx.set_popup(menu, false);
+        }
     }
 }

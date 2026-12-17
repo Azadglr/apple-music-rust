@@ -136,6 +136,7 @@ impl App {
                         curator: None,
                         modified: None,
                         copyright: None,
+                        editable: true,
                     },
                     tracks,
                     None,
@@ -199,6 +200,7 @@ impl App {
                 );
             }
             Message::OpenArtist(name) => {
+                self.replace_detail(None);
                 self.detail_tracks = self
                     .library
                     .tracks

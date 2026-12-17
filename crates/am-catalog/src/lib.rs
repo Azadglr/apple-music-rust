@@ -241,6 +241,7 @@ impl Catalog {
                         curator: Some(item.subtitle.clone()),
                         modified: None,
                         copyright: None,
+                        editable: false,
                     }),
                     _ => {}
                 }
@@ -280,6 +281,26 @@ impl Catalog {
             .map(|s| s.to_track())
             .collect();
         Ok((album, tracks))
+    }
+
+    /// Appends a song to one of the account's playlists.
+    pub async fn add_to_apple_playlist(
+        &self,
+        playlist: &str,
+        id: &str,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.add_playlist_track(playlist, id).await?)
+    }
+
+    /// Takes a song out of one of the account's playlists.
+    pub async fn remove_from_apple_playlist(
+        &self,
+        playlist: &str,
+        id: &str,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.remove_playlist_track(playlist, id).await?)
     }
 
     /// Apple playlist details.
@@ -417,6 +438,7 @@ fn playlist_from_resource(resource: &am_applemusic::PlaylistResource) -> am_core
             .clone()
             .or_else(|| resource.attributes.date_added.clone()),
         copyright: resource.attributes.copyright.clone(),
+        editable: resource.attributes.can_edit,
     }
 }
 

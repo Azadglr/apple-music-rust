@@ -511,8 +511,23 @@ impl AppleClient {
         if needs_account && !next.contains("include") {
             query.push(("include", "catalog".to_string()));
         }
-        self.request(Method::GET, next, &query, needs_account, None)
-            .await
+        // Apple sometimes answers 404 "No related resources" for a page that
+        // exists, so ask again before losing the rest of the playlist.
+        let mut attempt = 0u32;
+        loop {
+            let page = self
+                .request(Method::GET, next, &query, needs_account, None)
+                .await;
+            match page {
+                Err(AppleError::Rejected { status: 404, .. })
+                    if attempt < self.config.max_retries =>
+                {
+                    tokio::time::sleep(self.config.base_backoff * 2u32.pow(attempt)).await;
+                    attempt += 1;
+                }
+                other => return other,
+            }
+        }
     }
 
     /// The next block of a playlist: up to [`PARALLEL_PAGES`] pages fetched at
@@ -524,16 +539,22 @@ impl AppleClient {
         needs_account: bool,
     ) -> Result<crate::model::ResourceList<SongResource>> {
         let paths = block_paths(next, total);
-        let pages = futures_util::future::try_join_all(
+        let pages = futures_util::future::join_all(
             paths
                 .iter()
                 .map(|path| self.playlist_track_page(path, needs_account)),
         )
-        .await?;
+        .await;
         let mut block = crate::model::ResourceList::default();
         for page in pages {
+            let page = page?;
             block.data.extend(page.data);
             block.next = page.next;
+            // `trackCount` can exceed what Apple serves: the pages asked past
+            // the last one answer 404 and must not discard the block.
+            if block.next.is_none() {
+                break;
+            }
         }
         Ok(block)
     }
@@ -718,7 +739,9 @@ fn is_library_playlist_id(id: &str) -> bool {
 
 async fn decode<T: DeserializeOwned>(response: Response) -> Result<T> {
     let bytes = response.bytes().await?;
-    Ok(serde_json::from_slice(&bytes)?)
+    // Changes to the library are answered with no body at all.
+    let body: &[u8] = if bytes.is_empty() { b"null" } else { &bytes };
+    Ok(serde_json::from_slice(body)?)
 }
 
 /// Catalog ids behind the names a song shows.
@@ -912,5 +935,43 @@ mod tests {
         assert!(requests[0].starts_with("GET /v1/me/library/playlists/p.1?"));
         assert!(requests[1]
             .starts_with("GET /v1/me/library/playlists/p.1/tracks?offset=1&include=catalog "));
+    }
+
+    #[tokio::test]
+    async fn a_spurious_404_on_a_playlist_page_is_retried() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server");
+        let address = listener.local_addr().expect("server address");
+        tokio::spawn(async move {
+            for (status, body) in [("404 Not Found", "{}"), ("200 OK", r#"{"data":[]}"#)] {
+                let (mut socket, _) = listener.accept().await.expect("connection");
+                let mut buffer = [0u8; 4096];
+                let _ = socket.read(&mut buffer).await.expect("request");
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("response");
+            }
+        });
+
+        let client = AppleClient::new(ClientConfig {
+            host: format!("http://{address}"),
+            timeout: Duration::from_secs(2),
+            ..ClientConfig::default()
+        })
+        .expect("client");
+        client.set_credentials(Credentials::new("developer"));
+        client.set_user_token("user");
+        client
+            .playlist_track_page("/t?offset=100", true)
+            .await
+            .expect("page after retry");
     }
 }

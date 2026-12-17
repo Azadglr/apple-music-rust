@@ -173,6 +173,9 @@ pub struct PlaylistAttributes {
     #[serde(rename = "dateAdded")]
     pub date_added: Option<String>,
     pub copyright: Option<String>,
+    /// Whether the account may change the tracks of this playlist.
+    #[serde(rename = "canEdit")]
+    pub can_edit: bool,
 }
 
 /// Apple sends editorial copy either as plain text or as `{short, standard}`.

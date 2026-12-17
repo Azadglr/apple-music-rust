@@ -435,6 +435,20 @@ impl Db {
         Ok(())
     }
 
+    /// Takes every copy of an entry out of a playlist.
+    pub async fn remove_playlist_entity(
+        &self,
+        playlist_id: i64,
+        entity_id: &str,
+    ) -> Result<(), DbError> {
+        sqlx::query("DELETE FROM playlist_items WHERE playlist_id = ?1 AND entity_id = ?2")
+            .bind(playlist_id)
+            .bind(entity_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub async fn remove_playlist_item(
         &self,
         playlist_id: i64,
