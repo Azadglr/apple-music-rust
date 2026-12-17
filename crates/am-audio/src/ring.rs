@@ -82,6 +82,16 @@ impl RingBuffer {
         n
     }
 
+    /// Like [`Self::pop`], but only takes whole frames of `frame_bytes`.
+    ///
+    /// The producer can leave a frame half written. Consuming that half would shift
+    /// every later sample, which plays as loud noise until the ring is cleared.
+    pub fn pop_frames(&self, out: &mut [u8], frame_bytes: usize) -> usize {
+        let step = frame_bytes.max(1);
+        let n = out.len().min(self.len()) / step * step;
+        self.pop(&mut out[..n])
+    }
+
     /// Drops everything buffered.
     pub fn clear(&self) {
         let w = self.write.load(Ordering::Acquire);

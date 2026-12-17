@@ -463,7 +463,7 @@ impl Mixer {
             };
             let fb = deck.frame_bytes().max(1);
             let want = frames * fb;
-            let got = deck.ring.pop(&mut out[..want]);
+            let got = deck.ring.pop_frames(&mut out[..want], fb);
             deck.consumed
                 .fetch_add((got / fb) as u64, Ordering::Relaxed);
             (got, fb, deck.quality.sample_kind)
@@ -495,8 +495,8 @@ impl Mixer {
         let mut sb = std::mem::take(&mut self.scratch_b);
         sa.resize(want, 0);
         sb.resize(want, 0);
-        let got_a = a.ring.pop(&mut sa);
-        let got_b = b.ring.pop(&mut sb);
+        let got_a = a.ring.pop_frames(&mut sa, fb);
+        let got_b = b.ring.pop_frames(&mut sb, fb);
         a.consumed.fetch_add((got_a / fb) as u64, Ordering::Relaxed);
         b.consumed.fetch_add((got_b / fb) as u64, Ordering::Relaxed);
         let frames_out = got_a.max(got_b) / fb;
@@ -1177,6 +1177,29 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert!(deck.ring.len() >= bytes, "decoder did not fill the ring");
+    }
+
+    /// An underrun can leave half a frame in the ring. Taking it would drop those
+    /// bytes and shift every later sample, which plays as loud hiss.
+    #[test]
+    fn a_partial_frame_stays_queued_until_it_is_whole() {
+        let mut source = PatternSource::new(Vec::new());
+        source.quality.sample_kind = SampleKind::S24;
+        let deck = Deck::start(Box::new(source), 8192);
+        deck.join();
+
+        let data: Vec<u8> = (1..=12u8).collect(); // two 6-byte frames
+        let mut mixer = Mixer::new(1.0);
+        mixer.a = Some(deck.clone());
+
+        let mut out = vec![0u8; 12];
+        deck.ring.push(&data[..8]);
+        assert_eq!(mixer.pull(&mut out, 2), 1);
+        assert_eq!(out[..6], data[..6]);
+
+        deck.ring.push(&data[8..]);
+        assert_eq!(mixer.pull(&mut out, 2), 1);
+        assert_eq!(out[..6], data[6..]);
     }
 
     #[test]
