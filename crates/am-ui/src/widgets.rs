@@ -146,79 +146,169 @@ pub fn album_card(
     response
 }
 
+/// What a track row shows.
+pub struct TrackRow<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+    pub duration: &'a str,
+    pub info: &'a am_core::TrackInfo,
+    /// The catalog badge, or the measured one of a local file.
+    pub audio: Option<am_core::AudioBadge>,
+}
+
+/// Height of a track row: the cover plus a hair of air, as in Apple Music.
+pub const TRACK_ROW: f32 = 48.0;
+
+/// Widths from which the genre column and the format name have room.
+const GENRE_FROM: f32 = 680.0;
+const FORMAT_NAME_FROM: f32 = 520.0;
+
+/// Returns the row and whether the artist name was clicked.
 pub fn track_row(
     ui: &mut Ui,
-    title: &str,
-    subtitle: &str,
-    meta: &str,
+    row: &TrackRow<'_>,
     image: Option<ImageId>,
     active: bool,
     dark: bool,
-) -> Response {
+) -> (Response, bool) {
     let width = ui.available_width();
-    let response = ui.allocate_response(vec2(width, 64.0), Sense::Click);
-    accessible(ui, &response, title, Corner::Radius(14.0));
+    let response = ui.allocate_response(vec2(width, TRACK_ROW), Sense::Click);
+    accessible(ui, &response, row.title, Corner::Radius(8.0));
     if !response.rect.intersects(&ui.clip) {
-        return response;
+        return (response, false);
     }
     if response.hovered {
         ui.painter().fill(
             response.rect,
-            Corner::Radius(14.0),
+            Corner::Radius(8.0),
             colors::label(dark).alpha(0.045),
         );
     }
     let artwork = rect(
         response.rect.min.x + 4.0,
-        response.rect.min.y + 8.0,
-        48.0,
-        48.0,
+        response.rect.min.y + 4.0,
+        40.0,
+        40.0,
     );
     cover(ui, artwork, image, rounded::SMALL_COVER, dark);
-    let right = if meta.is_empty() { 48.0 } else { 92.0 };
-    let title_width = (width - 64.0 - right).max(40.0);
-    text(
-        ui,
-        response.rect.min + vec2(64.0, 10.0),
-        &fitted(title, title_width, 15.0),
-        15.0,
-        Weight::Semibold,
-        if active {
-            crate::song_tone::accent(colors::SYSTEM_BLUE)
-        } else {
+    let secondary = colors::secondary(dark);
+    let accent = crate::song_tone::accent(colors::SYSTEM_BLUE);
+    let top = response.rect.min.y;
+
+    // Columns from the right: play, duration, format, genre.
+    let mut right = response.rect.max.x - 42.0;
+    if !row.duration.is_empty() {
+        let layout = ui.layout_text(row.duration, &TextStyle::new(13.0));
+        ui.painter()
+            .text(vec2(right - layout.size.x, top + 16.0), &layout, secondary);
+        right -= 56.0;
+    }
+    let named = width >= FORMAT_NAME_FROM;
+    right -= if named { 96.0 } else { 30.0 };
+    if let Some(audio) = row.audio {
+        use am_core::AudioBadge;
+        let (glyph, name) = match audio {
+            AudioBadge::Lossless => (&crate::glyphs::LOSSLESS, "Lossless"),
+            AudioBadge::HiResLossless => (&crate::glyphs::LOSSLESS, "Hi-Res"),
+            AudioBadge::DolbyAtmos => (&crate::glyphs::DOLBY, "Atmos"),
+        };
+        glyph.draw(ui, vec2(right, top + 19.0), 10.0, secondary);
+        if named {
+            let x = right + glyph.width(10.0) + 5.0;
+            text(
+                ui,
+                vec2(x, top + 16.0),
+                name,
+                12.0,
+                Weight::Regular,
+                secondary,
+            );
+        }
+    }
+    if width >= GENRE_FROM {
+        right -= 132.0;
+        if let Some(genre) = &row.info.genre {
+            text(
+                ui,
+                vec2(right, top + 16.0),
+                &fitted(genre, 120.0, 13.0),
+                13.0,
+                Weight::Regular,
+                secondary,
+            );
+        }
+    }
+
+    let left = response.rect.min.x + 56.0;
+    let text_width = (right - left - 12.0).max(40.0);
+    let badge = if row.info.explicit { 17.0 } else { 0.0 };
+    let title = fitted(row.title, text_width - badge, 15.0);
+    let layout = ui.layout_text(&title, &TextStyle::new(15.0).weight(Weight::Semibold));
+    ui.painter().text(
+        vec2(left, top + 6.0),
+        &layout,
+        if active { accent } else { colors::label(dark) },
+    );
+    if row.info.explicit {
+        let at = vec2(left + layout.size.x + 6.0, top + 10.0);
+        crate::glyphs::EXPLICIT.draw(ui, at, 11.0, secondary);
+    }
+
+    let mut artist_clicked = false;
+    let artist = fitted(row.artist, text_width, 13.0);
+    let layout = ui.layout_text(&artist, &TextStyle::new(13.0));
+    if !artist.is_empty() {
+        // Registered after the row, so it takes the click over it.
+        let area = rect(left, top + 25.0, layout.size.x, 20.0);
+        let link = ui.interact(response.id.with("artist"), area, Sense::Click);
+        ui.ctx.access_label(link.id, row.artist);
+        artist_clicked = link.clicked;
+        let color = if link.hovered {
             colors::label(dark)
-        },
-    );
-    text(
-        ui,
-        response.rect.min + vec2(64.0, 35.0),
-        &fitted(subtitle, title_width, 13.0),
-        13.0,
-        Weight::Regular,
-        colors::secondary(dark),
-    );
-    if !meta.is_empty() {
-        let layout = ui.layout_text(meta, &TextStyle::new(13.0));
-        ui.painter().text(
-            vec2(
-                response.rect.max.x - layout.size.x - 42.0,
-                response.rect.min.y + 24.0,
-            ),
-            &layout,
-            colors::secondary(dark),
+        } else {
+            secondary
+        };
+        ui.painter().text(vec2(left, top + 26.0), &layout, color);
+        if link.hovered {
+            ui.painter().fill(
+                rect(left, top + 43.0, layout.size.x, 1.0),
+                Corner::Radius(0.0),
+                color,
+            );
+        }
+    }
+    let rest = text_width - layout.size.x;
+    if !row.album.is_empty() && rest > 40.0 {
+        let album = format!(" \u{b7} {}", row.album);
+        text(
+            ui,
+            vec2(left + layout.size.x, top + 26.0),
+            &fitted(&album, rest, 13.0),
+            13.0,
+            Weight::Regular,
+            secondary,
         );
     }
+
     ui.painter().icon(
         vec2(response.rect.max.x - 22.0, response.rect.center().y),
         20.0,
         if active { Icon::Music } else { Icon::Play },
-        if active {
-            crate::song_tone::accent(colors::SYSTEM_BLUE)
-        } else {
-            colors::label(dark)
-        },
+        if active { accent } else { colors::label(dark) },
     );
-    response
+    (response, artist_clicked)
+}
+
+/// The hairline between track rows, with no space around it.
+pub fn track_divider(ui: &mut Ui) {
+    let width = ui.available_width();
+    let area = ui.allocate(vec2(width, 1.0));
+    ui.painter().fill(
+        rect(area.min.x + 56.0, area.min.y, (width - 56.0).max(0.0), 1.0),
+        0.0,
+        colors::GLASS_DIVIDER,
+    );
 }
 
 pub fn divider(ui: &mut Ui) {

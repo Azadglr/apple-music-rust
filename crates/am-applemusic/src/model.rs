@@ -5,7 +5,7 @@
 //! manifest, never inferred from the track: `attributes.extended_asset_urls` only
 //! gives us the entry point.
 
-use am_core::{Album, Artwork, Id, QualityTier, SourceQuality, Track};
+use am_core::{Album, Artwork, AudioBadge, Id, QualityTier, SourceQuality, Track, TrackInfo};
 use serde::{Deserialize, Serialize};
 
 /// Attribute block of a song resource.
@@ -36,6 +36,18 @@ pub struct SongAttributes {
     #[serde(rename = "playParams")]
     pub play_params: Option<PlayParams>,
     pub url: Option<String>,
+    /// `explicit` or `clean`; absent otherwise.
+    #[serde(rename = "contentRating")]
+    pub content_rating: Option<String>,
+    #[serde(rename = "audioTraits")]
+    pub audio_traits: Vec<String>,
+}
+
+/// The catalog twin of a library song, when asked with `include=catalog`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SongRelationships {
+    pub catalog: ResourceList<SongResource>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -90,6 +102,8 @@ pub struct SongResource {
     pub kind: Option<String>,
     #[serde(default)]
     pub attributes: SongAttributes,
+    #[serde(default)]
+    pub relationships: SongRelationships,
 }
 
 /// Album resource (only what browsing needs).
@@ -152,6 +166,13 @@ pub struct PlaylistAttributes {
     pub track_count: Option<u32>,
     #[serde(default)]
     pub tracks: ResourceList<SongResource>,
+    #[serde(rename = "curatorName")]
+    pub curator_name: Option<String>,
+    #[serde(rename = "lastModifiedDate")]
+    pub last_modified_date: Option<String>,
+    #[serde(rename = "dateAdded")]
+    pub date_added: Option<String>,
+    pub copyright: Option<String>,
 }
 
 /// Apple sends editorial copy either as plain text or as `{short, standard}`.
@@ -296,6 +317,8 @@ impl SongResource {
                 .as_ref()
                 .and_then(|params| params.catalog_id.as_deref())
             {
+                // The catalog may not answer for it: keep the way back (see `webplay`).
+                crate::webplay::remember(catalog_id, &self.id);
                 return catalog_id;
             }
         }
@@ -320,6 +343,43 @@ impl SongResource {
             qualities: Vec::new(),
             has_lyrics: a.has_lyrics.unwrap_or(false),
             is_favourite: false,
+            info: self.info(),
+        }
+    }
+
+    /// Explicit flag, genre and format; a library song borrows from its
+    /// catalog twin what it does not carry itself.
+    fn info(&self) -> TrackInfo {
+        let own = &self.attributes;
+        let twin = self
+            .relationships
+            .catalog
+            .data
+            .first()
+            .map(|song| &song.attributes);
+        let explicit = |a: &SongAttributes| a.content_rating.as_deref() == Some("explicit");
+        let traits = if own.audio_traits.is_empty() {
+            twin.map_or(&own.audio_traits, |a| &a.audio_traits)
+        } else {
+            &own.audio_traits
+        };
+        let has = |name: &str| traits.iter().any(|t| t == name);
+        TrackInfo {
+            explicit: explicit(own) || twin.is_some_and(explicit),
+            genre: own
+                .genre_names
+                .first()
+                .or_else(|| twin.and_then(|a| a.genre_names.first()))
+                .cloned(),
+            audio: if has("hi-res-lossless") {
+                Some(AudioBadge::HiResLossless)
+            } else if has("lossless") {
+                Some(AudioBadge::Lossless)
+            } else if has("atmos") {
+                Some(AudioBadge::DolbyAtmos)
+            } else {
+                None
+            },
         }
     }
 }

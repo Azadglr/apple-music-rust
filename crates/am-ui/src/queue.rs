@@ -119,6 +119,7 @@ mod tests {
             qualities: Vec::new(),
             has_lyrics: false,
             is_favourite: false,
+            info: Default::default(),
         }
     }
 

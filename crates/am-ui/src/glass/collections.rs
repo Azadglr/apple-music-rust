@@ -4,6 +4,7 @@
 use rust_glass::prelude::*;
 
 use super::GlassApp;
+use crate::local_editor::EditorMessage;
 use crate::theme::{spacing, Metrics};
 use crate::widgets;
 use crate::{App, Message, Screen};
@@ -26,6 +27,13 @@ impl GlassApp {
 
     pub(super) fn draw_songs(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(ui, "Brani", None, app.dark);
+        if ui
+            .add(Button::new("Aggiungi brano").icon(Icon::Plus))
+            .clicked()
+        {
+            self.send(Message::Navigate(Screen::ImportTrack));
+        }
+        ui.space(spacing::LG);
         self.track_page(ui, app, &app.library.tracks, "Nessun brano nella libreria");
     }
 
@@ -111,6 +119,22 @@ impl GlassApp {
     ) {
         let menu = target.id.with("ctx");
         context_menu(ui.ctx, target, 290.0, |ui| {
+            if let Some(row) = am_catalog::local_row(&track.id.0) {
+                if ui
+                    .add(MenuItem::new("Modifica informazioni").icon(Icon::Gear))
+                    .clicked()
+                {
+                    self.send(Message::Editor(EditorMessage::Edit(row)));
+                    ui.ctx.set_popup(menu, false);
+                }
+                if ui
+                    .add(MenuItem::new("Rimuovi dalla libreria").icon(Icon::Warning))
+                    .clicked()
+                {
+                    self.send(Message::Editor(EditorMessage::Remove(row)));
+                    ui.ctx.set_popup(menu, false);
+                }
+            }
             let favourite = app.favourite_ids.contains(&track.id.0);
             let label = if favourite {
                 "Rimuovi dai preferiti"

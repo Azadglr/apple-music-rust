@@ -2,13 +2,15 @@
 
 use rust_glass::prelude::*;
 
-use super::{marquee, GlassApp};
+use super::{icons, marquee, GlassApp};
 use crate::theme::{self, colors, Metrics};
 use crate::widgets;
 use crate::{App, Message, Repeat, Screen};
 
 /// Height of the controls inside the bar.
 const CONTROL: f32 = 32.0;
+/// Rounding of the bar, a soft rectangle rather than a capsule.
+const BAR_RADIUS: f32 = 16.0;
 
 impl GlassApp {
     pub(super) fn draw_player(&mut self, ctx: &mut Context, app: &App, metrics: Metrics) {
@@ -19,14 +21,15 @@ impl GlassApp {
             metrics.player_height,
         );
         Panel::new("glass-mini-player", area)
-            .corner(Corner::Capsule)
-            .material(theme::regular(app.dark))
+            .corner(Corner::Radius(BAR_RADIUS))
+            .material(bar_material(app.dark))
             .padding(if metrics.compact { 8.0 } else { 10.0 })
             .adaptive()
             .show(ctx, |ui| {
                 let control_height = ui.ctx.theme.control_height;
                 ui.ctx.theme.control_height = CONTROL;
                 ui.spacing = 4.0;
+                self.song_wash(ui, app, area);
                 let inner = ui.available();
                 if inner.width() >= 600.0 {
                     self.player_wide(ui, app, inner);
@@ -35,6 +38,25 @@ impl GlassApp {
                 }
                 ui.ctx.theme.control_height = control_height;
             });
+    }
+
+    /// The blurred cover of the song across the bar, so that it carries the
+    /// colors of the song as they run over the artwork.
+    fn song_wash(&mut self, ui: &mut Ui, app: &App, area: Rect) {
+        let artwork = app.now.as_ref().and_then(|track| track.artwork.as_ref());
+        let backdrop = artwork.and_then(|artwork| self.cover(artwork)?.backdrop);
+        let Some(backdrop) = backdrop else {
+            return;
+        };
+        let opacity = crate::song_tone::strength() * if app.dark { 0.42 } else { 0.28 };
+        // A band across the middle of the cover, as wide as the bar is.
+        ui.painter().image(
+            area,
+            Corner::Radius(BAR_RADIUS),
+            backdrop,
+            rect(0.0, 0.35, 1.0, 0.3),
+            Color::white(opacity),
+        );
     }
 
     fn player_wide(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
@@ -65,19 +87,17 @@ impl GlassApp {
             } else {
                 self.volume_button(ui, app);
             }
-            if icon_button(ui, Icon::Layers, 17.0, "Coda", true) {
+            if glyph_button(ui, Icon::Layers, 17.0, "Coda") {
                 self.send(Message::Navigate(Screen::Queue));
             }
-            if icon_button(ui, Icon::Window, 17.0, "Schermo intero", true) {
-                self.send(Message::Navigate(Screen::FullPlayer));
-            }
+            self.lyrics_button(ui, app);
         });
     }
 
     /// The inset panel with the cover, the titles and the timeline.
     fn now_playing(&mut self, ui: &mut Ui, app: &App, well: Rect) {
         let fill = ui.surface.fill_color();
-        ui.painter().fill(well, Corner::Radius(14.0), fill);
+        ui.painter().fill(well, Corner::Radius(10.0), fill);
 
         let side = well.height() - 8.0;
         let art = rect(well.min.x + 4.0, well.min.y + 4.0, side, side);
@@ -108,9 +128,9 @@ impl GlassApp {
         let full = inner.width() >= 430.0;
         let modes = inner.width() >= 520.0;
         let buttons = if modes {
-            8.0
+            9.0
         } else if full {
-            6.0
+            7.0
         } else {
             4.0
         };
@@ -134,8 +154,11 @@ impl GlassApp {
                 self.repeat_button(ui, app);
             }
             self.volume_button(ui, app);
-            if full && widgets::plain_icon(ui, Icon::Layers).clicked() {
-                self.send(Message::Navigate(Screen::Queue));
+            if full {
+                if widgets::plain_icon(ui, Icon::Layers).clicked() {
+                    self.send(Message::Navigate(Screen::Queue));
+                }
+                self.lyrics_button(ui, app);
             }
         });
         let progress = rect(
@@ -151,8 +174,7 @@ impl GlassApp {
     fn player_art(&mut self, ui: &mut Ui, app: &App, area: Rect) {
         let artwork = app.now.as_ref().and_then(|track| track.artwork.as_ref());
         let image = self.artwork(artwork);
-        // Round, like a record.
-        widgets::cover(ui, area, image, area.width() * 0.5, app.dark);
+        widgets::cover(ui, area, image, 8.0, app.dark);
         self.cover_arrow(ui, app, area);
     }
 
@@ -271,21 +293,32 @@ impl GlassApp {
         }
     }
 
+    /// Opens the lyrics of the current song.
+    fn lyrics_button(&mut self, ui: &mut Ui, app: &App) {
+        let enabled = app.lyrics_available();
+        if icon_button(ui, &icons::LYRICS, "Testo", enabled) {
+            if let Some(track) = app.now.as_ref() {
+                self.send(Message::Navigate(Screen::Lyrics));
+                self.send(Message::LoadLyrics(track.id.0.clone()));
+            }
+        }
+    }
+
     pub(super) fn transport_buttons(&mut self, ui: &mut Ui, app: &App, previous: bool) {
         let enabled = app.now.is_some();
-        if previous && icon_button(ui, Icon::Backward, 17.0, "Precedente", enabled) {
+        if previous && icon_button(ui, &icons::PREVIOUS, "Precedente", enabled) {
             self.send(Message::Previous);
         }
         let playing = app.transport == am_audio::Transport::Playing;
         let (icon, name) = if playing {
-            (Icon::Pause, "Pausa")
+            (&icons::PAUSE, "Pausa")
         } else {
-            (Icon::Play, "Riproduci")
+            (&icons::PLAY, "Riproduci")
         };
-        if icon_button(ui, icon, 23.0, name, enabled) {
+        if icon_button(ui, icon, name, enabled) {
             self.send(Message::TogglePlay);
         }
-        if icon_button(ui, Icon::Forward, 17.0, "Successivo", enabled) {
+        if icon_button(ui, &icons::NEXT, "Successivo", enabled) {
             self.send(Message::Next);
         }
     }
@@ -297,16 +330,7 @@ impl GlassApp {
             "Casuale"
         };
         let (area, color, clicked) = mode_button(ui, "mode-shuffle", label, app.shuffle);
-        // Two paths that cross, each ending in an arrow head.
-        let at = |x: f32, y: f32| area.center() + vec2(x, y);
-        let mut painter = ui.painter();
-        for side in [-1.0, 1.0] {
-            painter.line(at(-8.0, 5.0 * side), at(-4.0, 5.0 * side), 1.6, color);
-            painter.line(at(-4.0, 5.0 * side), at(3.0, -5.0 * side), 1.6, color);
-            painter.line(at(3.0, -5.0 * side), at(8.0, -5.0 * side), 1.6, color);
-            painter.line(at(8.0, -5.0 * side), at(5.0, -5.0 * side - 3.0), 1.6, color);
-            painter.line(at(8.0, -5.0 * side), at(5.0, -5.0 * side + 3.0), 1.6, color);
-        }
+        icons::SHUFFLE.draw(ui, area.center(), color);
         if clicked {
             self.send(Message::ToggleShuffle);
         }
@@ -315,20 +339,12 @@ impl GlassApp {
     pub(super) fn repeat_button(&mut self, ui: &mut Ui, app: &App) {
         let active = app.repeat != Repeat::Off;
         let (area, color, clicked) = mode_button(ui, "mode-repeat", app.repeat.label(), active);
-        // A loop with an arrow head on each run.
-        let at = |x: f32, y: f32| area.center() + vec2(x, y);
-        let mut painter = ui.painter();
-        painter.line(at(-8.0, 0.0), at(-8.0, -4.0), 1.6, color);
-        painter.line(at(-8.0, -4.0), at(7.0, -4.0), 1.6, color);
-        painter.line(at(7.0, -4.0), at(4.0, -7.0), 1.6, color);
-        painter.line(at(7.0, -4.0), at(4.0, -1.0), 1.6, color);
-        painter.line(at(8.0, 0.0), at(8.0, 4.0), 1.6, color);
-        painter.line(at(8.0, 4.0), at(-7.0, 4.0), 1.6, color);
-        painter.line(at(-7.0, 4.0), at(-4.0, 1.0), 1.6, color);
-        painter.line(at(-7.0, 4.0), at(-4.0, 7.0), 1.6, color);
-        if app.repeat == Repeat::One {
-            widgets::text(ui, at(-2.0, -5.0), "1", 9.0, Weight::Bold, color);
-        }
+        let icon = if app.repeat == Repeat::One {
+            &icons::REPEAT_ONE
+        } else {
+            &icons::REPEAT
+        };
+        icon.draw(ui, area.center(), color);
         if clicked {
             self.send(Message::CycleRepeat);
         }
@@ -414,7 +430,22 @@ fn mode_button(ui: &mut Ui, key: &str, name: &str, active: bool) -> (Rect, Color
 }
 
 /// A bare icon that lights up under the pointer. Returns whether it was clicked.
-fn icon_button(ui: &mut Ui, icon: Icon, size: f32, name: &str, enabled: bool) -> bool {
+fn icon_button(ui: &mut Ui, icon: &icons::Icon, name: &str, enabled: bool) -> bool {
+    let (area, color, clicked) = bare_button(ui, name, enabled);
+    icon.draw(ui, area.center(), color);
+    clicked
+}
+
+/// The same button with one of the icons of the toolkit.
+fn glyph_button(ui: &mut Ui, icon: Icon, size: f32, name: &str) -> bool {
+    let (area, color, clicked) = bare_button(ui, name, true);
+    ui.painter().icon(area.center(), size, icon, color);
+    clicked
+}
+
+/// The clickable area of a button, the color of its icon and whether it was
+/// clicked.
+fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Color, bool) {
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(("player-button", name));
     let response = ui.interact(id, area, Sense::Click);
@@ -429,9 +460,17 @@ fn icon_button(ui: &mut Ui, icon: Icon, size: f32, name: &str, enabled: bool) ->
     } else {
         ui.surface.tertiary_color()
     };
-    ui.painter().icon(area.center(), size, icon, color);
     ui.focus_ring(response.id, area, Corner::Capsule);
-    enabled && response.clicked
+    (area, color, enabled && response.clicked)
+}
+
+/// The glass of the bar, tinted with the color of the song.
+fn bar_material(dark: bool) -> Material {
+    let mut material = theme::regular(dark);
+    material.tint = material
+        .tint
+        .map(|tint| crate::song_tone::glass(tint, dark));
+    material
 }
 
 /// A hairline that thickens and grows a knob under the pointer. Returns whether

@@ -59,7 +59,7 @@ impl GlassApp {
                 let image = self.listed_artwork(artwork);
                 let count = track_count(playlist.items.len());
                 let response = widgets::album_card(ui, &playlist.name, &count, image, app.dark);
-                self.request_visible_artwork(response.rect.intersects(&ui.clip), artwork);
+                self.request_card_artwork(response.rect.intersects(&ui.clip), artwork);
                 if response.clicked() {
                     self.send(Message::OpenPlaylist(crate::local_playlist_id(playlist.id)));
                 }
@@ -72,7 +72,7 @@ impl GlassApp {
                     .or(playlist.description.as_deref())
                     .unwrap_or("Apple Music");
                 let response = widgets::album_card(ui, &playlist.name, subtitle, image, app.dark);
-                self.request_visible_artwork(
+                self.request_card_artwork(
                     response.rect.intersects(&ui.clip),
                     playlist.artwork.as_ref(),
                 );
@@ -100,6 +100,13 @@ impl GlassApp {
             });
         self.detail_header(ui, app, metrics, all);
         ui.space(spacing::XL);
+        let about = match &app.screen {
+            Screen::Playlist(_) => app.detail_playlist.as_ref(),
+            _ => None,
+        };
+        if let Some(description) = about.and_then(|p| p.description.as_deref()) {
+            paragraph(ui, &plain_text(description), colors::secondary(app.dark));
+        }
         if let Some((id, sort, ..)) = &playlist {
             if !app.detail_tracks.is_empty() {
                 self.playlist_tools(ui, id, *sort);
@@ -136,6 +143,9 @@ impl GlassApp {
             }
         } else {
             self.draw_tracks(ui, &app.detail_tracks, usize::MAX, app);
+        }
+        if matches!(app.screen, Screen::Playlist(_)) && !app.detail_tracks.is_empty() {
+            footer(ui, app);
         }
     }
 
@@ -209,13 +219,18 @@ impl GlassApp {
             24.0,
             Color::rgba(0.0, 0.0, 0.0, 0.18),
         );
-        widgets::cover(
-            ui,
-            cover,
-            self.artwork(app.detail_artwork.as_ref()),
-            rounded::COVER,
-            app.dark,
-        );
+        // Albums and editorial playlists of the catalog may have an animation.
+        let motion = match &app.screen {
+            Screen::Album(id) if id.bytes().all(|b| b.is_ascii_digit()) => {
+                Some(format!("albums/{id}"))
+            }
+            Screen::Playlist(id) if id.starts_with("pl.") => Some(format!("playlists/{id}")),
+            _ => None,
+        };
+        let image = motion
+            .and_then(|key| self.motion_cover(ui.ctx, &key, cover_size))
+            .or_else(|| self.large_artwork(app.detail_artwork.as_ref()));
+        widgets::cover(ui, cover, image, rounded::COVER, app.dark);
 
         let title = if app.detail_title.is_empty() {
             app.detail_tracks
@@ -269,14 +284,8 @@ impl GlassApp {
             ui.painter().text(vec2(x, top + offset), &layout, color);
         }
 
-        // Play and shuffle; albums and artists can also be added to the queue.
-        let queueable = !matches!(app.screen, Screen::Playlist(_));
-        let extra = if queueable {
-            BUTTONS + spacing::MD
-        } else {
-            0.0
-        };
-        let row_width = (150.0 + 130.0 + spacing::MD + extra).min(width);
+        // Play and shuffle.
+        let row_width = (150.0 + 130.0 + spacing::MD).min(width);
         let row_left = if side {
             text_left
         } else {
@@ -315,9 +324,6 @@ impl GlassApp {
                 {
                     self.send(Message::PlayShuffled(tracks.to_vec()));
                 }
-                if queueable && ui.add(Button::icon_only(Icon::Plus).clear()).clicked() {
-                    self.send(Message::QueueAdd(tracks.to_vec()));
-                }
             });
         });
     }
@@ -329,6 +335,104 @@ fn track_count(count: usize) -> String {
     } else {
         format!("{count} brani")
     }
+}
+
+/// Wrapped text across the page.
+fn paragraph(ui: &mut Ui, text: &str, color: Color) {
+    if text.is_empty() {
+        return;
+    }
+    let width = ui.available_width();
+    let layout = ui.layout_text(text, &TextStyle::new(13.0).wrap(width));
+    let area = ui.allocate(vec2(width, layout.size.y));
+    ui.painter().text(area.min, &layout, color);
+    ui.space(spacing::MD);
+}
+
+/// Editorial copy without its HTML tags and common entities.
+fn plain_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>') else {
+            rest = &rest[open..];
+            break;
+        };
+        if rest[open + 1..].starts_with("br") {
+            out.push('\n');
+        }
+        rest = &rest[open + close + 1..];
+    }
+    out.push_str(rest);
+    out.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .trim()
+        .to_string()
+}
+
+/// `2024-05-31T10:00:00Z` as "31 maggio 2024".
+fn long_date(iso: &str) -> Option<String> {
+    const MONTHS: [&str; 12] = [
+        "gennaio",
+        "febbraio",
+        "marzo",
+        "aprile",
+        "maggio",
+        "giugno",
+        "luglio",
+        "agosto",
+        "settembre",
+        "ottobre",
+        "novembre",
+        "dicembre",
+    ];
+    let mut parts = iso.get(..10)?.split('-');
+    let year: u32 = parts.next()?.parse().ok()?;
+    let month: usize = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    let month = MONTHS.get(month.checked_sub(1)?)?;
+    Some(format!("{day} {month} {year}"))
+}
+
+fn length(minutes: u64) -> String {
+    let (hours, rest) = (minutes / 60, minutes % 60);
+    match hours {
+        0 => format!("{rest} minuti"),
+        1 => format!("1 ora e {rest} minuti"),
+        _ => format!("{hours} ore e {rest} minuti"),
+    }
+}
+
+/// Date, size and rights, under the last track of a playlist.
+fn footer(ui: &mut Ui, app: &App) {
+    let about = app.detail_playlist.as_ref();
+    let mut lines = Vec::new();
+    if let Some(date) = about.and_then(|p| long_date(p.modified.as_deref()?)) {
+        lines.push(date);
+    }
+    // Partial sums would mislead while pages are still arriving.
+    if !app.detail_loading {
+        let millis: u64 = app
+            .detail_tracks
+            .iter()
+            .filter_map(|track| track.duration_ms)
+            .sum();
+        lines.push(format!(
+            "{}, {}",
+            track_count(app.detail_tracks.len()),
+            length(millis / 60_000)
+        ));
+    }
+    if let Some(rights) = about.and_then(|p| p.copyright.as_deref()) {
+        lines.push(rights.to_string());
+    } else if let Some(curator) = about.and_then(|p| p.curator.as_deref()) {
+        lines.push(format!("A cura di {curator}"));
+    }
+    ui.space(spacing::MD);
+    paragraph(ui, &lines.join("\n"), colors::secondary(app.dark));
 }
 
 /// Number of tracks, total length and best quality of the open collection.
@@ -391,4 +495,18 @@ fn new_playlist_card(ui: &mut Ui, dark: bool) -> Response {
     );
     ui.focus_ring(response.id, tile, Corner::Radius(rounded::COVER));
     response
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn footer_and_description_text() {
+        assert_eq!(
+            super::long_date("2024-05-31T10:00:00Z").as_deref(),
+            Some("31 maggio 2024")
+        );
+        assert_eq!(super::long_date("boh"), None);
+        assert_eq!(super::length(135), "2 ore e 15 minuti");
+        assert_eq!(super::plain_text("<b>A &amp; B</b><br/>C"), "A & B\nC");
+    }
 }

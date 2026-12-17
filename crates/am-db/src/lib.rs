@@ -3,6 +3,7 @@
 //! Deliberately transport-agnostic: nothing here knows about playback. The audio
 //! engine talks to the database only between tracks, never from the audio callback.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use am_core::{Codec, SampleKind};
@@ -32,6 +33,15 @@ pub struct LocalTrack {
     pub channels: u8,
     pub bitrate: Option<u32>,
     pub size_bytes: u64,
+}
+
+/// The fields of a hand-edited track that the library row has no column for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CustomInfo {
+    pub composer: Option<String>,
+    pub comment: Option<String>,
+    /// Path of the cover image.
+    pub cover: Option<String>,
 }
 
 /// A play event, either for a local track (`local`) or an Apple entity.
@@ -177,6 +187,10 @@ impl Db {
     }
 
     pub async fn delete_local_track(&self, path: &str) -> Result<u64, DbError> {
+        sqlx::query("DELETE FROM local_custom WHERE path = ?1")
+            .bind(path)
+            .execute(&self.pool)
+            .await?;
         let res = sqlx::query("DELETE FROM local_tracks WHERE path = ?1")
             .bind(path)
             .execute(&self.pool)
@@ -189,6 +203,45 @@ impl Db {
             .fetch_one(&self.pool)
             .await?;
         Ok(row.get::<i64, _>("n"))
+    }
+
+    // -- hand-edited tracks ----------------------------------------------
+
+    pub async fn custom_info(&self, path: &str) -> Result<Option<CustomInfo>, DbError> {
+        let row = sqlx::query("SELECT composer, comment, cover FROM local_custom WHERE path = ?1")
+            .bind(path)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|r| CustomInfo {
+            composer: r.get("composer"),
+            comment: r.get("comment"),
+            cover: r.get("cover"),
+        }))
+    }
+
+    pub async fn set_custom_info(&self, path: &str, info: &CustomInfo) -> Result<(), DbError> {
+        sqlx::query(
+            "INSERT OR REPLACE INTO local_custom (path, composer, comment, cover)
+             VALUES (?1,?2,?3,?4)",
+        )
+        .bind(path)
+        .bind(&info.composer)
+        .bind(&info.comment)
+        .bind(&info.cover)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Cover image path of every track that has one, by file path.
+    pub async fn custom_covers(&self) -> Result<HashMap<String, String>, DbError> {
+        let rows = sqlx::query("SELECT path, cover FROM local_custom WHERE cover IS NOT NULL")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.get("path"), r.get("cover")))
+            .collect())
     }
 
     // -- folders ---------------------------------------------------------

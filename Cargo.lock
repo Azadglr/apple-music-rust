@@ -379,6 +379,7 @@ dependencies = [
  "am-core",
  "am-db",
  "am-meta",
+ "image",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -3842,8 +3843,6 @@ dependencies = [
 [[package]]
 name = "rust-glass"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d2c51fdb7faa82a44e4829121ad8a3c378ff8daa7ad926c8f4bb770b0b04a5e"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -3852,6 +3851,7 @@ dependencies = [
  "cosmic-text",
  "log",
  "pollster",
+ "unicode-script",
  "unicode-segmentation",
  "wgpu",
  "winit",

@@ -29,7 +29,9 @@
 //! | [`lyrics`] | TTML/LRC conversion |
 
 pub mod account;
+pub mod artist;
 pub mod auth;
+pub mod browse;
 pub mod client;
 pub mod error;
 pub mod fetch;
@@ -40,9 +42,11 @@ pub mod lyrics;
 pub mod manifest;
 pub mod model;
 pub mod motion;
+pub mod search;
 pub mod session;
 pub mod stream;
 pub mod track;
+mod webplay;
 
 pub use account::AccountInfo;
 pub use client::{AppleClient, ClientConfig};

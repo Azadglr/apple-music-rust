@@ -313,6 +313,29 @@ pub struct Playlist {
     pub description: Option<String>,
     pub artwork: Option<Artwork>,
     pub track_count: Option<u32>,
+    /// Who curates it, for editorial playlists.
+    pub curator: Option<String>,
+    /// Last change (or creation), as the ISO date Apple sends.
+    pub modified: Option<String>,
+    pub copyright: Option<String>,
+}
+
+/// The sound format the catalog advertises for a track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioBadge {
+    Lossless,
+    HiResLossless,
+    DolbyAtmos,
+}
+
+/// What the catalog says about a track, shown beside it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrackInfo {
+    pub explicit: bool,
+    pub genre: Option<String>,
+    /// Advertised, not measured: playback still reads the manifest.
+    pub audio: Option<AudioBadge>,
 }
 
 /// A track that is playable right now.
@@ -332,6 +355,8 @@ pub struct Track {
     pub qualities: Vec<SourceQuality>,
     pub has_lyrics: bool,
     pub is_favourite: bool,
+    #[serde(default)]
+    pub info: TrackInfo,
 }
 
 impl Track {

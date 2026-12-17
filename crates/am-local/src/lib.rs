@@ -5,6 +5,10 @@
 //! folder because one file is broken, and reports every skip so the UI can show why a
 //! track is missing instead of silently dropping it.
 
+mod custom;
+
+pub use custom::{load_custom, save_custom, CustomError, CustomTrack};
+
 use std::path::{Path, PathBuf};
 
 use am_core::{ChannelLayout, Codec, SampleKind, SourceQuality};
@@ -131,6 +135,10 @@ pub async fn import_file(db: &Db, path: &Path, config: &ScanConfig) -> Result<bo
         return Ok(false);
     }
 
+    if db.custom_info(&path.display().to_string()).await?.is_some() {
+        return Ok(false);
+    }
+
     let tags = match am_meta::read_tags(path) {
         Ok(t) => t,
         Err(MetaError::Format(_)) => return Ok(false),
@@ -142,6 +150,13 @@ pub async fn import_file(db: &Db, path: &Path, config: &ScanConfig) -> Result<bo
         }
     };
 
+    let track = track_from_tags(path, &tags, meta.len());
+    db.upsert_local_track(&track).await?;
+    Ok(true)
+}
+
+/// The library row of a file, with fallbacks for the tags it lacks.
+fn track_from_tags(path: &Path, tags: &am_meta::Tags, size_bytes: u64) -> LocalTrack {
     let quality = tags
         .quality
         .and_then(|q| q.to_quality())
@@ -149,7 +164,7 @@ pub async fn import_file(db: &Db, path: &Path, config: &ScanConfig) -> Result<bo
             SourceQuality::new(Codec::Flac, SampleKind::S16, 44_100, ChannelLayout::Stereo)
         });
 
-    let track = LocalTrack {
+    LocalTrack {
         id: 0,
         path: path.display().to_string(),
         title: tags
@@ -175,10 +190,8 @@ pub async fn import_file(db: &Db, path: &Path, config: &ScanConfig) -> Result<bo
         sample_rate: quality.sample_rate,
         channels: quality.channels.count(),
         bitrate: quality.bitrate,
-        size_bytes: meta.len(),
-    };
-    db.upsert_local_track(&track).await?;
-    Ok(true)
+        size_bytes,
+    }
 }
 
 /// Removes database rows whose file is gone.

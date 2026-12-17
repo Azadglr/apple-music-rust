@@ -19,3 +19,8 @@
 # packaging output
 /dist
 /target-portable
+
+# Apple fonts: not redistributable, and larger than GitHub accepts
+/assets/fonts/*.otf
+/assets/fonts/*.ttf
+/assets/fonts/*.ttc

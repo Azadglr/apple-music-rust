@@ -94,6 +94,7 @@ fn local_track() -> Track {
         )],
         has_lyrics: false,
         is_favourite: false,
+        info: Default::default(),
     }
 }
 

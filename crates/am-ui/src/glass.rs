@@ -29,15 +29,6 @@ struct Genre {
     icon: Icon,
 }
 
-struct HeroContent<'a> {
-    eyebrow: &'a str,
-    title: &'a str,
-    subtitle: &'a str,
-    color: Color,
-    action: &'a str,
-    destination: Screen,
-}
-
 const GENRES: [Genre; 10] = [
     Genre {
         label: "Pop",
@@ -101,17 +92,22 @@ const GENRES: [Genre; 10] = [
     },
 ];
 
+mod artist;
 mod artwork;
 mod big_player;
+mod card_motion;
 mod collections;
 mod glow;
 mod home;
+mod icons;
+mod local_editor;
 mod logo;
 mod lyrics;
 mod marquee;
 mod motion;
 mod player;
 mod playlists;
+mod search;
 mod shell;
 
 type SharedApp = Arc<Mutex<App>>;
@@ -130,8 +126,11 @@ fn decode_artwork(url: String, bytes: &[u8]) -> Option<DecodedArtwork> {
     let decoded = image::load_from_memory(bytes).ok()?;
     // `thumbnail` also enlarges, which would cost four times the memory for the
     // small covers.
-    let image = if decoded.width() > 512 || decoded.height() > 512 {
-        decoded.thumbnail(512, 512).to_rgba8()
+    // The photo across an artist page is shown far wider than a cover.
+    let wide = decoded.width() >= 2 * decoded.height();
+    let limit = if wide { 1600 } else { ARTWORK_DETAIL_SIZE };
+    let image = if decoded.width() > limit || decoded.height() > limit {
+        decoded.thumbnail(limit, limit).to_rgba8()
     } else {
         decoded.to_rgba8()
     };
@@ -232,6 +231,12 @@ async fn dispatch_loop(
                 dispatch_message(&app, &input, &waker, &pending_artwork, Message::Tick);
             }
         }
+        // Here rather than in a frame: a minimised window draws none.
+        let app = app.lock();
+        crate::taskbar::sync(
+            app.now.is_some(),
+            app.transport == am_audio::Transport::Playing,
+        );
     }
     // A change made right before closing has not seen a tick yet.
     app.lock().save_config_if_changed();
@@ -256,6 +261,7 @@ struct GlassApp {
     links_requested: Option<String>,
     playlist_view: crate::playlist_view::PlaylistView,
     big_player: big_player::BigPlayer,
+    card_motion: card_motion::CardMotion,
 }
 
 impl GlassApp {
@@ -283,6 +289,29 @@ impl GlassApp {
         None
     }
 
+    /// The image of something drawn large: the thumbnail stands in until the
+    /// full size has arrived.
+    fn large_artwork(&self, artwork: Option<&am_core::Artwork>) -> Option<ImageId> {
+        let artwork = artwork?;
+        let url = artwork.sized(ARTWORK_DETAIL_SIZE);
+        if let Some(cover) = self.covers.get(&url) {
+            return Some(cover.image);
+        }
+        if self.artwork_requested.borrow_mut().insert(url) {
+            self.send(Message::LoadArtwork(artwork.clone()));
+        }
+        self.covers
+            .get(&artwork.sized(ARTWORK_THUMBNAIL_SIZE))
+            .map(|cover| cover.image)
+    }
+
+    /// `request_visible_artwork` for a card, which needs the full size.
+    fn request_card_artwork(&mut self, visible: bool, artwork: Option<&am_core::Artwork>) {
+        if visible {
+            self.large_artwork(artwork);
+        }
+    }
+
     /// The image for a row of a list, which may be scrolled out of sight: it is
     /// kept and asked for only through `request_visible_artwork`.
     fn listed_artwork(&self, artwork: Option<&am_core::Artwork>) -> Option<ImageId> {
@@ -294,6 +323,7 @@ impl GlassApp {
     }
 
     fn upload_artwork(&mut self, ctx: &mut Context) {
+        self.sweep_card_motion(ctx);
         let evicted = self.covers.next_frame(artwork::CAPACITY);
         if !evicted.is_empty() {
             let mut urls = Vec::with_capacity(evicted.len());
@@ -313,11 +343,14 @@ impl GlassApp {
                 continue;
             }
             let (width, height) = artwork.image.dimensions();
+            // Four bytes a pixel, and a third more for the smaller versions.
+            let bytes = width as usize * height as usize * 16 / 3;
             let id = ctx.add_image(width, height, artwork.image.into_raw());
             let (width, height) = artwork.backdrop.dimensions();
             let soft = ctx.add_image(width, height, artwork.backdrop.into_raw());
             self.covers.insert(artwork.url.clone(), id, Some(soft));
             self.covers.set_color(&artwork.url, artwork.color);
+            self.covers.set_bytes(&artwork.url, bytes);
         }
     }
 
@@ -406,6 +439,12 @@ impl GlassApp {
             Screen::Browse => self.draw_browse(ui, app, metrics),
             Screen::Search => self.draw_search(ui, app, metrics),
             Screen::Library => self.draw_library(ui, app, metrics),
+            Screen::Artist(name) if app.artists.pages.contains_key(name) => {
+                self.draw_artist(ui, app, metrics, name)
+            }
+            Screen::Artist(name) if app.artists.loading.as_ref() == Some(name) => {
+                widgets::empty_state(ui, name, "Caricamento\u{2026}", app.dark)
+            }
             Screen::Album(_) | Screen::Playlist(_) | Screen::Artist(_) => {
                 self.draw_detail(ui, app, metrics)
             }
@@ -424,6 +463,7 @@ impl GlassApp {
             Screen::Songs => self.draw_songs(ui, app),
             Screen::Playlists => self.draw_my_playlists(ui, app, metrics),
             Screen::NewPlaylist => self.draw_new_playlist(ui, app),
+            Screen::ImportTrack => self.draw_local_editor(ui, app),
             Screen::FullPlayer => self.draw_full_player(ui, app),
         }
         if let Some(error) = app.error.as_deref() {
@@ -447,89 +487,6 @@ impl GlassApp {
             ui.space(spacing::LG);
             ui.secondary(status);
         }
-    }
-
-    fn hero(&self, ui: &mut Ui, app: &App, content: HeroContent<'_>) {
-        let HeroContent {
-            eyebrow,
-            title,
-            subtitle,
-            color,
-            action,
-            destination,
-        } = content;
-        let width = ui.available_width();
-        let height = if width < 560.0 { 300.0 } else { 264.0 };
-        let area = ui.allocate(vec2(width, height));
-        ui.painter()
-            .fill(area, Corner::Radius(rounded::TILE), color);
-        let show_cover = width >= 660.0;
-        let artwork = app
-            .now
-            .as_ref()
-            .and_then(|track| track.artwork.as_ref())
-            .or_else(|| {
-                app.library
-                    .albums
-                    .first()
-                    .and_then(|album| album.artwork.as_ref())
-            });
-        if show_cover {
-            let size = height - 32.0;
-            let cover_area = rect(area.max.x - size - 16.0, area.min.y + 16.0, size, size);
-            widgets::cover(ui, cover_area, self.artwork(artwork), rounded::TILE, true);
-        } else {
-            ui.painter().icon(
-                vec2(area.max.x - 46.0, area.min.y + 52.0),
-                128.0,
-                Icon::Music,
-                Color::white(0.16),
-            );
-        }
-        let text_width = if show_cover {
-            width - height - 64.0
-        } else {
-            width - 48.0
-        };
-        widgets::text(
-            ui,
-            area.min + vec2(24.0, 24.0),
-            eyebrow,
-            12.0,
-            Weight::Semibold,
-            Color::white(0.74),
-        );
-        let title_layout = ui.layout_text(
-            title,
-            &TextStyle::new(if width < 560.0 { 30.0 } else { 34.0 })
-                .weight(Weight::Bold)
-                .wrap(text_width.max(120.0)),
-        );
-        ui.painter().text(
-            area.min + vec2(24.0, 66.0),
-            &title_layout,
-            colors::LABEL_ON_COLOR,
-        );
-        let subtitle_layout =
-            ui.layout_text(subtitle, &TextStyle::new(16.0).wrap(text_width.max(120.0)));
-        ui.painter().text(
-            area.min + vec2(24.0, 78.0 + title_layout.size.y),
-            &subtitle_layout,
-            Color::white(0.78),
-        );
-        ui.in_rect(
-            "hero-action",
-            rect(area.min.x + 24.0, area.max.y - 68.0, 190.0, 48.0),
-            |ui| {
-                if ui
-                    .add(Button::new(action).icon(Icon::ChevronRight).clear())
-                    .clicked()
-                {
-                    self.send(Message::Navigate(destination));
-                }
-            },
-        );
-        ui.space(spacing::XXL);
     }
 
     fn draw_home(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
@@ -562,88 +519,23 @@ impl GlassApp {
     }
 
     fn draw_browse(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        widgets::page_title(
+        widgets::page_title(ui, "Esplora", None, app.dark);
+        if self.draw_browse_blocks(ui, app, metrics) {
+            return;
+        }
+        if app.home.browse_loading {
+            ui.secondary("Carico Esplora…");
+            return;
+        }
+        widgets::empty_state(
             ui,
-            "Scopri",
-            Some("Nuova musica, senza distrazioni."),
+            "Esplora non è disponibile",
+            "Collega Apple Music per vedere novità e classifiche.",
             app.dark,
         );
-        self.hero(
-            ui,
-            app,
-            HeroContent {
-                eyebrow: "IN EVIDENZA",
-                title: "Trova il tuo prossimo album.",
-                subtitle: "Dal primo brano all’ultimo, con tutto lo spazio che la musica merita.",
-                color: colors::CONTENT_BLUE,
-                action: "Cerca nel catalogo",
-                destination: Screen::Search,
-            },
-        );
+        ui.space(spacing::XXL);
         widgets::section_title(ui, "Sfoglia per genere", app.dark);
         self.draw_genres(ui, metrics, usize::MAX);
-        if !app.library.albums.is_empty() {
-            ui.space(spacing::XXL);
-            widgets::section_title(ui, "Dalla tua libreria", app.dark);
-            self.draw_albums(ui, &app.library.albums, 15, metrics);
-        }
-    }
-
-    fn draw_search(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        widgets::page_title(ui, "Cerca", None, app.dark);
-        let mut query = app.search.clone();
-        let width = ui.available_width();
-        let field_width = (width - 112.0).max(150.0);
-        let mut submit = false;
-        ui.horizontal(|ui| {
-            let edit = widgets::search_field(ui, &mut query, field_width);
-            self.text_editing |= edit.response.focused;
-            if edit.response.changed() {
-                self.send(Message::SearchChanged(query.clone()));
-            }
-            submit = edit.submitted;
-            if ui.add(Button::new("Cerca").icon(Icon::Search)).clicked() {
-                submit = true;
-            }
-        });
-        if submit {
-            self.send(Message::SearchSubmitted);
-        }
-
-        if let Some(results) = &app.results {
-            let empty = results.tracks.is_empty()
-                && results.albums.is_empty()
-                && results.playlists.is_empty();
-            if empty {
-                ui.space(spacing::XXL);
-                widgets::empty_state(
-                    ui,
-                    "Nessun risultato",
-                    "Prova con un artista, un brano o un genere diverso.",
-                    app.dark,
-                );
-                return;
-            }
-            if !results.tracks.is_empty() {
-                ui.space(spacing::XXL);
-                widgets::section_title(ui, "Brani", app.dark);
-                self.draw_tracks(ui, &results.tracks, 30, app);
-            }
-            if !results.albums.is_empty() {
-                ui.space(spacing::XXL);
-                widgets::section_title(ui, "Album", app.dark);
-                self.draw_albums(ui, &results.albums, 15, metrics);
-            }
-            if !results.playlists.is_empty() {
-                ui.space(spacing::XXL);
-                widgets::section_title(ui, "Playlist", app.dark);
-                self.draw_playlists(ui, &results.playlists, 10, metrics);
-            }
-        } else {
-            ui.space(spacing::XXL);
-            widgets::section_title(ui, "Sfoglia per genere", app.dark);
-            self.draw_genres(ui, metrics, usize::MAX);
-        }
     }
 
     fn draw_library(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
@@ -1102,7 +994,7 @@ impl GlassApp {
                     let image = self.listed_artwork(album.artwork.as_ref());
                     let response =
                         widgets::album_card(ui, &album.title, &album.artist, image, app_dark(ui));
-                    self.request_visible_artwork(
+                    self.request_card_artwork(
                         response.rect.intersects(&ui.clip),
                         album.artwork.as_ref(),
                     );
@@ -1140,7 +1032,7 @@ impl GlassApp {
                         image,
                         app_dark(ui),
                     );
-                    self.request_visible_artwork(
+                    self.request_card_artwork(
                         response.rect.intersects(&ui.clip),
                         playlist.artwork.as_ref(),
                     );
@@ -1155,18 +1047,23 @@ impl GlassApp {
 
     fn draw_tracks(&mut self, ui: &mut Ui, tracks: &[am_core::Track], limit: usize, app: &App) {
         let count = tracks.len().min(limit);
+        // Rows touch each other: only the hairline separates them.
+        let spacing = std::mem::replace(&mut ui.spacing, 0.0);
         for (index, track) in tracks.iter().take(count).enumerate() {
             let divider = index + 1 < count;
             // A row far from the screen only takes its space. The margin keeps
             // the next rows reachable with the keyboard.
-            let row = Rect::from_min_size(ui.next_pos(), vec2(ui.available_width(), 64.0));
+            let row = Rect::from_min_size(
+                ui.next_pos(),
+                vec2(ui.available_width(), widgets::TRACK_ROW),
+            );
             if !row.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() {
                 let response = ui.allocate_response(row.size(), Sense::Hover);
                 if ui.ctx.popup_open(response.id.with("ctx")) {
                     self.track_menu(ui, &response, track, app);
                 }
                 if divider {
-                    widgets::divider(ui);
+                    widgets::track_divider(ui);
                 }
                 continue;
             }
@@ -1175,14 +1072,28 @@ impl GlassApp {
                 .as_ref()
                 .is_some_and(|current| current.id == track.id);
             let image = self.listed_artwork(track.artwork.as_ref());
-            let subtitle = format!("{} · {}", track.artist, track.album);
-            let meta = track
-                .tier()
-                .badge()
-                .map(str::to_string)
-                .unwrap_or_else(|| am_platform::format_duration(track.duration_ms));
-            let response =
-                widgets::track_row(ui, &track.title, &subtitle, &meta, image, active, app.dark);
+            let duration = am_platform::format_duration(track.duration_ms);
+            // A local file has no catalog badge: show what was measured.
+            let audio = track.info.audio.or(match track.tier() {
+                am_core::QualityTier::Lossless => Some(am_core::AudioBadge::Lossless),
+                am_core::QualityTier::HiResLossless => Some(am_core::AudioBadge::HiResLossless),
+                _ => None,
+            });
+            let row = widgets::TrackRow {
+                title: &track.title,
+                artist: &track.artist,
+                album: &track.album,
+                duration: &duration,
+                info: &track.info,
+                audio,
+            };
+            let (response, artist_clicked) = widgets::track_row(ui, &row, image, active, app.dark);
+            if artist_clicked {
+                self.send(Message::OpenTrackArtist {
+                    id: track.id.0.clone(),
+                    name: track.artist.clone(),
+                });
+            }
             self.request_visible_artwork(
                 response.rect.intersects(&ui.clip),
                 track.artwork.as_ref(),
@@ -1198,9 +1109,10 @@ impl GlassApp {
                 self.track_menu(ui, &response, track, app);
             }
             if divider {
-                widgets::divider(ui);
+                widgets::track_divider(ui);
             }
         }
+        ui.spacing = spacing;
     }
 
     fn handle_keyboard(&self, ctx: &mut Context) {
@@ -1236,6 +1148,19 @@ impl AppTrait for GlassApp {
         if let Some(handle) = self.window {
             handle.install(window);
         }
+        let input = self.input.clone();
+        crate::taskbar::install(window, move |button| {
+            let _ = input.send(match button {
+                crate::taskbar::Button::Previous => Message::Previous,
+                crate::taskbar::Button::TogglePlay => Message::TogglePlay,
+                crate::taskbar::Button::Next => Message::Next,
+            });
+        });
+    }
+
+    fn file_dropped(&mut self, _ctx: &mut Context, path: &std::path::Path) {
+        let dropped = crate::local_editor::EditorMessage::Dropped(path.to_path_buf());
+        self.send(Message::Editor(dropped));
     }
 
     fn close_requested(&mut self, _ctx: &mut Context) -> bool {
@@ -1246,6 +1171,7 @@ impl AppTrait for GlassApp {
     fn setup(&mut self, ctx: &mut Context) {
         tracing::info!("glass app setup");
         *self.waker.lock() = ctx.waker();
+        crate::fonts::install(&mut ctx.text);
         ctx.theme.accent = colors::SYSTEM_BLUE;
         ctx.theme.title_size = typography::TITLE_LARGE;
         ctx.theme.body_size = typography::BODY;
@@ -1398,6 +1324,7 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
             links_requested: None,
             playlist_view: Default::default(),
             big_player: Default::default(),
+            card_motion: Default::default(),
         },
     );
     tracing::info!(?result, "native event loop returned");
@@ -1437,6 +1364,15 @@ mod preview_tests {
             qualities: Vec::new(),
             has_lyrics: false,
             is_favourite: false,
+            info: am_core::TrackInfo {
+                explicit: index % 3 == 1,
+                genre: Some("Elettronica".into()),
+                audio: Some(if index % 4 == 3 {
+                    am_core::AudioBadge::DolbyAtmos
+                } else {
+                    am_core::AudioBadge::Lossless
+                }),
+            },
         }
     }
 
@@ -1580,6 +1516,7 @@ mod preview_tests {
             links_requested: None,
             playlist_view: Default::default(),
             big_player: Default::default(),
+            card_motion: Default::default(),
         }
     }
 
@@ -1594,8 +1531,8 @@ mod preview_tests {
         let color = crate::song_tone::dominant(&soft);
         let soft = headless.ctx.add_image(64, 64, soft.into_raw());
         app.covers
-            .insert("preview://cover/512/512".into(), cover, Some(soft));
-        app.covers.set_color("preview://cover/512/512", color);
+            .insert("preview://cover/800/800".into(), cover, Some(soft));
+        app.covers.set_color("preview://cover/800/800", color);
         // Long enough for the springs to settle.
         for _ in 0..90 {
             headless.step(app, 1.0 / 60.0, &[]);
@@ -1696,6 +1633,16 @@ mod preview_tests {
             state.detail_tracks = state.library.tracks.clone();
             state.detail_artwork = Some(artwork());
             state.detail_loading = false;
+            state.detail_playlist = Some(am_core::Playlist {
+                id: am_core::Id::new("db:1"),
+                name: "Viaggio d'estate".into(),
+                description: Some("Le canzoni per la strada, dal mattino a notte.".into()),
+                artwork: None,
+                track_count: None,
+                curator: Some("Apple Music".into()),
+                modified: Some("2026-12-01T10:00:00Z".into()),
+                copyright: None,
+            });
         }
         render(&mut app, 1440, 900, "desktop-playlist");
         {
@@ -1736,8 +1683,8 @@ mod preview_tests {
             let color = crate::song_tone::dominant(&soft);
             let soft = headless.ctx.add_image(64, 64, soft.into_raw());
             app.covers
-                .insert("preview://cover/512/512".into(), cover, Some(soft));
-            app.covers.set_color("preview://cover/512/512", color);
+                .insert("preview://cover/800/800".into(), cover, Some(soft));
+            app.covers.set_color("preview://cover/800/800", color);
             let metrics = Metrics::new(1280.0, 800.0);
             let side = metrics.player_height - 28.0;
             let over_cover = vec2(

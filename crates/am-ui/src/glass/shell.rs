@@ -51,6 +51,7 @@ fn entries(app: &App) -> Vec<Entry> {
         Entry::item(Icon::Layers, "Album", Screen::Albums),
         Entry::item(Icon::User, "Artisti", Screen::Artists),
         Entry::item(Icon::Music, "Brani", Screen::Songs),
+        Entry::item(Icon::Plus, "Aggiungi brano", Screen::ImportTrack),
         Entry::Header("Playlist"),
         Entry::item(Icon::Folder, "Le mie playlist", Screen::Playlists),
         Entry::item(Icon::Plus, "Crea playlist", Screen::NewPlaylist),

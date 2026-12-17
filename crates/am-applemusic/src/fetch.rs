@@ -89,8 +89,18 @@ pub async fn prepare_playlist(
     };
     let master_base = Url::parse(master_url)?;
     let rendition_url = resolve(&master_base, &chosen.uri)?;
-    let media_text = get_text(http, &rendition_url).await?;
-    let media_base = Url::parse(&rendition_url)?;
+    prepare_media(http, &rendition_url, chosen.quality).await
+}
+
+/// Reads one media playlist and its init segment. Library songs come as such a
+/// playlist directly, with no master above it.
+pub async fn prepare_media(
+    http: &Client,
+    media_url: &str,
+    quality: SourceQuality,
+) -> Result<PreparedPlaylist> {
+    let media_text = get_text(http, media_url).await?;
+    let media_base = Url::parse(media_url)?;
     let media = manifest::parse_media(&media_text);
     if media.segments.is_empty() {
         return Err(AppleError::Manifest(
@@ -102,22 +112,55 @@ pub async fn prepare_playlist(
     if let Some(map) = &media.map {
         let raw = get_range(http, &resolve(&media_base, map)?, media.map_range).await?;
         let entry = fmp4::parse_init(&raw)?;
+        // `enca` hides the real codec in `sinf/frma` (AAC for library songs).
+        let target = match fmp4::original_format(&raw) {
+            Some(format) if entry.encrypted => format,
+            _ => alac_fourcc(entry.format)?,
+        };
         if entry.encrypted {
-            tencs = fmp4::parse_tenc_entries(&raw)?;
+            tencs = match fmp4::parse_tenc_entries(&raw) {
+                // The AAC `cbcp` flavor ships an empty `schi`: every whole block of
+                // every sample is encrypted, with the IV that comes with the key.
+                Err(_) if target == *b"mp4a" => [(1, fmp4::Tenc::full_sample())].into(),
+                parsed => parsed?,
+            };
         }
-        let target = alac_fourcc(entry.format)?;
         let retyped = fmp4::retype_init(&raw, target, true)?;
         let total_seconds: f64 = media.segments.iter().filter_map(|s| s.duration).sum();
         init = fmp4::patch_durations(&retyped, total_seconds)?;
     }
     let total_seconds: f64 = media.segments.iter().filter_map(|s| s.duration).sum();
     Ok(PreparedPlaylist {
-        quality: chosen.quality,
+        quality,
         media,
         media_base,
         init,
         tencs,
         duration: std::time::Duration::from_secs_f64(total_seconds.max(0.0)),
+    })
+}
+
+/// A clear file served whole (an upload), as a playlist of one keyless segment.
+pub(crate) fn plain_file(
+    url: &str,
+    duration_ms: u64,
+    quality: SourceQuality,
+) -> Result<PreparedPlaylist> {
+    let duration = std::time::Duration::from_millis(duration_ms);
+    let mut media = MediaPlaylist::default();
+    media.segments.push(Segment {
+        uri: url.to_string(),
+        range: None,
+        duration: Some(duration.as_secs_f64()),
+        key: None,
+    });
+    Ok(PreparedPlaylist {
+        quality,
+        media,
+        media_base: Url::parse(url)?,
+        init: Vec::new(),
+        tencs: Default::default(),
+        duration,
     })
 }
 

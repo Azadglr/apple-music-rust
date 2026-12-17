@@ -22,8 +22,35 @@ impl AppleClient {
         let Some(master) = self.motion_artwork(song_id).await? else {
             return Ok(None);
         };
-        let Some(variant) = pick_variant(&self.public(&master).await?.text().await?, &master)
-        else {
+        self.motion_file(&master, WIDTH).await
+    }
+
+    /// The animated cover behind `key`: either the address of an HLS master
+    /// playlist, or `albums/{id}` and `playlists/{id}` of the catalog. The file
+    /// is at least `width` wide when Apple has one that large.
+    pub async fn cover_motion(&self, key: &str, width: u32) -> Result<Option<Vec<u8>>> {
+        if key.starts_with("https://") {
+            return self.motion_file(key, width).await;
+        }
+        let storefront = self.config().storefront.0.clone();
+        let collection: Value = self
+            .request(
+                Method::GET,
+                &format!("/v1/catalog/{storefront}/{key}"),
+                &[("extend", "editorialVideo".to_string())],
+                false,
+                None,
+            )
+            .await?;
+        match square_video(&collection) {
+            Some(master) => self.motion_file(&master, width).await,
+            None => Ok(None),
+        }
+    }
+
+    async fn motion_file(&self, master: &str, width: u32) -> Result<Option<Vec<u8>>> {
+        let playlist = self.public(master).await?.text().await?;
+        let Some(variant) = pick_variant(&playlist, master, width) else {
             return Ok(None);
         };
         let playlist = self.public(&variant).await?.text().await?;
@@ -79,8 +106,8 @@ fn absolute(base: &str, uri: &str) -> Option<String> {
     Some(reqwest::Url::parse(base).ok()?.join(uri).ok()?.to_string())
 }
 
-/// The smallest H.264 rendition at least `WIDTH` wide, or the widest one.
-fn pick_variant(master: &str, base: &str) -> Option<String> {
+/// The smallest H.264 rendition at least `wanted` wide, or the widest one.
+fn pick_variant(master: &str, base: &str, wanted: u32) -> Option<String> {
     let mut lines = master.lines();
     let mut variants = Vec::new();
     while let Some(line) = lines.next() {
@@ -104,7 +131,7 @@ fn pick_variant(master: &str, base: &str) -> Option<String> {
     variants.sort();
     let chosen = variants
         .iter()
-        .find(|(width, ..)| *width >= WIDTH)
+        .find(|(width, ..)| *width >= wanted)
         .or_else(|| variants.last())?;
     absolute(base, chosen.2)
 }
@@ -125,8 +152,12 @@ fn single_file(playlist: &str, base: &str) -> Option<String> {
     absolute(base, file)
 }
 
-fn square_video(album: &Value) -> Option<String> {
-    let videos = album.pointer("/data/0/attributes/editorialVideo")?;
+fn square_video(collection: &Value) -> Option<String> {
+    square_of(collection.pointer("/data/0/attributes/editorialVideo")?)
+}
+
+/// The square animation among those of an `editorialVideo` attribute.
+pub(crate) fn square_of(videos: &Value) -> Option<String> {
     SQUARE_KEYS
         .iter()
         .find_map(|key| videos.get(key)?.get("video")?.as_str())
@@ -153,7 +184,7 @@ mod tests {
             #EXT-X-STREAM-INF:BANDWIDTH=2800,CODECS=\"avc1.64001f\",RESOLUTION=768x768\nbig.m3u8\n\
             #EXT-X-STREAM-INF:BANDWIDTH=1200,CODECS=\"avc1.64001f\",RESOLUTION=486x486\nheavy.m3u8\n\
             #EXT-X-STREAM-INF:BANDWIDTH=890,CODECS=\"avc1.64001f\",RESOLUTION=486x486\nlight.m3u8\n";
-        let picked = pick_variant(master, "https://host/a/master.m3u8");
+        let picked = pick_variant(master, "https://host/a/master.m3u8", WIDTH);
         assert_eq!(picked.as_deref(), Some("https://host/a/light.m3u8"));
     }
 

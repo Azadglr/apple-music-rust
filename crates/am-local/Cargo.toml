@@ -11,6 +11,7 @@ description = "Local library scanning and import."
 am-core.workspace = true
 am-db.workspace = true
 am-meta.workspace = true
+image.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 walkdir.workspace = true

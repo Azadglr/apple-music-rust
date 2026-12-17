@@ -9,6 +9,8 @@ use rust_glass::prelude::{Color, ImageId};
 /// Covers kept beyond the ones on screen: enough to scroll back and forth
 /// without downloading again.
 pub(super) const CAPACITY: usize = 200;
+/// Memory the kept covers may take, as the large ones weigh far more than rows.
+const BUDGET: usize = 256 * 1024 * 1024;
 
 pub(super) struct Cover {
     pub image: ImageId,
@@ -16,6 +18,7 @@ pub(super) struct Cover {
     pub backdrop: Option<ImageId>,
     /// The color the interface takes while its song is in the player.
     pub color: Option<Color>,
+    bytes: usize,
     used: Cell<u64>,
 }
 
@@ -36,6 +39,7 @@ impl ArtworkCache {
             image,
             backdrop,
             color: None,
+            bytes: 0,
             used,
         };
         self.covers.insert(url, cover);
@@ -44,6 +48,12 @@ impl ArtworkCache {
     pub fn set_color(&mut self, url: &str, color: Color) {
         if let Some(cover) = self.covers.get_mut(url) {
             cover.color = Some(color);
+        }
+    }
+
+    pub fn set_bytes(&mut self, url: &str, bytes: usize) {
+        if let Some(cover) = self.covers.get_mut(url) {
+            cover.bytes = bytes;
         }
     }
 
@@ -61,12 +71,14 @@ impl ArtworkCache {
     }
 
     /// Starts a new frame and takes out the covers drawn longest ago until
-    /// `capacity` are left. Those drawn in the last frame always stay.
+    /// `capacity` are left, within the memory budget. Those drawn in the last
+    /// frame always stay.
     pub fn next_frame(&mut self, capacity: usize) -> Vec<(String, Cover)> {
         let drawn = self.frame;
         self.frame += 1;
-        let excess = self.covers.len().saturating_sub(capacity);
-        if excess == 0 {
+        let mut excess = self.covers.len().saturating_sub(capacity);
+        let mut bytes: usize = self.covers.values().map(|cover| cover.bytes).sum();
+        if excess == 0 && bytes <= BUDGET {
             return Vec::new();
         }
         let mut old: Vec<(u64, String)> = self
@@ -76,10 +88,18 @@ impl ArtworkCache {
             .map(|(url, cover)| (cover.used.get(), url.clone()))
             .collect();
         old.sort();
-        old.into_iter()
-            .take(excess)
-            .filter_map(|(_, url)| self.covers.remove_entry(&url))
-            .collect()
+        let mut evicted = Vec::new();
+        for (_, url) in old {
+            if excess == 0 && bytes <= BUDGET {
+                break;
+            }
+            if let Some((url, cover)) = self.covers.remove_entry(&url) {
+                excess = excess.saturating_sub(1);
+                bytes -= cover.bytes;
+                evicted.push((url, cover));
+            }
+        }
+        evicted
     }
 }
 
@@ -106,6 +126,15 @@ mod tests {
         cache.get("0");
         assert_eq!(urls(&cache.next_frame(2)), ["1", "2"]);
         assert!(cache.contains("0") && cache.contains("3"));
+    }
+
+    #[test]
+    fn large_covers_are_freed_before_the_count_is_reached() {
+        let mut cache = filled(3);
+        for n in ["0", "1", "2"] {
+            cache.set_bytes(n, BUDGET / 2);
+        }
+        assert_eq!(urls(&cache.next_frame(10)), ["0"]);
     }
 
     #[test]

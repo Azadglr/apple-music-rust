@@ -179,6 +179,39 @@ pub fn parse_init(data: &[u8]) -> Result<SampleEntry> {
     })
 }
 
+/// The codec an encrypted sample entry had before it became `enca` (`sinf/frma`).
+pub fn original_format(data: &[u8]) -> Option<FourCc> {
+    let top = |from: &[u8], name: FourCc| {
+        boxes(from, 0, from.len())
+            .ok()?
+            .into_iter()
+            .find(|b| b.fourcc == name)
+    };
+    let moov = top(data, *b"moov")?;
+    let trak = descend(data, &moov, *b"trak")?;
+    let mdia = descend(data, &trak, *b"mdia")?;
+    let minf = descend(data, &mdia, *b"minf")?;
+    let stbl = descend(data, &minf, *b"stbl")?;
+    let stsd = descend(data, &stbl, *b"stsd")?.body(data);
+    let entry = boxes(stsd, 8, stsd.len()).ok()?.into_iter().next()?;
+    let body = entry.body(stsd);
+    let sinf = boxes(body, 28, body.len())
+        .ok()?
+        .into_iter()
+        .find(|b| b.fourcc == *b"sinf")?;
+    let sinf = sinf.body(body);
+    top(sinf, *b"frma")?.body(sinf).try_into().ok()
+}
+
+/// Every child of a sample entry except the encryption info, as raw bytes.
+fn clear_children(body: &[u8]) -> Result<Vec<u8>> {
+    Ok(boxes(body, 28, body.len())?
+        .into_iter()
+        .filter(|b| b.fourcc != *b"sinf")
+        .flat_map(|b| body[b.start..b.end()].to_vec())
+        .collect())
+}
+
 /// Full bytes of a child `alac` box, if the sample entry has one.
 fn alac_child(body: &[u8], from: usize) -> Option<Vec<u8>> {
     boxes(body, from, body.len())
@@ -197,6 +230,20 @@ pub struct Tenc {
     pub crypt_blocks: u8,
     pub skip_blocks: u8,
     pub constant_iv: Vec<u8>,
+}
+
+impl Tenc {
+    /// The implicit parameters of a track that declares no `tenc`.
+    pub(crate) fn full_sample() -> Self {
+        Self {
+            is_protected: true,
+            iv_size: 0,
+            kid: [0; 16],
+            crypt_blocks: 0,
+            skip_blocks: 0,
+            constant_iv: Vec::new(),
+        }
+    }
 }
 
 /// One `senc` entry: optional per-sample IV plus optional subsample map.
@@ -445,7 +492,10 @@ pub fn retype_init(data: &[u8], target: FourCc, keep_cookie: bool) -> Result<Vec
     let body = entry.body(&out);
     // Audio sample entry body: 6 reserved + 2 data-ref + 8 version/vendor + 2 channels
     // + 2 sample size + 2 compression + 2 packet + 4 rate = 28 bytes, then children.
-    let cookie = if keep_cookie {
+    let cookie = if target != *b"alac" {
+        // AAC keeps its `esds`: the decoder configuration lives there.
+        clear_children(body)?
+    } else if keep_cookie {
         alac_child(body, 28).unwrap_or_else(|| synth_alac_box(body))
     } else {
         synth_alac_box(body)

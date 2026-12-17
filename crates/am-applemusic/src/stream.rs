@@ -25,13 +25,23 @@ use tokio::sync::mpsc;
 
 use am_audio::source::{FileTrackSource, SourceHint};
 use am_auth::fps::ContentKey;
-use am_core::SourceQuality;
+use am_core::{ChannelLayout, Codec, SampleKind, SourceQuality};
 
 use crate::client::AppleClient;
 use crate::error::{AppleError, Result};
 use crate::fetch::{self, PreparedPlaylist};
 use crate::key_source::KeySource;
 use crate::manifest::Segment;
+use crate::webplay::{self, LibraryAsset};
+
+/// What the library flavor declares; the decoder measures the real stream.
+const LIBRARY_AAC: SourceQuality = SourceQuality {
+    codec: Codec::Aac,
+    sample_kind: SampleKind::S16,
+    sample_rate: 44_100,
+    channels: ChannelLayout::Stereo,
+    bitrate: Some(256_000),
+};
 
 /// Whether the current app instance keeps downloaded segments in RAM.
 ///
@@ -399,22 +409,59 @@ impl Worker {
 /// Opens a native FairPlay playback stream for `song_id`.
 pub async fn open_stream(
     client: &AppleClient,
-    keys: Arc<dyn KeySource>,
+    mut keys: Arc<dyn KeySource>,
     song_id: &str,
     preferred: Option<SourceQuality>,
     prefer_high_res: bool,
     max_bytes: Option<u64>,
     ram_cache: Option<Arc<RamCachePolicy>>,
 ) -> Result<StreamHandle> {
-    let song = client.song(song_id).await?;
-    let master_url = song
-        .attributes
-        .extended_asset_urls
-        .and_then(|urls| urls.enhanced_hls)
-        .ok_or_else(|| AppleError::NoRendition(song_id.to_string()))?;
     let http = client.http_client();
-    let prepared =
-        fetch::prepare_playlist(&http, &master_url, preferred.as_ref(), prefer_high_res).await?;
+    // `Err` carries why the catalog cannot serve it, for when the library cannot either.
+    let catalog = if song_id.starts_with("i.") {
+        Err(AppleError::NoRendition(song_id.to_string()))
+    } else {
+        match client.song(song_id).await {
+            Ok(song) => song
+                .attributes
+                .extended_asset_urls
+                .and_then(|urls| urls.enhanced_hls)
+                .ok_or_else(|| AppleError::NoRendition(song_id.to_string())),
+            Err(error @ AppleError::Rejected { status: 404, .. }) => Err(error),
+            Err(error) => return Err(error),
+        }
+    };
+    // The key service wants the id Apple names in the playback answer.
+    let mut adam_id = song_id.to_string();
+    let prepared = match catalog {
+        Ok(master_url) => {
+            fetch::prepare_playlist(&http, &master_url, preferred.as_ref(), prefer_high_res).await?
+        }
+        Err(error) => {
+            let library_id = if song_id.starts_with("i.") {
+                song_id.to_string()
+            } else {
+                match webplay::library_id(client, song_id).await {
+                    Some(id) => id,
+                    None => return Err(error),
+                }
+            };
+            match webplay::library_asset(client, &library_id).await? {
+                LibraryAsset::Protected {
+                    song_id,
+                    playlist_url,
+                    keys: web,
+                } => {
+                    adam_id = song_id;
+                    keys = Arc::new(web);
+                    fetch::prepare_media(&http, &playlist_url, LIBRARY_AAC).await?
+                }
+                LibraryAsset::File { url, duration_ms } => {
+                    fetch::plain_file(&url, duration_ms, LIBRARY_AAC)?
+                }
+            }
+        }
+    };
     let PreparedPlaylist {
         quality,
         media,
@@ -438,7 +485,7 @@ pub async fn open_stream(
     let plan = Arc::new(StreamPlan {
         http,
         keys,
-        adam_id: song_id.to_string(),
+        adam_id,
         media_base,
         segments: media.segments,
         init,
@@ -456,7 +503,6 @@ pub async fn open_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use am_core::{ChannelLayout, Codec, SampleKind};
 
     struct NoKeys;
 

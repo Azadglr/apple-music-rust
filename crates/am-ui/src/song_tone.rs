@@ -114,6 +114,18 @@ pub fn text(default: Color) -> Color {
     mix(default, target, 0.4 * tone.strength)
 }
 
+/// For the tint of a glass panel: deep on dark glass and pale on light glass, so
+/// its text stays readable. It keeps the opacity of `default`.
+pub fn glass(default: Color, dark: bool) -> Color {
+    let tone = TONE.get();
+    let target = if dark {
+        within(tone.color, 0.12, 0.2)
+    } else {
+        within(tone.color, 0.82, 0.9)
+    };
+    mix(default, target, 0.85 * tone.strength)
+}
+
 /// For backgrounds, separators and highlights: a faint wash of the song.
 pub fn surface(default: Color) -> Color {
     let tone = TONE.get();
@@ -126,6 +138,17 @@ mod tests {
 
     fn cover(rgb: [u8; 3]) -> image::RgbaImage {
         image::RgbaImage::from_pixel(8, 8, image::Rgba([rgb[0], rgb[1], rgb[2], 255]))
+    }
+
+    #[test]
+    fn glass_takes_the_song_and_keeps_its_opacity() {
+        let default = Color::rgba(1.0, 1.0, 1.0, 0.55);
+        set(Color::rgb(0.0, 0.0, 1.0), 1.0, false);
+        let light = glass(default, false);
+        assert!(light.b > light.r && light.luma() > 0.7);
+        assert_eq!(light.a, default.a);
+        let dark = glass(default, true);
+        assert!(dark.b > dark.r && dark.luma() < 0.4);
     }
 
     #[test]

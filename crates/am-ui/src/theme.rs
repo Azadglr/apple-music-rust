@@ -1,7 +1,8 @@
 //! Liquid Glass design tokens and responsive layout metrics.
 //!
-//! Colors used by genres belong to the content layer. Interface state uses only
-//! `SYSTEM_BLUE`; glass takes the rest of its color from what is painted below it.
+//! Colors used by genres belong to the content layer. Interface state uses
+//! `SYSTEM_BLUE`, replaced by the color of the song while one is in the player,
+//! and raised glass is tinted with it too (see `song_tone`).
 
 use rust_glass::prelude::*;
 
@@ -127,11 +128,15 @@ pub fn raised(dark: bool) -> Material {
         shadow: 0.12,
         shadow_radius: 32.0,
         shadow_y: 8.0,
-        tint: Some(if dark {
-            colors::GLASS_DARK
-        } else {
-            colors::GLASS_LIGHT
-        }),
+        // Menus, dialogs, toasts and tooltips take the color of the song.
+        tint: Some(crate::song_tone::glass(
+            if dark {
+                colors::GLASS_DARK
+            } else {
+                colors::GLASS_LIGHT
+            },
+            dark,
+        )),
         ..Material::THICK
     }
 }
@@ -140,7 +145,7 @@ pub fn control() -> Material {
     Material {
         blur: 20.0,
         saturation: 1.8,
-        tint: Some(colors::GLASS_CONTROL),
+        tint: Some(crate::song_tone::accent(colors::GLASS_CONTROL)),
         ..Material::CLEAR
     }
 }

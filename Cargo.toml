@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["vendor"]
 members = [
     "crates/am-core",
     "crates/am-config",
@@ -97,5 +98,6 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 2
 
-
-
+# Local copy: fonts compiled into the program and Apple emoji ahead of the system's.
+[patch.crates-io]
+rust-glass = { path = "vendor/rust-glass" }

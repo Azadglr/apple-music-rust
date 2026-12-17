@@ -116,20 +116,26 @@ impl App {
             async move {
                 let items = db.playlist_items(row).await.map_err(|e| e.to_string())?;
                 let tracks = resolve(&db, items.into_iter().map(|(_, id)| id)).await?;
-                let name = db
+                let stored = db
                     .playlists()
                     .await
                     .map_err(|e| e.to_string())?
                     .into_iter()
-                    .find(|p| p.id == row)
-                    .map_or_else(|| "Playlist".to_string(), |p| p.name);
+                    .find(|p| p.id == row);
+                let (name, description) = stored.map_or_else(
+                    || ("Playlist".to_string(), None),
+                    |p| (p.name, p.description),
+                );
                 Ok((
                     am_core::Playlist {
                         id: am_core::Id::new(local_playlist_id(row)),
                         name,
-                        description: None,
+                        description,
                         artwork: tracks.first().and_then(|t: &Track| t.artwork.clone()),
                         track_count: u32::try_from(tracks.len()).ok(),
+                        curator: None,
+                        modified: None,
+                        copyright: None,
                     },
                     tracks,
                     None,
@@ -206,6 +212,8 @@ impl App {
                     .find_map(|track| track.artwork.clone());
                 self.detail_title = name.clone();
                 self.detail_loading = false;
+                // The library list shows the local songs, not the catalog page.
+                self.artists.pages.remove(&name);
                 return self.navigate(Screen::Artist(name));
             }
             Message::PlaylistNameChanged(name) => self.playlist_name = name,
@@ -271,6 +279,7 @@ mod tests {
             qualities: Vec::new(),
             has_lyrics: false,
             is_favourite: false,
+            info: Default::default(),
         }
     }
 

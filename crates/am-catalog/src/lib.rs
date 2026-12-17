@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use am_applemusic::search::{Item, Kind, Section, Suggestions};
 use am_applemusic::AppleClient;
 use am_core::{Album, Id, QualityTier, Track};
 use am_db::{Db, DbError, LocalTrack};
@@ -44,6 +45,10 @@ pub struct SearchResults {
     pub albums: Vec<Album>,
     pub artists: Vec<am_core::Artist>,
     pub playlists: Vec<am_core::Playlist>,
+    /// Apple's search page, in Apple's order.
+    pub sections: Vec<Section>,
+    /// Matches from the local library.
+    pub local: Vec<Track>,
 }
 
 /// Catalog service.
@@ -70,6 +75,14 @@ impl Catalog {
     pub async fn apple_home(&self) -> Result<Vec<am_applemusic::home::HomeSection>, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         Ok(apple.home().await?)
+    }
+
+    /// The editorial "Browse" page of the storefront.
+    pub async fn apple_browse(
+        &self,
+    ) -> Result<Vec<am_applemusic::browse::BrowseBlock>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.browse().await?)
     }
 
     pub async fn apple_station(&self, id: &str) -> Result<Vec<Track>, CatalogError> {
@@ -112,25 +125,33 @@ impl Catalog {
     /// All local tracks, as domain tracks.
     pub async fn local_tracks(&self) -> Result<Vec<Track>, CatalogError> {
         let rows = self.db.list_local_tracks().await?;
-        Ok(rows.iter().map(local_to_track).collect())
+        let covers = self.db.custom_covers().await?;
+        Ok(rows
+            .iter()
+            .map(|row| local_to_track(row, covers.get(&row.path)))
+            .collect())
     }
 
     /// Local albums, grouped from the tracks.
     pub async fn local_albums(&self) -> Result<Vec<Album>, CatalogError> {
         let rows = self.db.list_local_tracks().await?;
+        let covers = self.db.custom_covers().await?;
         let mut out: Vec<Album> = Vec::new();
         for row in rows {
-            if out
-                .iter()
-                .any(|a| a.title == row.album && a.artist == row.artist)
+            if let Some(album) = out
+                .iter_mut()
+                .find(|a| a.title == row.album && a.artist == row.artist)
             {
+                if album.artwork.is_none() {
+                    album.artwork = covers.get(&row.path).map(file_artwork);
+                }
                 continue;
             }
             out.push(Album {
                 id: Id::new(format!("local:{}", row.album)),
                 title: row.album.clone(),
                 artist: row.artist.clone(),
-                artwork: None,
+                artwork: covers.get(&row.path).map(file_artwork),
                 track_count: None,
                 release_date: None,
                 best_quality: Some(tier_of(&row)),
@@ -142,10 +163,11 @@ impl Catalog {
     /// Tracks of a local album.
     pub async fn local_album_tracks(&self, album: &str) -> Result<Vec<Track>, CatalogError> {
         let rows = self.db.list_local_tracks().await?;
+        let covers = self.db.custom_covers().await?;
         Ok(rows
             .iter()
             .filter(|r| r.album == album)
-            .map(local_to_track)
+            .map(|row| local_to_track(row, covers.get(&row.path)))
             .collect())
     }
 
@@ -165,6 +187,21 @@ impl Catalog {
         Ok(out)
     }
 
+    pub async fn search_suggestions(&self, term: &str) -> Result<Suggestions, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.search_suggestions(term).await?)
+    }
+
+    pub async fn search_categories(&self) -> Result<Vec<Item>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.search_categories().await?)
+    }
+
+    pub async fn category_playlists(&self, id: &str) -> Result<Vec<Item>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.category_playlists(id).await?)
+    }
+
     /// Search across both providers.
     pub async fn search(&self, term: &str, limit: u32) -> Result<SearchResults, CatalogError> {
         let needle = term.trim().to_lowercase();
@@ -181,50 +218,32 @@ impl Catalog {
             }
         }
 
+        results.local = results.tracks.clone();
+
         if let Some(apple) = self.apple() {
-            let response = apple
-                .search(term, "songs,albums,artists,playlists", limit)
-                .await?;
-            if let Some(songs) = response.songs {
-                for song in songs.data {
-                    let track = song.to_track();
-                    if results.tracks.iter().any(|t| {
-                        t.title.eq_ignore_ascii_case(&track.title) && t.artist == track.artist
-                    }) {
-                        continue;
-                    }
-                    results.tracks.push(track);
+            results.sections = apple.search_page(term).await?;
+            let mut seen = std::collections::HashSet::new();
+            let items: Vec<&Item> = results
+                .sections
+                .iter()
+                .flat_map(|section| &section.items)
+                .filter(|item| seen.insert(item.id.as_str()))
+                .collect();
+            for item in items {
+                match item.kind {
+                    Kind::Song => results.tracks.extend(item.track.clone()),
+                    Kind::Playlist => results.playlists.push(am_core::Playlist {
+                        id: Id::new(item.id.clone()),
+                        name: item.title.clone(),
+                        description: None,
+                        artwork: item.artwork.clone(),
+                        track_count: None,
+                        curator: Some(item.subtitle.clone()),
+                        modified: None,
+                        copyright: None,
+                    }),
+                    _ => {}
                 }
-            }
-            if let Some(albums) = response.albums {
-                results.albums = albums.data.iter().map(|a| a.to_album()).collect();
-            }
-            if let Some(artists) = response.artists {
-                results.artists = artists
-                    .data
-                    .iter()
-                    .map(|a| am_core::Artist {
-                        id: Id::new(a.id.clone()),
-                        name: a.attributes.name.clone(),
-                    })
-                    .collect();
-            }
-            if let Some(playlists) = response.playlists {
-                results.playlists = playlists
-                    .data
-                    .iter()
-                    .map(|p| am_core::Playlist {
-                        id: Id::new(p.id.clone()),
-                        name: p.attributes.name.clone(),
-                        description: p
-                            .attributes
-                            .description
-                            .as_ref()
-                            .map(|d| d.text().to_string()),
-                        artwork: p.attributes.artwork.as_ref().map(|a| a.to_artwork()),
-                        track_count: p.attributes.track_count,
-                    })
-                    .collect();
             }
         }
         results.tracks.truncate(limit as usize);
@@ -240,35 +259,13 @@ impl Catalog {
         Ok(apple.song_links(id).await?)
     }
 
-    /// An artist's top songs, shaped like an album so the same page shows them.
-    pub async fn apple_artist(
+    /// Everything the page of an artist shows.
+    pub async fn apple_artist_page(
         &self,
         id: &str,
-        name: &str,
-    ) -> Result<(Album, Vec<Track>), CatalogError> {
+    ) -> Result<am_applemusic::artist::ArtistPage, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
-        let artwork = apple
-            .artist(id)
-            .await?
-            .attributes
-            .artwork
-            .map(|artwork| artwork.to_artwork());
-        let tracks: Vec<Track> = apple
-            .artist_top_songs(id)
-            .await?
-            .iter()
-            .map(|song| song.to_track())
-            .collect();
-        let artist = Album {
-            id: am_core::Id::new(id),
-            title: name.to_string(),
-            artist: name.to_string(),
-            artwork: artwork.or_else(|| tracks.iter().find_map(|t| t.artwork.clone())),
-            track_count: Some(tracks.len() as u32),
-            release_date: None,
-            best_quality: None,
-        };
-        Ok((artist, tracks))
+        Ok(apple.artist_page(id).await?)
     }
 
     /// Apple album details as domain albums plus tracks with measured qualities.
@@ -297,17 +294,7 @@ impl Catalog {
         let resources = apple.library_playlists(limit).await?;
         Ok(resources
             .into_iter()
-            .map(|resource| am_core::Playlist {
-                id: Id::new(resource.id.clone()),
-                name: resource.attributes.name.clone(),
-                description: resource
-                    .attributes
-                    .description
-                    .as_ref()
-                    .map(|d| d.text().to_string()),
-                artwork: resource.attributes.artwork.as_ref().map(|a| a.to_artwork()),
-                track_count: resource.attributes.track_count,
-            })
+            .map(|resource| playlist_from_resource(&resource))
             .collect())
     }
 
@@ -423,6 +410,13 @@ fn playlist_from_resource(resource: &am_applemusic::PlaylistResource) -> am_core
             .map(|d| d.text().to_string()),
         artwork: resource.attributes.artwork.as_ref().map(|a| a.to_artwork()),
         track_count: resource.attributes.track_count,
+        curator: resource.attributes.curator_name.clone(),
+        modified: resource
+            .attributes
+            .last_modified_date
+            .clone()
+            .or_else(|| resource.attributes.date_added.clone()),
+        copyright: resource.attributes.copyright.clone(),
     }
 }
 
@@ -439,7 +433,16 @@ fn tier_of(row: &LocalTrack) -> QualityTier {
     )))
 }
 
-fn local_to_track(row: &LocalTrack) -> Track {
+/// A cover stored on this computer, addressed like the remote ones.
+fn file_artwork(path: &String) -> am_core::Artwork {
+    am_core::Artwork {
+        url_template: format!("file:{path}"),
+        width: None,
+        height: None,
+    }
+}
+
+fn local_to_track(row: &LocalTrack, cover: Option<&String>) -> Track {
     Track {
         id: Id::new(format!("local:{}", row.id)),
         title: row.title.clone(),
@@ -447,7 +450,7 @@ fn local_to_track(row: &LocalTrack) -> Track {
         album: row.album.clone(),
         album_id: None,
         artist_id: None,
-        artwork: None,
+        artwork: cover.map(file_artwork),
         duration_ms: row.duration_ms,
         disc_number: row.disc_number,
         track_number: row.track_number,
@@ -463,6 +466,7 @@ fn local_to_track(row: &LocalTrack) -> Track {
         )],
         has_lyrics: false,
         is_favourite: false,
+        info: Default::default(),
     }
 }
 

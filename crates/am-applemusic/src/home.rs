@@ -23,6 +23,8 @@ pub enum ItemKind {
     Playlist,
     Album,
     Station,
+    /// A page only Apple's site can show: the id is its address.
+    Link,
 }
 
 #[derive(Debug, Clone)]
@@ -32,6 +34,8 @@ pub struct HomeItem {
     pub title: String,
     pub subtitle: String,
     pub artwork: Option<Artwork>,
+    /// HLS master playlist of the animated cover, when there is one.
+    pub motion: Option<String>,
 }
 
 /// What the web player asks for when it opens Home.
@@ -41,7 +45,7 @@ const HOME_QUERY: [(&str, &str); 8] = [
     ("with", "friendsMix,library,social"),
     ("include[personal-recommendation]", "primary-content"),
     ("include[albums]", "artists"),
-    ("extend", "editorialArtwork,editorialNotes"),
+    ("extend", "editorialArtwork,editorialNotes,editorialVideo"),
     ("art[url]", "f"),
     (
         "types",
@@ -121,14 +125,14 @@ impl AppleClient {
     }
 }
 
-fn text<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
+pub(crate) fn text<'a>(value: &'a Value, pointer: &str) -> Option<&'a str> {
     value
         .pointer(pointer)
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
 }
 
-fn list<'a>(value: &'a Value, pointer: &str) -> &'a [Value] {
+pub(crate) fn list<'a>(value: &'a Value, pointer: &str) -> &'a [Value] {
     value
         .pointer(pointer)
         .and_then(Value::as_array)
@@ -147,7 +151,7 @@ fn artwork(resource: &Value) -> Option<Artwork> {
 
 /// A card for what the app can open or play. Editorial pages, concerts and live
 /// radio have nowhere to lead, so they are left out.
-fn item(resource: &Value) -> Option<HomeItem> {
+pub(crate) fn item(resource: &Value) -> Option<HomeItem> {
     let kind = match text(resource, "/type")? {
         "playlists" | "library-playlists" => ItemKind::Playlist,
         "albums" => ItemKind::Album,
@@ -160,6 +164,7 @@ fn item(resource: &Value) -> Option<HomeItem> {
         ItemKind::Album => text(resource, "/attributes/artistName"),
         ItemKind::Playlist => text(resource, "/attributes/curatorName"),
         ItemKind::Station => text(resource, "/meta/reason/stringForDisplay"),
+        ItemKind::Link => None,
     };
     Some(HomeItem {
         subtitle: subtitle
@@ -167,12 +172,16 @@ fn item(resource: &Value) -> Option<HomeItem> {
                 ItemKind::Album => "Album",
                 ItemKind::Playlist => "Playlist",
                 ItemKind::Station => "Stazione",
+                ItemKind::Link => "Apple Music",
             })
             .to_string(),
         kind,
         id: text(resource, "/id")?.to_string(),
         title: text(resource, "/attributes/name")?.to_string(),
         artwork: artwork(resource),
+        motion: resource
+            .pointer("/attributes/editorialVideo")
+            .and_then(crate::motion::square_of),
     })
 }
 

@@ -289,6 +289,14 @@ impl AppleClient {
         Ok(resp.text().await?)
     }
 
+    /// Storefront and language of the catalog requests.
+    pub(crate) fn locale(&self) -> (String, String) {
+        (
+            self.config.storefront.0.clone(),
+            self.config.language.clone(),
+        )
+    }
+
     /// Parses a search body.
     pub fn parse_search(&self, body: &str) -> Result<crate::model::SearchResponseBody> {
         Ok(serde_json::from_str::<SearchResponse>(body)?.body())
@@ -475,6 +483,8 @@ impl AppleClient {
                 &format!("/v1/me/library/playlists/{id}"),
                 &[
                     ("include", "tracks".to_string()),
+                    // The catalog twin carries format and explicit flag.
+                    ("include[library-songs]", "catalog".to_string()),
                     ("limit[tracks]", "100".to_string()),
                     ("extend", "trackCount".to_string()),
                     ("l", self.config.language.clone()),
@@ -496,7 +506,12 @@ impl AppleClient {
         next: &str,
         needs_account: bool,
     ) -> Result<crate::model::ResourceList<SongResource>> {
-        self.request(Method::GET, next, &[], needs_account, None)
+        // Apple's `next` link drops the include of the first page.
+        let mut query = Vec::new();
+        if needs_account && !next.contains("include") {
+            query.push(("include", "catalog".to_string()));
+        }
+        self.request(Method::GET, next, &query, needs_account, None)
             .await
     }
 
@@ -895,6 +910,7 @@ mod tests {
 
         let requests = server.await.expect("server task");
         assert!(requests[0].starts_with("GET /v1/me/library/playlists/p.1?"));
-        assert!(requests[1].starts_with("GET /v1/me/library/playlists/p.1/tracks?offset=1 "));
+        assert!(requests[1]
+            .starts_with("GET /v1/me/library/playlists/p.1/tracks?offset=1&include=catalog "));
     }
 }

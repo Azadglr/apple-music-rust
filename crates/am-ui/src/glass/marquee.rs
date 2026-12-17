@@ -14,7 +14,7 @@ const GAP: f32 = 48.0;
 /// Width of the faded edges.
 const FADE: f32 = 20.0;
 /// How much a name grows under the pointer.
-const GROW: f32 = 0.08;
+const GROW: f32 = 0.05;
 
 /// A piece of the line. `link` marks the ones that can be clicked.
 pub(super) struct Segment {

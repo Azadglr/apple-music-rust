@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use am_applemusic::browse::BrowseBlock;
 use am_applemusic::home::HomeSection;
 use am_core::Track;
 
@@ -18,6 +19,10 @@ pub(crate) struct Home {
     /// First card shown, per shelf position.
     pub pages: HashMap<usize, usize>,
     loaded_at: Option<Instant>,
+    /// The "Esplora" page, kept here so a sign-out clears it too.
+    pub browse: Vec<BrowseBlock>,
+    pub browse_loading: bool,
+    browse_loaded_at: Option<Instant>,
 }
 
 impl App {
@@ -47,6 +52,35 @@ impl App {
             }
             // The shelves already on screen, or the local page, stay.
             Err(error) => tracing::warn!(%error, "caricamento della Home fallito"),
+        }
+    }
+
+    pub(crate) fn load_browse(&mut self) -> Task<Message> {
+        let fresh = self
+            .home
+            .browse_loaded_at
+            .is_some_and(|at| at.elapsed() < STALE);
+        if self.home.browse_loading || fresh || !self.services.catalog.has_apple() {
+            return Task::none();
+        }
+        self.home.browse_loading = true;
+        let catalog = self.services.catalog.clone_refs();
+        Task::perform(
+            async move { catalog.apple_browse().await.map_err(|e| e.to_string()) },
+            Message::BrowseLoaded,
+        )
+    }
+
+    pub(crate) fn browse_loaded(&mut self, result: Result<Vec<BrowseBlock>, String>) {
+        if !std::mem::take(&mut self.home.browse_loading) {
+            return;
+        }
+        match result {
+            Ok(blocks) => {
+                self.home.browse = blocks;
+                self.home.browse_loaded_at = Some(Instant::now());
+            }
+            Err(error) => tracing::warn!(%error, "caricamento di Esplora fallito"),
         }
     }
 
