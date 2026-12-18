@@ -293,6 +293,18 @@ impl Catalog {
         Ok(apple.add_playlist_track(playlist, id).await?)
     }
 
+    /// Moves a song of one of the account's own playlists, saving the order
+    /// on Apple's servers the way their web player does.
+    pub async fn reorder_apple_playlist(
+        &self,
+        playlist: &str,
+        from: usize,
+        to: usize,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.reorder_playlist(playlist, from, to).await?)
+    }
+
     /// Takes a song out of one of the account's playlists.
     pub async fn remove_from_apple_playlist(
         &self,

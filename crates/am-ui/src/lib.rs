@@ -30,6 +30,7 @@ mod song_tone;
 mod task;
 mod taskbar;
 mod theme;
+mod track_drag;
 mod widgets;
 
 pub(crate) use collections::{local_playlist_id, Collections};

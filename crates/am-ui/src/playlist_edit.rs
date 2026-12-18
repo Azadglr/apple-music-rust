@@ -17,7 +17,22 @@ pub enum PlaylistEdit {
         playlist: String,
         track: Box<Track>,
     },
+    /// Moves the track at `from` where the one at `to` is, as a drag of a
+    /// row does. A local playlist keeps the order in the database; an
+    /// account playlist sends the whole order to Apple's servers, the way
+    /// their web player does.
+    Reorder {
+        playlist: String,
+        from: usize,
+        to: usize,
+    },
     Added(Result<String, String>),
+    Reordered(Result<(), String>),
+    /// The order of one of the account's playlists was saved on the servers.
+    ReorderedOnAccount {
+        playlist: String,
+        result: Result<(), String>,
+    },
     Removed {
         playlist: String,
         track_id: String,
@@ -83,7 +98,65 @@ impl App {
                     },
                 );
             }
+            PlaylistEdit::Reorder { playlist, from, to } => {
+                let local = local_playlist_row(&playlist);
+                let editable = local.is_some()
+                    || self
+                        .detail_playlist
+                        .as_ref()
+                        .is_some_and(|p| p.id.0 == playlist && p.editable);
+                if !editable {
+                    return Task::none();
+                }
+                // The page shows the new order at once; where it is kept
+                // depends on the playlist.
+                if matches!(&self.screen, Screen::Playlist(id) if *id == playlist)
+                    && from < self.detail_tracks.len()
+                    && to < self.detail_tracks.len()
+                    && from != to
+                {
+                    let track = self.detail_tracks.remove(from);
+                    self.detail_tracks.insert(to, track);
+                }
+                if let Some(row) = local {
+                    let db = self.services.catalog.db().clone();
+                    return Task::perform(
+                        async move {
+                            db.move_playlist_item(row, from, to)
+                                .await
+                                .map(|_| ())
+                                .map_err(|e| e.to_string())
+                        },
+                        |result| Message::PlaylistEdit(PlaylistEdit::Reordered(result)),
+                    );
+                }
+                // An account playlist: the order is saved on Apple's servers.
+                let catalog = self.services.catalog.clone_refs();
+                let id = playlist.clone();
+                return Task::perform(
+                    async move {
+                        catalog
+                            .reorder_apple_playlist(&id, from, to)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    move |result| {
+                        Message::PlaylistEdit(PlaylistEdit::ReorderedOnAccount { playlist, result })
+                    },
+                );
+            }
+            PlaylistEdit::ReorderedOnAccount { playlist, result } => match result {
+                Ok(()) => {}
+                Err(error) => {
+                    // Apple refused the move: the page goes back to the order
+                    // the servers have.
+                    self.error = Some(error);
+                    return Task::done(Message::OpenPlaylist(playlist));
+                }
+            },
             PlaylistEdit::Added(Ok(status)) => self.status = Some(status),
+            PlaylistEdit::Reordered(Ok(())) => {}
+            PlaylistEdit::Reordered(Err(error)) => self.error = Some(error),
             PlaylistEdit::Removed {
                 playlist,
                 track_id,

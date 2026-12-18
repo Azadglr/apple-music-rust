@@ -5,10 +5,12 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 use rust_glass::prelude::*;
+use rust_glass::widgets::scroll::{scroll_offset, set_scroll_offset};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
 use crate::chrome::{self, WindowHandle, TITLE_BAR};
+use crate::collections::local_playlist_row;
 use crate::theme::{self, colors, rounded, spacing, typography, Metrics};
 use crate::widgets;
 use crate::{App, Message, Screen, Services, Task, ARTWORK_DETAIL_SIZE, ARTWORK_THUMBNAIL_SIZE};
@@ -262,6 +264,13 @@ struct GlassApp {
     playlist_view: crate::playlist_view::PlaylistView,
     big_player: big_player::BigPlayer,
     card_motion: card_motion::CardMotion,
+    /// Playlist page whose rows can be dragged into a new order, if any.
+    /// Set while the page is drawn and cleared at the start of every frame.
+    drag_reorder: Option<String>,
+    /// The row being carried to another place of the list.
+    track_drag: Option<crate::track_drag::TrackDrag>,
+    /// The rows of the reorderable list laid out this frame, for the drag.
+    drag_rows: Vec<(usize, Rect)>,
 }
 
 impl GlassApp {
@@ -1047,6 +1056,20 @@ impl GlassApp {
 
     fn draw_tracks(&mut self, ui: &mut Ui, tracks: &[am_core::Track], limit: usize, app: &App) {
         let count = tracks.len().min(limit);
+        let reorderable = self.drag_reorder.is_some();
+        if reorderable {
+            self.drag_rows.clear();
+            // A drag that lost its page or its rows ends without a move.
+            let alive = self.track_drag.as_ref().is_some_and(|drag| {
+                self.drag_reorder.as_deref() == Some(drag.playlist.as_str()) && drag.from < count
+            });
+            if !alive {
+                self.track_drag = None;
+            }
+        } else {
+            // No page here can reorder: a drag in flight ends without a move.
+            self.track_drag = None;
+        }
         // Rows touch each other: only the hairline separates them.
         let spacing = std::mem::replace(&mut ui.spacing, 0.0);
         for (index, track) in tracks.iter().take(count).enumerate() {
@@ -1057,6 +1080,11 @@ impl GlassApp {
                 ui.next_pos(),
                 vec2(ui.available_width(), widgets::TRACK_ROW),
             );
+            if reorderable {
+                // Even a row out of sight says where the list goes on, so a
+                // carried row can land before or after it.
+                self.drag_rows.push((index, row));
+            }
             if !row.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() {
                 let response = ui.allocate_response(row.size(), Sense::Hover);
                 if ui.ctx.popup_open(response.id.with("ctx")) {
@@ -1087,7 +1115,19 @@ impl GlassApp {
                 info: &track.info,
                 audio,
             };
+            // The row stays in its place, faded, while its copy is carried.
+            let carried = self
+                .track_drag
+                .as_ref()
+                .is_some_and(|drag| drag.from == index);
+            let opacity = ui.opacity;
+            if carried {
+                ui.opacity = opacity * 0.3;
+            }
             let (response, artist_clicked) = widgets::track_row(ui, &row, image, active, app.dark);
+            if carried {
+                ui.opacity = opacity;
+            }
             if artist_clicked {
                 self.send(Message::OpenTrackArtist {
                     id: track.id.0.clone(),
@@ -1098,7 +1138,26 @@ impl GlassApp {
                 response.rect.intersects(&ui.clip),
                 track.artwork.as_ref(),
             );
-            if response.clicked() {
+            if reorderable && self.track_drag.is_none() {
+                if response.hovered {
+                    ui.ctx.cursor = rust_glass::context::Cursor::Grab;
+                }
+                // A press that moves picks the row up; a click never does.
+                let moved = response.pointer.is_some_and(|at| {
+                    (at - ui.ctx.input.press_origin).length() > crate::track_drag::SLOP
+                });
+                if response.held && ui.ctx.dragged_id().is_none() && moved {
+                    self.track_drag = Some(crate::track_drag::TrackDrag {
+                        playlist: self.drag_reorder.clone().unwrap_or_default(),
+                        from: index,
+                        grab: ui.ctx.input.press_origin.y - response.rect.min.y,
+                        zone: 0.0,
+                        target: index,
+                    });
+                }
+            }
+            // A click that became a drag plays nothing.
+            if self.track_drag.is_none() && response.clicked() {
                 let (tracks, start) = self
                     .playlist_view
                     .queue_from(track, index)
@@ -1113,6 +1172,164 @@ impl GlassApp {
             }
         }
         ui.spacing = spacing;
+        if reorderable {
+            self.finish_track_drag(ui, tracks, count, app);
+        }
+    }
+
+    /// Scrolls the page by itself while a row is carried to one of its edges,
+    /// so a song travels inside a long playlist without the wheel. It runs
+    /// before the page is laid out, with the same `ui` the area reads.
+    fn scroll_for_drag(&mut self, ui: &mut Ui, app: &App, height: f32, metrics: Metrics) {
+        // The drag lives only on the page it was picked up on. The page is
+        // checked here, before it is drawn again, from what is open now.
+        let open = self.track_drag.as_ref().is_some_and(|drag| {
+            matches!(&app.screen, Screen::Playlist(id) if *id == drag.playlist)
+                && (local_playlist_row(&drag.playlist).is_some()
+                    || app
+                        .detail_playlist
+                        .as_ref()
+                        .is_some_and(|p| p.id.0 == drag.playlist && p.editable))
+        });
+        if self.track_drag.is_some() && !open {
+            self.track_drag = None;
+            return;
+        }
+        let Some(drag) = &mut self.track_drag else {
+            return;
+        };
+        let Some(pointer) = ui.ctx.input.pointer else {
+            return;
+        };
+        // The page itself: under the title bar, over the player bar.
+        let view = rect(
+            metrics.content_x,
+            TITLE_BAR,
+            metrics.content_width,
+            height - TITLE_BAR,
+        )
+        .shrink2(vec2(0.0, metrics.bottom_inset));
+        let delta = drag.auto_scroll(view, pointer.y, ui.ctx.dt);
+        if delta == 0.0 {
+            return;
+        }
+        let at = scroll_offset(ui, "apple-music-page");
+        set_scroll_offset(ui, "apple-music-page", vec2(at.x, (at.y + delta).max(0.0)));
+        ui.ctx.request_repaint();
+    }
+
+    /// Where the carried row would land, the line that shows it, the drop
+    /// and the copy under the pointer. Runs once the rows are laid out.
+    fn finish_track_drag(
+        &mut self,
+        ui: &mut Ui,
+        tracks: &[am_core::Track],
+        count: usize,
+        app: &App,
+    ) {
+        let Some(pointer) = ui.ctx.input.pointer else {
+            self.track_drag = None;
+            return;
+        };
+        let Some(drag) = self.track_drag.clone() else {
+            return;
+        };
+        let land = crate::track_drag::insertion(&self.drag_rows, drag.from, pointer, count);
+        let target = land.unwrap_or(drag.from);
+        if let Some(carried) = self.track_drag.as_mut() {
+            carried.target = target;
+        }
+        if ui.ctx.input.released {
+            self.track_drag = None;
+            if let Some(to) = land.filter(|to| *to != drag.from) {
+                self.send(Message::PlaylistEdit(
+                    crate::playlist_edit::PlaylistEdit::Reorder {
+                        playlist: drag.playlist,
+                        from: drag.from,
+                        to,
+                    },
+                ));
+            }
+            return;
+        }
+        if let Some(track) = tracks.get(drag.from) {
+            self.draw_lifted_track(ui, app, track, &drag, pointer);
+        }
+        if let Some(y) = crate::track_drag::line_y(&self.drag_rows, drag.from, target) {
+            let accent = crate::song_tone::accent(colors::SYSTEM_BLUE);
+            let (x, width) = self.drag_rows.first().map_or_else(
+                || (ui.max_rect.min.x, ui.available_width()),
+                |(_, row)| (row.min.x, row.width()),
+            );
+            // On its own layer above the copy: the line stays visible even
+            // where the plate of glass covers the rows.
+            let layer = ui.ctx.layer(Id::new("carried line"), Order::Tooltip);
+            let mut painter = ui.ctx.painter(layer, ui.clip);
+            painter.fill(rect(x, y - 1.5, width, 3.0), Corner::Radius(1.5), accent);
+            painter.fill(rect(x + 2.0, y - 5.0, 8.0, 8.0), Corner::Capsule, accent);
+        }
+    }
+
+    /// The carried row on a plate of glass under the pointer. It is drawn on
+    /// the tooltip layer, above every row: its widgets take the pointer first,
+    /// so the rows under it stay still, and its response is dropped.
+    fn draw_lifted_track(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        track: &am_core::Track,
+        drag: &crate::track_drag::TrackDrag,
+        pointer: Vec2,
+    ) {
+        let Some((x, width)) = self
+            .drag_rows
+            .iter()
+            .find(|(index, _)| *index == drag.from)
+            .or_else(|| self.drag_rows.first())
+            .map(|(_, row)| (row.min.x, row.width()))
+        else {
+            return;
+        };
+        let at = Rect::from_min_size(
+            vec2(x, pointer.y - drag.grab),
+            vec2(width, widgets::TRACK_ROW),
+        );
+        let id = Id::new("carried track");
+        let layer = ui.ctx.layer(id, Order::Tooltip);
+        let mut material = ui.ctx.theme.regular;
+        material.shadow *= 1.6;
+        let mut glass = Glass::new(at.expand(8.0), Corner::Radius(12.0), material).presence(1.0);
+        let surface = ui
+            .ctx
+            .prepare_glass(id.with("plate"), &mut glass, true)
+            .surface();
+        ui.painter().glass(&glass);
+        let duration = am_platform::format_duration(track.duration_ms);
+        // A local file has no catalog badge: show what was measured.
+        let audio = track.info.audio.or(match track.tier() {
+            am_core::QualityTier::Lossless => Some(am_core::AudioBadge::Lossless),
+            am_core::QualityTier::HiResLossless => Some(am_core::AudioBadge::HiResLossless),
+            _ => None,
+        });
+        let view = widgets::TrackRow {
+            title: &track.title,
+            artist: &track.artist,
+            album: &track.album,
+            duration: &duration,
+            info: &track.info,
+            audio,
+        };
+        let image = self.listed_artwork(track.artwork.as_ref());
+        let dark = app.dark;
+        // The copy sits on the tooltip layer above the page: drawn last, it
+        // takes the pointer before the rows under it, which then stay still.
+        // Its response is dropped: the row moves only when the pointer is let
+        // go, and while it is held the rows ignore clicks anyway.
+        let mut lifted = Ui::new(&mut *ui.ctx, layer, id.with("copy"), at);
+        lifted.clip = ui.clip;
+        lifted.spacing = 0.0;
+        lifted.surface = surface;
+        let _ = widgets::track_row(&mut lifted, &view, image, false, dark);
     }
 
     fn handle_keyboard(&self, ctx: &mut Context) {
@@ -1184,6 +1401,8 @@ impl AppTrait for GlassApp {
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
         self.upload_artwork(ctx);
         self.text_editing = false;
+        // Only the page being drawn can have its rows reordered.
+        self.drag_reorder = None;
         let shared = self.app.clone();
         let app = shared.lock();
         self.sync_nav(&app.screen);
@@ -1222,6 +1441,9 @@ impl AppTrait for GlassApp {
                     height - TITLE_BAR,
                 ),
                 |ui| {
+                    // While a row is carried to an edge, the page scrolls by
+                    // itself: it moves the page this frame is drawn with.
+                    self.scroll_for_drag(ui, &app, height, metrics);
                     let content_width = ui.available_width().min(1280.0);
                     ScrollArea::new()
                         .id("apple-music-page")
@@ -1255,6 +1477,10 @@ impl AppTrait for GlassApp {
         }
         self.draw_window_buttons(ctx);
         chrome::set_title_bar_insets(84.0, if metrics.sidebar { 0.0 } else { 72.0 });
+        // A carried row keeps the hand closed wherever the pointer goes.
+        if self.track_drag.is_some() {
+            ctx.cursor = rust_glass::context::Cursor::Grab;
+        }
         self.handle_keyboard(ctx);
     }
 }
@@ -1325,6 +1551,9 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
             playlist_view: Default::default(),
             big_player: Default::default(),
             card_motion: Default::default(),
+            drag_reorder: None,
+            track_drag: None,
+            drag_rows: Vec::new(),
         },
     );
     tracing::info!(?result, "native event loop returned");
@@ -1517,6 +1746,9 @@ mod preview_tests {
             playlist_view: Default::default(),
             big_player: Default::default(),
             card_motion: Default::default(),
+            drag_reorder: None,
+            track_drag: None,
+            drag_rows: Vec::new(),
         }
     }
 
@@ -1819,5 +2051,164 @@ mod preview_tests {
             line(94.0, "v1", "And I am already there", ""),
         ]
         .concat()
+    }
+
+    /// A whole drag, from the press to the database: the row is picked up,
+    /// lands under the pointer, the move reaches the playlist, and a drag
+    /// held on the bottom edge scrolls the page by itself. Writes previews
+    /// under `target/ui-previews`.
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn a_drag_reorders_a_playlist_and_the_page_scrolls_itself() {
+        use rust_glass::input::Event;
+
+        let services = services().await;
+        // Thirty songs in a local playlist, so the page has to scroll.
+        let db = services.catalog.db().clone();
+        let playlist_row = db
+            .create_playlist("Viaggio d'estate", None)
+            .await
+            .expect("create playlist");
+        for index in 0..30 {
+            db.append_playlist_item(playlist_row, "track", &format!("preview-{index}"))
+                .await
+                .expect("add track");
+        }
+        let (input, mut messages) = tokio::sync::mpsc::unbounded_channel();
+        let (mut state, _) = App::new(services.clone());
+        state.screen = Screen::Playlist("db:1".into());
+        state.detail_title = "Viaggio d'estate".into();
+        state.detail_tracks = (0..30).map(track).collect();
+        state.detail_loading = false;
+        state.detail_playlist = Some(am_core::Playlist {
+            id: am_core::Id::new("db:1"),
+            name: "Viaggio d'estate".into(),
+            description: None,
+            artwork: None,
+            track_count: Some(30),
+            curator: None,
+            modified: None,
+            copyright: None,
+            editable: true,
+        });
+        let mut app = GlassApp {
+            app: Arc::new(Mutex::new(state)),
+            input,
+            waker: Arc::new(Mutex::new(None)),
+            pending_artwork: Arc::new(Mutex::new(Vec::new())),
+            lyrics_view: Default::default(),
+            glow: Default::default(),
+            covers: Default::default(),
+            artwork_requested: Default::default(),
+            window: None,
+            seeking: false,
+            nav_index: 0,
+            library_tab: 0,
+            text_editing: false,
+            links_requested: None,
+            playlist_view: Default::default(),
+            big_player: Default::default(),
+            card_motion: Default::default(),
+            drag_reorder: None,
+            track_drag: None,
+            drag_rows: Vec::new(),
+        };
+        let mut headless = Headless::new(1440, 900, 1.0).expect("GPU headless renderer");
+        app.setup(&mut headless.ctx);
+        app.covers.insert(
+            "preview://cover/800/800".into(),
+            headless.ctx.add_image(256, 256, cover_pixels()),
+            None,
+        );
+        headless.step(&mut app, 1.0 / 60.0, &[]);
+        let rows = app.drag_rows.clone();
+        assert_eq!(rows.len(), 30, "the rows of the playlist are measured");
+
+        // The third row is pressed and carried onto the sixth one.
+        let picked = rows[2].1.center();
+        headless.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(picked)]);
+        headless.step(&mut app, 1.0 / 60.0, &[Event::PointerDown]);
+        headless.step(
+            &mut app,
+            1.0 / 60.0,
+            &[Event::PointerMoved(picked + vec2(0.0, 60.0))],
+        );
+        let drag = app.track_drag.clone().expect("the row is picked up");
+        assert_eq!(drag.from, 2);
+        assert_eq!(drag.playlist, "db:1");
+        // Over the upper half of the sixth row: the line sits over it.
+        let over = rows[5].1.center() - vec2(0.0, 12.0);
+        headless.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(over)]);
+        assert_eq!(
+            app.track_drag.as_ref().expect("carried").target,
+            5,
+            "the line sits under the sixth row"
+        );
+        save_preview(&headless, 1440, 900, "desktop-playlist-drag");
+        headless.step(&mut app, 1.0 / 60.0, &[Event::PointerUp]);
+        assert!(app.track_drag.is_none(), "the drop ends the drag");
+        let message = messages.try_recv().expect("the move is sent");
+        let Message::PlaylistEdit(edit) = &message else {
+            panic!("a move was expected: {message:?}");
+        };
+        let crate::playlist_edit::PlaylistEdit::Reorder { playlist, from, to } = edit else {
+            panic!("a move was expected: {message:?}");
+        };
+        assert_eq!((playlist.as_str(), *from, *to), ("db:1", 2, 5));
+        {
+            let mut state = app.app.lock();
+            state.dispatch(message).spawn(app.input.clone());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        {
+            let state = app.app.lock();
+            assert_eq!(state.detail_tracks[5].id.0, "preview-2");
+            assert_eq!(state.detail_tracks[2].id.0, "preview-3");
+        }
+        let items = db.playlist_items(playlist_row).await.expect("items");
+        assert_eq!(items[5].1, "preview-2");
+
+        // The same row again, held on the bottom edge: the page scrolls by
+        // itself, faster and faster.
+        headless.step(
+            &mut app,
+            1.0 / 60.0,
+            &[Event::PointerMoved(rows[2].1.center())],
+        );
+        headless.step(&mut app, 1.0 / 60.0, &[Event::PointerDown]);
+        let edge = vec2(rows[2].1.center().x, 750.0);
+        headless.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(edge)]);
+        let before = app.drag_rows[10].1.min.y;
+        for _ in 0..120 {
+            headless.step(&mut app, 1.0 / 60.0, &[]);
+        }
+        let drag = app.track_drag.as_ref().expect("still carried");
+        assert!(
+            drag.zone > 1.0,
+            "the edge zone has been held: {}",
+            drag.zone
+        );
+        let after = app.drag_rows[10].1.min.y;
+        assert!(
+            after < before - 100.0,
+            "the page scrolled by itself: {before} -> {after}"
+        );
+        save_preview(&headless, 1440, 900, "desktop-playlist-drag-scroll");
+        headless.step(&mut app, 1.0 / 60.0, &[Event::PointerUp]);
+        services.engine.shutdown();
+    }
+
+    fn save_preview(headless: &Headless, width: u32, height: u32, name: &str) {
+        let directory =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-previews");
+        std::fs::create_dir_all(&directory).expect("preview directory");
+        image::save_buffer(
+            directory.join(format!("{name}.png")),
+            &headless.pixels(),
+            width,
+            height,
+            image::ColorType::Rgba8,
+        )
+        .expect("save UI preview");
     }
 }

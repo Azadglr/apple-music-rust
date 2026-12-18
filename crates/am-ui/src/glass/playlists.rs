@@ -4,6 +4,7 @@
 use rust_glass::prelude::*;
 
 use super::GlassApp;
+use crate::collections::local_playlist_row;
 use crate::playlist_view::PlaylistSort;
 use crate::theme::{colors, rounded, spacing, Metrics};
 use crate::widgets;
@@ -90,6 +91,25 @@ impl GlassApp {
                 let sort = app.playlist_sort(id);
                 let (ordered, shown) = self.playlist_view.arrange(id, &app.detail_tracks, sort);
                 Some((id, sort, ordered, shown))
+            }
+            _ => None,
+        };
+        // The rows of a playlist in their own order, without a search on, are
+        // the ones a drag can move. A local playlist keeps the order in the
+        // database; an account playlist saves it on Apple's servers when it
+        // is the user's own (`editable`). A sort or a search shows another
+        // order than the one stored.
+        self.drag_reorder = match playlist.as_ref() {
+            Some((id, sort, ..))
+                if *sort == PlaylistSort::default()
+                    && self.playlist_view.query.trim().is_empty()
+                    && (local_playlist_row(id).is_some()
+                        || app
+                            .detail_playlist
+                            .as_ref()
+                            .is_some_and(|p| p.id.0 == id.as_str() && p.editable)) =>
+            {
+                Some((*id).clone())
             }
             _ => None,
         };

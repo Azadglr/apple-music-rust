@@ -22,6 +22,12 @@ pub enum AppleError {
     Storefront(String),
     #[error("no playable rendition for this track ({0})")]
     NoRendition(String),
+    #[error("cannot move a playlist track from {from} to {to}: the playlist has {count}")]
+    BadMove {
+        from: usize,
+        to: usize,
+        count: usize,
+    },
     #[error("manifest: {0}")]
     Manifest(String),
     #[error("byte range {start}+{len} is invalid for a {total} byte file")]

@@ -5,8 +5,8 @@ use rust_glass::prelude::*;
 use super::{icons, marquee, GlassApp};
 use crate::theme::{self, colors, Metrics};
 use crate::widgets;
-use crate::{App, Message, Repeat, Screen};
 use crate::Screen::Lyrics;
+use crate::{App, Message, Repeat, Screen};
 
 /// Height of the controls inside the bar.
 const CONTROL: f32 = 32.0;
@@ -296,11 +296,9 @@ impl GlassApp {
 
     /// Opens the lyrics of the current song.
     fn lyrics_button(&mut self, ui: &mut Ui, app: &App) {
-
         let enabled = app.lyrics_available();
         if icon_button(ui, &icons::LYRICS, "Testo", enabled) {
             if let Some(track) = app.now.as_ref() {
-
                 if app.screen != Lyrics {
                     self.send(Message::Navigate(Screen::Lyrics));
                     self.send(Message::LoadLyrics(track.id.0.clone()));

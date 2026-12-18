@@ -462,6 +462,60 @@ impl Db {
         Ok(())
     }
 
+    /// Moves the item at `from` where the one at `to` is, as a drag does. The
+    /// positions are rewritten, so the order stays gapless and duplicates keep
+    /// their own place. Returns `false` when a position points outside the
+    /// playlist or the move does not change it.
+    pub async fn move_playlist_item(
+        &self,
+        playlist_id: i64,
+        from: usize,
+        to: usize,
+    ) -> Result<bool, DbError> {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            "SELECT entity_kind, entity_id FROM playlist_items WHERE playlist_id = ?1 ORDER BY position",
+        )
+        .bind(playlist_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut items: Vec<(String, String)> = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.get::<String, _>("entity_kind"),
+                    r.get::<String, _>("entity_id"),
+                )
+            })
+            .collect();
+        if from >= items.len() || to >= items.len() || from == to {
+            return Ok(false);
+        }
+        let item = items.remove(from);
+        items.insert(to, item);
+        sqlx::query("DELETE FROM playlist_items WHERE playlist_id = ?1")
+            .bind(playlist_id)
+            .execute(&mut *tx)
+            .await?;
+        for (position, (kind, entity_id)) in items.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO playlist_items (playlist_id, position, entity_kind, entity_id) VALUES (?1, ?2, ?3, ?4)",
+            )
+            .bind(playlist_id)
+            .bind(position as i64)
+            .bind(kind)
+            .bind(entity_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("UPDATE playlists SET updated_at = datetime('now') WHERE id = ?1")
+            .bind(playlist_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     pub async fn playlist_items(&self, playlist_id: i64) -> Result<Vec<(String, String)>, DbError> {
         let rows = sqlx::query(
             "SELECT entity_kind, entity_id FROM playlist_items WHERE playlist_id = ?1 ORDER BY position",
@@ -679,6 +733,40 @@ mod tests {
             items,
             vec![("apple".into(), "1".into()), ("apple".into(), "3".into())]
         );
+    }
+
+    #[tokio::test]
+    async fn moving_a_playlist_item_rewrites_the_order() {
+        let db = Db::open_memory().await.expect("db");
+        let id = db.create_playlist("Mix", None).await.expect("create");
+        for n in ["1", "2", "3", "4"] {
+            db.append_playlist_item(id, "apple", n).await.expect("add");
+        }
+        let ids = || async {
+            db.playlist_items(id)
+                .await
+                .expect("items")
+                .into_iter()
+                .map(|(_, entity)| entity)
+                .collect::<Vec<_>>()
+        };
+        // The last song to the top, and back where it was.
+        assert!(db.move_playlist_item(id, 3, 0).await.expect("move up"));
+        assert_eq!(ids().await, ["4", "1", "2", "3"]);
+        assert!(db.move_playlist_item(id, 0, 3).await.expect("move down"));
+        assert_eq!(ids().await, ["1", "2", "3", "4"]);
+        // A duplicate of an entry moves on its own.
+        db.append_playlist_item(id, "apple", "2")
+            .await
+            .expect("add");
+        assert!(db.move_playlist_item(id, 4, 1).await.expect("move"));
+        assert_eq!(ids().await, ["1", "2", "2", "3", "4"]);
+        assert!(db.move_playlist_item(id, 2, 4).await.expect("move"));
+        assert_eq!(ids().await, ["1", "2", "3", "4", "2"]);
+        // Outside the playlist and in place: refused, order untouched.
+        assert!(!db.move_playlist_item(id, 9, 0).await.expect("far"));
+        assert!(!db.move_playlist_item(id, 1, 1).await.expect("same"));
+        assert_eq!(ids().await, ["1", "2", "3", "4", "2"]);
     }
 
     #[tokio::test]

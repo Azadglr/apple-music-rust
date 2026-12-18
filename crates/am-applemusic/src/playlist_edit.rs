@@ -50,6 +50,49 @@ impl AppleClient {
             .await?;
         Ok(())
     }
+
+    /// Moves the song at `from` to the place `to` of one of the account's own
+    /// playlists, saving the order on Apple's servers. This is what the web
+    /// player itself does, as the public API has no call that moves a single
+    /// one: the whole order is read from the playlist, the carried song is
+    /// taken out and put back at its new place, and every track is sent back
+    /// in order with a `PUT`.
+    pub async fn reorder_playlist(&self, playlist: &str, from: usize, to: usize) -> Result<()> {
+        let resource = self.library_playlist(playlist).await?;
+        let mut order: Vec<(String, String)> = resource
+            .track_list()
+            .data
+            .iter()
+            .map(|song| {
+                (
+                    song.id.clone(),
+                    song.kind
+                        .clone()
+                        .unwrap_or_else(|| "library-songs".to_string()),
+                )
+            })
+            .collect();
+        let count = order.len();
+        if from >= count || to >= count {
+            return Err(AppleError::BadMove { from, to, count });
+        }
+        let moved = order.remove(from);
+        order.insert(to, moved);
+        let data: Vec<serde_json::Value> = order
+            .into_iter()
+            .map(|(id, kind)| serde_json::json!({ "id": id, "type": kind }))
+            .collect();
+        let _: serde_json::Value = self
+            .request(
+                Method::PUT,
+                &format!("/v1/me/library/playlists/{playlist}/tracks"),
+                &[],
+                true,
+                Some(serde_json::json!({ "data": data })),
+            )
+            .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -129,5 +172,56 @@ mod tests {
         assert!(requests[1].starts_with(
             "DELETE /v1/me/library/playlists/p.1/tracks?ids%5Blibrary-songs%5D=i.one&mode=all "
         ));
+    }
+
+    #[tokio::test]
+    async fn reordering_puts_the_whole_order_back() {
+        let playlist = serde_json::json!({"data": [{
+            "id": "p.1",
+            "relationships": {"tracks": {"data": [
+                {"id": "i.a", "type": "library-songs", "attributes": {}},
+                {"id": "i.b", "type": "library-songs", "attributes": {}},
+                {"id": "i.c", "type": "library-songs", "attributes": {}}
+            ]}}
+        }]})
+        .to_string();
+        let (client, handle) = server(vec![
+            ("200 OK", playlist),
+            ("200 OK", "{\"data\":[]}".to_string()),
+        ])
+        .await;
+        // The third song goes to the first place.
+        client.reorder_playlist("p.1", 2, 0).await.expect("reorder");
+        let requests = handle.await.expect("server task");
+        assert!(requests[1].starts_with("PUT /v1/me/library/playlists/p.1/tracks "));
+        let body = requests[1].rsplit("\r\n\r\n").next().expect("body");
+        let sent: serde_json::Value = serde_json::from_str(body).expect("json body");
+        let ids: Vec<&str> = sent["data"]
+            .as_array()
+            .expect("data")
+            .iter()
+            .map(|song| song["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(ids, ["i.c", "i.a", "i.b"]);
+        assert_eq!(sent["data"][0]["type"], "library-songs");
+    }
+
+    #[tokio::test]
+    async fn reordering_rejects_a_place_outside_the_playlist() {
+        let playlist = serde_json::json!({"data": [{
+            "id": "p.1",
+            "relationships": {"tracks": {"data": [
+                {"id": "i.a", "type": "library-songs", "attributes": {}}
+            ]}}
+        }]})
+        .to_string();
+        let (client, handle) = server(vec![("200 OK", playlist)]).await;
+        let error = client
+            .reorder_playlist("p.1", 0, 7)
+            .await
+            .expect_err("out of range");
+        assert!(error.to_string().contains("from 0 to 7"));
+        // Nothing was sent to Apple.
+        assert_eq!(handle.await.expect("server task").len(), 1);
     }
 }

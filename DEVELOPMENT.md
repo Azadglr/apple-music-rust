@@ -70,6 +70,7 @@ cosa ÃƒÂ¨ in corso, cosa manca, cosa ÃƒÂ¨ rotto e cosa non ÃƒÂ¨ veri
 | Apertura di file lossless senza larghezza dichiarata | Ã¢Å“â€¦ | ALAC/FLAC Ã¢â€ â€™ S24, canali sconosciuti Ã¢â€ â€™ stereo |
 | Badge di qualitÃƒÂ  nei risultati di ricerca (misurata dal manifest) | Ã¢Å“â€¦ | `--scan` usa la stessa sonda |
 | Hi-Res 24-bit/192 kHz: decifratura, decodifica, bit-perfect | Ã¢Å“â€¦ **provato** (primo frammento) | `--probe` e `--play --exclusive` su id 268443097 |
+| Riordino di una playlist trascinando le canzoni, con autoscroll ai bordi: locali e dell’account (ordine salvato sui server Apple con la stessa chiamata `PUT` del player web, `am-applemusic::playlist_edit::reorder_playlist`) | ✅ | `am-ui::track_drag` (6 test) + test GPU end-to-end; `am-db::move_playlist_item`; test HTTP del `PUT` di riordino |
 
 ## In corso
 
