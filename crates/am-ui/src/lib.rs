@@ -153,6 +153,7 @@ pub enum Repeat {
 #[derive(Debug, Clone)]
 pub enum Message {
     Navigate(Screen),
+
     Editor(local_editor::EditorMessage),
     Back,
     SearchChanged(String),
@@ -305,6 +306,18 @@ pub enum Message {
         playlist: i64,
         track: Box<Track>,
     },
+    /// Uploads a local track's file into the cloud library and, when the
+    /// upload lands, adds it to the account playlist named here.
+    UploadToCloudThenAdd {
+        playlist: Option<String>,
+        track: Box<Track>,
+    },
+    TrackUploadFinished {
+        id: String,
+        playlist: Option<String>,
+        track: Box<Track>,
+        result: Result<(), String>,
+    },
     PlaylistEdit(playlist_edit::PlaylistEdit),
 }
 
@@ -337,6 +350,15 @@ pub struct LibrarySnapshot {
 
 /// Failed tracks skipped in a row before playback stops.
 const MAX_CONSECUTIVE_SKIPS: u32 = 3;
+
+/// State of a local track whose file is being loaded in the cloud library.
+#[derive(Debug, Clone, Copy)]
+enum UploadPhase {
+    /// The Genius Fiber conversation is running.
+    Running,
+    /// The server took the track in; the checkmark stays a few seconds.
+    Done(std::time::Instant),
+}
 
 pub struct App {
     home: home::Home,
@@ -402,6 +424,7 @@ pub struct App {
     pending_2fa: Option<am_auth::PendingTwoFactor>,
     /// Store session returned by the password sign-in, persisted with the catalog session.
     pending_store: Option<am_auth::store::StoreSession>,
+    pending_store_windows: Option<am_auth::store::StoreSession>,
     account_busy: bool,
     account_note: Option<String>,
     folder_input: String,
@@ -412,6 +435,8 @@ pub struct App {
     /// Recently played tracks, newest first.
     played: Vec<Track>,
     local_playlists: Vec<am_db::Playlist>,
+    /// Local tracks on their way to (or just arrived in) the cloud library.
+    uploads: std::collections::HashMap<String, UploadPhase>,
     local_covers: HashMap<i64, Artwork>,
     local_editor: local_editor::LocalEditor,
     playlist_name: String,
@@ -478,6 +503,7 @@ impl App {
             login_code: String::new(),
             pending_2fa: None,
             pending_store: None,
+            pending_store_windows: None,
             account_busy: false,
             account_note: None,
             folder_input: String::new(),
@@ -486,6 +512,7 @@ impl App {
             favourite_ids: HashSet::new(),
             played: Vec::new(),
             local_playlists: Vec::new(),
+            uploads: std::collections::HashMap::new(),
             local_covers: HashMap::new(),
             local_editor: Default::default(),
             playlist_name: String::new(),
@@ -580,6 +607,77 @@ impl App {
             }
             Message::Back => self.back(),
             Message::Editor(message) => return self.update_local_editor(message),
+
+            Message::UploadToCloudThenAdd { playlist, track } => {
+                self.uploads.insert(track.id.0.clone(), UploadPhase::Running);
+                self.status = Some(format!(
+                    "Carico «{}» nella libreria cloud…",
+                    track.title
+                ));
+                let catalog = self.services.catalog.clone_refs();
+                let data_dir = self.services.paths.data_dir.clone();
+                let local_id = track.id.0.clone();
+                return Task::perform(
+                    async move {
+                        // Il gemello restituito ha l'id di libreria (`i.…`)
+                        // quando Apple ha già preso il brano.
+                        match catalog.upload_track_to_cloud(&track, &data_dir).await {
+                            Ok(cloud) => (Box::new(cloud), playlist, Ok(())),
+                            Err(error) => (track, playlist, Err(error.to_string())),
+                        }
+                    },
+                    |(track, playlist, result)| Message::TrackUploadFinished {
+                        id: local_id,
+                        playlist,
+                        track,
+                        result,
+                    },
+                );
+            }
+            Message::TrackUploadFinished {
+                id,
+                playlist,
+                track,
+                result,
+            } => {
+                match result {
+                    Ok(()) => {
+                        // Un gemello con id di libreria (`i.…`) significa che
+                        // Apple ha già il brano: si comporta come un normale.
+                        let cloud_twin = track.id.0 != id;
+                        self.uploads
+                            .insert(id.clone(), UploadPhase::Done(std::time::Instant::now()));
+                        self.status = Some(if cloud_twin {
+                            match &playlist {
+                                Some(name) => format!(
+                                    "«{}» è nella libreria cloud e in «{}»",
+                                    track.title, name
+                                ),
+                                None => format!(
+                                    "«{}» è nella libreria cloud: trattato come un brano normale",
+                                    track.title
+                                ),
+                            }
+                        } else {
+                            format!(
+                                "«{}» inviato: sarà tra i Brani libreria quando Apple avrà finito di elaborarlo",
+                                track.title
+                            )
+                        });
+                        if let Some(playlist) = playlist {
+                            if cloud_twin {
+                                return self.update_playlist_edit(
+                                    playlist_edit::PlaylistEdit::AddToAccount { playlist, track },
+                                );
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.uploads.remove(&id);
+                        self.error = Some(error);
+                    }
+                }
+            }
             Message::PlaylistEdit(message) => return self.update_playlist_edit(message),
             message @ (Message::LoadCollections
             | Message::CollectionsLoaded(_)
@@ -1303,11 +1401,14 @@ impl App {
                     self.error = Some("incolla il valore del cookie media-user-token".into());
                     return Task::none();
                 }
+                let data_dir = self.services.paths.data_dir.clone();
                 let pending_store = self.pending_store.clone();
+                let pending_store_windows = self.pending_store_windows.clone();
                 let config = self.config();
                 let storefront = self.services.storefront.lock().clone();
                 let store = self.services.session.clone();
                 let previous_store = store.load().and_then(|session| session.store);
+                let previous_windows = store.load().and_then(|session| session.store_windows);
                 let language = config.apple_music.language.clone();
                 self.account_busy = true;
                 self.account_note = Some("accesso in corso…".into());
@@ -1348,7 +1449,29 @@ impl App {
                         );
                         session.storefront = Some(info.storefront.clone());
                         session.store = pending_store.or(previous_store);
+                        // La sessione Windows coniata al login (cookie MZFinance)
+                        // e' quella che enable/cloud-info e l'upload richiedono.
+                        session.store_windows = pending_store_windows.or(previous_windows);
                         store.save(&session).map_err(|e| e.to_string())?;
+
+                        // Rinnova la sessione store Windows solo quando il
+                        // login non l'ha gia' coniata coi cookie; un fallimento
+                        // non blocca l'accesso.
+                        let windows_ready = session
+                            .store_windows
+                            .as_ref()
+                            .map(|w| !w.cookie.as_deref().unwrap_or("").is_empty())
+                            .unwrap_or(false);
+                        if !windows_ready {
+                            if let Err(error) =
+                                am_cloudsync::refresh_saved_session(&data_dir).await
+                            {
+                                tracing::warn!(
+                                    %error,
+                                    "refresh sessione store Windows non riuscito"
+                                );
+                            }
+                        }
 
                         Ok::<Box<ConnectedAccount>, String>(Box::new(ConnectedAccount {
                             client: Some(Arc::new(client)),
@@ -1408,6 +1531,7 @@ impl App {
                     return Task::none();
                 }
                 self.account_busy = true;
+                tracing::info!(email = %email, "tentativo di login in corso");
                 let data_dir = self.services.paths.data_dir.clone();
                 let storefront = self.services.storefront.lock().clone();
                 let language = self.config().apple_music.language;
@@ -1441,6 +1565,7 @@ impl App {
                             .store_warning
                             .map(|warning| format!("Accesso riuscito, ma {warning}"));
                         self.pending_store = signed.store;
+                        self.pending_store_windows = signed.store_windows;
                         self.cookie_input = signed.media_user_token;
                         return Task::done(Message::ConnectAccount);
                     }
@@ -1879,6 +2004,17 @@ impl App {
 
     pub(crate) fn library(&self) -> &LibrarySnapshot {
         &self.library
+    }
+
+    /// The upload badge a row of `id` shows now, if any.
+    pub(crate) fn upload_badge(&self, id: &str) -> Option<widgets::UploadBadge> {
+        match self.uploads.get(id)? {
+            UploadPhase::Running => Some(widgets::UploadBadge::Uploading),
+            UploadPhase::Done(at) => {
+                let fresh = at.elapsed() < std::time::Duration::from_secs(5);
+                fresh.then_some(widgets::UploadBadge::Done)
+            }
+        }
     }
 
     pub(crate) fn results(&self) -> Option<&SearchResults> {

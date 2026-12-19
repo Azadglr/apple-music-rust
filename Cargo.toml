@@ -12,6 +12,7 @@ members = [
     "crates/am-automix",
     "crates/am-applemusic",
     "crates/am-auth",
+    "crates/am-cloudsync",
     "crates/am-catalog",
     "crates/am-local",
     "crates/am-meta",
@@ -38,6 +39,7 @@ am-audio = { path = "crates/am-audio" }
 am-analysis = { path = "crates/am-analysis" }
 am-automix = { path = "crates/am-automix" }
 am-applemusic = { path = "crates/am-applemusic" }
+am-cloudsync = { path = "crates/am-cloudsync" }
 am-auth = { path = "crates/am-auth" }
 am-catalog = { path = "crates/am-catalog" }
 am-local = { path = "crates/am-local" }
@@ -71,6 +73,7 @@ rustfft = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
+flate2 = "1.0"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "chrono", "macros"] }
 libsqlite3-sys = { version = "0.30", features = ["bundled"] }
 symphonia = { version = "0.5", features = ["all"] }

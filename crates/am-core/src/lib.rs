@@ -75,6 +75,8 @@ pub enum Codec {
     Ac3,
     /// Dolby Digital Plus (possibly with Atmos metadata).
     Ec3,
+    /// MPEG audio (the format of many uploads to the iCloud library).
+    Mp3,
     /// Uncompressed integer PCM (WAV/AIFF) and float PCM.
     Pcm,
     /// Ogg Vorbis.
@@ -94,6 +96,7 @@ impl Codec {
             Codec::Flac => "flac",
             Codec::Alac => "alac",
             Codec::Aac => "aac",
+            Codec::Mp3 => "mp3",
             Codec::Ac3 => "ac3",
             Codec::Ec3 => "ec3",
             Codec::Pcm => "pcm",

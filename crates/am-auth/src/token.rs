@@ -330,6 +330,54 @@ pub async fn fast_exchange_with_jar(
     store: &crate::adi::State,
     now: u64,
 ) -> Result<StoreLogin, AuthError> {
+    let mut session =
+        windows_store_login(http, jar, email, guid, pet, dsid, device, store, now).await?;
+    let media = media_token(
+        http,
+        Some(jar),
+        guid,
+        &session.password_token,
+        &session.dsid,
+        assertion,
+        Some(&session.storefront),
+        device,
+        store,
+        now,
+        true,
+    )
+    .await?;
+    // Aggiorna il cookie dopo il canale play (createMusicToken emette i suoi).
+    if let Ok(url) = reqwest::Url::parse("https://play.itunes.apple.com/") {
+        session.cookie = jar
+            .cookies(&url)
+            .and_then(|value| value.to_str().ok().map(|text| text.to_string()));
+    }
+    Ok(StoreLogin {
+        token: StoreToken {
+            token: media,
+            storefront: Some(session.storefront.clone()),
+        },
+        store: session,
+    })
+}
+
+/// Solo il login store Windows (fast endpoint con PET): nessun media token.
+///
+/// Produce la `StoreSession` fresca (`passwordToken` di canale Windows, cookie
+/// dello store, PET e Apple ID memorizzati per i refresh successivi). È il
+/// pezzo riusabile per rinnovare la sessione store senza ripetere la sign-in.
+#[allow(clippy::too_many_arguments)]
+pub async fn windows_store_login(
+    http: &reqwest::Client,
+    jar: &reqwest::cookie::Jar,
+    email: &str,
+    guid: &str,
+    pet: &str,
+    dsid: &str,
+    device: &crate::adi::State,
+    store: &crate::adi::State,
+    now: u64,
+) -> Result<crate::store::StoreSession, AuthError> {
     let payload = fast_body(email, pet, guid);
     let mut headers = reqwest::header::HeaderMap::new();
     put_header(
@@ -434,34 +482,49 @@ pub async fn fast_exchange_with_jar(
         .map(|value| value.to_string())
         .or_else(|| any_field(&text, "storefront"))
         .unwrap_or_else(|| "143441".to_string());
-    let media = media_token(
-        http,
-        Some(jar),
-        guid,
-        &password_token,
-        &account_dsid,
-        assertion,
-        Some(&storefront),
-        device,
-        store,
-        now,
-        true,
+    // La sessione MZFinance viaggia nei cookie (`mz_at_ssl-<dsid>`, `itspod`,
+    // `X-Dsid`, …): senza di loro buy.itunes risponde "Sign-in required" al
+    // saga. Il fast li mette nel jar per i domini *.itunes.apple.com; il
+    // header `X-Apple-Set-User-Cookie` può portarne altri.
+    let jar_cookie = |url: &str| -> Option<String> {
+        reqwest::Url::parse(url)
+            .ok()
+            .and_then(|url| jar.cookies(&url))
+            .and_then(|value| value.to_str().ok().map(|text| text.to_string()))
+    };
+    let mut cookie = String::new();
+    for host in [
+        "https://buy.itunes.apple.com/",
+        "https://auth.itunes.apple.com/",
+        "https://play.itunes.apple.com/",
+    ] {
+        if let Some(part) = jar_cookie(host) {
+            if !part.is_empty() {
+                if !cookie.is_empty() {
+                    cookie.push_str("; ");
+                }
+                cookie.push_str(&part);
+            }
+        }
+    }
+    if let Some(set_user) = response_headers
+        .get("x-apple-set-user-cookie")
+        .and_then(|value| value.to_str().ok())
+    {
+        if !set_user.is_empty() {
+            if !cookie.is_empty() {
+                cookie.push_str("; ");
+            }
+            cookie.push_str(set_user);
+        }
+    }
+    Ok(
+        StoreSession::new(guid, account_dsid, password_token, storefront)
+            .with_cookie(cookie)
+            .with_windows(true)
+            .with_pet(pet)
+            .with_apple_id(email),
     )
-    .await?;
-    let cookie = reqwest::Url::parse("https://play.itunes.apple.com/")
-        .ok()
-        .and_then(|url| jar.cookies(&url))
-        .and_then(|value| value.to_str().ok().map(|text| text.to_string()));
-    let store_session = StoreSession::new(guid, account_dsid, password_token, storefront.clone())
-        .with_cookie(cookie.unwrap_or_default())
-        .with_windows(true);
-    Ok(StoreLogin {
-        token: StoreToken {
-            token: media,
-            storefront: Some(storefront),
-        },
-        store: store_session,
-    })
 }
 
 #[allow(clippy::too_many_arguments)]

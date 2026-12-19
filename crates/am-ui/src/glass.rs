@@ -1114,6 +1114,7 @@ impl GlassApp {
                 duration: &duration,
                 info: &track.info,
                 audio,
+                upload: app.upload_badge(&track.id.0),
             };
             // The row stays in its place, faded, while its copy is carried.
             let carried = self
@@ -1318,6 +1319,7 @@ impl GlassApp {
             duration: &duration,
             info: &track.info,
             audio,
+            upload: app.upload_badge(&track.id.0),
         };
         let image = self.listed_artwork(track.artwork.as_ref());
         let dark = app.dark;

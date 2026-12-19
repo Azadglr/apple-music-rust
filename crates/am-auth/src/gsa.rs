@@ -621,10 +621,18 @@ pub async fn sign_in(
         "complete",
     )
     .await?;
+    let answer = Answer::with_response(&body, &Default::default(), status);
+    if status == 409 {
+        // Verifica in due passaggi: il 409 porta comunque lo `spd` cifrato con la
+        // chiave SRP, dentro cui viaggiano `adsid` e `GsIdmsToken` — servono a
+        // coniare il token d'identità per validare il codice a sei cifre.
+        tracing::info!(au = ?answer.au(), "GSA chiede la verifica in due passaggi");
+        let session = session_from(&answer, &proof.session_key)?;
+        return Ok(Complete { answer, session });
+    }
     if status != 200 {
         return Err(frontend_refusal(status, "complete", &body));
     }
-    let answer = Answer::with_response(&body, &Default::default(), status);
     let session = session_from(&answer, &proof.session_key)?;
     Ok(Complete { answer, session })
 }

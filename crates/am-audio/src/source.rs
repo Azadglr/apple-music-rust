@@ -292,6 +292,9 @@ fn codec_from_symphonia(codec: symphonia::core::codecs::CodecType) -> Option<Cod
         Some(Codec::Alac)
     } else if codec == sc::CODEC_TYPE_AAC {
         Some(Codec::Aac)
+    } else if codec == sc::CODEC_TYPE_MP3 {
+        // An upload kept in the iCloud library as the file the user sent.
+        Some(Codec::Mp3)
     } else if codec == sc::CODEC_TYPE_EAC3 {
         Some(Codec::Ec3)
     } else if codec == sc::CODEC_TYPE_VORBIS {
@@ -304,6 +307,12 @@ fn codec_from_symphonia(codec: symphonia::core::codecs::CodecType) -> Option<Cod
         || codec == sc::CODEC_TYPE_PCM_S32LE
         || codec == sc::CODEC_TYPE_PCM_F32LE
         || codec == sc::CODEC_TYPE_PCM_F64LE
+        // AIFF keeps the bytes of a sample big-endian.
+        || codec == sc::CODEC_TYPE_PCM_S16BE
+        || codec == sc::CODEC_TYPE_PCM_S24BE
+        || codec == sc::CODEC_TYPE_PCM_S32BE
+        || codec == sc::CODEC_TYPE_PCM_F32BE
+        || codec == sc::CODEC_TYPE_PCM_F64BE
     {
         Some(Codec::Pcm)
     } else {
@@ -381,6 +390,61 @@ fn describe_probe(e: symphonia::core::errors::Error) -> String {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// The bytes of a file as a progressive stream, the way an upload kept in
+    /// the iCloud library arrives: without seeking and without a known length.
+    struct Bytes(std::io::Cursor<Vec<u8>>);
+
+    impl std::io::Read for Bytes {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(out)
+        }
+    }
+
+    impl std::io::Seek for Bytes {
+        fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    impl symphonia::core::io::MediaSource for Bytes {
+        fn is_seekable(&self) -> bool {
+            false
+        }
+
+        fn byte_len(&self) -> Option<u64> {
+            None
+        }
+    }
+
+    /// A custom upload kept as the plain file the user sent (an MP3 here)
+    /// must decode from the progressive stream even with a hint that names
+    /// another codec: the real headers win.
+    #[test]
+    fn an_upload_mp3_decodes_as_a_stream() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/assets/upload.mp3");
+        let bytes = std::fs::read(&path).expect("fixture");
+        let hint = SourceHint {
+            codec: Codec::Aac,
+            sample_kind: SampleKind::S16,
+            sample_rate: 44_100,
+            channels: ChannelLayout::Stereo,
+        };
+        let mut source = FileTrackSource::from_media_source(
+            Box::new(Bytes(std::io::Cursor::new(bytes))),
+            "upload.mp3",
+            Some(hint),
+            None,
+        )
+        .expect("the mp3 is probed and opened");
+        let quality = TrackSource::quality(&source);
+        assert_eq!(quality.codec, Codec::Mp3);
+        assert_eq!(quality.sample_rate, 44_100);
+        assert_eq!(quality.channels, ChannelLayout::Stereo);
+        let mut buffer = vec![0u8; 4096];
+        let read = TrackSource::read(&mut source, &mut buffer).expect("decoded samples");
+        assert!(read > 0, "an mp3 stream hands out samples");
+    }
 
     /// A 32 bit decoder buffer must come out as three byte samples when 24 bit is asked.
     #[test]

@@ -293,6 +293,103 @@ impl Catalog {
         Ok(apple.add_playlist_track(playlist, id).await?)
     }
 
+    /// Appends a track to one of the account's playlists. Only a song
+    /// Apple's library already keeps enters one: catalog and library songs
+    /// go in by their own id, while a track of this computer first has to
+    /// be loaded in the cloud library (the direct upload of the app).
+    pub async fn add_track_to_apple_playlist(
+        &self,
+        playlist: &str,
+        track: &Track,
+    ) -> Result<(), CatalogError> {
+        if local_row(&track.id.0).is_some() {
+            return Err(CatalogError::NotFound(format!(
+                "{} — {}: il brano è solo su questo computer e non può ancora entrare in una playlist Apple: caricalo prima nella libreria cloud, poi aggiungilo dai Brani libreria",
+                track.artist, track.title
+            )));
+        }
+        self.add_to_apple_playlist(playlist, &track.id.0).await
+    }
+
+    /// Uploads the file of a local track straight into the account's cloud
+    /// library (the Genius Fiber / UCGovernor flow of the official client,
+    /// reversed in `re-am/findings-upload.md`) and waits until Apple's
+    /// library answers for it, so the song can join playlists and reorder
+    /// like every other track of the account.
+    ///
+    /// Returns the cloud twin of the track: a song with the library id
+    /// (`i.…`) once Apple has it, or the untouched local one when the
+    /// upload is queued but Apple has not listed the song yet.
+    /// Cerca nella libreria cloud il gemello del brano locale (titolo e
+    /// artista uguali, ignorando il caso): quando c'è, il brano è già
+    /// su Apple e non va caricato di nuovo.
+    async fn find_cloud_twin(
+        apple: &std::sync::Arc<AppleClient>,
+        title: &str,
+        artist: &str,
+    ) -> Option<Track> {
+        let songs = apple.library_songs(100, 0).await.ok()?;
+        songs
+            .data
+            .iter()
+            .map(|song| song.to_track())
+            .find(|candidate| {
+                candidate.title.eq_ignore_ascii_case(title)
+                    && candidate.artist.eq_ignore_ascii_case(artist)
+            })
+    }
+
+    pub async fn upload_track_to_cloud(
+        &self,
+        track: &Track,
+        data_dir: &std::path::Path,
+    ) -> Result<Track, CatalogError> {
+        let row_id = local_row(&track.id.0).ok_or_else(|| {
+            CatalogError::NotFound("il brano non è un brano locale".into())
+        })?;
+        let row = self
+            .db
+            .list_local_tracks()
+            .await?
+            .into_iter()
+            .find(|r| r.id == row_id)
+            .ok_or_else(|| CatalogError::NotFound(format!("local:{row_id}")))?;
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        // Già in libreria (upload precedenti): niente nuovo upload, si
+        // aggiunge direttamente il gemello, come per un brano normale.
+        if let Some(twin) = Self::find_cloud_twin(&apple, &row.title, &row.artist).await {
+            tracing::info!(title = %row.title, "brano già in libreria cloud: niente nuovo upload");
+            return Ok(twin);
+        }
+        let upload = am_cloudsync::upload::TrackUpload {
+            persistent_id: track.id.0.clone(),
+            title: row.title.clone(),
+            artist: row.artist.clone(),
+            album: row.album.clone(),
+            duration_ms: row.duration_ms.unwrap_or(track.duration_ms.unwrap_or(0)),
+            path: std::path::PathBuf::from(&row.path),
+        };
+        let outcome = am_cloudsync::upload::upload_track(data_dir, &upload)
+            .await
+            .map_err(|e| CatalogError::NotFound(format!("upload: {e}")))?;
+        if outcome.status != 0 {
+            return Err(CatalogError::NotFound(format!(
+                "upload rifiutato dal server (status {}): {}",
+                outcome.status, outcome.message
+            )));
+        }
+        // Apple impiega qualche secondo a rendere il brano visibile nella
+        // libreria: cerca il gemello nella lista dei brani libreria.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+        while std::time::Instant::now() < deadline {
+            if let Some(twin) = Self::find_cloud_twin(&apple, &row.title, &row.artist).await {
+                return Ok(twin);
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+        }
+        Ok(track.clone())
+    }
+
     /// Moves a song of one of the account's own playlists, saving the order
     /// on Apple's servers the way their web player does.
     pub async fn reorder_apple_playlist(

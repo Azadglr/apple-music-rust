@@ -155,6 +155,17 @@ pub struct TrackRow<'a> {
     pub info: &'a am_core::TrackInfo,
     /// The catalog badge, or the measured one of a local file.
     pub audio: Option<am_core::AudioBadge>,
+    /// Upload state of a local track on its way to the cloud library.
+    pub upload: Option<UploadBadge>,
+}
+
+/// The upload state of a local track, drawn where the duration sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadBadge {
+    /// The file is on its way to Apple's servers: a spinning arc.
+    Uploading,
+    /// Apple took the track in: a settled check.
+    Done,
 }
 
 /// Height of a track row: the cover plus a hair of air, as in Apple Music.
@@ -198,7 +209,9 @@ pub fn track_row(
 
     // Columns from the right: play, duration, format, genre.
     let mut right = response.rect.max.x - 42.0;
-    if !row.duration.is_empty() {
+    if let Some(upload) = row.upload {
+        draw_upload_badge(ui, vec2(right - 18.0, top + 24.0), upload);
+    } else if !row.duration.is_empty() {
         let layout = ui.layout_text(row.duration, &TextStyle::new(13.0));
         ui.painter()
             .text(vec2(right - layout.size.x, top + 16.0), &layout, secondary);
@@ -462,4 +475,39 @@ pub fn section_title(ui: &mut Ui, title: &str, dark: bool) {
         colors::label(dark),
     );
     ui.space(spacing::MD);
+}
+
+/// The two states of an upload, drawn Apple's way: a spinning arc while the
+/// file is in flight, a filled check when the cloud library has taken it.
+fn draw_upload_badge(ui: &mut Ui, center: Vec2, upload: UploadBadge) {
+    let accent = crate::song_tone::accent(colors::SYSTEM_BLUE);
+    match upload {
+        UploadBadge::Uploading => {
+            // The arc turns once a second, its tail fading out like the
+            // iOS activity spinner.
+            let t = ui.ctx.time as f32;
+            let phase = t.fract() * std::f32::consts::TAU;
+            ui.painter().arc(
+                center,
+                6.5,
+                2.0,
+                phase,
+                std::f32::consts::TAU * 0.72,
+                accent.alpha(0.10),
+                accent,
+            );
+            ui.ctx.request_repaint();
+        }
+        UploadBadge::Done => {
+            let size = 14.0;
+            let rect = Rect::from_center_size(center, Vec2::splat(size));
+            ui.painter().fill(rect, Corner::Radius(size / 2.0), accent);
+            // The check: two strokes meeting at the lower third.
+            let left = vec2(center.x - 3.2, center.y + 0.2);
+            let mid = vec2(center.x - 0.8, center.y + 2.8);
+            let tip = vec2(center.x + 3.6, center.y - 2.4);
+            ui.painter().line(left, mid, 1.8, Color::WHITE);
+            ui.painter().line(mid, tip, 1.8, Color::WHITE);
+        }
+    }
 }

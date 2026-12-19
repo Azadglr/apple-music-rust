@@ -354,6 +354,24 @@ fn main() -> Result<()> {
     let (engine, events) = Engine::spawn(engine_config).context("cannot start the audio engine")?;
 
     let apple_slot = Arc::new(parking_lot::RwLock::new(apple));
+
+    // Rinnovo in background della sessione store Windows (canale MZFinance)
+    // dal PET salvato: non blocca l'avvio e non tocca `store` (FairPlay).
+    {
+        let data_dir = paths.data_dir.clone();
+        runtime.spawn(async move {
+            match am_cloudsync::refresh_saved_session(&data_dir).await {
+                Ok(Some(session)) => {
+                    tracing::info!("sessione store Windows rinnovata: {}", session.redacted())
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!("refresh sessione store Windows non riuscito: {error}")
+                }
+            }
+        });
+    }
+
     let ram_cache = Arc::new(am_applemusic::RamCachePolicy::new(
         config.apple_music.cache_track_in_ram,
     ));

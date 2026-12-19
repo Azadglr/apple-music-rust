@@ -62,7 +62,7 @@ impl App {
                 return Task::perform(
                     async move {
                         catalog
-                            .add_to_apple_playlist(&playlist, &track.id.0)
+                            .add_track_to_apple_playlist(&playlist, &track)
                             .await
                             .map(|()| format!("Aggiunto alla playlist: {}", track.title))
                             .map_err(|e| e.to_string())

@@ -201,11 +201,10 @@ impl GlassApp {
             ui.ctx.set(choosing, false);
             ui.ctx.request_repaint();
         }
-        let account: Vec<&am_core::Playlist> = if am_catalog::local_row(&track.id.0).is_some() {
-            Vec::new()
-        } else {
-            app.playlists.iter().filter(|p| p.editable).collect()
-        };
+        // The account's playlists host every song: a track of this computer
+        // joins one by being uploaded to the cloud library on the way in.
+        let account: Vec<&am_core::Playlist> =
+            app.playlists.iter().filter(|p| p.editable).collect();
         let rows = app.local_playlists.len() + account.len();
         // Past eight playlists the list scrolls, so the menu stays on screen.
         let height = rows.min(8) as f32 * 38.0;
@@ -224,13 +223,24 @@ impl GlassApp {
                             ui.ctx.set_popup(menu, false);
                         }
                     }
+                    // A song of this computer is uploaded to the cloud
+                    // library first: Apple's playlists take only the songs
+                    // their library keeps. A song of Apple goes in directly.
+                    let local = am_catalog::local_row(&track.id.0).is_some();
                     for playlist in account {
                         let name = widgets::fitted(&playlist.name, 200.0, 17.0);
                         if ui.add(MenuItem::new(&name).icon(Icon::Heart)).clicked() {
-                            self.send(Message::PlaylistEdit(PlaylistEdit::AddToAccount {
-                                playlist: playlist.id.0.clone(),
-                                track: Box::new(track.clone()),
-                            }));
+                            if local {
+                                self.send(Message::UploadToCloudThenAdd {
+                                    playlist: Some(playlist.id.0.clone()),
+                                    track: Box::new(track.clone()),
+                                });
+                            } else {
+                                self.send(Message::PlaylistEdit(PlaylistEdit::AddToAccount {
+                                    playlist: playlist.id.0.clone(),
+                                    track: Box::new(track.clone()),
+                                }));
+                            }
                             ui.ctx.set_popup(menu, false);
                         }
                     }

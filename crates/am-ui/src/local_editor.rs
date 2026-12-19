@@ -247,9 +247,47 @@ impl App {
                 );
             }
             EditorMessage::Saved(Ok(())) => {
+                // Solo un brano nuovo entra nel cloud: la modifica di uno
+                // già caricato non ripete l'upload.
+                let fresh = !self.local_editor.editing;
+                let saved_path = self.local_editor.audio.clone();
+                let connected = self.services.apple.read().is_some();
                 self.local_editor = LocalEditor::default();
                 self.status = Some("Brano salvato nella libreria".into());
                 let open = self.navigate(Screen::Songs);
+                if fresh && connected && !saved_path.is_empty() {
+                    let db = self.services.catalog.db().clone();
+                    let catalog = self.services.catalog.clone_refs();
+                    let find = Task::perform(
+                        async move {
+                            let rows = db
+                                .list_local_tracks()
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            let row = rows
+                                .into_iter()
+                                .find(|r| r.path == saved_path)
+                                .ok_or_else(|| "brano non trovato".to_string())?;
+                            let id = format!("local:{}", row.id);
+                            let tracks = catalog
+                                .local_tracks()
+                                .await
+                                .map_err(|e| e.to_string())?;
+                            tracks
+                                .into_iter()
+                                .find(|t| t.id.0 == id)
+                                .ok_or_else(|| "brano non trovato".to_string())
+                        },
+                        |found| match found {
+                            Ok(track) => Message::UploadToCloudThenAdd {
+                                playlist: None,
+                                track: Box::new(track),
+                            },
+                            Err(error) => Message::Scanned(Err(error)),
+                        },
+                    );
+                    return Task::batch([open, Task::done(Message::RefreshLibrary), find]);
+                }
                 return Task::batch([open, Task::done(Message::RefreshLibrary)]);
             }
             EditorMessage::Saved(Err(error)) => self.error = Some(error),

@@ -28,6 +28,10 @@ pub struct Session {
     /// Store session used for native FairPlay key requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store: Option<am_auth::store::StoreSession>,
+    /// Store session di canale **Windows** (rinnovata dal PET): serve solo alle
+    /// richieste MZFinance di `buy.itunes.apple.com` (cloud library/upload).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_windows: Option<am_auth::store::StoreSession>,
 }
 
 impl Session {
@@ -43,6 +47,7 @@ impl Session {
             user_token: user_token.into(),
             storefront: None,
             store: None,
+            store_windows: None,
         }
     }
 

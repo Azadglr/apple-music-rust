@@ -42,7 +42,8 @@ cosa ÃƒÂ¨ in corso, cosa manca, cosa ÃƒÂ¨ rotto e cosa non ÃƒÂ¨ veri
 | Percorso completo locale: import Ã¢â€ â€™ database Ã¢â€ â€™ catalogo Ã¢â€ â€™ motore Ã¢â€ â€™ riproduzione | Ã¢Å“â€¦ | `am-tests` |
 | Login account: cookie, validazione, sessione su disco, schermata Account | Ã¢Å“â€¦ **provato con account reale** | `--login` ha risposto Ã‚Â«Accesso riuscito. Storefront: itÃ‚Â» |
 | Sonda end-to-end: decifratura, decodifica, formato misurato, RMS | Ã¢Å“â€¦ **OK su brano reale** | `--probe 1699712644`: 98.298 frame, RMS Ã¢Ë†â€™7 dBFS, formato conservato |
-| Riproduzione sul motore reale | Ã¢Å“â€¦ | `--play` con `--exclusive`: posizione avanti a velocitÃƒÂ  corretta |
+| Brani della libreria cloud Apple (compresi i custom caricati dal client originale o da iTunes): aggiunta alle playlist dell’account direttamente per ID, senza corrispondenze (`i.` → `library-songs`, resto → `songs`) | ✅ | `am-catalog::add_track_to_apple_playlist`; `am-applemusic::Client::add_playlist_track` + test
+| Upload di brani locali nella libreria Apple via ponte iTunes (l’API pubblica non offre upload; il client originale usa un canale privato): voce di menu «Carica nella libreria Apple…», richiede iTunes installato con iTunes Match; installazione guidata via winget dal menu | ✅ | `am-catalog::send_file_to_itunes` (COM `iTunes.Application`, attende il completamento) + `install_itunes`/`itunes_installed` (winget `Apple.iTunes`); `am-ui` menu brano locale
 | Percorso bit-perfect (24-bit/48 kHz, WASAPI esclusivo) | Ã¢Å“â€¦ **verdetto del motore: bit-perfect** | `--play --exclusive` |
 | Copertura dell'intero brano | Ã¢Å¡Â Ã¯Â¸Â solo col wrapper | `--probe --seconds 20` segnala la copertura parziale senza |
 | Due entry `stsd` e indice `tfhd` | Ã¢Å“â€¦ | file decifrato decodificato da ffmpeg senza errori |
@@ -70,7 +71,23 @@ cosa ÃƒÂ¨ in corso, cosa manca, cosa ÃƒÂ¨ rotto e cosa non ÃƒÂ¨ veri
 | Apertura di file lossless senza larghezza dichiarata | Ã¢Å“â€¦ | ALAC/FLAC Ã¢â€ â€™ S24, canali sconosciuti Ã¢â€ â€™ stereo |
 | Badge di qualitÃƒÂ  nei risultati di ricerca (misurata dal manifest) | Ã¢Å“â€¦ | `--scan` usa la stessa sonda |
 | Hi-Res 24-bit/192 kHz: decifratura, decodifica, bit-perfect | Ã¢Å“â€¦ **provato** (primo frammento) | `--probe` e `--play --exclusive` su id 268443097 |
+| Brani custom del cloud Apple (upload senza gemello di catalogo, MP3/AIFF) riprodotti: `Codec::Mp3` + PCM big-endian nel decodatore, asset di libreria via webPlayback | ✅ | fixture MP3 decodificata in test (`am-audio::source::an_upload_mp3_decodes_as_a_stream`) |
+| Brani locali aggiungibili alle playlist dell’account: match con la copia in libreria Apple (nome, artista, durata ±3 s) e aggiunta della copia (`library_song_search`) | ✅ | `am-catalog::match_library_song` (2 test); l’upload di nuovi file non ha API pubblica |
+
 | Riordino di una playlist trascinando le canzoni, con autoscroll ai bordi: locali e dell’account (ordine salvato sui server Apple con la stessa chiamata `PUT` del player web, `am-applemusic::playlist_edit::reorder_playlist`) | ✅ | `am-ui::track_drag` (6 test) + test GPU end-to-end; `am-db::move_playlist_item`; test HTTP del `PUT` di riordino |
+
+- **Upload della libreria ai server Apple (Genius Fiber / UCGovernor), crate `am-cloudsync`.**
+  Reverse engineering di AMPLibraryAgent.exe per la prima metà del protocollo,
+  validato live: il crate parla con `genius-3.itunes.apple.com` e riceve risposte
+  di protocollo da `requestLibraryUpdate` (stati osservati 4100 -> 4002 -> 4007).
+  Chiavi esatte del body estratte dal binario (`cuid`, `itunes-version`
+  "1.7.3.57", `itunes-platform" "Windows", `itunes-match-protocol-version` 16,
+  `troveid`, `num-tracks`, ...); bag versionato `ix=6` parsato (654 chiavi);
+  header anisette e SAP riusati da `am-auth` cosi come sono (nessun componente
+  Windows-only: portabilita Linux preservata). Mancano: il CUID/TID assegnato
+  dal server (dizionario `cloud-info`), il work loop di upload (stati 10-0x14),
+  la fase fingerprint/SIM. Registro dettagliato in `re-am/findings-upload.md`
+  (scratch Vibe).
 
 ## In corso
 

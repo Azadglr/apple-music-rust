@@ -862,7 +862,8 @@ pub enum Platform {
 impl Platform {
     fn device_type(self) -> u32 {
         match self {
-            Platform::Windows => 1,
+            // Il blob SAP del client Windows reale (catture) ha device_type=2.
+            Platform::Windows => 2,
             Platform::Android => 66,
         }
     }

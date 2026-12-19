@@ -1,102 +1,44 @@
-//! Captures a SAP setup reply so both implementations can decode the same bytes.
+//! Probe: apre una sessione SAP e stampa struttura del blob + firma di prova.
 
-use am_auth::sap;
+use am_auth::sap::{self, Platform};
+
+fn http_client() -> anyhow::Result<reqwest::Client> {
+    let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
+    Ok(reqwest::Client::builder()
+        .cookie_provider(jar)
+        .danger_accept_invalid_certs(true)
+        .build()?)
+}
+
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    if std::env::args().any(|a| a == "decode-only") {
-        let reply = std::fs::read("D:/DeepSeek/tools/reply.bin")?;
-        let entropy_vec = std::fs::read("D:/DeepSeek/tools/entropy.bin")?;
-        let mut entropy = [0u8; 104];
-        entropy.copy_from_slice(&entropy_vec);
-        match sap::decode_reply(&reply, &entropy) {
-            Ok((mac, key)) => {
-                println!("mac {}", hex(&mac));
-                println!("key {}", hex(&key));
-            }
-            Err(error) => println!("errore decodifica: {error}"),
-        }
-        return Ok(());
-    }
-    let http = reqwest::Client::new();
-    let body = http
-        .get("https://s.mzstatic.com/sap/setupCert.plist")
-        .send()
-        .await?
-        .text()
-        .await?;
-    let start = body.find("<data>").expect("data") + 6;
-    let end = body[start..].find("</data>").expect("end") + start;
-    use base64::Engine as _;
-    let engine = base64::engine::general_purpose::STANDARD;
-    let container = engine.decode(body[start..end].trim().replace(char::is_whitespace, ""))?;
-    let (modulus, identifier) = sap::certificate_parameters(&container)?;
-    let mut entropy = [0u8; 104];
-    for (index, slot) in entropy.iter_mut().enumerate() {
-        *slot = index as u8;
-    }
-    let packet = sap::request_packet(&modulus, &identifier, &entropy)?;
-    let request = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\
-<key>sign-sap-setup-buffer</key><data>{}</data></dict></plist>",
-        engine.encode(&packet)
-    );
-    let response = http
-        .post("https://fpinit.itunes.apple.com/v1/signSapSetup/legacy")
-        .header("Content-Type", "application/x-plist")
-        .header("X-Apple-Client-Application", "com.apple.AMPLibraryAgent")
-        .body(request)
-        .send()
-        .await?;
-    println!("setup {}", response.status());
-    let text = response.text().await?;
-    let start = text.find("<data>").expect("reply data") + 6;
-    let end = text[start..].find("</data>").expect("reply end") + start;
-    let reply = engine.decode(text[start..end].trim().replace(char::is_whitespace, ""))?;
-    std::fs::write("D:/DeepSeek/tools/reply.bin", &reply)?;
-    std::fs::write("D:/DeepSeek/tools/entropy.bin", entropy)?;
-    std::fs::write("D:/DeepSeek/tools/cert.bin", &container)?;
-    println!("reply {} byte", reply.len());
-    let entropy: [u8; 104] = pathlib_entropy(&entropy);
+    let http = http_client()?;
+    let headers: Vec<(String, String)> = vec![];
+    let session = sap::open_platform(
+        &http,
+        "https://s.mzstatic.com/sap/setupCert.plist",
+        "https://fpinit.itunes.apple.com/v1/signSapSetup",
+        Platform::Windows,
+        &headers,
+    )
+    .await?;
+    let body = b"<probe>hello</probe>";
+    let sig = session.sign(body)?;
+    println!("firma: {} byte", sig.len());
+    println!("head: {}", sig[..40].iter().map(|b| format!("{b:02x}")).collect::<String>());
+    let blen = u32::from_be_bytes([sig[33], sig[34], sig[35], sig[36]]) as usize;
+    println!("blob_len nel pacchetto: {blen}, resto: {}", sig.len() - 37);
     println!(
-        "staged {}",
-        sap::debug_staged(&reply)
+        "blob head: {}",
+        sig[37..57].iter().map(|b| format!("{b:02x}")).collect::<String>()
+    );
+    println!(
+        "tail pacchetto: {}",
+        sig[sig.len().saturating_sub(16)..]
             .iter()
             .map(|b| format!("{b:02x}"))
-            .collect::<Vec<_>>()
-            .join(" ")
+            .collect::<String>()
     );
-    if let Ok(material) = sap::debug_material(&reply, &entropy) {
-        std::fs::write("D:/DeepSeek/tools/material_rs.bin", &material).ok();
-    }
-    {
-        let key = &entropy[56..72];
-        let cipher = hex_bytes("8743b6528d143f85400caeeb345fcb9c");
-        println!("rs plain {}", hex(&sap::debug_decrypt(key, &cipher)));
-    }
-    match sap::decode_reply(&reply, &entropy) {
-        Ok((mac, key)) => {
-            println!("mac {}", hex(&mac));
-            println!("key {}", hex(&key));
-        }
-        Err(error) => println!("errore decodifica: {error}"),
-    }
     Ok(())
-}
-
-fn pathlib_entropy(bytes: &[u8]) -> [u8; 104] {
-    let mut out = [0u8; 104];
-    out.copy_from_slice(bytes);
-    out
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn hex_bytes(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-        .collect()
 }

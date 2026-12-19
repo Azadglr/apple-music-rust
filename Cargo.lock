@@ -212,6 +212,7 @@ dependencies = [
  "am-audio",
  "am-auth",
  "am-catalog",
+ "am-cloudsync",
  "am-config",
  "am-core",
  "am-db",
@@ -296,6 +297,7 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -314,10 +316,34 @@ name = "am-catalog"
 version = "0.1.0"
 dependencies = [
  "am-applemusic",
+ "am-cloudsync",
  "am-core",
  "am-db",
  "am-meta",
  "parking_lot",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "am-cloudsync"
+version = "0.1.0"
+dependencies = [
+ "am-applemusic",
+ "am-audio",
+ "am-auth",
+ "am-core",
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "flate2",
+ "md5",
+ "plist",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -451,6 +477,7 @@ dependencies = [
  "am-auth",
  "am-automix",
  "am-catalog",
+ "am-cloudsync",
  "am-config",
  "am-core",
  "am-db",
@@ -2498,6 +2525,12 @@ dependencies = [
  "cfg-if",
  "digest",
 ]
+
+[[package]]
+name = "md5"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "490cc448043f947bae3cbee9c203358d62dbee0db12107a74be5c30ccfd09771"
 
 [[package]]
 name = "memchr"

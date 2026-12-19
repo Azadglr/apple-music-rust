@@ -74,6 +74,9 @@ pub struct SignedIn {
     /// Store session for the FairPlay key endpoint. Present when the store login
     /// through the fast endpoint succeeded.
     pub store: Option<crate::store::StoreSession>,
+    /// Store session di canale Windows (MZFinance, cookie inclusi): coniata col
+    /// PET fresco del sign-in, serve a enable/cloud-info e all'upload.
+    pub store_windows: Option<crate::store::StoreSession>,
     /// Non-fatal note when a fallback sign-in path was used.
     pub store_warning: Option<String>,
 }
@@ -227,6 +230,7 @@ impl SignIn {
         let answer = complete.answer;
         let session = complete.session;
         if session.status_code == Some(409) || answer.hsc() == Some(409) {
+            tracing::info!(email = %self.email, "verifica in due passaggi richiesta: codice inviato ai dispositivi fidati");
             let adsid = session
                 .adsid
                 .clone()
@@ -331,15 +335,52 @@ impl SignIn {
             .clone()
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| guid.clone());
-        // Prefer the Android store channels: they produce the store session that
-        // createMusicToken and the FairPlay endpoint accept. The known-good paths
-        // are tried in order; the Windows fast flow remains a last fallback.
-        let (token, store, store_warning) = match token::exchange_with_jar(
+        // 1) Il client Windows conia la sessione store col PET fresco del
+        //    sign-in: è quella che enable/cloud-info e l'upload richiedono
+        //    (cookie MZFinance). Va per prima perché, se il PET è monouso,
+        //    il canale Android di riserva non se lo deve prendere.
+        //    Un fallimento non blocca il login (il refresh di cloudsync
+        //    riproverà più tardi).
+        let store_windows = match token::windows_store_login(
             &store_http,
             &store_jar,
             &self.email,
             &store_guid,
-            &self.password,
+            &pet,
+            &dsid,
+            &device,
+            store_state,
+            now,
+        )
+        .await
+        {
+            Ok(mut windows) => {
+                if windows.pet.is_none() {
+                    windows.pet = Some(pet.clone());
+                }
+                if windows.apple_id.is_none() {
+                    windows.apple_id = Some(self.email.clone());
+                }
+                tracing::info!(
+                    cookie = !windows.cookie.as_deref().unwrap_or("").is_empty(),
+                    "sessione store Windows coniata al login"
+                );
+                Some(windows)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "sessione store Windows non coniata al login");
+                None
+            }
+        };
+        // 2) Sessione per FairPlay e media token: canale Android col PET (se il
+        //    PET non è monouso), altrimenti il canale Windows veloce, altrimenti
+        //    la sessione salvata.
+        let (token, store, store_warning) = match token::pet_android_exchange_with_jar(
+            &store_http,
+            &store_jar,
+            &self.email,
+            &store_guid,
+            &pet,
             &dsid,
             &assertion,
             &device,
@@ -349,13 +390,13 @@ impl SignIn {
         .await
         {
             Ok(login) => (login.token, Some(login.store), None),
-            Err(store_error) => {
-                let store_note = store_error.to_string();
-                match token::pet_android_exchange_with_jar(
+            Err(pet_error) => {
+                let pet_note = pet_error.to_string();
+                match token::fast_exchange_with_jar(
                     &store_http,
                     &store_jar,
                     &self.email,
-                    &store_guid,
+                    &guid,
                     &pet,
                     &dsid,
                     &assertion,
@@ -366,73 +407,67 @@ impl SignIn {
                 .await
                 {
                     Ok(login) => (login.token, Some(login.store), None),
-                    Err(pet_error) => {
-                        let pet_note = pet_error.to_string();
-                        match token::fast_exchange_with_jar(
-                            &store_http,
-                            &store_jar,
-                            &self.email,
-                            &guid,
-                            &pet,
-                            &dsid,
-                            &assertion,
-                            &device,
-                            store_state,
-                            now,
-                        )
-                        .await
-                        {
-                            Ok(login) => (login.token, Some(login.store), None),
-                            Err(fast_error) => {
-                                let fast_note = fast_error.to_string();
-                                match self.store_session.clone() {
-                                    Some(session) => {
-                                        let token = token::media_from_store_credentials(
-                                            &store_http,
-                                            &store_jar,
-                                            &session,
-                                            &assertion,
-                                            &device,
-                                            store_state,
-                                            now,
-                                        )
-                                        .await
-                                        .map_err(|fallback_error| {
-                                            AuthError::Unexpected(
-                                                200,
-                                                format!(
-                                                    "login Store fallito: classico={store_note}; pet={pet_note}; veloce={fast_note}; sessione salvata={fallback_error}"
-                                                ),
-                                            )
-                                        })?;
-                                        (
-                                            token,
-                                            Some(session),
-                                            Some(format!(
-                                                "login Store non riuscito, usata la sessione salvata: classico={store_note}; pet={pet_note}; veloce={fast_note}"
-                                            )),
-                                        )
-                                    }
-                                    None => {
-                                        return Err(AuthError::Unexpected(
-                                            200,
-                                            format!(
-                                                "login Store: classico={store_note}; pet={pet_note}; veloce={fast_note}"
-                                            ),
-                                        ))
-                                    }
-                                }
+                    Err(fast_error) => {
+                        let fast_note = fast_error.to_string();
+                        match self.store_session.clone() {
+                            Some(session) => {
+                                let token = token::media_from_store_credentials(
+                                    &store_http,
+                                    &store_jar,
+                                    &session,
+                                    &assertion,
+                                    &device,
+                                    store_state,
+                                    now,
+                                )
+                                .await
+                                .map_err(|fallback_error| {
+                                    AuthError::Unexpected(
+                                        200,
+                                        format!(
+                                            "login Store fallito: pet={pet_note}; veloce={fast_note}; sessione salvata={fallback_error}"
+                                        ),
+                                    )
+                                })?;
+                                (
+                                    token,
+                                    Some(session),
+                                    Some(format!(
+                                        "login Store non riuscito, usata la sessione salvata: pet={pet_note}; veloce={fast_note}"
+                                    )),
+                                )
+                            }
+                            None => {
+                                return Err(AuthError::Unexpected(
+                                    200,
+                                    format!(
+                                        "login Store: pet={pet_note}; veloce={fast_note}"
+                                    ),
+                                ))
                             }
                         }
                     }
                 }
             }
         };
+        // Il PET e l'Apple ID viaggiano con la sessione store: servono a
+        // coniare sessioni fresche (login store Windows) senza ripetere il
+        // sign-in con password.
+        let mut store = store;
+        if let Some(session) = store.as_mut() {
+            if session.pet.is_none() {
+                session.pet = Some(pet.clone());
+            }
+            if session.apple_id.is_none() {
+                session.apple_id = Some(self.email.clone());
+            }
+        }
         Ok(SignedIn {
             media_user_token: token.token,
             storefront: token.storefront,
             display_name,
             store,
+            store_windows,
             store_warning,
         })
     }
@@ -457,6 +492,7 @@ impl SignIn {
             code,
         )
         .await?;
+        tracing::info!("codice a due fattori accettato, si ripete il sign-in");
         // Apple throttles bursts, so let the verification settle before replaying.
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         // After the code is accepted the exchange starts over.
@@ -469,6 +505,7 @@ impl SignIn {
 }
 
 /// Result of the password step.
+#[allow(clippy::large_enum_variant)] // vive solo durante la sign-in
 #[derive(Debug, Clone)]
 pub enum Outcome {
     TwoFactor(PendingTwoFactor),
