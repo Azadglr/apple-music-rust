@@ -11,7 +11,7 @@ use super::GlassApp;
 use crate::{Message, MotionSlot};
 
 /// Covers animating at once: the first ones drawn, from the top of the page.
-const PLAYING: usize = 6;
+const PLAYING: usize = 4;
 
 #[derive(Default)]
 pub(super) struct CardMotion {
@@ -29,6 +29,12 @@ struct Cover {
     drawn: u64,
 }
 
+impl Drop for Cover {
+    fn drop(&mut self) {
+        self.slot.cancel();
+    }
+}
+
 impl GlassApp {
     /// The current frame of the animated cover behind `key`, for a cover of
     /// `side` points that is on screen. `None` until there is one to show.
@@ -36,7 +42,7 @@ impl GlassApp {
         &mut self,
         ctx: &mut Context,
         key: &str,
-        side: f32,
+        _side: f32,
     ) -> Option<ImageId> {
         if ctx.theme.reduce_motion {
             return None;
@@ -50,11 +56,9 @@ impl GlassApp {
                 return None;
             }
             let cover = Cover::default();
-            let width = if side * ctx.pixels_per_point > 520.0 {
-                720
-            } else {
-                480
-            };
+            // Keep one rendition per animation. The width is part of the
+            // disk-cache key, so varying it downloads the same video again.
+            let width = 480;
             self.send(Message::LoadCardMotion(
                 key.to_string(),
                 width,
@@ -101,5 +105,45 @@ impl GlassApp {
             }
             keep
         });
+    }
+}
+
+
+impl CardMotion {
+    /// Stops every decoder and releases every card texture while the window is
+    /// hidden. The next visible frame asks for the covers again.
+    pub(super) fn stop_all(&mut self, ctx: &mut Context) {
+        for (_, mut cover) in self.covers.drain() {
+            cover.slot.cancel();
+            cover.player = None;
+            if let Some(image) = cover.image.take() {
+                ctx.remove_image(image);
+            }
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_all_cancels_slots_and_releases_covers() {
+        let mut ctx = Context::new();
+        let slot = MotionSlot::default();
+        let image = ctx.add_image(1, 1, vec![0; 4]);
+        let cover = Cover {
+            slot: slot.clone(),
+            video: Some(Vec::new()),
+            player: None,
+            image: Some(image),
+            drawn: 0,
+        };
+        let mut motion = CardMotion::default();
+        motion.covers.insert("cover".into(), cover);
+        motion.stop_all(&mut ctx);
+        assert!(motion.covers.is_empty());
+        assert!(slot.is_cancelled());
     }
 }

@@ -176,7 +176,7 @@ impl GlassApp {
 
     fn open_home_item(&self, item: &HomeItem) {
         self.send(match item.kind {
-            ItemKind::Playlist => Message::OpenPlaylist(item.id.clone()),
+            ItemKind::Playlist => Message::OpenHomePlaylist(item.id.clone()),
             ItemKind::Album => Message::OpenAlbum(item.id.clone()),
             ItemKind::Station => Message::PlayStation(item.id.clone()),
             ItemKind::Link => Message::OpenLink(item.id.clone()),

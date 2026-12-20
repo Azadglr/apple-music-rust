@@ -36,6 +36,12 @@ struct Motion {
     image: Option<ImageId>,
 }
 
+impl Drop for Motion {
+    fn drop(&mut self) {
+        self.slot.cancel();
+    }
+}
+
 #[derive(Default)]
 struct Badge {
     tier: Option<QualityTier>,
@@ -318,9 +324,14 @@ impl GlassApp {
         }
     }
 
-    fn stop_motion(&mut self, ctx: &mut Context) {
+    pub(super) fn stop_motion(&mut self, ctx: &mut Context) {
         let motion = &mut self.big_player.motion;
+        motion.slot.cancel();
         motion.player = None;
+        motion.video = None;
+        // A later opening must request a fresh slot; reusing a cancelled one
+        // would leave the panel permanently without an animation.
+        motion.song.clear();
         if let Some(image) = motion.image.take() {
             ctx.remove_image(image);
         }

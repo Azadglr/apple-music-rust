@@ -25,22 +25,67 @@ impl StationPage {
 
     fn from_body(body: Value) -> Result<Self> {
         // Some web responses put the continuation on the station's tracks
-        // relationship instead of on the outer resource list.
-        let next = [
-            "/next",
-            "/data/0/relationships/tracks/next",
-            "/data/0/relationships/tracks/href",
-        ]
-        .iter()
-        .find_map(|pointer| {
-            body.pointer(pointer)
-                .and_then(Value::as_str)
-                .map(str::to_string)
-        });
-        let list: ResourceList<SongResource> = serde_json::from_value(body)?;
+        // relationship instead of on the outer resource list. Apple also uses
+        // `{ "href": ... }` objects where ResourceList expects a string.
+        let next = nested_next(&body);
+        let mut normalized = body;
+        normalize_links(&mut normalized);
+        let list: ResourceList<SongResource> = serde_json::from_value(normalized)?;
         let mut page = Self::from_list(list);
-        page.next = next.or(page.next);
+        page.next = next.or(page.next).filter(|next| !next.is_empty());
         Ok(page)
+    }
+}
+
+fn continuation_link(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .or_else(|| value.get("href").and_then(Value::as_str))
+        .or_else(|| value.get("url").and_then(Value::as_str))
+        .filter(|link| !link.is_empty())
+        .map(str::to_string)
+}
+
+/// ResourceList uses strings for `next` and `href`, while the web player can
+/// return link objects. Normalize only those two fields, including nested
+/// relationships, before deserializing the station resources.
+fn normalize_links(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map.iter_mut() {
+                if matches!(key.as_str(), "next" | "href")
+                    && !child.is_string()
+                    && !child.is_null()
+                {
+                    *child = continuation_link(child)
+                        .map(Value::String)
+                        .unwrap_or(Value::Null);
+                }
+                normalize_links(child);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                normalize_links(child);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Finds the continuation in the envelopes used by the station endpoint.
+fn nested_next(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(map) => {
+            if let Some(next) = map.get("next").and_then(continuation_link) {
+                return Some(next);
+            }
+            ["links", "meta", "relationships", "tracks", "data"]
+                .iter()
+                .find_map(|key| map.get(*key).and_then(nested_next))
+        }
+        Value::Array(items) => items.iter().find_map(nested_next),
+        _ => None,
     }
 }
 
@@ -143,24 +188,28 @@ impl AppleClient {
         }
     }
 
-    /// The next songs of a radio station, including Apple's continuation link.
+    /// The next songs of a radio station.
+    ///
+    /// MusicKit repeats this POST instead of following the response's `next`
+    /// link: every call asks the service for the following batch. The tracks
+    /// station controller asks for one song per continuation, while the first
+    /// page asks for ten.
     pub async fn station_page(&self, id: &str, next: Option<&str>) -> Result<StationPage> {
-        let (method, path, query) = match next {
-            Some(next) => (Method::GET, next.to_string(), Vec::new()),
-            None => (
-                Method::POST,
-                format!("/v1/me/stations/next-tracks/{id}"),
-                // Without a limit a station hands out only a couple of songs.
-                vec![
-                    ("limit", "10".to_string()),
-                    ("l", self.config().language.clone()),
-                ],
-            ),
-        };
+        let path = format!("/v1/me/stations/next-tracks/{id}");
+        let limit = if next.is_some() { "1" } else { "10" };
+        let query = [
+            ("limit", limit.to_string()),
+            ("l", self.config().language.clone()),
+        ];
         let body: Value = self
-            .request(method, &path, &query, true, None)
+            .request(Method::POST, &path, &query, true, None)
             .await?;
-        StationPage::from_body(body)
+        let mut page = StationPage::from_body(body)?;
+        // A non-empty batch is another continuation opportunity. In
+        // particular, do not turn an identical `next` URL into the end of the
+        // station: the service generates the following batch on the next POST.
+        page.next = (!page.tracks.is_empty()).then(|| path.clone());
+        Ok(page)
     }
 
     /// The first page of a station, retained for callers that only need tracks.
@@ -378,6 +427,69 @@ mod tests {
         assert_eq!(sections[0].title, "Top playlist");
         assert_eq!(sections[0].items[0].title, "Virale");
         assert_eq!(sections[1].tracks[0].title, "Uno");
+    }
+}
+
+#[cfg(test)]
+mod station_http_tests {
+    use super::*;
+    use crate::{auth::Credentials, ClientConfig};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn station_continuation_repeats_post_instead_of_following_next() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server");
+        let address = listener.local_addr().expect("server address");
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for id in 1..=3 {
+                let (mut socket, _) = listener.accept().await.expect("connection");
+                let mut buffer = [0u8; 4096];
+                let read = socket.read(&mut buffer).await.expect("request");
+                requests.push(String::from_utf8_lossy(&buffer[..read]).into_owned());
+                let body = format!(
+                    r#"{{"data":[{{"id":"{id}","type":"songs","attributes":{{"name":"Song {id}"}}}}],"next":{{"href":"/v1/me/stations/next-tracks/ra.1?offset=10"}}}}"#
+                );
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(), body
+                );
+                socket.write_all(response.as_bytes()).await.expect("response");
+            }
+            requests
+        });
+
+        let client = AppleClient::new(ClientConfig {
+            host: format!("http://{address}"),
+            timeout: std::time::Duration::from_secs(2),
+            ..ClientConfig::default()
+        })
+        .expect("client");
+        client.set_credentials(Credentials::new("developer"));
+        client.set_user_token("user");
+
+        let mut page = client.station_page("ra.1", None).await.expect("first page");
+        assert_eq!(page.tracks[0].id.as_str(), "1");
+        for expected in 2..=3 {
+            let next = page.next.clone();
+            page = client
+                .station_page("ra.1", next.as_deref())
+                .await
+                .expect("continuation page");
+            assert_eq!(page.tracks[0].id.as_str(), expected.to_string());
+            assert!(page.next.is_some());
+        }
+
+        let requests = server.await.expect("server task");
+        assert_eq!(requests.len(), 3);
+        for (index, request) in requests.into_iter().enumerate() {
+            assert!(request.starts_with("POST /v1/me/stations/next-tracks/ra.1?"));
+            let expected_limit = if index == 0 { "limit=10" } else { "limit=1" };
+            assert!(request.contains(expected_limit), "request: {request}");
+            assert!(!request.contains("offset="), "request: {request}");
+        }
     }
 }
 

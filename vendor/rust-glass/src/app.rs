@@ -107,6 +107,9 @@ pub trait App {
     fn window_created(&mut self, _window: &winit::window::Window) {}
     /// Called after the native client size or the display scale changes.
     fn window_resized(&mut self, _window: &winit::window::Window) {}
+    /// Called when the window becomes hidden, minimized, occluded, or visible
+    /// again. Apps can stop decoders and other work that does not need a frame.
+    fn window_visibility_changed(&mut self, _ctx: &mut Context, _visible: bool) {}
 }
 
 /// An image for the window and the task bar, in RGBA order with 8 bits per
@@ -259,6 +262,10 @@ struct Host<A: App> {
     peaks: Peaks,
     trace: Option<Trace>,
     window_dark: Option<bool>,
+    /// Native occlusion and explicit tray hiding suspend rendering.
+    occluded: bool,
+    hidden: bool,
+    suspended: bool,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -287,6 +294,9 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         peaks: Peaks::default(),
         trace: Trace::open(),
         window_dark: None,
+        occluded: false,
+        hidden: false,
+        suspended: false,
     };
     el.run_app(&mut host).map_err(|e| e.to_string())?;
     match host.error {
@@ -296,6 +306,36 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
 }
 
 impl<A: App> Host<A> {
+    fn suspension_requested(&self) -> bool {
+        self.hidden
+            || self.occluded
+            || self.live.as_ref().is_some_and(|live| {
+                live.window.is_minimized().unwrap_or(false)
+            })
+    }
+
+    fn update_suspension(&mut self) {
+        let suspended = self.suspension_requested();
+        if suspended != self.suspended {
+            self.suspended = suspended;
+            self.app
+                .window_visibility_changed(&mut self.ctx, !suspended);
+        }
+        if suspended {
+            self.suspend_frame();
+        }
+    }
+
+    fn is_suspended(&self) -> bool {
+        self.suspended
+    }
+
+    fn suspend_frame(&mut self) {
+        self.redraw = false;
+        self.wake_at = None;
+        self.was_animating = false;
+    }
+
     fn create(&mut self, el: &ActiveEventLoop) -> Result<Live, String> {
         let o = &self.options;
         let attrs = Window::default_attributes()
@@ -348,6 +388,11 @@ impl<A: App> Host<A> {
     }
 
     fn frame(&mut self) {
+        self.update_suspension();
+        if self.is_suspended() {
+            self.suspend_frame();
+            return;
+        }
         let Some(live) = &mut self.live else { return };
         let PhysicalSize { width, height } = live.window.inner_size();
         if width == 0 || height == 0 {
@@ -512,17 +557,21 @@ impl<A: App> Host<A> {
                 HostCommand::OpenUrl(u) => open_url(&u),
                 HostCommand::Close => el.exit(),
                 HostCommand::Hide => {
+                    self.hidden = true;
+                    self.suspend_frame();
                     if let Some(l) = &self.live {
                         l.window.set_visible(false);
                     }
                 }
                 HostCommand::Show => {
+                    self.hidden = false;
+                    self.occluded = false;
                     if let Some(l) = &self.live {
                         l.window.set_visible(true);
                         l.window.set_minimized(false);
                         l.window.focus_window();
-                        self.redraw = true;
                     }
+                    self.redraw = true;
                 }
             }
         }
@@ -555,11 +604,14 @@ impl<A: App> Host<A> {
 
 impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     fn user_event(&mut self, _: &ActiveEventLoop, ev: HostEvent) {
+        self.update_suspension();
         use accesskit_winit::WindowEvent as W;
         let ev = match ev {
             HostEvent::Access(ev) => ev,
             HostEvent::Wake => {
-                self.redraw = true;
+                if !self.is_suspended() {
+                    self.redraw = true;
+                }
                 return;
             }
         };
@@ -572,7 +624,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             }
             W::AccessibilityDeactivated => self.ctx.set_accessibility(false),
         }
-        self.redraw = true;
+        self.update_suspension();
+        if !self.is_suspended() {
+            self.redraw = true;
+        }
     }
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
@@ -601,6 +656,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
+        self.update_suspension();
         if let Some(l) = &mut self.live {
             l.access.process_event(&l.window, &ev);
         }
@@ -695,17 +751,31 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             }
             WindowEvent::Ime(Ime::Preedit(t, c)) => self.events.push(Event::Preedit(t, c)),
             WindowEvent::Ime(Ime::Disabled) => self.events.push(Event::Preedit(String::new(), None)),
-            WindowEvent::Focused(f) => self.events.push(Event::Focus(f)),
+            WindowEvent::Focused(f) => {
+                if f {
+                    self.occluded = false;
+                }
+                self.events.push(Event::Focus(f));
+            }
             WindowEvent::DroppedFile(p) => self.app.file_dropped(&mut self.ctx, &p),
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                 if let Some(l) = &self.live {
                     self.app.window_resized(&l.window);
                 }
             }
-            WindowEvent::Occluded(false) | WindowEvent::ThemeChanged(_) => {}
+            WindowEvent::Occluded(occluded) => {
+                self.occluded = occluded;
+                dirty = !occluded;
+            }
+            WindowEvent::ThemeChanged(_) => {}
             _ => dirty = false,
         }
-        self.redraw |= dirty;
+        self.update_suspension();
+        if !self.is_suspended() {
+            self.redraw |= dirty;
+        } else {
+            self.suspend_frame();
+        }
         if dirty
             && let Some(t) = &mut self.trace
             && t.input.is_none()
@@ -717,6 +787,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_commands(el);
+        self.update_suspension();
+        if self.is_suspended() {
+            self.suspend_frame();
+            el.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         let Some(live) = &mut self.live else { return };
         let now = Instant::now();
         if self.wake_at.is_some_and(|at| at <= now) {

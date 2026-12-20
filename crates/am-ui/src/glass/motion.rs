@@ -17,6 +17,7 @@ pub(super) struct Frame {
 pub(super) struct MotionPlayer {
     frame: Arc<Mutex<Option<Frame>>>,
     stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl MotionPlayer {
@@ -24,7 +25,7 @@ impl MotionPlayer {
         let frame = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
         let (out, stopped) = (frame.clone(), stop.clone());
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             let publish = |next: Frame| {
                 *out.lock() = Some(next);
                 if let Some(waker) = &waker {
@@ -35,7 +36,11 @@ impl MotionPlayer {
                 tracing::warn!(%error, "animated cover not played");
             }
         });
-        Self { frame, stop }
+        Self {
+            frame,
+            stop,
+            thread: Some(thread),
+        }
     }
 
     /// The frame decoded since the last call, if any.
@@ -46,7 +51,12 @@ impl MotionPlayer {
 
 impl Drop for MotionPlayer {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            // Do not leave COM/Media Foundation threads and their allocations
+            // alive after a card has scrolled out of view.
+            let _ = thread.join();
+        }
     }
 }
 
@@ -58,7 +68,7 @@ mod platform {
     use windows::core::{Result, GUID, HSTRING};
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
-    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
     use super::Frame;
 
@@ -91,8 +101,14 @@ mod platform {
             CoInitializeEx(None, COINIT_MULTITHREADED)
                 .ok()
                 .map_err(|e| e.to_string())?;
-            MFStartup(MF_VERSION, MFSTARTUP_LITE).map_err(|e| e.to_string())?;
-            decode(&file.0, stop, publish).map_err(|e| e.to_string())
+            if let Err(error) = MFStartup(MF_VERSION, MFSTARTUP_LITE) {
+                CoUninitialize();
+                return Err(error.to_string());
+            }
+            let result = decode(&file.0, stop, publish).map_err(|e| e.to_string());
+            let _ = MFShutdown();
+            CoUninitialize();
+            result
         }
     }
 
@@ -120,7 +136,7 @@ mod platform {
         let (reader, width, height) = open(path)?;
         let mut start = Instant::now();
         let mut decoded = false;
-        while !stop.load(Ordering::Relaxed) {
+        while !stop.load(Ordering::Acquire) {
             let (mut flags, mut time, mut sample) = (0u32, 0i64, None);
             reader.ReadSample(
                 VIDEO,
@@ -143,7 +159,16 @@ mod platform {
             decoded = true;
             // Times are in units of 100 ns.
             let due = start + Duration::from_nanos(time.max(0) as u64 * 100);
-            std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            while !stop.load(Ordering::Acquire) {
+                let now = Instant::now();
+                if now >= due {
+                    break;
+                }
+                std::thread::sleep(std::cmp::min(due - now, Duration::from_millis(10)));
+            }
+            if stop.load(Ordering::Acquire) {
+                return Ok(());
+            }
             let buffer = sample.ConvertToContiguousBuffer()?;
             let (mut data, mut length) = (std::ptr::null_mut(), 0u32);
             buffer.Lock(&mut data, None, Some(&mut length))?;

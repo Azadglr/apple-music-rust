@@ -13,7 +13,7 @@ use crate::chrome::{self, WindowHandle, TITLE_BAR};
 use crate::collections::local_playlist_row;
 use crate::theme::{self, colors, rounded, spacing, typography, Metrics};
 use crate::widgets;
-use crate::{App, Message, Screen, Services, Task, ARTWORK_DETAIL_SIZE, ARTWORK_THUMBNAIL_SIZE};
+use crate::{artwork_cache_key, App, Message, Screen, Services, Task, ARTWORK_DETAIL_SIZE, ARTWORK_THUMBNAIL_SIZE};
 use rust_glass::Waker;
 
 const NAV_ITEMS: [(Icon, &str); 5] = [
@@ -356,8 +356,8 @@ impl GlassApp {
 
     fn cover(&self, artwork: &am_core::Artwork) -> Option<&artwork::Cover> {
         self.covers
-            .get(&artwork.sized(ARTWORK_DETAIL_SIZE))
-            .or_else(|| self.covers.get(&artwork.sized(ARTWORK_THUMBNAIL_SIZE)))
+            .get(&artwork_cache_key(&artwork.sized(ARTWORK_DETAIL_SIZE)))
+            .or_else(|| self.covers.get(&artwork_cache_key(&artwork.sized(ARTWORK_THUMBNAIL_SIZE))))
     }
 
     /// The image of something on screen. A missing one is asked for, as it may
@@ -367,7 +367,7 @@ impl GlassApp {
         if let Some(cover) = self.cover(artwork) {
             return Some(cover.image);
         }
-        let key = artwork.sized(ARTWORK_THUMBNAIL_SIZE);
+        let key = artwork_cache_key(&artwork.sized(ARTWORK_THUMBNAIL_SIZE));
         if self.artwork_requested.borrow_mut().insert(key) {
             self.send(Message::PrefetchArtworks(vec![artwork.clone()]));
         }
@@ -378,7 +378,7 @@ impl GlassApp {
     /// full size has arrived.
     fn large_artwork(&self, artwork: Option<&am_core::Artwork>) -> Option<ImageId> {
         let artwork = artwork?;
-        let url = artwork.sized(ARTWORK_DETAIL_SIZE);
+        let url = artwork_cache_key(&artwork.sized(ARTWORK_DETAIL_SIZE));
         if let Some(cover) = self.covers.get(&url) {
             return Some(cover.image);
         }
@@ -386,7 +386,7 @@ impl GlassApp {
             self.send(Message::LoadArtwork(artwork.clone()));
         }
         self.covers
-            .get(&artwork.sized(ARTWORK_THUMBNAIL_SIZE))
+            .get(&artwork_cache_key(&artwork.sized(ARTWORK_THUMBNAIL_SIZE)))
             .map(|cover| cover.image)
     }
 
@@ -402,8 +402,8 @@ impl GlassApp {
     fn listed_artwork(&self, artwork: Option<&am_core::Artwork>) -> Option<ImageId> {
         let artwork = artwork?;
         self.covers
-            .peek(&artwork.sized(ARTWORK_DETAIL_SIZE))
-            .or_else(|| self.covers.peek(&artwork.sized(ARTWORK_THUMBNAIL_SIZE)))
+            .peek(&artwork_cache_key(&artwork.sized(ARTWORK_DETAIL_SIZE)))
+            .or_else(|| self.covers.peek(&artwork_cache_key(&artwork.sized(ARTWORK_THUMBNAIL_SIZE))))
             .map(|cover| cover.image)
     }
 
@@ -433,7 +433,13 @@ impl GlassApp {
             let id = ctx.add_image(width, height, artwork.image.into_raw());
             let (width, height) = artwork.backdrop.dimensions();
             let soft = ctx.add_image(width, height, artwork.backdrop.into_raw());
-            self.covers.insert(artwork.url.clone(), id, Some(soft));
+            let previous = self.covers.insert(artwork.url.clone(), id, Some(soft));
+            if let Some(previous) = previous {
+                ctx.remove_image(previous.image);
+                if let Some(backdrop) = previous.backdrop {
+                    ctx.remove_image(backdrop);
+                }
+            }
             self.covers.set_color(&artwork.url, artwork.color);
             self.covers.set_bytes(&artwork.url, bytes);
         }
@@ -1527,6 +1533,13 @@ impl AppTrait for GlassApp {
         self.capture_window_size(window);
     }
 
+    fn window_visibility_changed(&mut self, ctx: &mut Context, visible: bool) {
+        if !visible {
+            self.stop_motion(ctx);
+            self.card_motion.stop_all(ctx);
+        }
+    }
+
     fn file_dropped(&mut self, _ctx: &mut Context, path: &std::path::Path) {
         let dropped = crate::local_editor::EditorMessage::Dropped(path.to_path_buf());
         self.send(Message::Editor(dropped));
@@ -1867,6 +1880,23 @@ mod preview_tests {
         let cover = decode_artwork("small".into(), png.get_ref()).expect("decoded");
         assert_eq!(cover.image.dimensions(), (256, 256));
         assert!(decode_artwork("broken".into(), b"not an image").is_none());
+    }
+
+    #[tokio::test]
+    async fn signed_artwork_variants_are_deduplicated() {
+        let services = services().await;
+        let (mut app, _) = App::new(services);
+        let art = |signature: &str| am_core::Artwork {
+            url_template: format!(
+                "https://store-033.blobstore.apple.com/sq/image?X-Amz-Date=20261220T120000Z&X-Amz-Signature={signature}"
+            ),
+            width: None,
+            height: None,
+        };
+        drop(app.dispatch(Message::PrefetchArtworks(vec![art("one"), art("two")])));
+        assert_eq!(app.artwork_pending.len(), 1);
+        drop(app.dispatch(Message::PrefetchArtworks(vec![art("three")])));
+        assert_eq!(app.artwork_pending.len(), 1);
     }
 
     #[tokio::test]
@@ -2240,7 +2270,7 @@ mod preview_tests {
                 .flat_map(|section| section.items.iter().take(5))
             {
                 let Some(art) = &item.artwork else { continue };
-                let url = art.sized(ARTWORK_THUMBNAIL_SIZE);
+                let url = artwork_cache_key(&art.sized(ARTWORK_THUMBNAIL_SIZE));
                 let bytes = reqwest::get(&url)
                     .await
                     .expect("cover")
@@ -2252,7 +2282,7 @@ mod preview_tests {
                 };
                 let (w, h) = decoded.image.dimensions();
                 let id = headless.ctx.add_image(w, h, decoded.image.into_raw());
-                app.covers.insert(url, id, None);
+                let _ = app.covers.insert(url, id, None);
             }
             app.app.lock().home.sections = sections.clone();
             for _ in 0..90 {
@@ -2370,7 +2400,7 @@ mod preview_tests {
         };
         let mut headless = Headless::new(1440, 900, 1.0).expect("GPU headless renderer");
         app.setup(&mut headless.ctx);
-        app.covers.insert(
+        let _ = app.covers.insert(
             "preview://cover/800/800".into(),
             headless.ctx.add_image(256, 256, cover_pixels()),
             None,

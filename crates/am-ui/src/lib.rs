@@ -79,8 +79,64 @@ impl SourceSlot {
     }
 }
 
-/// Where the animated cover of a song lands once downloaded.
-pub type MotionSlot = Arc<Mutex<Option<Vec<u8>>>>;
+/// Where the animated cover of a song lands once downloaded. The slot can be
+/// cancelled when its card leaves the viewport, so an in-flight download does
+/// not retain a video (or its decoder) after it is no longer visible.
+#[derive(Clone)]
+pub struct MotionSlot {
+    value: Arc<Mutex<Option<Vec<u8>>>>,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+    cancel_tx: Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+impl Default for MotionSlot {
+    fn default() -> Self {
+        let (cancel_tx, _) = tokio::sync::watch::channel(false);
+        Self {
+            value: Arc::new(Mutex::new(None)),
+            cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            cancel_tx: Arc::new(cancel_tx),
+        }
+    }
+}
+
+impl std::fmt::Debug for MotionSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MotionSlot")
+    }
+}
+
+impl MotionSlot {
+    pub fn lock(&self) -> parking_lot::MutexGuard<'_, Option<Vec<u8>>> {
+        self.value.lock()
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.cancel_tx.send_replace(true);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Resolves when `cancel` is called, including when it happened earlier.
+    pub async fn cancelled(&self) {
+        if self.is_cancelled() {
+            return;
+        }
+        let mut receiver = self.cancel_tx.subscribe();
+        if self.is_cancelled() || *receiver.borrow() {
+            return;
+        }
+        while receiver.changed().await.is_ok() {
+            if self.is_cancelled() || *receiver.borrow() {
+                return;
+            }
+        }
+    }
+}
 
 /// Live numbers shown by the debug panel.
 #[derive(Debug, Clone)]
@@ -118,6 +174,49 @@ pub(crate) const ARTWORK_THUMBNAIL_SIZE: u32 = 256;
 pub(crate) const ARTWORK_DETAIL_SIZE: u32 = 800;
 const ARTWORK_DOWNLOAD_CONCURRENCY: usize = 8;
 const ARTWORK_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Returns the stable key used for an artwork in memory and on disk.
+///
+/// Custom covers can be served from blobstore with a fresh AWS signature on
+/// every API response. The signature is required for HTTP, but it must not
+/// turn the same object into a new cache entry.
+pub(crate) fn artwork_cache_key(url: &str) -> String {
+    let Ok(mut parsed) = reqwest::Url::parse(url) else {
+        return url.to_string();
+    };
+    let blobstore = parsed.host_str().is_some_and(|host| {
+        host == "blobstore.apple.com" || host.ends_with(".blobstore.apple.com")
+    });
+    if !blobstore {
+        return url.to_string();
+    }
+    let mut retained = Vec::new();
+    let mut signed = false;
+    for (key, value) in parsed.query_pairs() {
+        if is_aws_signature(&key) {
+            signed = true;
+        } else {
+            retained.push((key.into_owned(), value.into_owned()));
+        }
+    }
+    if !signed {
+        return url.to_string();
+    }
+    retained.sort();
+    parsed.set_query(None);
+    if !retained.is_empty() {
+        let mut query = parsed.query_pairs_mut();
+        for (key, value) in retained {
+            query.append_pair(&key, &value);
+        }
+    }
+    parsed.set_fragment(None);
+    parsed.to_string()
+}
+
+fn is_aws_signature(key: &str) -> bool {
+    key.starts_with("X-Amz-") || matches!(key, "AWSAccessKeyId" | "Signature" | "Expires")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -236,6 +335,9 @@ pub enum Message {
         result: Result<(Album, Vec<Track>), String>,
     },
     OpenPlaylist(String),
+    /// Opens a playlist card from Home. Apple can represent its generated
+    /// radio station as a playlist resource rather than a station resource.
+    OpenHomePlaylist(String),
     PlaylistLoaded {
         id: String,
         result: Result<(Playlist, Vec<Track>, Option<String>), String>,
@@ -441,14 +543,41 @@ enum UploadPhase {
 /// A toast waiting for the next rust-glass frame.
 pub(crate) type Notification = (Option<Icon>, String);
 
-#[derive(Debug, Clone)]
-struct StationPlayback {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum ContinuationSource {
+    Station,
+    Playlist { personal: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StationPlayback {
     id: String,
     next: Option<String>,
     generation: u64,
     loading: bool,
     ready: bool,
     play_when_loaded: bool,
+    source: ContinuationSource,
+    /// Last playlist page returned, used to stop a repeated pagination link.
+    last_page_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone)]
+struct PlaylistContinuation {
+    id: String,
+    next: String,
+    personal: bool,
+    last_page_ids: Vec<String>,
+}
+
+/// Apple's generated radio stations are localized as “Stazione di …” or
+/// “Station of …”. They can be playlist resources even though their track
+/// list is open-ended.
+pub(crate) fn is_generated_station_title(title: &str) -> bool {
+    let title = title.trim().to_lowercase();
+    title.starts_with("stazione")
+        || title.starts_with("station of ")
+        || title.starts_with("station ")
 }
 
 #[derive(Debug, Clone)]
@@ -489,6 +618,10 @@ pub struct App {
     detail_loading: bool,
     /// Size of the open playlist as Apple reports it, before every track is here.
     detail_total: Option<u32>,
+    /// Following page of the open playlist, when Apple provides one.
+    detail_next: Option<String>,
+    /// Whether this playlist was opened from a Home card.
+    detail_from_home: bool,
     /// Playlist whose tracks `detail_tracks` holds, on screen or not.
     detail_owner: Option<String>,
     /// Changes when the list is replaced, so older page requests are dropped.
@@ -604,6 +737,33 @@ impl App {
         };
         let covers = services.paths.artwork_cache.clone();
         std::thread::spawn(move || artwork_disk::prune(&covers, artwork_disk::LIMIT));
+        // The queue can outlive the process. Keep its open-ended source too,
+        // otherwise a restored station queue stops at its last saved track.
+        let restored_station = if resume {
+            session.station.clone().and_then(|mut station| {
+                if session.queue.is_empty() || station.id.is_empty() {
+                    return None;
+                }
+                station.generation = 1;
+                station.loading = false;
+                station.ready = true;
+                station.play_when_loaded = false;
+                if matches!(&station.source, ContinuationSource::Station) {
+                    // MusicKit's next-tracks action is stateful; its response
+                    // link can be identical for every batch.
+                    station.next = Some(format!(
+                        "/v1/me/stations/next-tracks/{}",
+                        station.id
+                    ));
+                } else if station.next.is_none() {
+                    return None;
+                }
+                Some(station)
+            })
+        } else {
+            None
+        };
+        let station_generation = if restored_station.is_some() { 1 } else { 0 };
         let app = Self {
             home: Default::default(),
             artists: Default::default(),
@@ -626,6 +786,8 @@ impl App {
             track_links: None,
             detail_loading: false,
             detail_total: None,
+            detail_next: None,
+            detail_from_home: false,
             detail_owner: None,
             detail_generation: 0,
             playlist_edit_generation: 0,
@@ -633,8 +795,8 @@ impl App {
             detail_playlist: None,
             queue: if resume { session.queue.clone() } else { Vec::new() },
             queue_index: if resume { session.queue_index } else { 0 },
-            station: None,
-            station_generation: 0,
+            station: restored_station,
+            station_generation,
             window_size: session.window_size,
             pending_restore,
             suppress_track_end: false,
@@ -750,6 +912,7 @@ impl App {
             unshuffled: self.unshuffled.clone(),
             repeat: self.repeat,
             transport: self.transport.into(),
+            station: self.station.clone(),
         }
     }
 
@@ -879,11 +1042,17 @@ impl App {
         self.detail_playlist = None;
         self.detail_artwork = None;
         self.detail_total = None;
+        self.detail_next = None;
+        self.detail_from_home = false;
         self.detail_loading = false;
     }
 
     /// Makes `owner` the playlist being loaded and drops older page requests.
     fn replace_detail(&mut self, owner: Option<String>) {
+        if owner.is_none() {
+            self.detail_next = None;
+            self.detail_from_home = false;
+        }
         self.detail_owner = owner;
         self.detail_generation += 1;
     }
@@ -992,12 +1161,60 @@ impl App {
         ))
     }
 
+    fn open_playlist(&mut self, id: String, from_home: bool) -> Task<Message> {
+        tracing::info!(playlist_id = %id, from_home, "apertura playlist");
+        self.detail_from_home = from_home;
+        self.detail_next = None;
+        self.detail_loading = true;
+        self.detail_tracks.clear();
+        self.replace_detail(Some(id.clone()));
+        self.detail_artwork = None;
+        self.error = None;
+        let known = self
+            .playlists
+            .iter()
+            .find(|playlist| playlist.id.0 == id)
+            .or_else(|| {
+                self.results.as_ref().and_then(|results| {
+                    results
+                        .playlists
+                        .iter()
+                        .find(|playlist| playlist.id.0 == id)
+                })
+            });
+        self.detail_playlist = known.cloned();
+        self.detail_title = known
+            .map(|playlist| playlist.name.clone())
+            .unwrap_or_else(|| "Playlist".into());
+        self.detail_artwork = known.and_then(|playlist| playlist.artwork.clone());
+        if let Some(row) = collections::local_playlist_row(&id) {
+            return self.open_local_playlist(row);
+        }
+        let catalog = self.services.catalog.clone_refs();
+        let result_id = id.clone();
+        Task::batch([
+            self.navigate(Screen::Playlist(id.clone())),
+            Task::perform(
+                async move {
+                    catalog
+                        .apple_playlist_first_page(&id)
+                        .await
+                        .map_err(|e| e.to_string())
+                },
+                move |result| Message::PlaylistLoaded {
+                    id: result_id,
+                    result,
+                },
+            ),
+        ])
+    }
+
     /// Whether a background playlist snapshot contains something new. The
     /// first page is compared with the prefix already displayed: a playlist
     /// with several pages is not reloaded on every five-second poll when its
     /// first page is unchanged.
     fn open_playlist_changed(&self, open: &AccountPlaylistSnapshot) -> bool {
-        let Ok((playlist, tracks, _)) = &open.result else {
+        let Ok((playlist, tracks, next)) = &open.result else {
             return false;
         };
         let Some(current) = self.detail_playlist.as_ref() else {
@@ -1006,6 +1223,7 @@ impl App {
         current.id.0 != open.id
             || current != playlist
             || self.detail_total != playlist.track_count
+            || self.detail_next.as_ref() != next.as_ref()
             || tracks.len() > self.detail_tracks.len()
             || tracks
                 .iter()
@@ -1631,51 +1849,8 @@ impl App {
                     }
                 }
             }
-            Message::OpenPlaylist(id) => {
-                tracing::info!(playlist_id = %id, "apertura playlist");
-                self.detail_loading = true;
-                self.detail_tracks.clear();
-                self.replace_detail(Some(id.clone()));
-                self.detail_artwork = None;
-                self.error = None;
-                let known = self
-                    .playlists
-                    .iter()
-                    .find(|playlist| playlist.id.0 == id)
-                    .or_else(|| {
-                        self.results.as_ref().and_then(|results| {
-                            results
-                                .playlists
-                                .iter()
-                                .find(|playlist| playlist.id.0 == id)
-                        })
-                    });
-                self.detail_playlist = known.cloned();
-                self.detail_title = known
-                    .map(|playlist| playlist.name.clone())
-                    .unwrap_or_else(|| "Playlist".into());
-                self.detail_artwork = known.and_then(|playlist| playlist.artwork.clone());
-                if let Some(row) = collections::local_playlist_row(&id) {
-                    return self.open_local_playlist(row);
-                }
-                let catalog = self.services.catalog.clone_refs();
-                let result_id = id.clone();
-                return Task::batch([
-                    self.navigate(Screen::Playlist(id.clone())),
-                    Task::perform(
-                        async move {
-                            catalog
-                                .apple_playlist_first_page(&id)
-                                .await
-                                .map_err(|e| e.to_string())
-                        },
-                        move |result| Message::PlaylistLoaded {
-                            id: result_id,
-                            result,
-                        },
-                    ),
-                ]);
-            }
+            Message::OpenPlaylist(id) => return self.open_playlist(id, false),
+            Message::OpenHomePlaylist(id) => return self.open_playlist(id, true),
             Message::PlaylistLoaded { id, result } => {
                 // Kept while the user is elsewhere, or coming back would show
                 // a partial list.
@@ -1697,11 +1872,15 @@ impl App {
                         self.detail_title = playlist.name.clone();
                         self.detail_tracks = tracks;
                         self.detail_total = playlist.track_count;
+                        self.detail_next = next.clone();
                         self.detail_artwork = playlist.artwork.clone();
                         self.detail_playlist = Some(playlist.clone());
-                        self.detail_loading = next.is_some();
+                        let generated_station = is_generated_station_title(&playlist.name);
+                        // An open-ended generated station must be paginated by
+                        // playback, not downloaded in full while its page is open.
+                        self.detail_loading = next.is_some() && !generated_station;
                         let artwork = self.load_artwork(playlist.artwork.as_ref());
-                        if let Some(next) = next {
+                        if let Some(next) = next.filter(|_| !generated_station) {
                             return Task::batch([
                                 artwork,
                                 Task::done(Message::LoadPlaylistPage {
@@ -1767,6 +1946,7 @@ impl App {
                             has_more = next.is_some(),
                             "pagina playlist aggiunta"
                         );
+                        self.detail_next = next.clone();
                         self.detail_tracks.extend(tracks);
                         self.detail_loading = next.is_some();
                         if let Some(next) = next {
@@ -1786,11 +1966,47 @@ impl App {
             }
             Message::PlayTrack(track) => {
                 self.skipped = 0;
+                let station_track = self.station_queue_track(track.as_ref()).filter(|_| {
+                    matches!(&self.screen, Screen::Queue)
+                        || self.now.as_ref().is_some_and(|now| now.id == track.id)
+                });
+                if let Some(index) = station_track {
+                    self.queue_index = index;
+                    if let Some(station) = self.station.as_mut() {
+                        station.play_when_loaded = false;
+                    }
+                    return self.play(*track);
+                }
                 self.station = None;
                 return self.play(*track);
             }
-            Message::PlayTracks { tracks, start } => return self.play_tracks(tracks, start),
-            Message::PlayShuffled(tracks) => return self.play_shuffled(tracks),
+            Message::PlayTracks { tracks, start } => {
+                if tracks.is_empty() {
+                    return self.play_tracks(tracks, start);
+                }
+                let replay_station = self.station_queue_replay(&tracks);
+                let continuation = if replay_station.is_none() {
+                    self.playlist_continuation()
+                } else {
+                    None
+                };
+                let task = self.play_tracks(tracks, start);
+                if let Some(mut station) = replay_station {
+                    // A pending refill must not override this explicit choice.
+                    station.play_when_loaded = false;
+                    self.station = Some(station);
+                    return task;
+                }
+                return self.finish_playlist_playback(task, continuation);
+            }
+            Message::PlayShuffled(tracks) => {
+                if tracks.is_empty() {
+                    return self.play_shuffled(tracks);
+                }
+                let continuation = self.playlist_continuation();
+                let task = self.play_shuffled(tracks);
+                return self.finish_playlist_playback(task, continuation);
+            }
             Message::QueueAdd(tracks) => {
                 let count = tracks.len();
                 self.enqueue(tracks);
@@ -2202,52 +2418,73 @@ impl App {
             }
             Message::LoadMotion(song, slot) => {
                 let Some(client) = self.services.apple.read().clone() else {
+                    if !slot.is_cancelled() {
+                        *slot.lock() = Some(Vec::new());
+                    }
                     return Task::none();
                 };
-                return Task::perform(
-                    async move {
-                        client.motion_video(&song).await.unwrap_or_else(|error| {
-                            tracing::warn!(%error, %song, "no animated cover");
-                            None
-                        })
-                    },
-                    move |video| {
+                let download = async move {
+                    client.motion_video(&song).await.unwrap_or_else(|error| {
+                        tracing::warn!(%error, %song, "no animated cover");
+                        None
+                    })
+                };
+                let cancel_slot = slot.clone();
+                let request = async move {
+                    tokio::select! {
+                        video = download => video,
+                        _ = cancel_slot.cancelled() => None,
+                    }
+                };
+                return Task::perform(request, move |video| {
+                    if !slot.is_cancelled() {
                         *slot.lock() = Some(video.unwrap_or_default());
-                        Message::Tick
-                    },
-                );
+                    }
+                    Message::Tick
+                });
             }
             Message::LoadArtwork(artwork) => return self.load_artwork(Some(&artwork)),
             Message::LoadCardMotion(key, width, slot) => {
                 let Some(client) = self.services.apple.read().clone() else {
-                    *slot.lock() = Some(Vec::new());
+                    if !slot.is_cancelled() {
+                        *slot.lock() = Some(Vec::new());
+                    }
                     return Task::none();
                 };
                 let dir = self.services.paths.artwork_cache.clone();
-                return Task::perform(
-                    async move {
-                        // Kept on disk with the covers, so scrolling back is free.
-                        let name = format!("motion:{width}:{key}");
-                        if let Some(video) = artwork_disk::read(&dir, &name).await {
-                            return video;
+                let download = async move {
+                    // Kept on disk with the covers, so scrolling back is free.
+                    let name = format!("motion:{width}:{key}");
+                    if let Some(video) = artwork_disk::read(&dir, &name).await {
+                        return video;
+                    }
+                    match client.cover_motion(&key, width).await {
+                        Ok(Some(video)) => {
+                            artwork_disk::write(&dir, &name, &video).await;
+                            video
                         }
-                        match client.cover_motion(&key, width).await {
-                            Ok(Some(video)) => {
-                                artwork_disk::write(&dir, &name, &video).await;
-                                video
-                            }
-                            Ok(None) => Vec::new(),
-                            Err(error) => {
-                                tracing::warn!(%error, %key, "no animated cover");
-                                Vec::new()
-                            }
+                        Ok(None) => Vec::new(),
+                        Err(error) => {
+                            tracing::warn!(%error, %key, "no animated cover");
+                            Vec::new()
                         }
-                    },
-                    move |video| {
-                        *slot.lock() = Some(video);
-                        Message::Tick
-                    },
-                );
+                    }
+                };
+                let cancel_slot = slot.clone();
+                let request = async move {
+                    tokio::select! {
+                        video = download => Some(video),
+                        _ = cancel_slot.cancelled() => None,
+                    }
+                };
+                return Task::perform(request, move |video| {
+                    if let Some(video) = video {
+                        if !slot.is_cancelled() {
+                            *slot.lock() = Some(video);
+                        }
+                    }
+                    Message::Tick
+                });
             }
             Message::ArtworksEvicted(urls) => {
                 for url in urls {
@@ -2725,6 +2962,7 @@ impl App {
     fn play(&mut self, track: Track) -> Task<Message> {
         // Any explicit play action supersedes a startup restore.
         self.cancel_restore();
+        self.prune_station_history();
         self.play_inner(track)
     }
 
@@ -2858,13 +3096,14 @@ impl App {
             return Task::none();
         };
         let url = artwork.sized(ARTWORK_DETAIL_SIZE);
-        if self.artwork_loaded.contains(&url) || self.artwork_pending.contains(&url) {
+        let key = artwork_cache_key(&url);
+        if self.artwork_loaded.contains(&key) || self.artwork_pending.contains(&key) {
             return Task::none();
         }
-        self.artwork_pending.insert(url.clone());
+        self.artwork_pending.insert(key.clone());
         let client = self.services.artwork_http.clone();
         let dir = self.services.paths.artwork_cache.clone();
-        Task::perform(download_artwork(client, dir, url), |(url, bytes)| {
+        Task::perform(download_artwork(client, dir, url, key), |(url, bytes)| {
             Message::ArtworkLoaded { url, bytes }
         })
     }
@@ -2872,25 +3111,31 @@ impl App {
     /// Loads many thumbnails at once after a search or a playlist refresh.
     fn prefetch_artworks(&mut self, artworks: Vec<Artwork>) -> Task<Message> {
         let mut unique = HashSet::new();
-        let urls: Vec<String> = artworks
+        let urls: Vec<(String, String)> = artworks
             .iter()
-            .map(|artwork| artwork.sized(ARTWORK_THUMBNAIL_SIZE))
-            .filter(|url| {
-                !self.artwork_loaded.contains(url)
-                    && !self.artwork_pending.contains(url)
-                    && unique.insert(url.clone())
+            .map(|artwork| {
+                let url = artwork.sized(ARTWORK_THUMBNAIL_SIZE);
+                let key = artwork_cache_key(&url);
+                (url, key)
+            })
+            .filter(|(_, key)| {
+                !self.artwork_loaded.contains(key)
+                    && !self.artwork_pending.contains(key)
+                    && unique.insert(key.clone())
             })
             .collect();
         if urls.is_empty() {
             return Task::none();
         }
-        self.artwork_pending.extend(urls.iter().cloned());
+        self
+            .artwork_pending
+            .extend(urls.iter().map(|(_, key)| key.clone()));
         let client = self.services.artwork_http.clone();
         let dir = self.services.paths.artwork_cache.clone();
         use futures_util::StreamExt;
-        let downloads = futures_util::stream::iter(urls.into_iter().map(move |url| {
+        let downloads = futures_util::stream::iter(urls.into_iter().map(move |(url, key)| {
             let client = client.clone();
-            download_artwork(client, dir.clone(), url)
+            download_artwork(client, dir.clone(), url, key)
         }))
         .buffer_unordered(ARTWORK_DOWNLOAD_CONCURRENCY)
         .map(|(url, bytes)| Message::ArtworkLoaded { url, bytes });
@@ -2929,16 +3174,30 @@ impl App {
 }
 
 /// Fetches one image without allowing a stalled CDN connection to occupy a worker
-/// forever. Failures leave the existing placeholder in place and are retried on the
-/// next explicit load instead of poisoning the cache.
-async fn download_artwork(client: reqwest::Client, dir: PathBuf, url: String) -> (String, Vec<u8>) {
+/// forever. `url` is the possibly signed HTTP address; `cache_key` is stable
+/// across signatures. Failures leave the placeholder in place and are retried
+/// on the next explicit load instead of poisoning the cache.
+async fn download_artwork(
+    client: reqwest::Client,
+    dir: PathBuf,
+    url: String,
+    cache_key: String,
+) -> (String, Vec<u8>) {
     // The cover of a local track.
     if let Some(path) = url.strip_prefix("file:") {
         let bytes = tokio::fs::read(path).await.unwrap_or_default();
-        return (url, bytes);
+        return (cache_key, bytes);
     }
-    if let Some(bytes) = artwork_disk::read(&dir, &url).await {
-        return (url, bytes);
+    if let Some(bytes) = artwork_disk::read(&dir, &cache_key).await {
+        return (cache_key, bytes);
+    }
+    // Cache written by older versions used the complete signed URL. Reuse
+    // that entry when the session still has the same URL, then migrate it.
+    if cache_key != url {
+        if let Some(bytes) = artwork_disk::read(&dir, &url).await {
+            artwork_disk::write(&dir, &cache_key, &bytes).await;
+            return (cache_key, bytes);
+        }
     }
     let result = tokio::time::timeout(ARTWORK_DOWNLOAD_TIMEOUT, async {
         let response = client.get(&url).send().await?.error_for_status()?;
@@ -2957,9 +3216,9 @@ async fn download_artwork(client: reqwest::Client, dir: PathBuf, url: String) ->
         }
     };
     if !bytes.is_empty() {
-        artwork_disk::write(&dir, &url, &bytes).await;
+        artwork_disk::write(&dir, &cache_key, &bytes).await;
     }
-    (url, bytes)
+    (cache_key, bytes)
 }
 
 /// Maps the configured profile string.
@@ -3347,5 +3606,63 @@ mod account_sync_tests {
         let merged = merge_library_tracks(&[local], &[different.clone()]);
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[1].id, different.id);
+    }
+}
+
+
+#[cfg(test)]
+mod artwork_cache_tests {
+    use super::{artwork_cache_key, artwork_disk, download_artwork};
+
+    #[test]
+    fn signed_blobstore_urls_share_a_stable_key() {
+        let first = "https://store-033.blobstore.apple.com/sq-mq-us-033-000002/f8/93/0e/f8930ef7-8364-7e9f-c3ea-ef142c546bfa/image?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261220T120000Z&X-Amz-SignedHeaders=host&X-Amz-Expires=300&X-Amz-Credential=first&X-Amz-Signature=one";
+        let second = "https://store-033.blobstore.apple.com/sq-mq-us-033-000002/f8/93/0e/f8930ef7-8364-7e9f-c3ea-ef142c546bfa/image?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Date=20261220T120100Z&X-Amz-SignedHeaders=host&X-Amz-Expires=300&X-Amz-Credential=second&X-Amz-Signature=two";
+        let key = artwork_cache_key(first);
+        assert_eq!(key, artwork_cache_key(second));
+        assert!(key.ends_with("/image"), "{key}");
+        assert!(!key.contains("X-Amz"), "{key}");
+    }
+
+    #[test]
+    fn ordinary_urls_and_unsigned_blobstore_urls_are_unchanged() {
+        let ordinary = "https://is1-ssl.mzstatic.com/image/thumb/a.jpg/256x256bb.jpg?l=it-IT";
+        assert_eq!(artwork_cache_key(ordinary), ordinary);
+        let unsigned = "https://store-033.blobstore.apple.com/sq/image?version=2";
+        assert_eq!(artwork_cache_key(unsigned), unsigned);
+    }
+
+    #[tokio::test]
+    async fn old_signed_cache_entry_is_migrated() {
+        let dir = std::env::temp_dir().join(format!(
+            "am-ui-artwork-migration-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("test directory");
+        let old_url = "http://127.0.0.1:9/image?X-Amz-Signature=old";
+        artwork_disk::write(&dir, old_url, b"cached").await;
+        let (key, bytes) = download_artwork(
+            reqwest::Client::new(),
+            dir.clone(),
+            old_url.into(),
+            "stable-key".into(),
+        )
+        .await;
+        assert_eq!(key, "stable-key");
+        assert_eq!(bytes, b"cached");
+        assert_eq!(
+            artwork_disk::read(&dir, "stable-key").await,
+            Some(b"cached".to_vec())
+        );
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn non_signature_blobstore_query_is_retained() {
+        let url = "https://store-033.blobstore.apple.com/sq/image?version=2&X-Amz-Date=20261220T120000Z&X-Amz-Signature=abc";
+        let key = artwork_cache_key(url);
+        assert!(key.contains("version=2"), "{key}");
+        assert!(!key.contains("X-Amz"), "{key}");
     }
 }

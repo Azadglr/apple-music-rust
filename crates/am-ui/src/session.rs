@@ -9,7 +9,7 @@ use am_audio::Transport;
 use am_core::Track;
 use serde::{Deserialize, Serialize};
 
-use crate::{Repeat, Screen};
+use crate::{Repeat, Screen, StationPlayback};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +58,8 @@ pub struct SessionState {
     pub unshuffled: Option<Vec<Track>>,
     pub repeat: Repeat,
     pub transport: SessionTransport,
+    /// Station continuation is restored with the queue, without credentials.
+    pub(crate) station: Option<StationPlayback>,
 }
 
 impl Default for SessionState {
@@ -73,6 +75,7 @@ impl Default for SessionState {
             unshuffled: None,
             repeat: Repeat::Off,
             transport: SessionTransport::Idle,
+            station: None,
         }
     }
 }

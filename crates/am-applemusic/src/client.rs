@@ -199,9 +199,19 @@ impl AppleClient {
         Ok(headers)
     }
 
-    /// URL builder: path relative to the configured host and storefront.
+    /// URL builder for both API paths and the absolute continuation links
+    /// returned by Apple. Continuation links must not be prefixed with the
+    /// configured host a second time.
     pub fn url(&self, path: &str) -> String {
-        format!("{}{}", self.config.host, path)
+        if path.starts_with("https://") || path.starts_with("http://") {
+            return path.to_string();
+        }
+        if let Some(protocol_relative) = path.strip_prefix("//") {
+            return format!("https://{protocol_relative}");
+        }
+        let host = self.config.host.trim_end_matches('/');
+        let path = path.trim_start_matches('/');
+        format!("{host}/{path}")
     }
 
     /// Sends `method` to `path` and decodes the json body into `T`.
@@ -851,6 +861,18 @@ mod tests {
         assert_eq!(
             client.url("/v1/catalog/us/songs/1"),
             "https://amp-api.music.apple.com/v1/catalog/us/songs/1"
+        );
+        assert_eq!(
+            client.url("v1/catalog/us/songs/1"),
+            "https://amp-api.music.apple.com/v1/catalog/us/songs/1"
+        );
+        assert_eq!(
+            client.url("https://amp-api.music.apple.com/v1/me/stations/next-tracks/ra.1?offset=10"),
+            "https://amp-api.music.apple.com/v1/me/stations/next-tracks/ra.1?offset=10"
+        );
+        assert_eq!(
+            client.url("//amp-api.music.apple.com/v1/me/stations/next-tracks/ra.1?offset=10"),
+            "https://amp-api.music.apple.com/v1/me/stations/next-tracks/ra.1?offset=10"
         );
     }
 

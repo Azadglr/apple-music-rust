@@ -16,6 +16,10 @@ impl Repeat {
     }
 }
 
+/// How much station history remains available through Previous without
+/// growing an open-ended station queue forever.
+const STATION_HISTORY: usize = 32;
+
 /// `tracks` in random order, beginning with the one at `start`.
 fn shuffled_from(mut tracks: Vec<Track>, start: usize) -> Vec<Track> {
     if start < tracks.len() {
@@ -161,6 +165,32 @@ impl App {
                 .unwrap_or(0);
             self.queue = original;
         }
+    }
+
+    /// Drops only station history that is already behind the current track.
+    /// Upcoming tracks, including tracks added by the user, are untouched.
+    pub(crate) fn prune_station_history(&mut self) {
+        if self.station.is_none() {
+            return;
+        }
+        let remove = self.queue_index.saturating_sub(STATION_HISTORY);
+        if remove == 0 || remove >= self.queue.len() {
+            return;
+        }
+        let removed: Vec<Track> = self.queue.drain(..remove).collect();
+        if let Some(original) = self.unshuffled.as_mut() {
+            // Shuffle keeps a second copy in its original order. Remove one
+            // matching occurrence for each historical row, including duplicates.
+            for track in removed {
+                if let Some(at) = original
+                    .iter()
+                    .position(|candidate| candidate.id == track.id)
+                {
+                    original.remove(at);
+                }
+            }
+        }
+        self.queue_index -= remove;
     }
 
     /// Moves to the next track, if the queue has one.

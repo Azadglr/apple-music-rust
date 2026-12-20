@@ -33,7 +33,14 @@ impl ArtworkCache {
         self.covers.contains_key(url)
     }
 
-    pub fn insert(&mut self, url: String, image: ImageId, backdrop: Option<ImageId>) {
+    /// Inserts a texture and returns the previous one, if any. The caller must
+    /// remove the returned GPU image; dropping a `Cover` alone does not free it.
+    pub fn insert(
+        &mut self,
+        url: String,
+        image: ImageId,
+        backdrop: Option<ImageId>,
+    ) -> Option<Cover> {
         let used = Cell::new(self.frame);
         let cover = Cover {
             image,
@@ -42,7 +49,7 @@ impl ArtworkCache {
             bytes: 0,
             used,
         };
-        self.covers.insert(url, cover);
+        self.covers.insert(url, cover)
     }
 
     pub fn set_color(&mut self, url: &str, color: Color) {
@@ -111,7 +118,7 @@ mod tests {
         let mut cache = ArtworkCache::default();
         for n in 0..count {
             cache.next_frame(usize::MAX);
-            cache.insert(n.to_string(), ImageId(n), None);
+            let _ = cache.insert(n.to_string(), ImageId(n), None);
         }
         cache
     }
@@ -152,5 +159,23 @@ mod tests {
             cache.get(n);
         }
         assert!(cache.next_frame(1).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod replacement_tests {
+    use super::*;
+
+    #[test]
+    fn replacing_a_cover_returns_the_old_gpu_images() {
+        let mut cache = ArtworkCache::default();
+        assert!(cache
+            .insert("cover".into(), ImageId(1), Some(ImageId(2)))
+            .is_none());
+        let previous = cache
+            .insert("cover".into(), ImageId(3), Some(ImageId(4)))
+            .expect("previous texture");
+        assert_eq!(previous.image.0, 1);
+        assert_eq!(previous.backdrop.map(|image| image.0), Some(2));
     }
 }
