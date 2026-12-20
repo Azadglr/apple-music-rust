@@ -54,8 +54,9 @@ mod native {
         }
 
         /// Removes the system decorations and starts keeping the region in sync.
-        pub fn install(self, window: &Window) {
-            window.set_decorations(false);
+        pub fn install(self, _window: &Window) {
+            // Decorations are set when the native window is created; changing
+            // them here would resize an already restored client area.
             // SAFETY: the handle comes from the live winit window and this runs
             // on the thread that owns it. The procedure is removed on destroy.
             let installed =

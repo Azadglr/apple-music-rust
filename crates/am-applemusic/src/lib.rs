@@ -43,6 +43,7 @@ pub mod manifest;
 pub mod model;
 pub mod motion;
 mod playlist_edit;
+mod pins;
 pub mod search;
 pub mod session;
 pub mod stream;

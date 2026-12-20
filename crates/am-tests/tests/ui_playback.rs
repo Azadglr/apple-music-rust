@@ -318,6 +318,23 @@ async fn track_end_starts_the_next_queued_track() {
 }
 
 #[tokio::test]
+async fn play_after_the_last_track_reloads_it_and_recovers_controls() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (services, _events) = scripted_services(dir.path()).await;
+    let (mut app, _task) = App::new(services);
+    play_tracks(&mut app, &[1]);
+    assert_eq!(app.transport_state(), Transport::Playing);
+
+    let task = app.dispatch(Message::Engine(Event::TrackEnded));
+    assert_eq!(app.transport_state(), Transport::Ended);
+    assert!(messages(task).await.is_empty());
+
+    let task = app.dispatch(Message::TogglePlay);
+    assert_eq!(app.transport_state(), Transport::Playing);
+    assert!(loads(&messages(task).await, "local:1"));
+}
+
+#[tokio::test]
 async fn tick_keeps_the_tasks_started_by_engine_events() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (services, events) = scripted_services(dir.path()).await;
@@ -414,4 +431,118 @@ async fn an_output_failure_stops_without_skipping() {
     assert_eq!(app.transport_state(), Transport::Idle);
     assert!(app.error_message().expect("error").contains("device gone"));
     assert!(messages(task).await.is_empty());
+}
+
+
+#[tokio::test]
+async fn saved_playback_ignores_early_engine_events_until_seek_completes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (services, _events) = scripted_services(dir.path()).await;
+    let track = queued(1);
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).expect("data dir");
+    let state = serde_json::json!({
+        "window_size": [1100.0, 700.0],
+        "screen": "songs",
+        "queue": [track],
+        "queue_index": 0,
+        "current_track": track,
+        "position_ms": 5_000,
+        "shuffle": false,
+        "unshuffled": null,
+        "repeat": "off",
+        "transport": "paused"
+    });
+    std::fs::write(
+        data.join("ui-state.json"),
+        serde_json::to_vec_pretty(&state).expect("state json"),
+    )
+    .expect("state file");
+
+    let (mut app, _task) = App::new(services);
+    assert_eq!(app.position(), 5_000);
+    assert_eq!(app.transport_state(), Transport::Paused);
+
+    let _ = app.dispatch(Message::LocalPathReady {
+        track: Box::new(track),
+        path: dir.path().join("1.wav"),
+    });
+    // These are the events a normal load can emit before the saved seek.
+    let _ = app.dispatch(Message::Engine(Event::TransportChanged(Transport::Playing)));
+    let _ = app.dispatch(Message::Engine(Event::Position {
+        position_ms: 0,
+        duration_ms: Some(60_000),
+    }));
+    assert_eq!(app.position(), 5_000);
+    assert_eq!(app.transport_state(), Transport::Paused);
+
+    let _ = app.dispatch(Message::Engine(Event::SeekCompleted {
+        position_ms: 5_000,
+        duration_ms: Some(60_000),
+    }));
+    assert_eq!(app.position(), 5_000);
+    assert_eq!(app.transport_state(), Transport::Paused);
+
+    // A late end event from the restored, paused track must not skip it.
+    let _ = app.dispatch(Message::Engine(Event::TrackEnded));
+    assert_eq!(app.queue_index(), 0);
+    assert_eq!(app.transport_state(), Transport::Paused);
+
+    // Once the confirmation arrives, normal live position updates resume.
+    let _ = app.dispatch(Message::Engine(Event::Position {
+        position_ms: 5_100,
+        duration_ms: Some(60_000),
+    }));
+    assert_eq!(app.position(), 5_100);
+
+    // Window and navigation state use the same persistent session file.
+    let _ = app.dispatch(Message::WindowResized(1_234.0, 777.0));
+    let _ = app.dispatch(Message::Navigate(am_ui::Screen::Settings));
+    let _ = app.dispatch(Message::Tick);
+    let saved: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(data.join("ui-state.json")).expect("saved state"),
+    )
+    .expect("saved json");
+    assert_eq!(saved["window_size"], serde_json::json!([1_234.0, 777.0]));
+    assert_eq!(saved["screen"], "settings");
+}
+
+
+#[tokio::test]
+async fn playing_session_is_restored_paused_at_the_same_position() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (services, _events) = scripted_services(dir.path()).await;
+    let track = queued(1);
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).expect("data dir");
+    let state = serde_json::json!({
+        "queue": [track],
+        "current_track": track,
+        "position_ms": 5_000,
+        "transport": "playing"
+    });
+    std::fs::write(
+        data.join("ui-state.json"),
+        serde_json::to_vec_pretty(&state).expect("state json"),
+    )
+    .expect("state file");
+
+    let (mut app, _task) = App::new(services);
+    assert_eq!(app.position(), 5_000);
+    assert_eq!(app.transport_state(), Transport::Paused);
+
+    let _ = app.dispatch(Message::LocalPathReady {
+        track: Box::new(track),
+        path: dir.path().join("1.wav"),
+    });
+    let _ = app.dispatch(Message::Engine(Event::TransportChanged(Transport::Playing)));
+    assert_eq!(app.position(), 5_000);
+    assert_eq!(app.transport_state(), Transport::Paused);
+
+    let _ = app.dispatch(Message::Engine(Event::SeekCompleted {
+        position_ms: 5_000,
+        duration_ms: Some(60_000),
+    }));
+    assert_eq!(app.position(), 5_000);
+    assert_eq!(app.transport_state(), Transport::Paused);
 }

@@ -224,9 +224,7 @@ struct SgContext {
 
     base: plist::Dictionary,
 
-    /// Header comuni (senza Cookie/Data, che cambiano per richiesta).
-
-    cookie: String,
+    /// Header comuni; i cookie sono gestiti dal jar HTTP della sessione.
 
     dsid: String,
 
@@ -317,12 +315,6 @@ impl SgContext {
             ("Content-Type".into(), "application/x-apple-plist".into()),
 
         ];
-
-        if !self.cookie.is_empty() {
-
-            headers.push(("Cookie".into(), self.cookie.clone()));
-
-        }
 
         if let Ok(date) = http_date(now) {
 
@@ -434,7 +426,25 @@ async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSyncError> {
 
     let device = read_state("auth_device.json")?;
 
-    let http = crate::http_client()?;
+    let (http, cookie_jar) = crate::http_client_with_jar()?;
+
+    // Inizializza il jar con i cookie della sessione salvata. Le risposte di
+    // Genius aggiorneranno il jar (per esempio dcloc con Domain=.itunes.apple.com)
+    // e reqwest li invierà alle richieste successive, come fa il client nativo.
+    if let Some(cookie) = store.cookie.as_deref() {
+        let url = reqwest::Url::parse("https://genius-3.itunes.apple.com/")
+            .expect("URL Apple valido");
+        for pair in cookie
+            .split(';')
+            .map(str::trim)
+            .filter(|pair| pair.contains('='))
+        {
+            cookie_jar.add_cookie_str(
+                &format!("{pair}; Path=/; Domain=.itunes.apple.com"),
+                &url,
+            );
+        }
+    }
 
 
 
@@ -597,8 +607,6 @@ async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSyncError> {
         troveid,
 
         base,
-
-        cookie: store.cookie.clone().unwrap_or_default(),
 
         dsid: store.dsid.clone(),
 
@@ -1103,45 +1111,171 @@ async fn wait_for_session(
 
 /// 6: getLibraryUpdateResponse â†’ cloud-id del brano (per l'interfaccia).
 
-async fn fetch_cloud_ids(context: &SgContext, additional_fields_url: &str) -> Vec<(String, i64)> {
-
+async fn fetch_cloud_ids_checked(
+    context: &SgContext,
+    additional_fields_url: &str,
+) -> Result<Vec<(String, i64)>, CloudSyncError> {
     let body = context.body_base();
-
-    match post_gzip(context, additional_fields_url, &body, false).await {
-
-        Ok(response) => vget(&response, "tracks")
-
-            .and_then(Value::as_array)
-
-            .map(|tracks| {
-
-                tracks
-
-                    .iter()
-
-                    .filter_map(|t| {
-
-                        let pid = vstr(t, "persistent-id")?;
-
-                        let cid = vint(t, "cloud-id")?;
-
-                        Some((pid, cid))
-
-                    })
-
-                    .collect()
-
-            })
-
-            .unwrap_or_default(),
-
-        Err(_) => Vec::new(),
-
+    let response = post_gzip(context, additional_fields_url, &body, false).await?;
+    let status = vint(&response, "status").unwrap_or(-1);
+    if status != 0 {
+        return Err(CloudSyncError::Bag(format!(
+            "getLibraryUpdateResponse status {status}: {}",
+            preview(&response)
+        )));
     }
 
+    let ids = vget(&response, "tracks")
+        .and_then(Value::as_array)
+        .map(|tracks| {
+            tracks
+                .iter()
+                .filter_map(|track| {
+                    let pid = vstr(track, "persistent-id")?;
+                    let cid = vint(track, "cloud-id")?;
+                    Some((pid, cid))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(ids)
 }
 
+/// Lettura best-effort per le informazioni iniziali; il controllo finale usa
+/// `fetch_cloud_ids_checked` e non nasconde gli errori del server.
+async fn fetch_cloud_ids(context: &SgContext, additional_fields_url: &str) -> Vec<(String, i64)> {
+    fetch_cloud_ids_checked(context, additional_fields_url)
+        .await
+        .unwrap_or_default()
+}
 
+/// Offset del payload audio dopo un tag ID3v2, se presente. Nel client
+/// ufficiale lo SHA256 di hash-track copre i frame audio, non i metadati ID3;
+/// MD5 e il PUT, invece, coprono l'intero file.
+fn id3v2_payload_offset(bytes: &[u8]) -> Option<usize> {
+    if bytes.len() < 10 || &bytes[..3] != b"ID3" {
+        return None;
+    }
+    let size = ((bytes[6] & 0x7f) as usize) << 21
+        | ((bytes[7] & 0x7f) as usize) << 14
+        | ((bytes[8] & 0x7f) as usize) << 7
+        | (bytes[9] & 0x7f) as usize;
+    let offset = 10usize.checked_add(size)?;
+    (offset <= bytes.len()).then_some(offset)
+}
+
+struct WorkAsset {
+    bytes: Vec<u8>,
+    sha256: String,
+    md5: String,
+}
+
+impl WorkAsset {
+    fn build(bytes: Vec<u8>, hash_offset: usize) -> Self {
+        let mut sha = Sha256::new();
+        sha.update(&bytes[hash_offset..]);
+        let sha256 = format!("{:X}", sha.finalize());
+        let md5 = format!("{:X}", md5::compute(&bytes));
+        Self { bytes, sha256, md5 }
+    }
+
+    fn new(bytes: Vec<u8>) -> Self {
+        Self::build(bytes, 0)
+    }
+
+    fn new_audio(bytes: Vec<u8>) -> Self {
+        let hash_offset = id3v2_payload_offset(&bytes).unwrap_or(0);
+        Self::build(bytes, hash_offset)
+    }
+
+    fn hash_report(&self, hash_type: &str) -> plist::Dictionary {
+        let mut asset = plist::Dictionary::new();
+        asset.insert("hash-type".into(), Value::String(hash_type.into()));
+        let hash = if hash_type == "md5" { &self.md5 } else { &self.sha256 };
+        asset.insert("hash-value".into(), Value::String(hash.clone()));
+        asset.insert("status".into(), Value::Integer(0.into()));
+        asset
+    }
+
+    fn prepare_report(&self, upload_type: Option<&str>) -> plist::Dictionary {
+        let mut asset = self.hash_report("md5");
+        asset.insert("file-size".into(), Value::Integer((self.bytes.len() as i64).into()));
+        if let Some(upload_type) = upload_type {
+            asset.insert("upload-type".into(), Value::String(upload_type.into()));
+        }
+        asset
+    }
+}
+
+fn response_asset(code: i64) -> plist::Dictionary {
+    let mut asset = plist::Dictionary::new();
+    asset.insert("response-code".into(), Value::Integer(code.into()));
+    asset
+}
+
+fn asset_upload_info(action: &Value, asset: &str) -> Option<Value> {
+    vget(action, "assets")
+        .and_then(Value::as_dictionary)
+        .and_then(|assets| assets.get(asset))
+        .and_then(|asset| vget(asset, "upload-info"))
+        .cloned()
+}
+
+fn has_asset_upload_info(action: &Value, asset: &str) -> bool {
+    asset_upload_info(action, asset).is_some()
+}
+
+/// Gli asset richiesti sono quelli presenti in `action.assets`. Se il server
+/// usa il formato generico senza `assets`, manteniamo il comportamento audio +
+/// artwork degli upload precedenti.
+fn asset_requested(action: &Value, asset: &str) -> bool {
+    match vget(action, "assets").and_then(Value::as_dictionary) {
+        Some(assets) => assets.contains_key(asset),
+        None => true,
+    }
+}
+
+fn all_work_completed(response: &Value) -> bool {
+    vget(response, "all-work-completed")
+        .and_then(Value::as_boolean)
+        .unwrap_or(false)
+}
+
+async fn request_download(
+    context: &SgContext,
+    url: &str,
+    session_id: i64,
+    match_state: i64,
+    sequence_id: Option<i64>,
+    work_in_progress: bool,
+) -> Result<Value, CloudSyncError> {
+    let mut body = context.body_base();
+    {
+        let d = body.as_dictionary_mut().expect("base è un dict");
+        d.insert("match-state".into(), Value::Integer(match_state.into()));
+        d.insert("session-id".into(), Value::Integer(session_id.into()));
+        if let Some(sequence_id) = sequence_id {
+            d.insert("sequence-id".into(), Value::Integer(sequence_id.into()));
+        }
+        d.insert("work-in-progress".into(), Value::Boolean(work_in_progress));
+    }
+    post_gzip(context, url, &body, true).await
+}
+
+/// Il server mantiene il sequence-id della sessione: non va incrementato localmente.
+fn response_sequence_id(response: &Value, current: Option<i64>) -> Option<i64> {
+    vint(response, "sequence-id").or(current)
+}
+
+/// Nel client ufficiale il flag segue la fase: dopo la preparazione di
+/// fingerprint/audio c'è un asset da caricare; dopo hash o upload si torna idle.
+fn next_work_in_progress(action: &str, current: bool) -> bool {
+    match action {
+        "prepare-fingerprint" | "prepare-track" => true,
+        "hash-track" | "upload-fingerprint" | "upload-track" | "complete" => false,
+        _ => current,
+    }
+}
 
 /// 7: ciclo di lavoro SGCourier finchÃ© il server non ha piÃ¹ azioni.
 
@@ -1169,92 +1303,86 @@ async fn run_work_loop(
 
 
 
-    // Dati del file, calcolati una volta.
-
-    let file = std::fs::read(&track.path)
-
-        .map_err(|e| CloudSyncError::Bag(format!("file non leggibile: {e}")))?;
-
-    let mut sha = Sha256::new();
-
-    sha.update(&file);
-
-    let sha256_upper = format!("{:X}", sha.finalize());
-
-    let md5_upper = format!("{:X}", md5::compute(&file));
-
-
+    // Audio e artwork sono letti una volta; gli hash alimentano tutti i report.
+    let audio = WorkAsset::new_audio(
+        std::fs::read(&track.path)
+            .map_err(|e| CloudSyncError::Bag(format!("file non leggibile: {e}")))?,
+    );
+    let artwork = track
+        .artwork
+        .clone()
+        .filter(|bytes| !bytes.is_empty())
+        .map(WorkAsset::new);
 
     // Coda di azioni da eseguire: (cloud-id, azione).
 
     let mut pending: Vec<(i64, Value)> = Vec::new();
 
     let mut match_state: i64 = 12;
-    let mut download_count: i64 = 0;
+    let mut sequence_id: Option<i64> = None;
+
+    let mut work_in_progress = false;
+
+    // Il fingerprint deve restare nello stato del futuro, non in un
+    // thread-local: un task Tokio può migrare tra worker agli await.
+    let mut fingerprint_blob: Option<Vec<u8>> = None;
 
     let mut cloud_id_seen: Option<i64> = None;
 
     let mut completed = false;
 
-
+    // Dopo ogni uploadResponses il client ufficiale fa una downloadRequests
+    // prima del report successivo. Se l'azione è già in coda, il PUT viene
+    // eseguito prima di questo poll; se serve un poll per recuperarla, quel
+    // poll è già quello prima del report.
+    let mut poll_before_report = true;
 
     for round in 0..60u32 {
 
+        if completed && pending.is_empty() {
+            break;
+        }
+
         // 1. Se non ci sono azioni pendenti, chiedi lavoro al server.
-
         if pending.is_empty() {
+            let response = request_download(
+                context,
+                &download_url,
+                session_id,
+                match_state,
+                sequence_id,
+                work_in_progress,
+            ).await?;
+            sequence_id = response_sequence_id(&response, sequence_id);
 
-            if completed {
-
-                break;
-
+            // Questo poll che recupera l'azione può anche essere quello prima
+            // del report: non serve una seconda richiesta.
+            poll_before_report = false;
+            if all_work_completed(&response) {
+                completed = true;
             }
-
-            let mut body = context.body_base();
-
-            let d = body.as_dictionary_mut().expect("base Ã¨ un dict");
-
-            d.insert("match-state".into(), Value::Integer(match_state.into()));
-            d.insert("session-id".into(), Value::Integer(session_id.into()));
-            // Il client reale: la prima downloadRequests non ha sequence-id e
-            // work-in-progress=false; le successive incrementano sequence-id e
-            // segno work-in-progress=true finché c'è lavoro da fare.
-            if download_count > 0 {
-                d.insert("sequence-id".into(), Value::Integer(download_count.into()));
-                d.insert("work-in-progress".into(), Value::Boolean(true));
-            } else {
-                d.insert("work-in-progress".into(), Value::Boolean(false));
-            }
-            download_count += 1;
-            let response = post_gzip(context, &download_url, &body, true).await?;
-
             pending.extend(extract_actions(&response));
 
             let back_off = vint(&response, "back-off-delay-in-ms")
-
                 .unwrap_or(500)
-
                 .clamp(200, 5_000) as u64;
 
             if pending.is_empty() {
-
-                // Nessun lavoro: il server sta elaborando (es. il fingerprint
-                // appena uploaddato). Il client reale continua a fare polling
-                // con downloadRequests finché non arriva prepare-track.
-                if round > 40 {
-
+                if completed {
                     break;
-
                 }
 
+                // Il server sta elaborando: continua le richieste periodiche
+                // come il client ufficiale, senza abbandonare la sessione dopo
+                // pochi giri.
+                if round > 40 {
+                    break;
+                }
                 tokio::time::sleep(Duration::from_millis(back_off.max(1_000))).await;
-
                 continue;
-
             }
 
             tokio::time::sleep(Duration::from_millis(back_off)).await;
-
         }
 
 
@@ -1262,6 +1390,7 @@ async fn run_work_loop(
         // 2. Esegui le azioni pendenti (un report per gruppo di cloud-id).
 
         let mut reports: Vec<Value> = Vec::new();
+        let mut reported_actions: Vec<String> = Vec::new();
 
         for (action_cloud_id, action) in pending.drain(..) {
 
@@ -1275,30 +1404,29 @@ async fn run_work_loop(
 
             }
 
+            // Nel client ufficiale `complete` arriva dal server insieme ai
+            // token finali e non genera un report uploadResponses: il client
+            // prosegue con downloadRequests fino ad all-work-completed.
+            if name == "complete" {
+                continue;
+            }
+
             let report = match name.as_str() {
 
                 "hash-track" => {
-
                     let mut r = echo_action(&action);
-
                     r.insert("action".into(), Value::String("hash-track".into()));
-
-                    let mut audio = plist::Dictionary::new();
-
-                    audio.insert("hash-type".into(), Value::String("sha256".into()));
-
-                    audio.insert("hash-value".into(), Value::String(sha256_upper.clone()));
-
-                    audio.insert("status".into(), Value::Integer(0.into()));
-
                     let mut assets = plist::Dictionary::new();
-
-                    assets.insert("audio".into(), Value::Dictionary(audio));
-
+                    if asset_requested(&action, "audio") {
+                        assets.insert("audio".into(), Value::Dictionary(audio.hash_report("sha256")));
+                    }
+                    if asset_requested(&action, "artwork") {
+                        if let Some(artwork) = &artwork {
+                            assets.insert("artwork".into(), Value::Dictionary(artwork.hash_report("sha256")));
+                        }
+                    }
                     r.insert("assets".into(), Value::Dictionary(assets));
-
                     r
-
                 }
 
                 "prepare-fingerprint" => {
@@ -1347,7 +1475,10 @@ async fn run_work_loop(
 
                     );
 
-                    FP_BLOB.with(|cell| *cell.borrow_mut() = Some(blob));
+                    r.insert("status".into(), Value::Integer(0.into()));
+                    r.insert("upload-type".into(), Value::String("clean".into()));
+
+                    fingerprint_blob = Some(blob);
 
                     r
 
@@ -1355,7 +1486,12 @@ async fn run_work_loop(
 
                 "upload-fingerprint" => {
 
-                    let blob = FP_BLOB.with(|cell| cell.borrow_mut().take()).unwrap_or_default();
+                    let blob = fingerprint_blob.take().ok_or_else(|| {
+                        CloudSyncError::Bag(
+                            "upload-fingerprint senza prepare-fingerprint: fingerprint assente"
+                                .into(),
+                        )
+                    })?;
 
                     let code = execute_presigned(context, &action, &blob, progress).await?;
 
@@ -1381,53 +1517,48 @@ async fn run_work_loop(
                 }
 
                 "prepare-track" => {
-
                     let mut r = echo_action(&action);
-
                     r.insert("action".into(), Value::String("prepare-track".into()));
-
-                    let mut audio = plist::Dictionary::new();
-
-                    audio.insert(
-
-                        "file-size".into(),
-
-                        Value::Integer((file.len() as i64).into()),
-
-                    );
-
-                    audio.insert("hash-type".into(), Value::String("md5".into()));
-
-                    audio.insert("hash-value".into(), Value::String(md5_upper.clone()));
-
-                    audio.insert("status".into(), Value::Integer(0.into()));
-
-                    audio.insert("upload-type".into(), Value::String("clean".into()));
-
                     let mut assets = plist::Dictionary::new();
-
-                    assets.insert("audio".into(), Value::Dictionary(audio));
-
+                    if asset_requested(&action, "audio") {
+                        assets.insert("audio".into(), Value::Dictionary(audio.prepare_report(Some("clean"))));
+                    }
+                    if asset_requested(&action, "artwork") {
+                        if let Some(artwork) = &artwork {
+                            assets.insert("artwork".into(), Value::Dictionary(artwork.prepare_report(None)));
+                        }
+                    }
                     r.insert("assets".into(), Value::Dictionary(assets));
-
                     r
-
                 }
 
                 "upload-track" => {
-
-                    let code = execute_presigned(context, &action, &file, progress).await?;
-
-                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-
+                    let mut assets = plist::Dictionary::new();
+                    let audio_has_asset = has_asset_upload_info(&action, "audio");
+                    let audio_has_generic = vget(&action, "upload-info").is_some();
+                    if audio_has_asset || audio_has_generic {
+                        let code = if audio_has_asset {
+                            execute_presigned_asset(
+                                context, &action, "audio", &audio.bytes, progress,
+                            ).await?
+                        } else {
+                            execute_presigned(context, &action, &audio.bytes, progress).await?
+                        };
+                        assets.insert("audio".into(), Value::Dictionary(response_asset(code)));
+                    }
+                    if let Some(artwork) = &artwork {
+                        if has_asset_upload_info(&action, "artwork") {
+                            let code = execute_presigned_asset(
+                                context, &action, "artwork", &artwork.bytes, progress,
+                            ).await?;
+                            assets.insert("artwork".into(), Value::Dictionary(response_asset(code)));
+                        }
+                    }
                     let mut r = echo_action(&action);
-
                     r.insert("action".into(), Value::String("upload-track".into()));
-
-                    r.insert("response-code".into(), Value::Integer(code.into()));
-
+                    r.insert("assets".into(), Value::Dictionary(assets));
+                    tokio::time::sleep(std::time::Duration::from_secs(8)).await;
                     r
-
                 }
 
                 other => {
@@ -1458,6 +1589,8 @@ async fn run_work_loop(
                 _ => match_state,
 
             };
+
+            reported_actions.push(name.clone());
 
             // Raggruppa i report per cloud-id.
 
@@ -1505,6 +1638,35 @@ async fn run_work_loop(
 
 
 
+        // Se il report precedente richiede il poll, lo facciamo dopo aver
+        // eseguito le azioni (compresi i PUT audio/artwork) e prima di inviare
+        // questo report. Le azioni restituite dal poll restano in coda per il
+        // giro successivo.
+        if poll_before_report {
+            let poll_response = request_download(
+                context,
+                &download_url,
+                session_id,
+                match_state,
+                sequence_id,
+                work_in_progress,
+            ).await?;
+            sequence_id = response_sequence_id(&poll_response, sequence_id);
+            if all_work_completed(&poll_response) {
+                completed = true;
+            }
+            pending.extend(extract_actions(&poll_response));
+        }
+
+        // Le azioni `complete` non producono report: il client ufficiale
+        // passa direttamente a una nuova downloadRequests.
+        if reports.is_empty() {
+            // Se il poll ha già recuperato un'azione, quel poll vale anche
+            // come poll prima del suo report; altrimenti ne serve uno nuovo.
+            poll_before_report = pending.is_empty();
+            continue;
+        }
+
         // 3. Invia i report; la risposta puÃ² contenere NUOVE azioni.
 
         let mut body = context.body_base();
@@ -1524,21 +1686,38 @@ async fn run_work_loop(
         }
 
         let response = post_gzip(context, &upload_responses_url, &body, true).await?;
+        sequence_id = response_sequence_id(&response, sequence_id);
+        if let Some(action) = reported_actions.last() {
+            work_in_progress = next_work_in_progress(action, work_in_progress);
+        }
+        if all_work_completed(&response) {
+            completed = true;
+        }
         if let Ok(dump_path) = std::env::var("AM_DUMP_REQ") {
             if let Ok(xml) = crate::genius::to_xml(&body) {
                 let _ = std::fs::write(format!("{dump_path}.upresponses"), xml);
             }
         }
 
-        // Le prossime azioni NON arrivano necessariamente in questa risposta:
-        // il client reale fa una nuova downloadRequests per chiederle. Non
-        // impostiamo completed qui: il loop deve continuare a downloadRequests.
+        // Il client ufficiale non fa un poll intermedio quando la risposta
+        // contiene direttamente prepare-track: passa subito al report di
+        // preparazione del brano.
         let next = extract_actions(&response);
+        let prepare_track_next = next.iter().any(|(_, action)| {
+            vstr(action, "action").as_deref() == Some("prepare-track")
+        });
+        poll_before_report = !prepare_track_next;
         pending.extend(next);
 
     }
 
 
+
+    if !completed {
+        return Err(CloudSyncError::Bag(
+            "il server non ha confermato all-work-completed: upload non completato".into(),
+        ));
+    }
 
     Ok(cloud_id_seen)
 
@@ -1572,7 +1751,7 @@ async fn execute_presigned(
 
                 assets.as_dictionary().and_then(|dict| {
 
-                    dict.values().find_map(|v| vstr(v, "upload-info").map(|_| v.clone()))
+                    dict.values().find_map(|v| vget(v, "upload-info").cloned())
 
                 })
 
@@ -1603,6 +1782,7 @@ async fn execute_presigned(
     // decodifica giÃ , ma per sicurezza normalizziamo.
 
     let endpoint = endpoint.replace("&amp;", "&");
+    let payload_md5 = base64_md5(payload);
 
 
 
@@ -1646,9 +1826,7 @@ async fn execute_presigned(
 
                 "Content-MD5" => {
 
-                    let digest = base64_md5(payload);
-
-                    request = request.header("Content-MD5", digest);
+                    request = request.header("Content-MD5", payload_md5.clone());
 
                 }
 
@@ -1700,7 +1878,13 @@ async fn execute_presigned(
 
         let body = response.text().await.unwrap_or_default();
 
-        tracing::warn!(status, %endpoint, "PUT presigned rifiutato");
+        tracing::warn!(
+            status,
+            %endpoint,
+            payload_len = payload.len(),
+            content_md5 = %payload_md5,
+            "PUT presigned rifiutato"
+        );
 
         return Err(CloudSyncError::Unexpected {
 
@@ -1717,6 +1901,20 @@ async fn execute_presigned(
 }
 
 
+
+async fn execute_presigned_asset(
+    context: &SgContext,
+    action: &Value,
+    asset: &str,
+    payload: &[u8],
+    progress: &(dyn Fn(UploadStage) + Send + Sync),
+) -> Result<i64, CloudSyncError> {
+    let upload_info = asset_upload_info(action, asset)
+        .ok_or_else(|| CloudSyncError::Bag(format!("asset {asset} senza upload-info")))?;
+    let mut wrapper = plist::Dictionary::new();
+    wrapper.insert("upload-info".into(), upload_info);
+    execute_presigned(context, &Value::Dictionary(wrapper), payload, progress).await
+}
 
 /// Estrae le azioni dal payload di una risposta (downloadRequests o
 
@@ -1771,16 +1969,6 @@ fn echo_action(action: &Value) -> plist::Dictionary {
     }
 
     report
-
-}
-
-
-
-// Thread-local per passare il blob della fingerprint tra le azioni.
-
-thread_local! {
-
-    static FP_BLOB: std::cell::RefCell<Option<Vec<u8>>> = const { std::cell::RefCell::new(None) };
 
 }
 
@@ -2025,6 +2213,7 @@ fn track_dictionary(track: &TrackUpload) -> Result<Value, CloudSyncError> {
         .unwrap_or_else(|_| std::time::SystemTime::now());
 
     let path = Path::new(&track.path);
+    let tags = am_meta::read_tags(path).ok();
 
     let filename = path
 
@@ -2132,7 +2321,7 @@ fn track_dictionary(track: &TrackUpload) -> Result<Value, CloudSyncError> {
 
     spec.insert("compilation".into(), Value::Boolean(false));
 
-    spec.insert("lacks-cover-art".into(), Value::Boolean(true));
+    // Non inviare lacks-cover-art: l'artwork segue il work-loop degli asset.
 
     spec.insert(
 
@@ -2210,12 +2399,27 @@ fn track_dictionary(track: &TrackUpload) -> Result<Value, CloudSyncError> {
 
     spec.insert("valid-fields".into(), Value::Integer(255.into()));
 
-    if !track.artist.is_empty() {
+    let artist = if track.artist.trim().is_empty() {
+        tags
+            .as_ref()
+            .and_then(|tags| tags.artist.clone())
+            .unwrap_or_else(|| track.artist.clone())
+    } else {
+        track.artist.clone()
+    };
+    if !artist.is_empty() {
+        spec.insert("artist-name".into(), Value::String(artist));
+    }
 
-        // NB: il client reale NON manda artist-name nel dict (lo ricava dai tag).
-
-        // Non lo inseriamo per replicare il comportamento esatto.
-
+    if let Some(genre) = tags
+        .as_ref()
+        .and_then(|tags| tags.genre.clone())
+        .filter(|genre| !genre.is_empty())
+    {
+        spec.insert("genre-name".into(), Value::String(genre));
+    }
+    if let Some(year) = tags.as_ref().and_then(|tags| tags.year) {
+        spec.insert("year".into(), Value::Integer((year as i64).into()));
     }
 
     Ok(Value::Dictionary(spec))
@@ -2379,12 +2583,17 @@ pub async fn upload_track(
     // 6: cloud-id (miglior sforzo, per l'interfaccia).
 
     let additional = vstr(&session, "additional-fields-url");
+    let mut known_cloud_id = None;
 
     if let Some(url) = &additional {
 
         let ids = fetch_cloud_ids(&context, url).await;
 
-        if let Some((_, cid)) = ids.first() {
+        if let Some((pid, cid)) = ids.first() {
+
+            if pid == &track_persistent_id(&track.persistent_id) {
+                known_cloud_id = Some(*cid);
+            }
 
             tracing::info!(cloud_id = cid, "cloud-id assegnato");
 
@@ -2400,25 +2609,11 @@ pub async fn upload_track(
 
 
 
-    // Cloud-id aggiornato dal getLibraryUpdateResponse finale.
-
-    let mut final_cloud: Option<String> = cloud_id.map(|c| c.to_string());
-
-    if let Some(url) = &additional {
-
-        let ids = fetch_cloud_ids(&context, url).await;
-
-        if let Some((pid, cid)) = ids.first() {
-
-            if pid == track_persistent_id(&track.persistent_id).as_str() {
-
-                final_cloud = Some(cid.to_string());
-
-            }
-
-        }
-
-    }
+    // Il client ufficiale usa il cloud-id già letto all'apertura e si ferma
+    // su all-work-completed: non esegue una seconda getLibraryUpdateResponse.
+    let final_cloud: Option<String> = cloud_id
+        .map(|c| c.to_string())
+        .or_else(|| known_cloud_id.map(|c| c.to_string()));
 
 
 
@@ -2450,3 +2645,126 @@ pub async fn upload_track(
 
 }
 
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn work_asset_reports_contain_native_hashes_and_sizes() {
+        let asset = WorkAsset::new(b"audio".to_vec());
+        let sha = Value::Dictionary(asset.hash_report("sha256"));
+        assert_eq!(vstr(&sha, "hash-type"), Some("sha256".to_string()));
+        assert_eq!(vstr(&sha, "hash-value"), Some(asset.sha256.clone()));
+        assert_eq!(vint(&sha, "status"), Some(0));
+        assert_eq!(asset.sha256.len(), 64);
+        assert_eq!(asset.md5.len(), 32);
+
+        let prepared = Value::Dictionary(asset.prepare_report(Some("clean")));
+        assert_eq!(vstr(&prepared, "hash-type"), Some("md5".to_string()));
+        assert_eq!(vstr(&prepared, "hash-value"), Some(asset.md5.clone()));
+        assert_eq!(vint(&prepared, "file-size"), Some(5));
+        assert_eq!(vstr(&prepared, "upload-type"), Some("clean".to_string()));
+        let response = Value::Dictionary(response_asset(200));
+        assert_eq!(vint(&response, "response-code"), Some(200));
+    }
+
+    #[test]
+    fn audio_hash_skips_id3v2_but_upload_md5_covers_the_whole_file() {
+        let payload = b"audio-frame-data";
+        let mut bytes = b"ID3\x04\x00\x00\x00\x00\x00\x03".to_vec();
+        bytes.extend_from_slice(b"tag");
+        bytes.extend_from_slice(payload);
+
+        let asset = WorkAsset::new_audio(bytes.clone());
+        let mut sha = Sha256::new();
+        sha.update(payload);
+        assert_eq!(asset.sha256, format!("{:X}", sha.finalize()));
+        assert_eq!(asset.md5, format!("{:X}", md5::compute(&bytes)));
+        assert_eq!(asset.bytes, bytes);
+    }
+
+    #[test]
+    fn asset_upload_info_is_selected_by_name() {
+        let mut audio = plist::Dictionary::new();
+        audio.insert("upload-info".into(), Value::String("audio-info".into()));
+        let mut artwork = plist::Dictionary::new();
+        artwork.insert("upload-info".into(), Value::String("artwork-info".into()));
+        let mut assets = plist::Dictionary::new();
+        assets.insert("audio".into(), Value::Dictionary(audio));
+        assets.insert("artwork".into(), Value::Dictionary(artwork));
+        let mut action = plist::Dictionary::new();
+        action.insert("assets".into(), Value::Dictionary(assets));
+        let action = Value::Dictionary(action);
+
+        assert_eq!(
+            asset_upload_info(&action, "audio"),
+            Some(Value::String("audio-info".into()))
+        );
+        assert_eq!(
+            asset_upload_info(&action, "artwork"),
+            Some(Value::String("artwork-info".into()))
+        );
+        assert!(!has_asset_upload_info(&action, "missing"));
+    }
+
+    #[test]
+    fn native_asset_selection_and_completion_are_respected() {
+        let mut artwork = plist::Dictionary::new();
+        artwork.insert("hash-type".into(), Value::String("md5".into()));
+        let mut assets = plist::Dictionary::new();
+        assets.insert("artwork".into(), Value::Dictionary(artwork));
+        let mut action = plist::Dictionary::new();
+        action.insert("assets".into(), Value::Dictionary(assets));
+        let action = Value::Dictionary(action);
+
+        assert!(!asset_requested(&action, "audio"));
+        assert!(asset_requested(&action, "artwork"));
+
+        let mut response = plist::Dictionary::new();
+        response.insert("all-work-completed".into(), Value::Boolean(true));
+        assert!(all_work_completed(&Value::Dictionary(response)));
+    }
+
+    #[test]
+    fn download_state_follows_server_sequence_and_native_phase() {
+        let mut response = plist::Dictionary::new();
+        response.insert("sequence-id".into(), Value::Integer(1.into()));
+        let response = Value::Dictionary(response);
+        assert_eq!(response_sequence_id(&response, None), Some(1));
+        assert_eq!(
+            response_sequence_id(&Value::Dictionary(plist::Dictionary::new()), Some(1)),
+            Some(1)
+        );
+
+        assert!(!next_work_in_progress("hash-track", true));
+        assert!(next_work_in_progress("prepare-fingerprint", false));
+        assert!(next_work_in_progress("prepare-track", false));
+        assert!(!next_work_in_progress("upload-fingerprint", true));
+        assert!(!next_work_in_progress("upload-track", true));
+    }
+
+    #[test]
+    fn track_dictionary_keeps_artist_and_does_not_claim_missing_cover() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../am-audio/tests/assets/upload.mp3");
+        let track = TrackUpload {
+            persistent_id: "local:1".into(),
+            title: "Title".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            duration_ms: 1_000,
+            path,
+            artwork: Some(vec![1, 2, 3]),
+        };
+        let value = track_dictionary(&track).expect("track dictionary");
+        let dictionary = value.as_dictionary().expect("dictionary");
+        assert_eq!(
+            dictionary.get("artist-name").and_then(Value::as_string),
+            Some("Artist")
+        );
+        assert!(!dictionary.contains_key("lacks-cover-art"));
+    }
+}

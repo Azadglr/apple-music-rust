@@ -1,8 +1,9 @@
 //! Adding and removing the tracks of a playlist from the menu of a track.
 
 use am_core::Track;
+use rust_glass::icon::Icon;
 
-use crate::collections::local_playlist_row;
+use crate::collections::{local_playlist_id, local_playlist_row};
 use crate::{App, Message, Screen, Task};
 
 #[derive(Debug, Clone)]
@@ -11,6 +12,7 @@ pub enum PlaylistEdit {
     AddToAccount {
         playlist: String,
         track: Box<Track>,
+        front: bool,
     },
     /// `playlist` is the id of the open page, local (`db:`) or of the account.
     Remove {
@@ -38,6 +40,50 @@ pub enum PlaylistEdit {
         track_id: String,
         result: Result<String, String>,
     },
+    /// Deletes one of the account's own playlists on Apple's servers.
+    DeletePlaylist {
+        playlist: String,
+    },
+    /// Deletes one of the playlists created locally by the client (`db:` id),
+    /// and with it the linked cloud playlist when there is one.
+    DeleteLocalPlaylist {
+        playlist: String,
+    },
+    Deleted {
+        playlist: String,
+        result: Result<(), String>,
+    },
+    /// Outcome of deleting a local playlist: the local result, the id of the
+    /// linked cloud playlist if there was one, and its deletion result.
+    DeletedLocal {
+        playlist: String,
+        cloud_id: Option<String>,
+        result: Result<(), String>,
+        cloud_result: Option<Result<(), String>>,
+    },
+    /// Pins (`pin` true) or unpins one of the account's playlists on Apple's
+    /// servers, so that every other client shows it pinned as well.
+    TogglePin {
+        playlist: String,
+        pin: bool,
+    },
+    PinChanged {
+        playlist: String,
+        pin: bool,
+        result: Result<Vec<(String, Option<String>)>, String>,
+    },
+    /// Moves a pinned playlist in the pin order on Apple's servers, so the
+    /// new position is shared with the other clients: `after` is `"top"` or
+    /// the `positionUUID` of the pin to place it right after.
+    MovePin {
+        playlist: String,
+        after: String,
+    },
+    PinMoved {
+        playlist: String,
+        after: String,
+        result: Result<Vec<(String, Option<String>)>, String>,
+    },
 }
 
 impl App {
@@ -56,21 +102,47 @@ impl App {
     }
 
     pub(crate) fn update_playlist_edit(&mut self, message: PlaylistEdit) -> Task<Message> {
+        let finished = matches!(
+            &message,
+            PlaylistEdit::Added(_)
+                | PlaylistEdit::Reordered(_)
+                | PlaylistEdit::ReorderedOnAccount { .. }
+                | PlaylistEdit::Removed { .. }
+                | PlaylistEdit::Deleted { .. }
+                | PlaylistEdit::DeletedLocal { .. }
+        );
+        if finished {
+            self.playlist_edit_pending = self.playlist_edit_pending.saturating_sub(1);
+        }
         match message {
-            PlaylistEdit::AddToAccount { playlist, track } => {
+            PlaylistEdit::AddToAccount {
+                playlist,
+                track,
+                front,
+            } => {
+                self.playlist_edit_generation += 1;
+                self.playlist_edit_pending += 1;
                 let catalog = self.services.catalog.clone_refs();
                 return Task::perform(
                     async move {
-                        catalog
-                            .add_track_to_apple_playlist(&playlist, &track)
-                            .await
-                            .map(|()| format!("Aggiunto alla playlist: {}", track.title))
+                        if front {
+                            catalog
+                                .add_track_to_apple_playlist_front(&playlist, &track)
+                                .await
+                        } else {
+                            catalog
+                                .add_track_to_apple_playlist(&playlist, &track)
+                                .await
+                        }
+                        .map(|()| format!("Aggiunto alla playlist: {}", track.title))
                             .map_err(|e| e.to_string())
                     },
                     |result| Message::PlaylistEdit(PlaylistEdit::Added(result)),
                 );
             }
             PlaylistEdit::Remove { playlist, track } => {
+                self.playlist_edit_generation += 1;
+                self.playlist_edit_pending += 1;
                 let catalog = self.services.catalog.clone_refs();
                 let id = playlist.clone();
                 let track_id = track.id.0.clone();
@@ -108,6 +180,8 @@ impl App {
                 if !editable {
                     return Task::none();
                 }
+                self.playlist_edit_generation += 1;
+                self.playlist_edit_pending += 1;
                 // The page shows the new order at once; where it is kept
                 // depends on the playlist.
                 if matches!(&self.screen, Screen::Playlist(id) if *id == playlist)
@@ -146,7 +220,11 @@ impl App {
                 );
             }
             PlaylistEdit::ReorderedOnAccount { playlist, result } => match result {
-                Ok(()) => {}
+                Ok(()) => {
+                    let status = format!("Ordine della playlist aggiornato: {}", playlist);
+                    self.status = Some(status.clone());
+                    self.notify(Icon::Check, status);
+                }
                 Err(error) => {
                     // Apple refused the move: the page goes back to the order
                     // the servers have.
@@ -154,15 +232,23 @@ impl App {
                     return Task::done(Message::OpenPlaylist(playlist));
                 }
             },
-            PlaylistEdit::Added(Ok(status)) => self.status = Some(status),
-            PlaylistEdit::Reordered(Ok(())) => {}
+            PlaylistEdit::Added(Ok(status)) => {
+                self.status = Some(status.clone());
+                self.notify(Icon::Check, status);
+            }
+            PlaylistEdit::Reordered(Ok(())) => {
+                let status = "Ordine della playlist aggiornato".to_string();
+                self.status = Some(status.clone());
+                self.notify(Icon::Check, status);
+            }
             PlaylistEdit::Reordered(Err(error)) => self.error = Some(error),
             PlaylistEdit::Removed {
                 playlist,
                 track_id,
                 result: Ok(status),
             } => {
-                self.status = Some(status);
+                self.status = Some(status.clone());
+                self.notify(Icon::Check, status);
                 // Apple takes a while to show the change: update the page here.
                 if matches!(&self.screen, Screen::Playlist(id) if *id == playlist) {
                     self.detail_tracks.retain(|t| t.id.0 != track_id);
@@ -176,6 +262,226 @@ impl App {
             | PlaylistEdit::Removed {
                 result: Err(error), ..
             } => self.error = Some(error),
+            PlaylistEdit::DeletePlaylist { playlist } => {
+                self.playlist_edit_generation += 1;
+                self.playlist_edit_pending += 1;
+                let catalog = self.services.catalog.clone_refs();
+                let db = self.services.catalog.db().clone();
+                let id = playlist.clone();
+                return Task::perform(
+                    async move {
+                        catalog
+                            .delete_apple_playlist(&id)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        // The local playlist linked to this cloud one goes too.
+                        if let Some(row) = db
+                            .playlist_row_by_apple_id(&id)
+                            .await
+                            .map_err(|e| e.to_string())?
+                        {
+                            db.delete_playlist(row)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
+                        Ok(())
+                    },
+                    move |result| {
+                        Message::PlaylistEdit(PlaylistEdit::Deleted { playlist, result })
+                    },
+                );
+            }
+            PlaylistEdit::DeleteLocalPlaylist { playlist } => {
+                self.playlist_edit_generation += 1;
+                self.playlist_edit_pending += 1;
+                let Some(row) = local_playlist_row(&playlist) else {
+                    return Task::done(Message::PlaylistEdit(PlaylistEdit::DeletedLocal {
+                        playlist,
+                        cloud_id: None,
+                        result: Err("Playlist locale non trovata".to_string()),
+                        cloud_result: None,
+                    }));
+                };
+                let db = self.services.catalog.db().clone();
+                let catalog = self.services.catalog.clone_refs();
+                let name = playlist.clone();
+                return Task::perform(
+                    async move {
+                        let cloud_id = db.playlist_apple_id(row).await.map_err(|e| e.to_string())?;
+                        db.delete_playlist(row).await.map_err(|e| e.to_string())?;
+                        // The linked cloud playlist goes with the local one, so
+                        // it disappears from the other devices as well.
+                        let cloud_result = match &cloud_id {
+                            Some(id) => Some(
+                                catalog
+                                    .delete_apple_playlist(id)
+                                    .await
+                                    .map_err(|e| e.to_string()),
+                            ),
+                            None => None,
+                        };
+                        Ok((cloud_id, cloud_result))
+                    },
+                    move |result| match result {
+                        Ok((cloud_id, cloud_result)) => {
+                            Message::PlaylistEdit(PlaylistEdit::DeletedLocal {
+                                playlist: name,
+                                cloud_id,
+                                result: Ok(()),
+                                cloud_result,
+                            })
+                        }
+                        Err(error) => Message::PlaylistEdit(PlaylistEdit::DeletedLocal {
+                            playlist: name,
+                            cloud_id: None,
+                            result: Err(error),
+                            cloud_result: None,
+                        }),
+                    },
+                );
+            }
+            PlaylistEdit::Deleted { playlist, result } => match result {
+                Ok(()) => {
+                    let status = format!("Playlist eliminata: {}", playlist);
+                    self.status = Some(status.clone());
+                    self.notify(Icon::Check, status);
+                    // La riga cloud sparisce dalla sidebar, e con lei la playlist
+                    // locale a lei collegata.
+                    self.playlists.retain(|p| p.id.0 != playlist);
+                    self.local_playlists
+                        .retain(|p| p.apple_id.as_deref() != Some(playlist.as_str()));
+                    // Se era la pagina aperta, si torna alla raccolta playlist.
+                    if matches!(&self.screen, Screen::Playlist(id) if *id == playlist) {
+                        return Task::done(Message::Navigate(Screen::Playlists));
+                    }
+                }
+                Err(error) => self.error = Some(error),
+            },
+            PlaylistEdit::DeletedLocal {
+                playlist,
+                cloud_id,
+                result,
+                cloud_result,
+            } => match result {
+                Ok(()) => {
+                    // La riga locale sparisce dalla sidebar, e con lei la playlist
+                    // cloud a lei collegata.
+                    self.local_playlists
+                        .retain(|p| local_playlist_id(p.id) != playlist);
+                    if let Some(id) = &cloud_id {
+                        self.playlists.retain(|p| p.id.0 != *id);
+                    }
+                    match cloud_result {
+                        Some(Err(error)) => {
+                            self.error = Some(format!(
+                                "Eliminata in locale, ma sul cloud: {error}"
+                            ));
+                        }
+                        _ => {
+                            let status = format!("Playlist eliminata: {}", playlist);
+                            self.status = Some(status.clone());
+                            self.notify(Icon::Check, status);
+                        }
+                    }
+                    // Se era la pagina aperta, si torna alla raccolta playlist.
+                    if matches!(&self.screen, Screen::Playlist(id) if *id == playlist) {
+                        return Task::done(Message::Navigate(Screen::Playlists));
+                    }
+                }
+                Err(error) => self.error = Some(error),
+            },
+            PlaylistEdit::TogglePin { playlist, pin } => {
+                if !self.pin_pending.insert(playlist.clone()) {
+                    return Task::none();
+                }
+                let catalog = self.services.catalog.clone_refs();
+                let data_dir = self.services.paths.data_dir.clone();
+                let id = playlist.clone();
+                return Task::perform(
+                    async move {
+                        if pin {
+                            catalog.pin_apple_playlist_native(&data_dir, &id).await
+                        } else {
+                            catalog.unpin_apple_playlist_native(&data_dir, &id).await
+                        }
+                        .map_err(|e| e.to_string())
+                    },
+                    move |result| {
+                        Message::PlaylistEdit(PlaylistEdit::PinChanged {
+                            playlist,
+                            pin,
+                            result,
+                        })
+                    },
+                );
+            }
+            PlaylistEdit::PinChanged {
+                playlist,
+                pin,
+                result,
+            } => {
+                self.pin_pending.remove(&playlist);
+                tracing::info!(playlist = %playlist, pin, ?result, "operazione pin");
+                match result {
+                    Ok(pins) => {
+                        // Il server ha già riletto lo snapshot: usa ordine e UUID
+                        // reali, invece di un aggiornamento ottimistico.
+                        self.pinned_playlists = pins;
+                        let status = if pin {
+                            format!("Playlist pinnata: {}", playlist)
+                        } else {
+                            format!("Pin rimosso: {}", playlist)
+                        };
+                        self.status = Some(status.clone());
+                        self.notify(Icon::Check, status);
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+            }
+            PlaylistEdit::MovePin { playlist, after } => {
+                if !self.pin_pending.insert(playlist.clone()) {
+                    return Task::none();
+                }
+                let catalog = self.services.catalog.clone_refs();
+                let data_dir = self.services.paths.data_dir.clone();
+                let id = playlist.clone();
+                let place = after.clone();
+                return Task::perform(
+                    async move {
+                        catalog
+                            .move_apple_pin_native(&data_dir, &id, &place)
+                            .await
+                            .map_err(|e| e.to_string())
+                    },
+                    move |result| {
+                        Message::PlaylistEdit(PlaylistEdit::PinMoved {
+                            playlist,
+                            after,
+                            result,
+                        })
+                    },
+                );
+            }
+            PlaylistEdit::PinMoved {
+                playlist,
+                after,
+                result,
+            } => match result {
+                Ok(pins) => {
+                    self.pin_pending.remove(&playlist);
+                    self.pinned_playlists = pins;
+                    let status = format!(
+                        "Ordine dei pin aggiornato: {} ({})",
+                        playlist, after
+                    );
+                    self.status = Some(status.clone());
+                    self.notify(Icon::Check, status);
+                }
+                Err(error) => {
+                    self.pin_pending.remove(&playlist);
+                    self.error = Some(error);
+                }
+            },
         }
         Task::none()
     }

@@ -5,6 +5,49 @@ use reqwest::Method;
 use crate::{AppleClient, AppleError, Result};
 
 impl AppleClient {
+    /// Creates one of the account's own playlists on Apple's servers, like the
+    /// web player does: `POST /v1/me/library/playlists`. The web host expects
+    /// a flat body with `attributes` only — the public API's `data`/`type`
+    /// wrapper is rejected here with 40007. Returns the id Apple assigned.
+    pub async fn create_playlist(&self, name: &str) -> Result<String> {
+        let response: serde_json::Value = self
+            .request(
+                Method::POST,
+                "/v1/me/library/playlists",
+                &[],
+                true,
+                Some(serde_json::json!({
+                    "attributes": { "name": name }
+                })),
+            )
+            .await?;
+        response
+            .get("data")
+            .and_then(|data| data.get(0))
+            .and_then(|playlist| playlist.get("id"))
+            .and_then(|id| id.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| AppleError::Manifest("playlist created without id".to_string()))
+    }
+
+    /// Links a library playlist to its catalog counterpart:
+    /// `POST /v1/me/library/playlists/{id}/catalog`, like the web player does
+    /// after creating a playlist. Without this call the playlist has no
+    /// catalog relationship (`hasCatalog` false, empty `catalog.data`), and
+    /// the official clients hide its pin on other devices.
+    pub async fn link_catalog(&self, playlist: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .request(
+                Method::POST,
+                &format!("/v1/me/library/playlists/{playlist}/catalog"),
+                &[],
+                true,
+                Some(serde_json::json!({})),
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Appends a song to one of the account's playlists. `id` is a catalog id,
     /// or a library one (`i.`) for a song that is not in the catalog.
     pub async fn add_playlist_track(&self, playlist: &str, id: &str) -> Result<()> {
@@ -23,6 +66,19 @@ impl AppleClient {
             )
             .await?;
         Ok(())
+    }
+
+    /// Adds a song at the beginning of an account playlist. Apple has no
+    /// dedicated prepend call, so the existing order is read, the song is
+    /// appended, and the complete order is put back with the new song first.
+    pub async fn prepend_playlist_track(&self, playlist: &str, id: &str) -> Result<()> {
+        let resource = self.library_playlist(playlist).await?;
+        let count = resource.track_list().data.len();
+        self.add_playlist_track(playlist, id).await?;
+        if count == 0 {
+            return Ok(());
+        }
+        self.reorder_playlist(playlist, count, 0).await
     }
 
     /// Takes every copy of a song out of one of the account's playlists, as the
@@ -89,6 +145,21 @@ impl AppleClient {
                 &[],
                 true,
                 Some(serde_json::json!({ "data": data })),
+            )
+            .await?;
+        Ok(())
+    }
+    /// Deletes one of the account's own playlists on Apple's servers, like the
+    /// web player does: `DELETE /v1/me/library/playlists/{id}`. The playlist
+    /// disappears from the cloud library as well, not only locally.
+    pub async fn delete_playlist(&self, playlist: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .request(
+                Method::DELETE,
+                &format!("/v1/me/library/playlists/{playlist}"),
+                &[],
+                true,
+                None,
             )
             .await?;
         Ok(())
@@ -204,6 +275,82 @@ mod tests {
             .collect();
         assert_eq!(ids, ["i.c", "i.a", "i.b"]);
         assert_eq!(sent["data"][0]["type"], "library-songs");
+    }
+
+    #[tokio::test]
+    async fn prepending_puts_the_new_song_first() {
+        let before = serde_json::json!({"data": [{
+            "id": "p.1",
+            "relationships": {"tracks": {"data": [
+                {"id": "i.a", "type": "library-songs", "attributes": {}},
+                {"id": "i.b", "type": "library-songs", "attributes": {}}
+            ]}}
+        }]}).to_string();
+        let after = serde_json::json!({"data": [{
+            "id": "p.1",
+            "relationships": {"tracks": {"data": [
+                {"id": "i.a", "type": "library-songs", "attributes": {}},
+                {"id": "i.b", "type": "library-songs", "attributes": {}},
+                {"id": "i.new", "type": "library-songs", "attributes": {}}
+            ]}}
+        }]}).to_string();
+        let (client, handle) = server(vec![
+            ("200 OK", before),
+            ("204 No Content", String::new()),
+            ("200 OK", after),
+            ("200 OK", "{\"data\":[]}".to_string()),
+        ])
+        .await;
+        client
+            .prepend_playlist_track("p.1", "i.new")
+            .await
+            .expect("prepend");
+        let requests = handle.await.expect("server task");
+        assert!(requests[1].starts_with("POST /v1/me/library/playlists/p.1/tracks "));
+        assert!(requests[3].starts_with("PUT /v1/me/library/playlists/p.1/tracks "));
+        let body = requests[3].rsplit("\r\n\r\n").next().expect("body");
+        let sent: serde_json::Value = serde_json::from_str(body).expect("json body");
+        let ids: Vec<&str> = sent["data"]
+            .as_array()
+            .expect("data")
+            .iter()
+            .map(|song| song["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(ids, ["i.new", "i.a", "i.b"]);
+    }
+
+    #[tokio::test]
+    async fn deleting_playlist_sends_delete_to_the_playlist_resource() {
+        let (client, handle) = server(vec![("204 No Content", String::new())]).await;
+        client.delete_playlist("p.1").await.expect("delete");
+        let requests = handle.await.expect("server task");
+        assert!(requests[0].starts_with("DELETE /v1/me/library/playlists/p.1 "));
+    }
+
+    #[tokio::test]
+    async fn linking_catalog_posts_to_the_playlist_catalog_resource() {
+        let created = serde_json::json!({"data": [{"id": "pl.u-1", "type": "playlists"}]})
+            .to_string();
+        let (client, handle) = server(vec![("200 OK", created)]).await;
+        client.link_catalog("p.1").await.expect("link catalog");
+        let requests = handle.await.expect("server task");
+        assert!(requests[0].starts_with("POST /v1/me/library/playlists/p.1/catalog "));
+    }
+
+    #[tokio::test]
+    async fn creating_playlist_posts_to_the_library_playlists() {
+        let created = serde_json::json!({"data": [{"id": "p.new", "type": "library-playlists"}]})
+            .to_string();
+        let (client, handle) = server(vec![("200 OK", created)]).await;
+        let id = client.create_playlist("La mia playlist").await.expect("create");
+        assert_eq!(id, "p.new");
+        let requests = handle.await.expect("server task");
+        assert!(requests[0].starts_with("POST /v1/me/library/playlists "));
+        let body = requests[0].rsplit("\r\n\r\n").next().expect("body");
+        let sent: serde_json::Value = serde_json::from_str(body).expect("json body");
+        // The web host wants a flat body: no `data` wrapper, no `type`.
+        assert_eq!(sent["attributes"]["name"], "La mia playlist");
+        assert!(sent.get("data").is_none());
     }
 
     #[tokio::test]

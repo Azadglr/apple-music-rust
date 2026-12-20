@@ -56,6 +56,8 @@ pub struct AudioConfig {
     pub mode: PlaybackMode,
     /// Digital gain, applied only when it is not exactly 1.0.
     pub volume: f32,
+    /// Amount changed by one scroll wheel notch or volume keyboard shortcut.
+    pub volume_step: f32,
     /// Preferred device by stable name. `None` follows the OS default.
     pub device: Option<String>,
     /// Frames the decoder keeps ahead of the output thread.
@@ -76,6 +78,7 @@ impl Default for AudioConfig {
             output_mode: OutputMode::Shared,
             mode: PlaybackMode::PureLossless,
             volume: 1.0,
+            volume_step: 0.05,
             device: None,
             buffer_frames: 2048,
             allow_conversion: true,
@@ -89,9 +92,10 @@ impl Default for AudioConfig {
 impl AudioConfig {
     /// Clamps the buffer to a sane range and reports whether it changed.
     pub fn normalized(mut self) -> (Self, bool) {
-        let before = self.buffer_frames;
+        let before = (self.buffer_frames, self.volume_step);
         self.buffer_frames = self.buffer_frames.clamp(64, 65_536);
-        let changed = before != self.buffer_frames;
+        self.volume_step = self.volume_step.clamp(0.01, 0.5);
+        let changed = before != (self.buffer_frames, self.volume_step);
         (self, changed)
     }
 }
@@ -440,6 +444,7 @@ mod tests {
         assert!(cfg.automix.enabled);
         assert_eq!(cfg.audio.output_mode, OutputMode::Shared);
         assert!(!cfg.apple_music.cache_track_in_ram);
+        assert_eq!(cfg.audio.volume_step, 0.05);
     }
 
     #[test]

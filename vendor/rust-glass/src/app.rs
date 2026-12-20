@@ -105,6 +105,8 @@ pub trait App {
     /// shown. It gives the platform handle for calls rust-glass does not make
     /// itself, through `winit::raw_window_handle::HasWindowHandle`.
     fn window_created(&mut self, _window: &winit::window::Window) {}
+    /// Called after the native client size or the display scale changes.
+    fn window_resized(&mut self, _window: &winit::window::Window) {}
 }
 
 /// An image for the window and the task bar, in RGBA order with 8 bits per
@@ -126,6 +128,11 @@ pub struct Options {
     pub title: String,
     /// Initial size in points. The window is made smaller if the screen is.
     pub size: (f32, f32),
+    /// Whether the native title bar and border are shown.
+    pub decorations: bool,
+    /// Reduce the initial size when it does not fit the current monitor.
+    /// The window is centered either way.
+    pub shrink_to_fit: bool,
     /// Smallest size in points.
     pub min_size: (f32, f32),
     /// Wait for the display refresh before showing a frame.
@@ -150,6 +157,8 @@ impl Default for Options {
         Self {
             title: "rust-glass".into(),
             size: (1180.0, 780.0),
+            decorations: true,
+            shrink_to_fit: true,
             min_size: (480.0, 360.0),
             vsync: true,
             low_power: true,
@@ -293,6 +302,7 @@ impl<A: App> Host<A> {
             .with_title(&o.title)
             .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
             .with_min_inner_size(LogicalSize::new(o.min_size.0, o.min_size.1))
+            .with_decorations(o.decorations)
             // Shown after the first frame, so there is no flash.
             .with_visible(false);
         let attrs = match &o.icon {
@@ -312,7 +322,7 @@ impl<A: App> Host<A> {
         })));
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
-        fit_on_screen(&window);
+        fit_on_screen(&window, o.shrink_to_fit);
         let instance = Gpu::instance();
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let gpu = Gpu::new(instance, Some(&surface), o.low_power)?;
@@ -687,7 +697,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             WindowEvent::Ime(Ime::Disabled) => self.events.push(Event::Preedit(String::new(), None)),
             WindowEvent::Focused(f) => self.events.push(Event::Focus(f)),
             WindowEvent::DroppedFile(p) => self.app.file_dropped(&mut self.ctx, &p),
-            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {}
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                if let Some(l) = &self.live {
+                    self.app.window_resized(&l.window);
+                }
+            }
             WindowEvent::Occluded(false) | WindowEvent::ThemeChanged(_) => {}
             _ => dirty = false,
         }
@@ -731,15 +745,21 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     }
 }
 
-/// Center the window on its monitor, smaller if it would not fit.
-fn fit_on_screen(window: &Window) {
+/// Center the window on its monitor, optionally reducing it to fit.
+fn fit_on_screen(window: &Window, shrink_to_fit: bool) {
     let Some(m) = window.current_monitor().or_else(|| window.primary_monitor()) else { return };
     let (area, at) = (m.size(), m.position());
     // Room for a taskbar or dock and the title bar.
     let reserve = (96.0 * m.scale_factor()) as u32;
     let size = window.inner_size();
-    let w = size.width.min(area.width.saturating_sub(reserve / 4));
-    let h = size.height.min(area.height.saturating_sub(reserve));
+    let (w, h) = if shrink_to_fit {
+        (
+            size.width.min(area.width.saturating_sub(reserve / 4)),
+            size.height.min(area.height.saturating_sub(reserve)),
+        )
+    } else {
+        (size.width, size.height)
+    };
     if (w, h) != (size.width, size.height) {
         let _ = window.request_inner_size(PhysicalSize::new(w, h));
     }

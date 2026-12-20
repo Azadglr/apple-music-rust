@@ -59,6 +59,9 @@ pub struct Playlist {
     pub id: i64,
     pub name: String,
     pub description: Option<String>,
+    /// Id of the Apple Music cloud playlist created from this local one, when
+    /// there is one: deleting either side deletes the other.
+    pub apple_id: Option<String>,
     pub items: Vec<(String, String)>,
 }
 
@@ -378,10 +381,11 @@ impl Db {
     }
 
     pub async fn playlists(&self) -> Result<Vec<Playlist>, DbError> {
-        let rows =
-            sqlx::query("SELECT id, name, description FROM playlists ORDER BY name COLLATE NOCASE")
-                .fetch_all(&self.pool)
-                .await?;
+        let rows = sqlx::query(
+            "SELECT id, name, description, apple_id FROM playlists ORDER BY name COLLATE NOCASE",
+        )
+        .fetch_all(&self.pool)
+        .await?;
         let mut out = Vec::with_capacity(rows.len());
         for r in rows {
             let id: i64 = r.get("id");
@@ -389,10 +393,39 @@ impl Db {
                 id,
                 name: r.get("name"),
                 description: r.get("description"),
+                apple_id: r.get("apple_id"),
                 items: self.playlist_items(id).await?,
             });
         }
         Ok(out)
+    }
+
+    /// Links a local playlist to the cloud playlist created from it.
+    pub async fn set_playlist_apple_id(&self, id: i64, apple_id: &str) -> Result<(), DbError> {
+        sqlx::query("UPDATE playlists SET apple_id = ?2 WHERE id = ?1")
+            .bind(id)
+            .bind(apple_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The id of the cloud playlist linked to a local one, when there is one.
+    pub async fn playlist_apple_id(&self, id: i64) -> Result<Option<String>, DbError> {
+        let row = sqlx::query("SELECT apple_id FROM playlists WHERE id = ?1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.and_then(|r| r.get::<Option<String>, _>("apple_id")))
+    }
+
+    /// The local playlist linked to a cloud playlist id, when there is one.
+    pub async fn playlist_row_by_apple_id(&self, apple_id: &str) -> Result<Option<i64>, DbError> {
+        let row = sqlx::query("SELECT id FROM playlists WHERE apple_id = ?1")
+            .bind(apple_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|r| r.get::<i64, _>("id")))
     }
 
     pub async fn rename_playlist(&self, id: i64, name: &str) -> Result<(), DbError> {
@@ -405,10 +438,16 @@ impl Db {
     }
 
     pub async fn delete_playlist(&self, id: i64) -> Result<(), DbError> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("DELETE FROM playlist_items WHERE playlist_id = ?1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("DELETE FROM playlists WHERE id = ?1")
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -432,6 +471,54 @@ impl Db {
             .bind(entity_id)
             .execute(&self.pool)
             .await?;
+        Ok(())
+    }
+
+    /// Inserts an entry at the beginning of a local playlist, rewriting the
+    /// positions in one transaction so the order stays gapless.
+    pub async fn prepend_playlist_item(
+        &self,
+        playlist_id: i64,
+        kind: &str,
+        entity_id: &str,
+    ) -> Result<(), DbError> {
+        let mut tx = self.pool.begin().await?;
+        let rows = sqlx::query(
+            "SELECT entity_kind, entity_id FROM playlist_items WHERE playlist_id = ?1 ORDER BY position",
+        )
+        .bind(playlist_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut items: Vec<(String, String)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.get::<String, _>("entity_kind"),
+                    row.get::<String, _>("entity_id"),
+                )
+            })
+            .collect();
+        items.insert(0, (kind.to_string(), entity_id.to_string()));
+        sqlx::query("DELETE FROM playlist_items WHERE playlist_id = ?1")
+            .bind(playlist_id)
+            .execute(&mut *tx)
+            .await?;
+        for (position, (kind, entity_id)) in items.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO playlist_items (playlist_id, position, entity_kind, entity_id) VALUES (?1, ?2, ?3, ?4)",
+            )
+            .bind(playlist_id)
+            .bind(position as i64)
+            .bind(kind)
+            .bind(entity_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query("UPDATE playlists SET updated_at = datetime('now') WHERE id = ?1")
+            .bind(playlist_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -732,6 +819,26 @@ mod tests {
         assert_eq!(
             items,
             vec![("apple".into(), "1".into()), ("apple".into(), "3".into())]
+        );
+    }
+
+    #[tokio::test]
+    async fn prepending_a_playlist_item_puts_it_first() {
+        let db = Db::open_memory().await.expect("db");
+        let id = db.create_playlist("Mix", None).await.expect("create");
+        db.append_playlist_item(id, "apple", "1").await.expect("a");
+        db.append_playlist_item(id, "apple", "2").await.expect("b");
+        db.prepend_playlist_item(id, "apple", "new")
+            .await
+            .expect("prepend");
+        let items = db.playlist_items(id).await.expect("items");
+        assert_eq!(
+            items,
+            vec![
+                ("apple".into(), "new".into()),
+                ("apple".into(), "1".into()),
+                ("apple".into(), "2".into()),
+            ]
         );
     }
 

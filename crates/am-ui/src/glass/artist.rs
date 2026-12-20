@@ -300,6 +300,15 @@ impl GlassApp {
         } else {
             colors::label(app.dark)
         };
+        if active {
+            widgets::playing_indicator(
+                ui,
+                response.id.with("playing"),
+                rect(min.x + width - 30.0, min.y + 14.0, 24.0, 20.0),
+                app.transport == am_audio::Transport::Playing,
+                color,
+            );
+        }
         let secondary = colors::secondary(app.dark);
         let text_width = (width - 72.0).max(40.0);
         let badge = if track.info.explicit { 17.0 } else { 0.0 };

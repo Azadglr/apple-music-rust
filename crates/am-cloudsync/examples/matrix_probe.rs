@@ -21,6 +21,7 @@ async fn main() -> anyhow::Result<()> {
             .get(6)
             .map(std::path::PathBuf::from)
             .expect("serve il percorso del file"),
+        artwork: None,
     };
     let report =
         am_cloudsync::upload::matrix_probe(std::path::Path::new(&data_dir), &track).await?;

@@ -159,6 +159,10 @@ fn spawn_decode(url: String, bytes: Vec<u8>, pending: &PendingArtwork, waker: &S
     });
 }
 
+fn should_wake_renderer(is_tick: bool, is_account_sync: bool, changed: bool) -> bool {
+    changed || (!is_tick && !is_account_sync)
+}
+
 fn dispatch_message(
     app: &SharedApp,
     input: &UnboundedSender<Message>,
@@ -179,6 +183,7 @@ fn dispatch_message(
     }
 
     let is_tick = matches!(message, Message::Tick);
+    let is_account_sync = matches!(message, Message::AccountSyncLoaded { .. });
     let before = {
         let app = app.lock();
         (
@@ -186,20 +191,28 @@ fn dispatch_message(
             app.position_ms,
             app.status.clone(),
             app.error.clone(),
+            app.notification_count(),
         )
     };
     let task = app.lock().update(message);
     let changed = {
-        let app = app.lock();
+        let mut app = app.lock();
+        if app.error.as_ref() != before.3.as_ref() {
+            if let Some(text) = app.error.clone() {
+                app.notify(Icon::Warning, text);
+            }
+        }
         before
             != (
                 app.transport,
                 app.position_ms,
                 app.status.clone(),
                 app.error.clone(),
-            )
+                app.notification_count(),
+            ) || (is_account_sync && app.account_sync_changed)
     };
-    if !is_tick || changed {
+    // An unchanged account poll must not redraw every cover on screen.
+    if should_wake_renderer(is_tick, is_account_sync, changed) {
         if let Some(waker) = waker.lock().clone() {
             waker.wake();
         }
@@ -224,7 +237,32 @@ async fn dispatch_loop(
 
     loop {
         tokio::select! {
-            _ = &mut shutdown => break,
+            _ = &mut shutdown => {
+                // Apply messages that were queued just before the native close
+                // event, then collect the final engine position once more.
+                let mut drained = 0;
+                while drained < 256 {
+                    match receiver.try_recv() {
+                        Ok(message) => dispatch_message(
+                            &app,
+                            &input,
+                            &waker,
+                            &pending_artwork,
+                            message,
+                        ),
+                        Err(_) => break,
+                    }
+                    drained += 1;
+                }
+                dispatch_message(
+                    &app,
+                    &input,
+                    &waker,
+                    &pending_artwork,
+                    Message::Tick,
+                );
+                break;
+            }
             message = receiver.recv() => {
                 let Some(message) = message else { break };
                 dispatch_message(&app, &input, &waker, &pending_artwork, message);
@@ -241,7 +279,23 @@ async fn dispatch_loop(
         );
     }
     // A change made right before closing has not seen a tick yet.
-    app.lock().save_config_if_changed();
+    {
+        let mut app = app.lock();
+        app.save_config_if_changed();
+        app.save_session_state();
+    }
+}
+
+#[derive(Clone)]
+struct PlaylistDeletion {
+    id: String,
+    name: String,
+    local: bool,
+}
+
+#[derive(Clone)]
+struct TrackDeletion {
+    track: am_core::Track,
 }
 
 struct GlassApp {
@@ -255,6 +309,7 @@ struct GlassApp {
     /// Thumbnails already asked for, so a frame does not ask twice.
     artwork_requested: RefCell<HashSet<String>>,
     window: Option<WindowHandle>,
+    last_window_size: Option<(f32, f32)>,
     seeking: bool,
     nav_index: usize,
     library_tab: usize,
@@ -271,11 +326,32 @@ struct GlassApp {
     track_drag: Option<crate::track_drag::TrackDrag>,
     /// The rows of the reorderable list laid out this frame, for the drag.
     drag_rows: Vec<(usize, Rect)>,
+    /// Playlist waiting for the delete confirmation, if any.
+    playlist_deletion: Option<PlaylistDeletion>,
+    /// Track waiting for the library deletion confirmation, if any.
+    track_deletion: Option<TrackDeletion>,
 }
 
 impl GlassApp {
     fn send(&self, message: Message) {
         let _ = self.input.send(message);
+    }
+
+    /// Captures the native client size in logical points. This is the same
+    /// unit used to create the window, so DPI changes do not create a second
+    /// source of truth for the saved size.
+    fn capture_window_size(&mut self, window: &rust_glass::winit::window::Window) {
+        let logical = window.inner_size().to_logical::<f32>(window.scale_factor());
+        let size = (logical.width, logical.height);
+        if size.0.is_finite()
+            && size.1.is_finite()
+            && size.0 > 0.0
+            && size.1 > 0.0
+            && self.last_window_size != Some(size)
+        {
+            self.last_window_size = Some(size);
+            self.send(Message::WindowResized(size.0, size.1));
+        }
     }
 
     fn cover(&self, artwork: &am_core::Artwork) -> Option<&artwork::Cover> {
@@ -671,6 +747,12 @@ impl GlassApp {
                 "Buffer audio: {} frame",
                 config.audio.buffer_frames
             ));
+            ui.strong("Passo del volume");
+            let mut volume_step = config.audio.volume_step;
+            if ui.slider(&mut volume_step, 0.01..=0.5).changed() {
+                self.send(Message::SetVolumeStep(volume_step));
+            }
+            ui.secondary("Si applica allo scroll sul volume e ai tasti + / -.");
             if app.exclusive && app.volume < 1.0 {
                 ui.secondary("Per il bit-perfect, imposta il volume al 100%.");
             }
@@ -1054,6 +1136,13 @@ impl GlassApp {
         }
     }
 
+    fn track_audio(&mut self, app: &App, track: &am_core::Track) -> Option<am_core::AudioBadge> {
+        if am_catalog::is_local(&track.id.0) && !app.local_quality_known(&track.id.0) {
+            self.send(Message::ProbeLocalQuality(track.id.0.clone()));
+        }
+        app.audio_badge(track)
+    }
+
     fn draw_tracks(&mut self, ui: &mut Ui, tracks: &[am_core::Track], limit: usize, app: &App) {
         let count = tracks.len().min(limit);
         let reorderable = self.drag_reorder.is_some();
@@ -1101,12 +1190,7 @@ impl GlassApp {
                 .is_some_and(|current| current.id == track.id);
             let image = self.listed_artwork(track.artwork.as_ref());
             let duration = am_platform::format_duration(track.duration_ms);
-            // A local file has no catalog badge: show what was measured.
-            let audio = track.info.audio.or(match track.tier() {
-                am_core::QualityTier::Lossless => Some(am_core::AudioBadge::Lossless),
-                am_core::QualityTier::HiResLossless => Some(am_core::AudioBadge::HiResLossless),
-                _ => None,
-            });
+            let audio = self.track_audio(app, track);
             let row = widgets::TrackRow {
                 title: &track.title,
                 artist: &track.artist,
@@ -1115,6 +1199,7 @@ impl GlassApp {
                 info: &track.info,
                 audio,
                 upload: app.upload_badge(&track.id.0),
+                playing: active && app.transport == am_audio::Transport::Playing,
             };
             // The row stays in its place, faded, while its copy is carried.
             let carried = self
@@ -1306,12 +1391,7 @@ impl GlassApp {
             .surface();
         ui.painter().glass(&glass);
         let duration = am_platform::format_duration(track.duration_ms);
-        // A local file has no catalog badge: show what was measured.
-        let audio = track.info.audio.or(match track.tier() {
-            am_core::QualityTier::Lossless => Some(am_core::AudioBadge::Lossless),
-            am_core::QualityTier::HiResLossless => Some(am_core::AudioBadge::HiResLossless),
-            _ => None,
-        });
+        let audio = self.track_audio(app, track);
         let view = widgets::TrackRow {
             title: &track.title,
             artist: &track.artist,
@@ -1320,6 +1400,7 @@ impl GlassApp {
             info: &track.info,
             audio,
             upload: app.upload_badge(&track.id.0),
+            playing: false,
         };
         let image = self.listed_artwork(track.artwork.as_ref());
         let dark = app.dark;
@@ -1332,6 +1413,70 @@ impl GlassApp {
         lifted.spacing = 0.0;
         lifted.surface = surface;
         let _ = widgets::track_row(&mut lifted, &view, image, false, dark);
+    }
+
+    /// Draws the confirmation before a playlist delete edit is sent.
+    /// Returns true while the modal is open, so global shortcuts stay inactive.
+    fn draw_playlist_deletion_confirmation(&mut self, ctx: &mut Context) -> bool {
+        let Some(confirmation) = self.playlist_deletion.clone() else {
+            return false;
+        };
+        let mut open = true;
+        let choice = alert(
+            ctx,
+            Id::new(("playlist-delete-confirmation", confirmation.id.clone())),
+            &mut open,
+            "Eliminare playlist?",
+            &format!(
+                "Eliminare la playlist «{}»? L’operazione non può essere annullata.",
+                confirmation.name
+            ),
+            &["Annulla", "Elimina"],
+        );
+        if choice.is_some() || !open {
+            self.playlist_deletion = None;
+        }
+        if choice == Some(1) {
+            let edit = if confirmation.local {
+                crate::playlist_edit::PlaylistEdit::DeleteLocalPlaylist {
+                    playlist: confirmation.id,
+                }
+            } else {
+                crate::playlist_edit::PlaylistEdit::DeletePlaylist {
+                    playlist: confirmation.id,
+                }
+            };
+            self.send(Message::PlaylistEdit(edit));
+        }
+        choice.is_none() && open
+    }
+
+    /// Draws the confirmation before a track is removed from the library.
+    /// Returns true while the modal is open, so global shortcuts stay inactive.
+    fn draw_track_deletion_confirmation(&mut self, ctx: &mut Context) -> bool {
+        let Some(confirmation) = self.track_deletion.clone() else {
+            return false;
+        };
+        let mut open = true;
+        let choice = alert(
+            ctx,
+            Id::new(("track-delete-confirmation", confirmation.track.id.0.clone())),
+            &mut open,
+            "Eliminare brano?",
+            &format!(
+                "Eliminare «{}» dalla libreria? L’operazione non può essere annullata. Il file audio locale non viene cancellato.",
+                confirmation.track.title
+            ),
+            &["Annulla", "Elimina"],
+        );
+        if choice.is_some() || !open {
+            self.track_deletion = None;
+        }
+        if choice == Some(1) {
+            self.playlist_deletion = None;
+            self.send(Message::RemoveTrackFromLibrary(Box::new(confirmation.track)));
+        }
+        choice.is_none() && open
     }
 
     fn handle_keyboard(&self, ctx: &mut Context) {
@@ -1367,6 +1512,7 @@ impl AppTrait for GlassApp {
         if let Some(handle) = self.window {
             handle.install(window);
         }
+        self.capture_window_size(window);
         let input = self.input.clone();
         crate::taskbar::install(window, move |button| {
             let _ = input.send(match button {
@@ -1377,13 +1523,24 @@ impl AppTrait for GlassApp {
         });
     }
 
+    fn window_resized(&mut self, window: &rust_glass::winit::window::Window) {
+        self.capture_window_size(window);
+    }
+
     fn file_dropped(&mut self, _ctx: &mut Context, path: &std::path::Path) {
         let dropped = crate::local_editor::EditorMessage::Dropped(path.to_path_buf());
         self.send(Message::Editor(dropped));
     }
 
-    fn close_requested(&mut self, _ctx: &mut Context) -> bool {
+    fn close_requested(&mut self, ctx: &mut Context) -> bool {
         tracing::info!("native window close requested");
+        let mut app = self.app.lock();
+        let size = self.last_window_size.unwrap_or((ctx.screen.width(), ctx.screen.height()));
+        if size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0 {
+            app.window_size = Some(size);
+        }
+        app.save_config_if_changed();
+        app.save_session_state();
         true
     }
 
@@ -1401,6 +1558,10 @@ impl AppTrait for GlassApp {
     }
 
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+        let notifications = self.app.lock().take_notifications();
+        for (icon, text) in notifications {
+            ctx.toast(icon, text);
+        }
         self.upload_artwork(ctx);
         self.text_editing = false;
         // Only the page being drawn can have its rows reordered.
@@ -1410,6 +1571,11 @@ impl AppTrait for GlassApp {
         self.sync_nav(&app.screen);
         let width = ctx.screen.width();
         let height = ctx.screen.height();
+        let window_size = (width, height);
+        if self.last_window_size != Some(window_size) {
+            self.last_window_size = Some(window_size);
+            self.send(Message::WindowResized(width, height));
+        }
         let metrics = Metrics::new(width, height);
         ctx.theme.dark = app.dark;
         self.draw_glow(ctx, &app);
@@ -1483,7 +1649,12 @@ impl AppTrait for GlassApp {
         if self.track_drag.is_some() {
             ctx.cursor = rust_glass::context::Cursor::Grab;
         }
-        self.handle_keyboard(ctx);
+        drop(app);
+        let confirming_playlist_delete = self.draw_playlist_deletion_confirmation(ctx);
+        let confirming_track_delete = self.draw_track_deletion_confirmation(ctx);
+        if !confirming_playlist_delete && !confirming_track_delete {
+            self.handle_keyboard(ctx);
+        }
     }
 }
 
@@ -1491,6 +1662,14 @@ use rust_glass::App as AppTrait;
 
 pub fn run(services: Arc<Services>) -> Result<(), String> {
     let (app, initial_task) = App::new(services);
+    let saved_window_size = app.window_size;
+    let window_size = saved_window_size.unwrap_or((1440.0, 900.0));
+    let shrink_to_fit = saved_window_size.is_none();
+    // Never let the minimum override a size the user explicitly saved.
+    let min_size = match saved_window_size {
+        Some((width, height)) => (390.0_f32.min(width), 480.0_f32.min(height)),
+        None => (390.0, 600.0),
+    };
     let shared_app = Arc::new(Mutex::new(app));
     let (input, receiver) = tokio::sync::mpsc::unbounded_channel();
     let waker = Arc::new(Mutex::new(None));
@@ -1528,11 +1707,15 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
 
     let options = Options {
         title: "Apple Music".into(),
-        size: (1440.0, 900.0),
-        min_size: (390.0, 600.0),
+        size: window_size,
+        decorations: !cfg!(target_os = "windows"),
+        shrink_to_fit,
+        min_size,
+        icon: crate::app_icon::load(),
         ..Options::default()
     };
     tracing::info!("starting native event loop");
+    let session_app = shared_app.clone();
     let result = rust_glass::run(
         options,
         GlassApp {
@@ -1545,6 +1728,7 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
             covers: Default::default(),
             artwork_requested: Default::default(),
             window: None,
+            last_window_size: None,
             seeking: false,
             nav_index: 0,
             library_tab: 0,
@@ -1556,6 +1740,8 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            playlist_deletion: None,
+            track_deletion: None,
         },
     );
     tracing::info!(?result, "native event loop returned");
@@ -1563,6 +1749,12 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
     dispatcher
         .join()
         .map_err(|_| "dispatcher asincrono interrotto".to_string())?;
+    // The dispatcher is stopped: no later tick can overwrite this final state.
+    {
+        let mut app = session_app.lock();
+        app.save_config_if_changed();
+        app.save_session_state();
+    }
     result
 }
 
@@ -1678,6 +1870,60 @@ mod preview_tests {
     }
 
     #[tokio::test]
+    async fn account_sync_wakes_only_when_visible_data_changes() {
+        let services = services().await;
+        let (mut app, _) = App::new(services.clone());
+        let snapshot = |pins| crate::AccountSyncSnapshot {
+            playlists: Vec::new(),
+            pins: Ok(pins),
+            library: None,
+            favourites: None,
+            open_playlist: None,
+            open_playlist_edit_generation: 0,
+        };
+
+        let _ = app.dispatch(Message::AccountSyncLoaded {
+            generation: 0,
+            result: Ok(snapshot(Vec::new())),
+        });
+        assert!(!app.account_sync_changed);
+        assert!(!should_wake_renderer(false, true, app.account_sync_changed));
+
+        let _ = app.dispatch(Message::AccountSyncLoaded {
+            generation: 0,
+            result: Ok(snapshot(vec![("p.1".to_string(), None)])),
+        });
+        assert!(app.account_sync_changed);
+        assert!(should_wake_renderer(false, true, app.account_sync_changed));
+
+        assert!(!should_wake_renderer(true, false, false));
+        assert!(should_wake_renderer(false, false, false));
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn local_audio_badge_waits_for_file_measurement() {
+        let services = services().await;
+        let (mut app, _) = App::new(services.clone());
+        let mut local = track(0);
+        local.id = am_core::Id::new("local:1");
+        // The advertised badge must not be enough for a local row.
+        local.info.audio = Some(am_core::AudioBadge::Lossless);
+        assert_eq!(app.audio_badge(&local), None);
+
+        app.local_quality
+            .insert(local.id.0.clone(), am_core::QualityTier::Standard);
+        assert_eq!(app.audio_badge(&local), None);
+        app.local_quality
+            .insert(local.id.0.clone(), am_core::QualityTier::HiResLossless);
+        assert_eq!(
+            app.audio_badge(&local),
+            Some(am_core::AudioBadge::HiResLossless)
+        );
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
     async fn settings_are_saved_without_a_button() {
         let mut services = services().await;
         let dir =
@@ -1740,6 +1986,7 @@ mod preview_tests {
             covers: Default::default(),
             artwork_requested: Default::default(),
             window: None,
+            last_window_size: None,
             seeking: false,
             nav_index: 0,
             library_tab: 0,
@@ -1751,6 +1998,8 @@ mod preview_tests {
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            playlist_deletion: None,
+            track_deletion: None,
         }
     }
 
@@ -1841,6 +2090,7 @@ mod preview_tests {
                 id: 1,
                 name: "Viaggio d'estate".into(),
                 description: None,
+                apple_id: None,
                 items: Vec::new(),
             }];
         }
@@ -2103,6 +2353,7 @@ mod preview_tests {
             covers: Default::default(),
             artwork_requested: Default::default(),
             window: None,
+            last_window_size: None,
             seeking: false,
             nav_index: 0,
             library_tab: 0,
@@ -2114,6 +2365,8 @@ mod preview_tests {
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            playlist_deletion: None,
+            track_deletion: None,
         };
         let mut headless = Headless::new(1440, 900, 1.0).expect("GPU headless renderer");
         app.setup(&mut headless.ctx);

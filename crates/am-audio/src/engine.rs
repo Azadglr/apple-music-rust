@@ -55,6 +55,11 @@ pub enum Event {
         quality: SourceQuality,
         path: PathReport,
     },
+    /// A resume load has applied its saved position and transport.
+    SeekCompleted {
+        position_ms: u64,
+        duration_ms: Option<u64>,
+    },
     /// The active track finished.
     TrackEnded,
     /// The current track cannot be opened or decoded; another one may still play.
@@ -106,6 +111,8 @@ impl Default for EngineConfig {
 enum Command {
     LoadFile(std::path::PathBuf, bool),
     LoadSource(Box<dyn TrackSource>, bool),
+    ResumeFile(std::path::PathBuf, Duration, Transport),
+    ResumeSource(Box<dyn TrackSource>, Duration, Transport),
     Play,
     Pause,
     Stop,
@@ -156,6 +163,28 @@ impl Engine {
     /// Loads an arbitrary decoded source (used for streaming tracks).
     pub fn load(&self, source: Box<dyn TrackSource>, autoplay: bool) {
         let _ = self.tx.send(Command::LoadSource(source, autoplay));
+    }
+
+    /// Loads a file and restores its position and transport in one control-loop
+    /// turn. This avoids a position event from the beginning of the file winning
+    /// the race against the saved position during application startup.
+    pub fn resume_file(
+        &self,
+        path: impl Into<std::path::PathBuf>,
+        position: Duration,
+        transport: Transport,
+    ) {
+        let _ = self.tx.send(Command::ResumeFile(path.into(), position, transport));
+    }
+
+    /// Streaming equivalent of [`Engine::resume_file`].
+    pub fn resume(
+        &self,
+        source: Box<dyn TrackSource>,
+        position: Duration,
+        transport: Transport,
+    ) {
+        let _ = self.tx.send(Command::ResumeSource(source, position, transport));
     }
 
     pub fn play(&self) {
@@ -832,13 +861,36 @@ fn control_loop(
                 set_transport(&mut ctl, Transport::Idle, &events);
             }
             Ok(Command::LoadFile(path, autoplay)) => match FileTrackSource::open(&path) {
-                Ok(src) => load_deck(Box::new(src), &mut ctl, &events, autoplay),
+                Ok(src) => load_deck(Box::new(src), &mut ctl, &events, autoplay, None),
                 Err(e) => {
                     let _ = events.send(Event::TrackFailed(e.to_string()));
                 }
             },
             Ok(Command::LoadSource(source, autoplay)) => {
-                load_deck(source, &mut ctl, &events, autoplay)
+                load_deck(source, &mut ctl, &events, autoplay, None)
+            }
+            Ok(Command::ResumeFile(path, position, transport)) => {
+                match FileTrackSource::open(&path) {
+                    Ok(src) => load_deck(
+                        Box::new(src),
+                        &mut ctl,
+                        &events,
+                        false,
+                        Some((position, transport)),
+                    ),
+                    Err(e) => {
+                        let _ = events.send(Event::TrackFailed(e.to_string()));
+                    }
+                }
+            }
+            Ok(Command::ResumeSource(source, position, transport)) => {
+                load_deck(
+                    source,
+                    &mut ctl,
+                    &events,
+                    false,
+                    Some((position, transport)),
+                )
             }
             Ok(Command::Seek(to)) => {
                 let target_frames = {
@@ -977,11 +1029,31 @@ fn buffer_capacity(config: &EngineConfig) -> usize {
     usize::try_from(config.buffer_frames).unwrap_or(2048) * 64
 }
 
+fn apply_initial_seek(ctl: &mut Control, to: Duration) {
+    let target = {
+        let m = ctl.mixer.lock();
+        m.a.as_ref().map(|deck| {
+            let frames = (to.as_secs_f64() * f64::from(deck.quality.sample_rate)) as u64;
+            (deck.clone(), frames)
+        })
+    };
+    if let Some((deck, frames)) = target {
+        // Take the same lock as the decoder while clearing the ring. A chunk
+        // decoded before the seek therefore cannot land after this clear.
+        let mut request = deck.seek_request.lock();
+        deck.ring.clear();
+        deck.consumed.store(frames, Ordering::Relaxed);
+        deck.finished.store(false, Ordering::Relaxed);
+        *request = Some(to);
+    }
+}
+
 fn load_deck(
     source: Box<dyn TrackSource>,
     ctl: &mut Control,
     events: &Sender<Event>,
     autoplay: bool,
+    resume: Option<(Duration, Transport)>,
 ) {
     let quality = source.quality();
     let mut path = match ctl.device.as_ref() {
@@ -1020,6 +1092,9 @@ fn load_deck(
         m.a = Some(deck);
     }
     ctl.ended_reported = false;
+    if let Some((to, _)) = resume {
+        apply_initial_seek(ctl, to);
+    }
     if autoplay {
         if let Some(sink) = ctl.sink.as_mut() {
             let _ = sink.start();
@@ -1031,6 +1106,41 @@ fn load_deck(
         quality,
         path,
     });
+    if let Some((_, transport)) = resume {
+        // The sink may belong to the previous deck. Stop it before restoring
+        // the requested transport, then report the exact seek confirmation.
+        if let Some(sink) = ctl.sink.as_mut() {
+            let _ = sink.stop();
+        }
+        match transport {
+            Transport::Playing => {
+                if let Some(sink) = ctl.sink.as_mut() {
+                    let _ = sink.start();
+                }
+                set_transport(ctl, Transport::Playing, events);
+            }
+            Transport::Paused => set_transport(ctl, Transport::Paused, events),
+            Transport::Ended => set_transport(ctl, Transport::Ended, events),
+            Transport::Idle => set_transport(ctl, Transport::Idle, events),
+        }
+        let (position_ms, duration_ms) = ctl
+            .mixer
+            .lock()
+            .a
+            .as_ref()
+            .map(|deck| {
+                let rate = u64::from(deck.quality.sample_rate).max(1);
+                (
+                    deck.position_frames() * 1000 / rate,
+                    deck.total_frames().map(|frames| frames * 1000 / rate),
+                )
+            })
+            .unwrap_or((0, None));
+        let _ = events.send(Event::SeekCompleted {
+            position_ms,
+            duration_ms,
+        });
+    }
 }
 
 fn set_transport(ctl: &mut Control, next: Transport, events: &Sender<Event>) {

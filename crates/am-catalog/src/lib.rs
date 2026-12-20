@@ -23,6 +23,8 @@ use thiserror::Error;
 pub enum CatalogError {
     #[error("apple music: {0}")]
     Apple(#[from] am_applemusic::AppleError),
+    #[error("cloud sync: {0}")]
+    CloudSync(#[from] am_cloudsync::CloudSyncError),
     #[error("database: {0}")]
     Db(#[from] DbError),
     #[error("not found: {0}")]
@@ -88,6 +90,15 @@ impl Catalog {
     pub async fn apple_station(&self, id: &str) -> Result<Vec<Track>, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         Ok(apple.station_tracks(id).await?)
+    }
+
+    pub async fn apple_station_page(
+        &self,
+        id: &str,
+        next: Option<&str>,
+    ) -> Result<am_applemusic::home::StationPage, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.station_page(id, next).await?)
     }
 
     /// The shared client slot.
@@ -293,6 +304,16 @@ impl Catalog {
         Ok(apple.add_playlist_track(playlist, id).await?)
     }
 
+    /// Adds a song at the beginning of one of the account's playlists.
+    pub async fn add_to_apple_playlist_front(
+        &self,
+        playlist: &str,
+        id: &str,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.prepend_playlist_track(playlist, id).await?)
+    }
+
     /// Appends a track to one of the account's playlists. Only a song
     /// Apple's library already keeps enters one: catalog and library songs
     /// go in by their own id, while a track of this computer first has to
@@ -311,6 +332,99 @@ impl Catalog {
         self.add_to_apple_playlist(playlist, &track.id.0).await
     }
 
+    /// Adds a track at the beginning of an account playlist, with the same
+    /// local-track guard as the append operation.
+    pub async fn add_track_to_apple_playlist_front(
+        &self,
+        playlist: &str,
+        track: &Track,
+    ) -> Result<(), CatalogError> {
+        if local_row(&track.id.0).is_some() {
+            return Err(CatalogError::NotFound(format!(
+                "{} — {}: il brano è solo su questo computer e non può ancora entrare in una playlist Apple: caricalo prima nella libreria cloud, poi aggiungilo dai Brani libreria",
+                track.artist, track.title
+            )));
+        }
+        self.add_to_apple_playlist_front(playlist, &track.id.0).await
+    }
+
+    /// Matches a local track with its REST library twin. Custom uploads can
+    /// have an empty artist in Apple's response; for those, a compatible
+    /// duration is required instead of artist equality. Library-only songs
+    /// use the same fallback because they have no catalog artist to compare.
+    fn cloud_twin_matches(candidate: &Track, local: &Track) -> bool {
+        if !candidate.title.eq_ignore_ascii_case(&local.title) {
+            return false;
+        }
+        let duration = match (candidate.duration_ms, local.duration_ms) {
+            (Some(candidate), Some(local)) => Some(candidate.abs_diff(local) <= 3_000),
+            _ => None,
+        };
+        let candidate_artist = candidate.artist.trim();
+        let local_artist = local.artist.trim();
+        let same_artist = !candidate_artist.is_empty()
+            && !local_artist.is_empty()
+            && candidate_artist.eq_ignore_ascii_case(local_artist);
+        if same_artist {
+            return duration != Some(false);
+        }
+        let artist_missing = candidate_artist.is_empty() || local_artist.is_empty();
+        let library_only = candidate.id.0.starts_with("i.");
+        duration == Some(true) && (artist_missing || library_only)
+    }
+
+    async fn find_cloud_twin_resource(
+        &self,
+        local: &Track,
+    ) -> Result<Option<(Track, String)>, CatalogError> {
+        let resources = self.apple_library_song_resources().await?;
+        for resource in resources {
+            let candidate = resource.to_track();
+            if Self::cloud_twin_matches(&candidate, local) {
+                return Ok(Some((candidate, resource.id.clone())));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Finds the cloud twin through every library page. A custom song can be
+    /// beyond the first hundred rows, and its REST id is the opaque `i.…` id
+    /// required by the playlist endpoint.
+    async fn find_cloud_twin(&self, local: &Track) -> Result<Option<Track>, CatalogError> {
+        Ok(self
+            .find_cloud_twin_resource(local)
+            .await?
+            .map(|(track, _)| track))
+    }
+
+    /// Rimuove un brano custom dalla libreria locale e, se presente, dal gemello
+    /// nella libreria cloud. Il file audio locale non viene cancellato.
+    /// La DELETE cloud viene fatta prima: se fallisce, la riga locale resta
+    /// e il prossimo sync non la fa sembrare eliminata.
+    pub async fn remove_track_from_library(&self, track: &Track) -> Result<(), CatalogError> {
+        let row = local_row(&track.id.0);
+        let mut cloud_id = track.id.0.starts_with("i.").then(|| track.id.0.clone());
+
+        if row.is_some() && cloud_id.is_none() && self.has_apple() {
+            if let Some((_, id)) = self.find_cloud_twin_resource(track).await? {
+                cloud_id = Some(id);
+            }
+        }
+
+        if let Some(id) = cloud_id {
+            let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+            apple.delete_library_song(&id).await?;
+        }
+
+        if let Some(row) = row {
+            let path = self.local_path(row).await?;
+            self.db
+                .delete_local_track(&path.display().to_string())
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Uploads the file of a local track straight into the account's cloud
     /// library (the Genius Fiber / UCGovernor flow of the official client,
     /// reversed in `re-am/findings-upload.md`) and waits until Apple's
@@ -320,25 +434,6 @@ impl Catalog {
     /// Returns the cloud twin of the track: a song with the library id
     /// (`i.…`) once Apple has it, or the untouched local one when the
     /// upload is queued but Apple has not listed the song yet.
-    /// Cerca nella libreria cloud il gemello del brano locale (titolo e
-    /// artista uguali, ignorando il caso): quando c'è, il brano è già
-    /// su Apple e non va caricato di nuovo.
-    async fn find_cloud_twin(
-        apple: &std::sync::Arc<AppleClient>,
-        title: &str,
-        artist: &str,
-    ) -> Option<Track> {
-        let songs = apple.library_songs(100, 0).await.ok()?;
-        songs
-            .data
-            .iter()
-            .map(|song| song.to_track())
-            .find(|candidate| {
-                candidate.title.eq_ignore_ascii_case(title)
-                    && candidate.artist.eq_ignore_ascii_case(artist)
-            })
-    }
-
     pub async fn upload_track_to_cloud(
         &self,
         track: &Track,
@@ -354,13 +449,22 @@ impl Catalog {
             .into_iter()
             .find(|r| r.id == row_id)
             .ok_or_else(|| CatalogError::NotFound(format!("local:{row_id}")))?;
-        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         // Già in libreria (upload precedenti): niente nuovo upload, si
         // aggiunge direttamente il gemello, come per un brano normale.
-        if let Some(twin) = Self::find_cloud_twin(&apple, &row.title, &row.artist).await {
+        if let Some(twin) = self.find_cloud_twin(track).await? {
             tracing::info!(title = %row.title, "brano già in libreria cloud: niente nuovo upload");
             return Ok(twin);
         }
+        let artwork = self
+            .db
+            .custom_info(&row.path)
+            .await?
+            .and_then(|info| info.cover)
+            .and_then(|path| std::fs::read(path).ok())
+            .or_else(|| {
+                am_meta::read_artwork(std::path::Path::new(&row.path))
+                    .map(|(bytes, _)| bytes)
+            });
         let upload = am_cloudsync::upload::TrackUpload {
             persistent_id: track.id.0.clone(),
             title: row.title.clone(),
@@ -368,6 +472,7 @@ impl Catalog {
             album: row.album.clone(),
             duration_ms: row.duration_ms.unwrap_or(track.duration_ms.unwrap_or(0)),
             path: std::path::PathBuf::from(&row.path),
+            artwork,
         };
         let outcome = am_cloudsync::upload::upload_track(data_dir, &upload)
             .await
@@ -378,12 +483,19 @@ impl Catalog {
                 outcome.status, outcome.message
             )));
         }
+        if let Some(cloud_id) = outcome.cloud_id.as_deref() {
+            tracing::info!(%cloud_id, "upload custom completato; attendo il gemello REST");
+        }
         // Apple impiega qualche secondo a rendere il brano visibile nella
-        // libreria: cerca il gemello nella lista dei brani libreria.
+        // libreria: cerca il gemello in tutte le pagine della lista.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
         while std::time::Instant::now() < deadline {
-            if let Some(twin) = Self::find_cloud_twin(&apple, &row.title, &row.artist).await {
-                return Ok(twin);
+            match self.find_cloud_twin(track).await {
+                Ok(Some(twin)) => return Ok(twin),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "library lookup failed while waiting for custom upload");
+                }
             }
             tokio::time::sleep(std::time::Duration::from_secs(4)).await;
         }
@@ -412,6 +524,131 @@ impl Catalog {
         Ok(apple.remove_playlist_track(playlist, id).await?)
     }
 
+    /// Deletes one of the account's own playlists on Apple's servers: the
+    /// playlist disappears from the cloud library too, like the web player.
+    pub async fn delete_apple_playlist(&self, playlist: &str) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.delete_playlist(playlist).await?)
+    }
+
+    /// Creates one of the account's own playlists on Apple's servers and
+    /// returns the id Apple assigned to it.
+    pub async fn create_apple_playlist(&self, name: &str) -> Result<String, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.create_playlist(name).await?)
+    }
+
+    /// Links a cloud playlist to its catalog counterpart, so that the
+    /// official Apple clients show its pin on every other device.
+    pub async fn link_apple_playlist_catalog(&self, playlist: &str) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.link_catalog(playlist).await?)
+    }
+
+    /// Pins one of the account's playlists to the top of the sidebar, on
+    /// Apple's servers so that every other client shows it pinned too.
+    pub async fn pin_apple_playlist(&self, playlist: &str) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.pin_playlist(playlist).await?)
+    }
+
+    /// Takes a playlist out of the account's pins on Apple's servers.
+    pub async fn unpin_apple_playlist(&self, playlist: &str) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.unpin_playlist(playlist).await?)
+    }
+
+    /// The account's pinned playlists, in pin order: each entry is the
+    /// playlist id and the pin's `positionUUID`, used to move it.
+    pub async fn apple_pins(&self) -> Result<Vec<(String, Option<String>)>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.library_pins().await?)
+    }
+
+    /// Moves a pinned playlist in the pin order on Apple's servers, so the
+    /// new position is shared with every other client: `after` is `"top"` or
+    /// the `positionUUID` of another pin.
+    pub async fn move_apple_pin(&self, playlist: &str, after: &str) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.move_pin(playlist, after).await?)
+    }
+
+    /// Reads the pins through the native DAAP protocol used by the official
+    /// desktop and iOS clients. The returned order is the server pin order.
+    pub async fn apple_pins_native(
+        &self,
+        data_dir: &std::path::Path,
+    ) -> Result<Vec<(String, Option<String>)>, CatalogError> {
+        let (_client, snapshot) = native_snapshot(data_dir).await?;
+        Ok(native_pin_list(&snapshot))
+    }
+
+    /// Pins a playlist with a native DAAP append edit, so iOS and the other
+    /// official clients receive the same change as the desktop client.
+    pub async fn pin_apple_playlist_native(
+        &self,
+        data_dir: &std::path::Path,
+        playlist: &str,
+    ) -> Result<Vec<(String, Option<String>)>, CatalogError> {
+        let (client, snapshot) = native_snapshot(data_dir).await?;
+        let playlist = native_playlist(&snapshot, playlist)?;
+        if snapshot.pin_for(&playlist).is_some() {
+            return Ok(native_pin_list(&snapshot));
+        }
+        let edit = am_cloudsync::daap::PinEdit::append(
+            playlist,
+            uuid::Uuid::new_v4().to_string(),
+        );
+        let updated = client
+            .write_pin_edits_with_snapshot(&snapshot, &[edit])
+            .await?;
+        Ok(native_pin_list(&updated))
+    }
+
+    /// Removes a native DAAP pin. L'edit viene inviato anche se lo snapshot
+    /// non contiene il pin: il server è idempotente e copre anche i pin REST
+    /// non ancora sincronizzati in DAAP.
+    pub async fn unpin_apple_playlist_native(
+        &self,
+        data_dir: &std::path::Path,
+        playlist: &str,
+    ) -> Result<Vec<(String, Option<String>)>, CatalogError> {
+        let (client, snapshot) = native_snapshot(data_dir).await?;
+        let playlist = native_playlist(&snapshot, playlist)?;
+        let edit = am_cloudsync::daap::PinEdit::delete(playlist);
+        let updated = client
+            .write_pin_edits_with_snapshot(&snapshot, &[edit])
+            .await?;
+        Ok(native_pin_list(&updated))
+    }
+
+    /// Moves a native pin to the top or after another pin's position UUID.
+    pub async fn move_apple_pin_native(
+        &self,
+        data_dir: &std::path::Path,
+        playlist: &str,
+        after: &str,
+    ) -> Result<Vec<(String, Option<String>)>, CatalogError> {
+        let (client, snapshot) = native_snapshot(data_dir).await?;
+        let playlist = native_playlist(&snapshot, playlist)?;
+        if snapshot.pin_for(&playlist).is_none() {
+            return Err(CatalogError::NotFound(
+                "la playlist non è pinnata nel client nativo".to_string(),
+            ));
+        }
+        // Ogni move nativo genera un nuovo location UUID; riusare quello
+        // dello snapshot farebbe ignorare l'operazione dal server.
+        let edit = if after == "top" {
+            am_cloudsync::daap::PinEdit::move_to_top_fresh(playlist)
+        } else {
+            am_cloudsync::daap::PinEdit::move_after_fresh(playlist, after)
+        };
+        let updated = client
+            .write_pin_edits_with_snapshot(&snapshot, &[edit])
+            .await?;
+        Ok(native_pin_list(&updated))
+    }
+
     /// Apple playlist details.
     /// The account's own playlists, newest first as Apple returns them.
     pub async fn library_playlists(
@@ -426,6 +663,79 @@ impl Catalog {
             .into_iter()
             .map(|resource| playlist_from_resource(&resource))
             .collect())
+    }
+
+    async fn apple_library_song_resources(
+        &self,
+    ) -> Result<Vec<am_applemusic::SongResource>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let mut resources = Vec::new();
+        let mut offset = 0u32;
+        loop {
+            let page = apple.library_songs(100, offset).await?;
+            let count = page.data.len();
+            resources.extend(page.data);
+            if count < 100 {
+                break;
+            }
+            offset = offset.saturating_add(count as u32);
+        }
+        Ok(resources)
+    }
+
+    /// Every song in Apple's account library, following the offset pages.
+    /// The returned track id is the catalog id when Apple provides one, which
+    /// is also the id accepted by the ratings endpoint.
+    pub async fn apple_library_songs(&self) -> Result<Vec<Track>, CatalogError> {
+        let resources = self.apple_library_song_resources().await?;
+        Ok(resources.iter().map(|song| song.to_track()).collect())
+    }
+
+    /// Positive ratings among a previously fetched account library. Apple has
+    /// no favourites listing endpoint: ratings are requested in batches and a
+    /// rating of `1` is the favourite state. Library-only songs without a
+    /// catalog id cannot be rated through this endpoint and are skipped.
+    pub async fn apple_favourites_from_library(
+        &self,
+        library: &[Track],
+    ) -> Result<Vec<Track>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let mut favourites: Vec<Track> = Vec::new();
+        for batch in library.chunks(50) {
+            let ids: Vec<String> = batch
+                .iter()
+                .filter(|track| !track.id.0.starts_with("i."))
+                .map(|track| track.id.0.clone())
+                .collect();
+            if ids.is_empty() {
+                continue;
+            }
+            let ratings = apple.song_ratings(&ids).await?;
+            for rating in ratings["data"].as_array().into_iter().flatten() {
+                if rating["attributes"]["rating"].as_i64() != Some(1) {
+                    continue;
+                }
+                let Some(id) = rating["id"].as_str() else {
+                    continue;
+                };
+                if let Some(track) = library.iter().find(|track| track.id.0 == id) {
+                    if !favourites.iter().any(|item| item.id == track.id) {
+                        favourites.push(track.clone());
+                    }
+                }
+            }
+        }
+        Ok(favourites)
+    }
+
+    /// Changes the Apple rating of a catalog song.
+    pub async fn set_apple_favourite(
+        &self,
+        id: &str,
+        favourite: bool,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.set_favourite(id, favourite).await?)
     }
 
     pub async fn apple_playlist(
@@ -527,6 +837,46 @@ impl Catalog {
             .collect();
         Ok(lines)
     }
+}
+
+async fn native_snapshot(
+    data_dir: &std::path::Path,
+) -> Result<
+    (
+        am_cloudsync::daap::DaapClient,
+        am_cloudsync::daap::DaapSnapshot,
+    ),
+    CatalogError,
+> {
+    let client = am_cloudsync::daap::DaapClient::connect(data_dir).await?;
+    let snapshot = client.snapshot().await?;
+    Ok((client, snapshot))
+}
+
+fn native_playlist(
+    snapshot: &am_cloudsync::daap::DaapSnapshot,
+    id: &str,
+) -> Result<am_cloudsync::daap::PlaylistRef, CatalogError> {
+    snapshot
+        .playlist(id)
+        .cloned()
+        .ok_or_else(|| CatalogError::NotFound(format!("playlist DAAP non trovata: {id}")))
+}
+
+fn native_pin_list(
+    snapshot: &am_cloudsync::daap::DaapSnapshot,
+) -> Vec<(String, Option<String>)> {
+    snapshot
+        .pins
+        .iter()
+        .filter_map(|pin| {
+            snapshot
+                .playlists
+                .iter()
+                .find(|playlist| playlist.cloud_id == pin.cloud_id)
+                .map(|playlist| (playlist.id.clone(), Some(pin.position_uuid.clone())))
+        })
+        .collect()
 }
 
 fn playlist_from_resource(resource: &am_applemusic::PlaylistResource) -> am_core::Playlist {
@@ -706,6 +1056,304 @@ mod tests {
             .toggle_favourite("apple", "9")
             .await
             .expect("toggle"));
+    }
+
+    #[tokio::test]
+    async fn apple_favourites_use_only_positive_catalog_ratings() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server");
+        let address = listener.local_addr().expect("server address");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("connection");
+            let mut buffer = [0u8; 4096];
+            let read = socket.read(&mut buffer).await.expect("request");
+            let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+            let body = r#"{"data":[
+                {"id":"101","attributes":{"rating":1}},
+                {"id":"102","attributes":{"rating":-1}}
+            ]}"#.to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.expect("response");
+            request
+        });
+        let client = AppleClient::new(am_applemusic::ClientConfig {
+            host: format!("http://{address}"),
+            ..Default::default()
+        })
+        .expect("client");
+        client.set_credentials(am_applemusic::auth::Credentials::new("developer"));
+        client.set_user_token("user");
+        let catalog = Catalog::new(
+            Db::open_memory().await.expect("db"),
+            Some(std::sync::Arc::new(client)),
+        );
+        let track = |id: &str| Track {
+            id: Id::new(id),
+            title: id.into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            album_id: None,
+            artist_id: None,
+            artwork: None,
+            duration_ms: Some(1_000),
+            disc_number: None,
+            track_number: None,
+            qualities: Vec::new(),
+            has_lyrics: false,
+            is_favourite: false,
+            info: Default::default(),
+        };
+        let library = vec![track("101"), track("102"), track("i.custom")];
+        let favourites = catalog
+            .apple_favourites_from_library(&library)
+            .await
+            .expect("favourites");
+        assert_eq!(favourites.len(), 1);
+        assert_eq!(favourites[0].id.0, "101");
+        let request = server.await.expect("server task");
+        assert!(request.starts_with("GET /v1/me/ratings/songs?"));
+        assert!(request.contains("101"));
+        assert!(request.contains("102"));
+        assert!(!request.contains("i.custom"));
+    }
+
+    fn domain_track(id: &str, title: &str, artist: &str, duration_ms: Option<u64>) -> Track {
+        Track {
+            id: Id::new(id),
+            title: title.into(),
+            artist: artist.into(),
+            album: "Album".into(),
+            album_id: None,
+            artist_id: None,
+            artwork: None,
+            duration_ms,
+            disc_number: None,
+            track_number: None,
+            qualities: Vec::new(),
+            has_lyrics: false,
+            is_favourite: false,
+            info: Default::default(),
+        }
+    }
+
+    #[test]
+    fn cloud_twin_matching_handles_custom_metadata() {
+        let local = domain_track("local:19", "Custom", "Artist", Some(180_864));
+        let mut cloud = domain_track("i.custom", "Custom", "", Some(180_864));
+        assert!(Catalog::cloud_twin_matches(&cloud, &local));
+
+        cloud.duration_ms = Some(180_000);
+        assert!(Catalog::cloud_twin_matches(&cloud, &local));
+        cloud.duration_ms = Some(190_000);
+        assert!(!Catalog::cloud_twin_matches(&cloud, &local));
+
+        // A library-only custom song can have different or missing artist
+        // metadata, but its title and duration still identify the twin.
+        cloud.duration_ms = Some(180_864);
+        cloud.artist = "Different".into();
+        assert!(Catalog::cloud_twin_matches(&cloud, &local));
+
+        // The same fallback must not match an unrelated catalog song.
+        let catalog = domain_track("123", "Custom", "Different", Some(180_864));
+        assert!(!Catalog::cloud_twin_matches(&catalog, &local));
+        let same_artist = domain_track("123", "Custom", "Artist", Some(190_000));
+        assert!(!Catalog::cloud_twin_matches(&same_artist, &local));
+    }
+
+    #[tokio::test]
+    async fn cloud_twin_lookup_follows_all_library_pages() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server");
+        let address = listener.local_addr().expect("server address");
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for page in 0..2 {
+                let (mut socket, _) = listener.accept().await.expect("connection");
+                let mut buffer = [0u8; 8192];
+                let read = socket.read(&mut buffer).await.expect("request");
+                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                let data: Vec<serde_json::Value> = if page == 0 {
+                    (0..100)
+                        .map(|index| {
+                            serde_json::json!({
+                                "id": index.to_string(),
+                                "type": "songs",
+                                "attributes": {
+                                    "name": format!("Other {index}"),
+                                    "artistName": "Other",
+                                    "durationInMillis": 1000
+                                }
+                            })
+                        })
+                        .collect()
+                } else {
+                    vec![serde_json::json!({
+                        "id": "i.custom",
+                        "type": "library-songs",
+                        "attributes": {
+                            "name": "Custom",
+                            "artistName": "",
+                            "durationInMillis": 180864
+                        }
+                    })]
+                };
+                let body = serde_json::json!({ "data": data }).to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: {}
+Connection: close
+
+{}",
+                    body.len(),
+                    body
+                );
+                socket.write_all(response.as_bytes()).await.expect("response");
+                requests.push(request);
+            }
+            requests
+        });
+        let client = AppleClient::new(am_applemusic::ClientConfig {
+            host: format!("http://{address}"),
+            ..Default::default()
+        })
+        .expect("client");
+        client.set_credentials(am_applemusic::auth::Credentials::new("developer"));
+        client.set_user_token("user");
+        let catalog = Catalog::new(
+            Db::open_memory().await.expect("db"),
+            Some(std::sync::Arc::new(client)),
+        );
+        let local = domain_track("local:19", "Custom", "Artist", Some(180_864));
+        let found = catalog
+            .find_cloud_twin(&local)
+            .await
+            .expect("lookup")
+            .expect("twin on second page");
+        assert_eq!(found.id.0, "i.custom");
+        let requests = server.await.expect("server task");
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].contains("offset=100"));
+    }
+
+    #[tokio::test]
+    async fn custom_removal_deletes_cloud_twin_before_local_row() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let local_catalog = seeded().await;
+        let db = local_catalog.db().clone();
+        let local = local_catalog
+            .local_tracks()
+            .await
+            .expect("local tracks")
+            .into_iter()
+            .find(|track| track.title == "Alpha")
+            .expect("Alpha");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server");
+        let address = listener.local_addr().expect("server address");
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for step in 0..2 {
+                let (mut socket, _) = listener.accept().await.expect("connection");
+                let mut buffer = [0u8; 8192];
+                let read = socket.read(&mut buffer).await.expect("request");
+                requests.push(String::from_utf8_lossy(&buffer[..read]).into_owned());
+                let response = if step == 0 {
+                    let body = serde_json::json!({"data": [{
+                        "id": "i.custom",
+                        "type": "library-songs",
+                        "attributes": {
+                            "name": "Alpha",
+                            "artistName": "One",
+                            "durationInMillis": 1000
+                        }
+                    }]})
+                    .to_string();
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(), body
+                    )
+                } else {
+                    "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                };
+                socket.write_all(response.as_bytes()).await.expect("response");
+            }
+            requests
+        });
+        let client = AppleClient::new(am_applemusic::ClientConfig {
+            host: format!("http://{address}"),
+            ..Default::default()
+        })
+        .expect("client");
+        client.set_credentials(am_applemusic::auth::Credentials::new("developer"));
+        client.set_user_token("user");
+        let catalog = Catalog::new(db, Some(std::sync::Arc::new(client)));
+
+        catalog
+            .remove_track_from_library(&local)
+            .await
+            .expect("remove custom track");
+        assert_eq!(catalog.db().local_track_count().await.expect("count"), 2);
+
+        let requests = server.await.expect("server task");
+        assert!(requests[0].starts_with("GET /v1/me/library/songs?"));
+        assert!(requests[1].starts_with("DELETE /v1/me/library/songs/i.custom "));
+    }
+
+    #[tokio::test]
+    async fn local_removal_preserves_the_audio_file() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../am-audio/tests/assets/upload.mp3");
+        let db = Db::open_memory().await.expect("db");
+        db.upsert_local_track(&LocalTrack {
+            id: 0,
+            path: path.to_string_lossy().into_owned(),
+            title: "Custom".into(),
+            artist: "Artist".into(),
+            album: "Album".into(),
+            album_artist: None,
+            track_number: None,
+            disc_number: None,
+            year: None,
+            genre: None,
+            duration_ms: Some(1000),
+            codec: Codec::Flac,
+            sample_kind: SampleKind::S24,
+            sample_rate: 44_100,
+            channels: 2,
+            bitrate: None,
+            size_bytes: 100,
+        })
+        .await
+        .expect("insert");
+        let catalog = Catalog::new(db, None);
+        let local = catalog
+            .local_tracks()
+            .await
+            .expect("local tracks")
+            .into_iter()
+            .find(|track| track.title == "Custom")
+            .expect("custom");
+
+        catalog
+            .remove_track_from_library(&local)
+            .await
+            .expect("remove local track");
+        assert!(path.exists(), "the audio file must not be deleted");
+        assert_eq!(catalog.db().local_track_count().await.expect("count"), 0);
     }
 
     #[test]

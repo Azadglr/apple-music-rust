@@ -3,7 +3,7 @@
 use crate::accessibility::Role;
 use crate::animation::Tuning;
 use crate::color::Color;
-use crate::context::{Context, Cursor, Response, Sense};
+use crate::context::{Context, Cursor, Id, Response, Sense};
 use crate::geometry::{Rect, Vec2, vec2};
 use crate::icon::Icon;
 use crate::material::{Corner, Glass};
@@ -243,14 +243,48 @@ impl<'a> ComboBox<'a> {
     }
 }
 
+/// Opens a context menu and closes the previously active one.
+fn activate_context_menu(ctx: &mut Context, id: Id) {
+    let active = Id::new("context-menu-active");
+    let previous: Option<Id> = ctx.get(active);
+    if let Some(previous) = previous {
+        if previous != id {
+            ctx.set_popup(previous, false);
+        }
+    }
+    ctx.set(active, Some(id));
+    ctx.set_popup(id, true);
+}
+
 /// Menu on secondary click, forming at the pointer.
 pub fn context_menu(ctx: &mut Context, target: &Response, width: f32, f: impl FnOnce(&mut Ui)) {
     let id = target.id.with("ctx");
     if target.secondary_clicked {
         let p = ctx.pointer_or(target.rect.center());
         ctx.set(id, p);
-        ctx.set_popup(id, true);
+        activate_context_menu(ctx, id);
     }
     let at: Vec2 = ctx.get(id);
     popup(ctx, id, Rect::from_center_size(at, Vec2::splat(18.0)), width, f);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn activating_a_context_menu_closes_the_previous_one() {
+        let mut ctx = Context::new();
+        let first = Id::new("first");
+        let second = Id::new("second");
+
+        activate_context_menu(&mut ctx, first);
+        assert!(ctx.popup_open(first));
+        activate_context_menu(&mut ctx, second);
+        assert!(!ctx.popup_open(first));
+        assert!(ctx.popup_open(second));
+
+        activate_context_menu(&mut ctx, second);
+        assert!(ctx.popup_open(second));
+    }
 }

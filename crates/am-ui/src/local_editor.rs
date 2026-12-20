@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use am_local::CustomTrack;
+use rust_glass::icon::Icon;
 
 use crate::{App, Message, Screen, Task};
 
@@ -253,7 +254,9 @@ impl App {
                 let saved_path = self.local_editor.audio.clone();
                 let connected = self.services.apple.read().is_some();
                 self.local_editor = LocalEditor::default();
-                self.status = Some("Brano salvato nella libreria".into());
+                let status = "Brano salvato nella libreria".to_string();
+                self.status = Some(status.clone());
+                self.notify(Icon::Check, status);
                 let open = self.navigate(Screen::Songs);
                 if fresh && connected && !saved_path.is_empty() {
                     let db = self.services.catalog.db().clone();
@@ -282,6 +285,7 @@ impl App {
                             Ok(track) => Message::UploadToCloudThenAdd {
                                 playlist: None,
                                 track: Box::new(track),
+                                front: false,
                             },
                             Err(error) => Message::Scanned(Err(error)),
                         },

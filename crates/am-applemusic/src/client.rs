@@ -652,6 +652,21 @@ impl AppleClient {
         .await
     }
 
+    /// Rimuove un brano dalla libreria dell'account. È il comando usato dal
+    /// web player ufficiale: per i brani custom l'id è quello resource `i.…`.
+    pub async fn delete_library_song(&self, id: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .request(
+                Method::DELETE,
+                &format!("/v1/me/library/songs/{id}"),
+                &[],
+                true,
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Favourite / unfavourite a song.
     pub async fn set_favourite(&self, song_id: &str, favourite: bool) -> Result<()> {
         let path = format!("/v1/me/ratings/songs/{song_id}");
@@ -662,6 +677,19 @@ impl AppleClient {
         };
         let _: serde_json::Value = self.request(method, &path, &[], true, None).await?;
         Ok(())
+    }
+
+    /// Ratings for a batch of song ids. Apple does not expose a separate
+    /// favourites listing: a positive rating is the favourite state.
+    pub async fn song_ratings(&self, ids: &[String]) -> Result<serde_json::Value> {
+        self.request(
+            Method::GET,
+            "/v1/me/ratings/songs",
+            &[("ids", ids.join(","))],
+            true,
+            None,
+        )
+        .await
     }
 
     /// Favourites listing.
@@ -973,5 +1001,44 @@ mod tests {
             .playlist_track_page("/t?offset=100", true)
             .await
             .expect("page after retry");
+    }
+
+    #[tokio::test]
+    async fn delete_library_song_uses_the_web_player_endpoint() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server");
+        let address = listener.local_addr().expect("server address");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("connection");
+            let mut buffer = [0u8; 4096];
+            let read = socket.read(&mut buffer).await.expect("request");
+            let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+            socket
+                .write_all(
+                    b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .expect("response");
+            request
+        });
+
+        let client = AppleClient::new(ClientConfig {
+            host: format!("http://{address}"),
+            timeout: std::time::Duration::from_secs(2),
+            ..ClientConfig::default()
+        })
+        .expect("client");
+        client.set_credentials(Credentials::new("developer"));
+        client.set_user_token("user");
+        client
+            .delete_library_song("i.custom")
+            .await
+            .expect("delete");
+
+        let request = server.await.expect("server task");
+        assert!(request.starts_with("DELETE /v1/me/library/songs/i.custom "));
     }
 }

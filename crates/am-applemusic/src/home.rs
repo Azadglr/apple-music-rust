@@ -7,6 +7,43 @@ use serde_json::Value;
 use crate::model::{ResourceList, SongResource};
 use crate::{AppleClient, Result};
 
+/// One page of a radio station. Apple's `next` link is kept so the UI can
+/// ask for more tracks only when the current queue is about to finish.
+#[derive(Debug, Clone)]
+pub struct StationPage {
+    pub tracks: Vec<Track>,
+    pub next: Option<String>,
+}
+
+impl StationPage {
+    fn from_list(list: ResourceList<SongResource>) -> Self {
+        Self {
+            tracks: list.data.iter().map(SongResource::to_track).collect(),
+            next: list.next,
+        }
+    }
+
+    fn from_body(body: Value) -> Result<Self> {
+        // Some web responses put the continuation on the station's tracks
+        // relationship instead of on the outer resource list.
+        let next = [
+            "/next",
+            "/data/0/relationships/tracks/next",
+            "/data/0/relationships/tracks/href",
+        ]
+        .iter()
+        .find_map(|pointer| {
+            body.pointer(pointer)
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+        let list: ResourceList<SongResource> = serde_json::from_value(body)?;
+        let mut page = Self::from_list(list);
+        page.next = next.or(page.next);
+        Ok(page)
+    }
+}
+
 /// One shelf of Home.
 #[derive(Debug, Clone, Default)]
 pub struct HomeSection {
@@ -106,22 +143,29 @@ impl AppleClient {
         }
     }
 
-    /// The next songs of a radio station.
-    pub async fn station_tracks(&self, id: &str) -> Result<Vec<Track>> {
-        let list: ResourceList<SongResource> = self
-            .request(
+    /// The next songs of a radio station, including Apple's continuation link.
+    pub async fn station_page(&self, id: &str, next: Option<&str>) -> Result<StationPage> {
+        let (method, path, query) = match next {
+            Some(next) => (Method::GET, next.to_string(), Vec::new()),
+            None => (
                 Method::POST,
-                &format!("/v1/me/stations/next-tracks/{id}"),
+                format!("/v1/me/stations/next-tracks/{id}"),
                 // Without a limit a station hands out only a couple of songs.
-                &[
+                vec![
                     ("limit", "10".to_string()),
                     ("l", self.config().language.clone()),
                 ],
-                true,
-                None,
-            )
+            ),
+        };
+        let body: Value = self
+            .request(method, &path, &query, true, None)
             .await?;
-        Ok(list.data.iter().map(SongResource::to_track).collect())
+        StationPage::from_body(body)
+    }
+
+    /// The first page of a station, retained for callers that only need tracks.
+    pub async fn station_tracks(&self, id: &str) -> Result<Vec<Track>> {
+        Ok(self.station_page(id, None).await?.tracks)
     }
 }
 
@@ -283,6 +327,38 @@ mod tests {
                 .as_ref()
                 .map(|art| art.sized(256)),
             Some("https://a/256x256cc.jpg".to_string())
+        );
+    }
+
+    #[test]
+    fn station_page_keeps_the_continuation_link() {
+        let list: ResourceList<SongResource> = serde_json::from_value(json!({
+            "data": [],
+            "next": "/v1/me/stations/next-tracks/ra.1?offset=10"
+        }))
+        .expect("station page");
+        let page = StationPage::from_list(list);
+        assert!(page.tracks.is_empty());
+        assert_eq!(
+            page.next.as_deref(),
+            Some("/v1/me/stations/next-tracks/ra.1?offset=10")
+        );
+    }
+
+    #[test]
+    fn station_page_reads_a_relationship_continuation() {
+        let body = json!({"data": [{
+            "id": "1",
+            "type": "songs",
+            "relationships": {"tracks": {
+                "next": "/v1/me/stations/next-tracks/ra.1?cursor=next"
+            }}
+        }]});
+        let page = StationPage::from_body(body).expect("station page");
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(
+            page.next.as_deref(),
+            Some("/v1/me/stations/next-tracks/ra.1?cursor=next")
         );
     }
 

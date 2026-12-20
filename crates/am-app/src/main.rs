@@ -622,6 +622,10 @@ async fn play_headless(
         tokio::time::sleep(Duration::from_millis(200)).await;
         while let Ok(event) = events.try_recv() {
             match event {
+                am_audio::Event::SeekCompleted { position_ms, .. } => {
+                    last = position_ms;
+                    println!("posizione ripristinata {:.1}s", position_ms as f64 / 1000.0);
+                }
                 am_audio::Event::Position {
                     position_ms,
                     duration_ms,

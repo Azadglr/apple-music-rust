@@ -157,6 +157,8 @@ pub struct TrackRow<'a> {
     pub audio: Option<am_core::AudioBadge>,
     /// Upload state of a local track on its way to the cloud library.
     pub upload: Option<UploadBadge>,
+    /// Whether this is the current track and it is actually playing.
+    pub playing: bool,
 }
 
 /// The upload state of a local track, drawn where the duration sits.
@@ -218,7 +220,9 @@ pub fn track_row(
         right -= 56.0;
     }
     let named = width >= FORMAT_NAME_FROM;
-    right -= if named { 96.0 } else { 30.0 };
+    // Give the upload spinner/check more air before the audio label.
+    let upload_gap = if row.upload.is_some() { 24.0 } else { 0.0 };
+    right -= (if named { 96.0 } else { 30.0 }) + upload_gap;
     if let Some(audio) = row.audio {
         use am_core::AudioBadge;
         let (glyph, name) = match audio {
@@ -304,13 +308,53 @@ pub fn track_row(
         );
     }
 
-    ui.painter().icon(
-        vec2(response.rect.max.x - 22.0, response.rect.center().y),
-        20.0,
-        if active { Icon::Music } else { Icon::Play },
-        if active { accent } else { colors::label(dark) },
-    );
+    if active {
+        playing_indicator(
+            ui,
+            response.id.with("playing"),
+            rect(
+                response.rect.max.x - 34.0,
+                response.rect.center().y - 10.0,
+                24.0,
+                20.0,
+            ),
+            row.playing,
+            accent,
+        );
+    } else {
+        ui.painter().icon(
+            vec2(response.rect.max.x - 22.0, response.rect.center().y),
+            20.0,
+            Icon::Play,
+            colors::label(dark),
+        );
+    }
     (response, artist_clicked)
+}
+
+/// Three animated bars identify the track currently being played. Paused
+/// tracks keep a quiet, static indicator instead of running the animation.
+pub fn playing_indicator(ui: &mut Ui, _id: Id, area: Rect, playing: bool, color: Color) {
+    let time = ui.ctx.time;
+    if playing {
+        ui.ctx
+            .request_repaint_after(std::time::Duration::from_millis(50));
+    }
+    for bar in 0..3 {
+        let phase = time * 5.0 + bar as f64 * 1.7;
+        let wave = if playing {
+            0.5 + 0.5 * phase.sin()
+        } else {
+            [0.25, 0.65, 0.4][bar]
+        };
+        let height = 5.0 + wave as f32 * 12.0;
+        let x = area.min.x + bar as f32 * 8.0;
+        ui.painter().fill(
+            rect(x, area.center().y - height * 0.5, 4.0, height),
+            Corner::Capsule,
+            color,
+        );
+    }
 }
 
 /// The hairline between track rows, with no space around it.
@@ -479,7 +523,7 @@ pub fn section_title(ui: &mut Ui, title: &str, dark: bool) {
 
 /// The two states of an upload, drawn Apple's way: a spinning arc while the
 /// file is in flight, a filled check when the cloud library has taken it.
-fn draw_upload_badge(ui: &mut Ui, center: Vec2, upload: UploadBadge) {
+pub(crate) fn draw_upload_badge(ui: &mut Ui, center: Vec2, upload: UploadBadge) {
     let accent = crate::song_tone::accent(colors::SYSTEM_BLUE);
     match upload {
         UploadBadge::Uploading => {

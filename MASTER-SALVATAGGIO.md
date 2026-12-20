@@ -1,5 +1,21 @@
 # MASTER SALVATAGGIO — apple-music-rust / upload brani custom su server Apple
 
+## Ripresa stato UI e riproduzione (19 dicembre 2026)
+
+Per dimensione finestra, pagina corrente, coda, posizione, trasporto e volume leggi
+[SALVATAGGIO-STATO-UI-2026-12-19.md](SALVATAGGIO-STATO-UI-2026-12-19.md).
+Contiene anche i test eseguiti e le verifiche GUI ancora da fare.
+
+## Aggiornamento sincronizzazione tra dispositivi (19 dicembre 2026)
+
+Per il refresh automatico di playlist, pin, libreria cloud e Preferiti leggi
+`SALVATAGGIO-SYNC-2026-12-19.md` prima di modificare questi comportamenti.
+
+## Aggiornamento pin nativi (19 dicembre 2026)
+
+Per protocol DAAP, catture reali, bug del move e stato dei test dei pin leggi
+`SALVATAGGIO-PIN-2026-12-19.md` prima di modificare il sync dei pin.
+
 Data: 18 dicembre 2026 (sera). Scritto al termine della sessione, DOPO aver fermato
 tutti i processi di cattura, il loop cron e i hook. Per riprendere: leggere QUESTO file
 prima di qualquer altra cosa.

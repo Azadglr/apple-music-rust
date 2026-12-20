@@ -28,6 +28,7 @@ async fn main() -> anyhow::Result<()> {
         .map(|app| PathBuf::from(app).join("apple-music-rust/AppleMusicRust/data"))
         .unwrap_or_else(|_| PathBuf::from("data"));
 
+    let artwork = am_meta::read_artwork(&path).map(|(bytes, _)| bytes);
     let track = TrackUpload {
         // persistent-id locale stabile: qui hash del percorso.
         persistent_id: format!("{:X}", md5::compute(path.to_string_lossy().as_bytes())),
@@ -45,6 +46,7 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|| std::fs::metadata(&path).map(|m| m.len() / 16).unwrap_or(0))
         },
         path,
+        artwork,
     };
     println!("[track] duration_ms={} size={}", track.duration_ms, std::fs::metadata(&track.path)?.len());
     let outcome = sgcourier::upload_track(&data_dir, &track, &|stage| match stage {

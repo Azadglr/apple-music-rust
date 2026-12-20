@@ -44,6 +44,8 @@ impl App {
         }
         let start = start.min(tracks.len() - 1);
         self.skipped = 0;
+        // A normal playlist or album replaces the station continuation.
+        self.station = None;
         if self.shuffle {
             self.unshuffled = Some(tracks.clone());
             self.queue = shuffled_from(tracks, start);
@@ -72,6 +74,74 @@ impl App {
             original.extend(tracks.iter().cloned());
         }
         self.queue.extend(tracks);
+    }
+
+    /// Inserts immediately after the current track, so it is the next one to
+    /// play. The original order is updated too when shuffle is on.
+    pub(crate) fn enqueue_first(&mut self, track: Track) {
+        let current = self.queue.get(self.queue_index).map(|track| track.id.0.clone());
+        let at = if self.queue.is_empty() {
+            0
+        } else {
+            (self.queue_index + 1).min(self.queue.len())
+        };
+        self.queue.insert(at, track.clone());
+        if let Some(original) = self.unshuffled.as_mut() {
+            let original_at = current
+                .as_ref()
+                .and_then(|id| original.iter().position(|track| track.id.0 == *id))
+                .map_or(original.len(), |index| index + 1);
+            original.insert(original_at, track);
+        }
+    }
+
+    /// Inserts at a random upcoming position rather than always at the end.
+    pub(crate) fn enqueue_random(&mut self, track: Track) {
+        let current = self.queue.get(self.queue_index).map(|track| track.id.0.clone());
+        let at = if self.queue.is_empty() {
+            0
+        } else {
+            let first = self.queue_index + 1;
+            if first >= self.queue.len() {
+                self.queue.len()
+            } else {
+                rand::thread_rng().gen_range(first..=self.queue.len())
+            }
+        };
+        self.queue.insert(at, track.clone());
+        if let Some(original) = self.unshuffled.as_mut() {
+            let first = current
+                .as_ref()
+                .and_then(|id| original.iter().position(|track| track.id.0 == *id))
+                .map_or(0, |index| index + 1);
+            let original_at = if first >= original.len() {
+                original.len()
+            } else {
+                rand::thread_rng().gen_range(first..=original.len())
+            };
+            original.insert(original_at, track);
+        }
+    }
+
+    /// Removes one upcoming occurrence without changing the current track.
+    pub(crate) fn remove_upcoming(&mut self, id: &str) -> bool {
+        let Some(index) = self
+            .queue
+            .iter()
+            .enumerate()
+            .skip(self.queue_index + 1)
+            .find(|(_, track)| track.id.0 == id)
+            .map(|(index, _)| index)
+        else {
+            return false;
+        };
+        self.queue.remove(index);
+        if let Some(original) = self.unshuffled.as_mut() {
+            if let Some(index) = original.iter().position(|track| track.id.0 == id) {
+                original.remove(index);
+            }
+        }
+        true
     }
 
     /// Shuffles what is still to come, or puts the queue back in order.

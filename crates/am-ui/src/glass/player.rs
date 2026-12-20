@@ -195,6 +195,12 @@ impl GlassApp {
         let color = crate::song_tone::text(ui.surface.text_color());
         let segments = [marquee::Segment::plain(title)];
         marquee::line(ui, "player-title", area, &segments, &style, color, centred);
+        if let Some(track) = app.now.clone() {
+            let response = ui.interact(ui.make_id("player-track-menu"), area, Sense::Click);
+            if response.secondary_clicked || ui.ctx.popup_open(response.id.with("ctx")) {
+                self.track_menu(ui, &response, &track, app);
+            }
+        }
     }
 
     /// Artists and album of the current track, each one opening its own page.
@@ -399,6 +405,16 @@ impl GlassApp {
         let (_, value) = thin_bar(ui, "player-volume-bar", area, app.volume, "Volume");
         if let Some(volume) = value.filter(|volume| (volume - app.volume).abs() > 0.001) {
             self.send(Message::SetVolume(volume));
+        }
+        let wheel = ui
+            .scroll_wheel(ui.make_id("player-volume-wheel"), area, false, true)
+            .y;
+        if wheel != 0.0 {
+            let step = app.services.config.lock().audio.volume_step;
+            let volume = (app.volume + wheel.signum() * step).clamp(0.0, 1.0);
+            if (volume - app.volume).abs() > 0.001 {
+                self.send(Message::SetVolume(volume));
+            }
         }
     }
 

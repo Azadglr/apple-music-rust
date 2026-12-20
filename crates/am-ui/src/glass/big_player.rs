@@ -98,6 +98,11 @@ impl GlassApp {
         if response.clicked {
             self.big_player.open = !self.big_player.open;
         }
+        if let Some(track) = app.now.clone() {
+            if response.secondary_clicked || ui.ctx.popup_open(response.id.with("ctx")) {
+                self.track_menu(ui, &response, &track, app);
+            }
+        }
     }
 
     pub(super) fn draw_big_player(&mut self, ctx: &mut Context, app: &App) {

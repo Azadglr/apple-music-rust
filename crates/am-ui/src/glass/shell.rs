@@ -2,7 +2,7 @@
 
 use rust_glass::prelude::*;
 
-use super::{logo, GlassApp};
+use super::{logo, GlassApp, PlaylistDeletion};
 use crate::chrome::TITLE_BAR;
 use crate::theme::{colors, SIDEBAR_WIDTH};
 use crate::widgets;
@@ -19,6 +19,7 @@ enum Entry {
         icon: Icon,
         label: String,
         screen: Screen,
+        artwork: Option<am_core::Artwork>,
     },
 }
 
@@ -28,7 +29,15 @@ impl Entry {
             icon,
             label: label.to_string(),
             screen,
+            artwork: None,
         }
+    }
+
+    fn cover(mut self, artwork: Option<am_core::Artwork>) -> Self {
+        if let Self::Item { artwork: slot, .. } = &mut self {
+            *slot = artwork;
+        }
+        self
     }
 
     fn height(&self) -> f32 {
@@ -62,13 +71,28 @@ fn entries(app: &App) -> Vec<Entry> {
             &playlist.name,
             Screen::Playlist(crate::local_playlist_id(playlist.id)),
         )
+        .cover(app.local_covers.get(&playlist.id).cloned())
     }));
-    entries.extend(app.playlists.iter().map(|playlist| {
+    // The account's playlists pinned on Apple's servers come first, in pin
+    // order; the stable sort keeps every other playlist in its own order.
+    let mut account: Vec<_> = app.playlists.iter().collect();
+    account.sort_by_key(|playlist| {
+        app.pinned_playlists
+            .iter()
+            .position(|(id, _)| *id == playlist.id.0)
+            .unwrap_or(usize::MAX)
+    });
+    entries.extend(account.into_iter().map(|playlist| {
+        let pinned = app
+            .pinned_playlists
+            .iter()
+            .any(|(id, _)| *id == playlist.id.0);
         Entry::item(
-            Icon::Music,
+            if pinned { Icon::Pin } else { Icon::Music },
             &playlist.name,
             Screen::Playlist(playlist.id.0.clone()),
         )
+        .cover(playlist.artwork.clone())
     }));
     entries
 }
@@ -175,6 +199,7 @@ impl GlassApp {
                     icon,
                     label: title,
                     screen,
+                    artwork,
                 } => {
                     let id = ui.make_id(("sidebar-item", index));
                     let response = ui.interact(id, row, Sense::Press);
@@ -190,8 +215,41 @@ impl GlassApp {
                     } else {
                         secondary
                     };
-                    ui.painter()
-                        .icon(vec2(row.min.x + 18.0, row.center().y), 16.0, *icon, tint);
+                    if let Some(artwork) = artwork {
+                        self.request_visible_artwork(row.intersects(&ui.clip), Some(artwork));
+                    }
+                    let cover = self.listed_artwork(artwork.as_ref());
+                    let pin_pending = match screen {
+                        Screen::Playlist(pid) => app.pin_operation_pending(pid),
+                        _ => false,
+                    };
+                    if pin_pending {
+                        widgets::draw_upload_badge(
+                            ui,
+                            vec2(row.min.x + 18.0, row.center().y),
+                            widgets::UploadBadge::Uploading,
+                        );
+                    } else if let Some(image) = cover {
+                        widgets::cover(
+                            ui,
+                            rect(row.min.x + 7.0, row.center().y - 11.0, 22.0, 22.0),
+                            Some(image),
+                            5.0,
+                            app.dark,
+                        );
+                        if *icon == Icon::Pin {
+                            let pin = vec2(row.min.x + 27.0, row.center().y - 7.0);
+                            ui.painter().fill(
+                                Rect::from_center_size(pin, Vec2::splat(14.0)),
+                                Corner::Capsule,
+                                Color::black(0.55),
+                            );
+                            ui.painter().icon(pin, 10.0, Icon::Pin, Color::WHITE);
+                        }
+                    } else {
+                        ui.painter()
+                            .icon(vec2(row.min.x + 18.0, row.center().y), 16.0, *icon, tint);
+                    }
                     widgets::text(
                         ui,
                         vec2(row.min.x + 36.0, row.center().y - 9.0),
@@ -211,6 +269,114 @@ impl GlassApp {
                             Screen::Playlist(id) => Message::OpenPlaylist(id.clone()),
                             screen => Message::Navigate(screen.clone()),
                         });
+                    }
+                    // Secondary click on a playlist: the menu offers to delete
+                    // it, locally or on Apple's servers for account playlists.
+                    if let Screen::Playlist(pid) = screen {
+                        let local = crate::collections::local_playlist_row(pid).is_some();
+                        let account = app.playlists.iter().any(|p| p.id.0 == *pid);
+                        if local || account {
+                            let menu = response.id.with("ctx");
+                            let pid = pid.clone();
+                            let pin_index = app
+                                .pinned_playlists
+                                .iter()
+                                .position(|(id, _)| *id == pid);
+                            let pinned = pin_index.is_some();
+                            // The pins around this one, to move it up or down.
+                            let (prev_pin, next_pin, pin_pos) = match pin_index {
+                                Some(i) => (
+                                    i.checked_sub(1)
+                                        .and_then(|p| app.pinned_playlists.get(p).cloned()),
+                                    app.pinned_playlists.get(i + 1).cloned(),
+                                    app.pinned_playlists[i].1.clone(),
+                                ),
+                                None => (None, None, None),
+                            };
+                            context_menu(ui.ctx, &response, 220.0, |ui| {
+                                if account {
+                                    let label = if pinned {
+                                        "Rimuovi pin"
+                                    } else {
+                                        "Pinnata"
+                                    };
+                                    if ui
+                                        .add(MenuItem::new(label).icon(Icon::Pin))
+                                        .clicked()
+                                    {
+                                        self.send(Message::PlaylistEdit(
+                                            crate::playlist_edit::PlaylistEdit::TogglePin {
+                                                playlist: pid.clone(),
+                                                pin: !pinned,
+                                            },
+                                        ));
+                                        ui.ctx.set_popup(menu, false);
+                                    }
+                                    // Reordering the pins is shared with the
+                                    // other clients through Apple's servers.
+                                    if pinned && pin_index.is_some_and(|i| i > 0) {
+                                        if ui
+                                            .add(MenuItem::new("Sposta in cima").icon(Icon::Pin))
+                                            .clicked()
+                                        {
+                                            self.send(Message::PlaylistEdit(
+                                                crate::playlist_edit::PlaylistEdit::MovePin {
+                                                    playlist: pid.clone(),
+                                                    after: "top".to_string(),
+                                                },
+                                            ));
+                                            ui.ctx.set_popup(menu, false);
+                                        }
+                                    }
+                                    // Move the previous pin after this one: the
+                                    // two swap their places.
+                                    if let (Some((prev_id, _)), Some(pos)) = (&prev_pin, &pin_pos) {
+                                        if ui
+                                            .add(MenuItem::new("Sposta su").icon(Icon::ChevronUp))
+                                            .clicked()
+                                        {
+                                            self.send(Message::PlaylistEdit(
+                                                crate::playlist_edit::PlaylistEdit::MovePin {
+                                                    playlist: prev_id.clone(),
+                                                    after: pos.clone(),
+                                                },
+                                            ));
+                                            ui.ctx.set_popup(menu, false);
+                                        }
+                                    }
+                                    // Move this pin after the next one: the two
+                                    // swap their places.
+                                    if let Some(next_pos) =
+                                        next_pin.as_ref().and_then(|p| p.1.clone())
+                                    {
+                                        if ui
+                                            .add(MenuItem::new("Sposta giù").icon(Icon::ChevronDown))
+                                            .clicked()
+                                        {
+                                            self.send(Message::PlaylistEdit(
+                                                crate::playlist_edit::PlaylistEdit::MovePin {
+                                                    playlist: pid.clone(),
+                                                    after: next_pos,
+                                                },
+                                            ));
+                                            ui.ctx.set_popup(menu, false);
+                                        }
+                                    }
+                                }
+                                if ui
+                                    .add(MenuItem::new("Elimina").icon(Icon::Trash).destructive())
+                                    .clicked()
+                                {
+                                    self.playlist_deletion = Some(PlaylistDeletion {
+                                        id: pid.clone(),
+                                        name: title.to_string(),
+                                        local,
+                                    });
+                                    self.track_deletion = None;
+                                    ui.ctx.set_popup(menu, false);
+                                }
+                            });
+                        }
                     }
                 }
             }

@@ -85,6 +85,19 @@ impl SapContext {
             ),
         ])
     }
+
+    /// Firma DAAP/SGCourier come `X-Apple-ActionSignature`.
+    ///
+    /// Il client Windows aggiunge una coda di 9 byte all'envelope SAP; senza
+    /// questa coda il server non riconosce la firma delle richieste DAAP.
+    pub fn action_signature(&self, body: &[u8]) -> Result<String, CloudSyncError> {
+        use base64::Engine as _;
+
+        const ACTION_TAIL: [u8; 9] = [0x01, 0x04, 0x04, 0x02, 0x01, 0x00, 0x0d, 0xab, 0x5e];
+        let mut envelope = self.session.sign(body).map_err(CloudSyncError::from)?;
+        envelope.extend_from_slice(&ACTION_TAIL);
+        Ok(base64::engine::general_purpose::STANDARD.encode(envelope))
+    }
 }
 
 #[cfg(test)]

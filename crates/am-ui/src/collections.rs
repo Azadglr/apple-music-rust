@@ -4,10 +4,11 @@
 //! enters one of them is stored next to it: an Apple track can then be listed
 //! after a restart without asking the catalogue again.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use am_core::{Artwork, Track};
 use am_db::Db;
+use rust_glass::icon::Icon;
 
 use crate::{App, Message, Screen, Task};
 
@@ -157,15 +158,11 @@ impl App {
             }
             Message::CollectionsLoaded(Ok(collections)) => {
                 let collections = *collections;
-                self.favourite_ids = collections
-                    .favourites
-                    .iter()
-                    .map(|track| track.id.0.clone())
-                    .collect::<HashSet<_>>();
-                self.favourites = collections.favourites;
+                self.local_favourites = collections.favourites;
                 self.played = collections.played;
                 self.local_playlists = collections.playlists;
                 self.local_covers = collections.covers;
+                self.rebuild_favourites();
                 let artwork: Vec<_> = self
                     .favourites
                     .iter()
@@ -178,10 +175,26 @@ impl App {
                     return Task::done(Message::PrefetchArtworks(artwork));
                 }
             }
-            Message::CollectionsLoaded(Err(error)) => self.error = Some(error),
+            Message::CollectionsLoaded(Err(error)) => {
+                // Do not leave an optimistic heart behind when the database
+                // or the Apple rating request failed.
+                self.rebuild_favourites();
+                self.status = None;
+                self.error = Some(error);
+            }
             Message::ToggleFavourite(track) => {
                 let db = self.db();
+                let catalog = self.services.catalog.clone_refs();
                 let favourite = !self.favourite_ids.contains(&track.id.0);
+                let apple_rating = !am_catalog::is_local(&track.id.0)
+                    && !track.id.0.starts_with("i.");
+                let status = if favourite {
+                    format!("Aggiunto ai preferiti: {}", track.title)
+                } else {
+                    format!("Rimosso dai preferiti: {}", track.title)
+                };
+                self.status = Some(status.clone());
+                self.notify(Icon::Heart, status);
                 // Shown at once; the reload below confirms what was stored.
                 if favourite {
                     self.favourite_ids.insert(track.id.0.clone());
@@ -190,6 +203,15 @@ impl App {
                 }
                 return Task::perform(
                     async move {
+                        // Catalog songs use Apple's rating endpoint as well as
+                        // the local metadata cache. Library-only custom songs
+                        // have no catalog id and remain device-local favourites.
+                        if apple_rating {
+                            catalog
+                                .set_apple_favourite(&track.id.0, favourite)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
                         remember(&db, &track).await?;
                         db.set_favourite(KIND, &track.id.0, favourite)
                             .await
@@ -215,7 +237,7 @@ impl App {
                 self.detail_title = name.clone();
                 self.detail_loading = false;
                 // The library list shows the local songs, not the catalog page.
-                self.artists.pages.remove(&name);
+                self.artists.remove_route(&name);
                 return self.navigate(Screen::Artist(name));
             }
             Message::PlaylistNameChanged(name) => self.playlist_name = name,
@@ -226,31 +248,78 @@ impl App {
                 }
                 self.playlist_name.clear();
                 let db = self.db();
+                let catalog = self.services.catalog.clone_refs();
                 return Task::perform(
                     async move {
-                        db.create_playlist(&name, None)
+                        let row = db
+                            .create_playlist(&name, None)
                             .await
-                            .map_err(|e| e.to_string())
+                            .map_err(|e| e.to_string())?;
+                        // The local playlist is safe: creating it on Apple's
+                        // servers too is reported apart, without undoing it.
+                        let apple = catalog
+                            .create_apple_playlist(&name)
+                            .await
+                            .map_err(|e| e.to_string());
+                        // When the cloud playlist was created, link it to the
+                        // local row so that deleting either side removes both.
+                        if let Ok(id) = &apple {
+                            if let Err(error) = db.set_playlist_apple_id(row, id).await {
+                                tracing::warn!(%error, "non riesco a collegare la playlist locale al cloud");
+                            }
+                            // Link the cloud playlist to its catalog
+                            // counterpart: without it the official Apple
+                            // clients hide its pin on the other devices.
+                            if let Err(error) = catalog.link_apple_playlist_catalog(id).await {
+                                tracing::warn!(%error, "non riesco a collegare la playlist al catalog");
+                            }
+                        }
+                        Ok((row, name, apple))
                     },
                     Message::PlaylistCreated,
                 );
             }
-            Message::PlaylistCreated(Ok(row)) => {
+            Message::PlaylistCreated(Ok((row, name, apple))) => {
+                match apple {
+                    Ok(id) => {
+                        tracing::info!(playlist = %name, id = %id, "playlist creata sul cloud");
+                        let status = format!("Playlist «{name}» anche sul cloud");
+                        self.status = Some(status.clone());
+                        self.notify(Icon::Check, status);
+                    }
+                    Err(error) => {
+                        tracing::warn!(playlist = %name, %error, "creazione playlist sul cloud non riuscita");
+                        self.error = Some(format!("Playlist locale creata, ma sul cloud: {error}"))
+                    }
+                }
                 return Task::batch([
                     Task::done(Message::LoadCollections),
                     Task::done(Message::OpenPlaylist(local_playlist_id(row))),
+                    Task::done(Message::LoadPlaylists),
                 ]);
             }
             Message::PlaylistCreated(Err(error)) => self.error = Some(error),
-            Message::AddToPlaylist { playlist, track } => {
+            Message::AddToPlaylist {
+                playlist,
+                track,
+                front,
+            } => {
                 let db = self.db();
-                self.status = Some(format!("Aggiunto alla playlist: {}", track.title));
+                let status = format!("Aggiunto alla playlist: {}", track.title);
+                self.status = Some(status.clone());
+                self.notify(Icon::Check, status);
                 return Task::perform(
                     async move {
                         remember(&db, &track).await?;
-                        db.append_playlist_item(playlist, KIND, &track.id.0)
-                            .await
-                            .map_err(|e| e.to_string())?;
+                        if front {
+                            db.prepend_playlist_item(playlist, KIND, &track.id.0)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        } else {
+                            db.append_playlist_item(playlist, KIND, &track.id.0)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
                         load(db).await
                     },
                     Message::CollectionsLoaded,

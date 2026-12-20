@@ -321,9 +321,11 @@ dependencies = [
  "am-db",
  "am-meta",
  "parking_lot",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -334,6 +336,7 @@ dependencies = [
  "am-audio",
  "am-auth",
  "am-core",
+ "am-meta",
  "anyhow",
  "base64 0.22.1",
  "chrono",
@@ -347,6 +350,8 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "url",
+ "uuid",
 ]
 
 [[package]]
@@ -463,6 +468,7 @@ dependencies = [
  "hound",
  "parking_lot",
  "reqwest",
+ "serde_json",
  "tempfile",
  "tokio",
 ]

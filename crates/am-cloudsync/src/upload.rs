@@ -44,6 +44,8 @@ pub struct TrackUpload {
     pub album: String,
     pub duration_ms: u64,
     pub path: std::path::PathBuf,
+    /// Immagine embedded o personalizzata da uploadare come asset artwork.
+    pub artwork: Option<Vec<u8>>,
 }
 
 /// Esito della conversazione di upload.
@@ -63,16 +65,16 @@ pub struct UploadOutcome {
 
 /// Contesto di connessione ai servizi cloud: sessione Windows, anisette, bag, SAP.
 pub struct CloudConnection {
-    http: reqwest::Client,
-    identity: anisette::UcIdentity,
-    bag: LibraryBag,
-    sap: Option<sap::SapContext>,
-    signature_capable: bool,
+    pub(crate) http: reqwest::Client,
+    pub(crate) identity: anisette::UcIdentity,
+    pub(crate) bag: LibraryBag,
+    pub(crate) sap: Option<sap::SapContext>,
+    pub(crate) signature_capable: bool,
 }
 
 /// Apre la connessione: sessione `store_windows` (con cookie), stati ADI,
 /// bag versionato e sessione SAP.
-async fn connect(data_dir: &Path) -> Result<(CloudConnection, State), CloudSyncError> {
+pub(crate) async fn connect(data_dir: &Path) -> Result<(CloudConnection, State), CloudSyncError> {
     let session_store = am_applemusic::SessionStore::new(data_dir.join("session.json"));
     let loaded = session_store
         .load()
@@ -529,7 +531,7 @@ pub fn plist_preview(value: &Value) -> String {
     text.chars().take(300).collect()
 }
 
-fn now_seconds() -> u64 {
+pub(crate) fn now_seconds() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())

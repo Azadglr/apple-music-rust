@@ -124,3 +124,33 @@ fn playback_advances_on_a_real_device() {
         "engine neither advanced nor reported a device problem"
     );
 }
+
+
+#[test]
+fn resume_reports_the_saved_position_and_transport_atomically() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("resume.wav");
+    write_wav(&path, 96_000);
+
+    let (engine, events) = Engine::spawn(EngineConfig::default()).expect("engine");
+    engine.resume_file(&path, Duration::from_millis(250), Transport::Paused);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut confirmed = None;
+    let mut saw_paused = false;
+    while std::time::Instant::now() < deadline && confirmed.is_none() {
+        match events.recv_timeout(Duration::from_millis(200)) {
+            Ok(Event::SeekCompleted {
+                position_ms,
+                duration_ms,
+            }) => confirmed = Some((position_ms, duration_ms)),
+            Ok(Event::TransportChanged(Transport::Paused)) => saw_paused = true,
+            Ok(Event::Error(message)) => panic!("resume failed: {message}"),
+            Ok(_) => {}
+            Err(_) => {}
+        }
+    }
+    engine.shutdown();
+    let (position_ms, _) = confirmed.expect("resume confirmation");
+    assert!(saw_paused, "resume did not restore Paused");
+    assert!((position_ms as i64 - 250).abs() <= 2, "position={position_ms}");
+}

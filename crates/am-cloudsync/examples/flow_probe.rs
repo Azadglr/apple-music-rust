@@ -20,6 +20,7 @@ async fn main() -> anyhow::Result<()> {
             album: args[4].clone(),
             duration_ms: args[5].parse()?,
             path: args[6].clone().into(),
+            artwork: None,
         })
     } else {
         None
