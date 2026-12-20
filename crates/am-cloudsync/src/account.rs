@@ -1,7 +1,7 @@
 //! Abilitazione della libreria cloud per l'account ("AddComputer").
 //!
-//! Flusso dal RE di `CloudLibraryManager::SendCloudAddComputerRequest`
-//! (`re-am/decompiled/fun_1407be480.c` + `fun_1407bfc18.c`):
+//! Flusso di `CloudLibraryManager::SendCloudAddComputerRequest`, documentato
+//! nel README del progetto:
 //!
 //! 1. URL dal bag, chiave `cloud-add-computer`
 //!    (`https://buy.itunes.apple.com/commerce/music/cloudLibrary/enable`),
@@ -11,7 +11,7 @@
 //!    `itunes-platform`;
 //! 3. risposta: dizionario con `status` (int, 0 = ok) e il sottodizionario
 //!    `cloud-info` con `cuid` (e `troveid` se già iscritto) assegnati dal
-//!    server — gli ID che `requestLibraryUpdate` richiede nel body.
+//!    server — gli ID richiesti dalla successiva richiesta di aggiornamento.
 
 use crate::error::CloudSyncError;
 use crate::genius;

@@ -1,14 +1,13 @@
 //! Sessione SAP/Mescal per la firma delle richieste UCGovernor.
 //!
-//! Nel client desktop la firma è attiva solo dopo il setup Mescal
-//! (decider in FUN_14051b028, `re-am/findings-sap.md` §capabilità); senza
+//! Nel client desktop la firma è attiva solo dopo il setup Mescal; senza
 //! setup il flusso prosegue con degrado nativo (richiesta non firmata).
 //! Qui il setup è possibile grazie a `am-auth::sap::open_platform` con
 //! `Platform::Windows`.
 //!
 //! I nomi degli header di firma (`X-Apple-MD-Data`, `X-Apple-MD-Action`)
-//! derivano dalle osservazioni Mescal in `re-am/findings-sap.md` e vanno
-//! confermati col confronto live; il flag `signature-generation-capable` nel
+//! derivano dalle osservazioni Mescal e vanno confermati col confronto live;
+//! il flag `signature-generation-capable` nel
 //! body di `requestLibraryUpdate` li attiva lato server.
 
 use crate::bag::LibraryBag;

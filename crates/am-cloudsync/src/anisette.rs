@@ -1,9 +1,8 @@
 //! Header "anisette" (ADI/Mescal) e credenziali store per le richieste
 //! UCGovernor.
 //!
-//! Inventario header ricavato dal RE del client desktop
-//! (`re-am/findings-upload.md` §1.5, materiale richieste in
-//! `re-am/findings-sap.md`): `X-Token`, `X-Dsid`, `X-Guid`/`X-Apple-Cuid`,
+//! Inventario header osservato nel client desktop e consolidato nel README:
+//! `X-Token`, `X-Dsid`, `X-Guid`/`X-Apple-Cuid`,
 //! storefront, fuso orario, lingua e coppia anisette MD/MD-M (più i sinonimi
 //! `X-Apple-I-*` accettati da alcuni endpoint).
 

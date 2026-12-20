@@ -1,9 +1,8 @@
 //! Bag versionato di iTunes: mappa chiave → URL dei servizi Apple.
 //!
-//! Il client desktop consulta `https://init.itunes.apple.com/bag.xml?ix=6`
-//! (versione `ix=6`, vedi `re-am/findings-sap.md` §bag): la struttura è
-//! `root["urlBag"][<chiave>] → URL`. Le chiavi rilevanti per l'upload della
-//! libreria (bag interno decodificato, `re-am/bag-inner.xml`):
+//! Il client desktop consulta `https://init.itunes.apple.com/bag.xml?ix=6`.
+//! La struttura è `root["urlBag"][<chiave>] → URL`. Le chiavi rilevanti per
+//! l'upload della libreria sono:
 //!
 //! - `library-update-request`
 //! - `library-update-check`

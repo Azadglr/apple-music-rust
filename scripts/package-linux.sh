@@ -20,7 +20,7 @@ rm -rf "$OUT"
 mkdir -p "$OUT/usr/bin" "$OUT/usr/share/applications" "$OUT/usr/share/doc/apple-music-rust"
 
 install -m755 "$BIN" "$OUT/usr/bin/apple-music-rust"
-cp README.md DEVELOPMENT.md LICENSE-MIT LICENSE-THIRD-PARTY.md "$OUT/usr/share/doc/apple-music-rust/"
+cp README.md LICENSE-MIT LICENSE-THIRD-PARTY.md "$OUT/usr/share/doc/apple-music-rust/"
 cp docs/config.example.toml "$OUT/usr/share/doc/apple-music-rust/"
 
 cat > "$OUT/usr/share/applications/apple-music-rust.desktop" <<'DESKTOP'

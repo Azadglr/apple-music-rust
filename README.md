@@ -1,208 +1,735 @@
 # apple-music-rust
 
-Client desktop nativo per Apple Music, scritto in Rust, per Windows e Linux.
-Lossless e Hi-Res Lossless fino a 24-bit/192 kHz, uscita bit-perfect quando il percorso
-audio lo consente, automix con analisi BPM/tonalità e interfaccia desktop `rust-glass`.
+Client desktop nativo per Apple Music, scritto in Rust per Windows e Linux. Il progetto
+implementa catalogo, libreria, playlist, streaming Lossless/Hi-Res, FairPlay locale,
+libreria locale, upload di brani custom e sincronizzazione con i servizi Apple.
 
-> Stato: **alpha funzionante**. Brano intero in streaming a frammenti, lossless e Hi-Res,
-> con uscita bit-perfect verificata su 24-bit/48 kHz e 24-bit/192 kHz. FairPlay è gestito
-> interamente in Rust: il client costruisce l'SPC v2, richiede il CKC al servizio FPS di
-> Apple, lo scarta con la chiave di sessione e decifra i campioni `cbcs`; non serve
-> Python, né un servizio di chiavi esterno. Anche il provisioning ADI del dispositivo
-> avviene in Rust al primo accesso, senza file dispositivo preconfezionati: il
-> percorso è stato verificato da cartella dati vuota con un account reale.
+> **Stato:** alpha client desktop. Architettura, configurazione, persistenza e logica di
+> riproduzione sono state revisionate nel codice; i test presenti non equivalgono a una
+> verifica live. Lossless, bit-perfect, account, backend audio e sincronizzazione
+> cross-device vanno ritestati sul sistema e sul dispositivo di destinazione. Le parti
+> di rete e DRM dipendono da servizi Apple non documentati in modo stabile. Questo README
+> è la fonte di progetto consolidata; le vecchie note di sessione sono state rimosse dopo
+> il trasferimento delle informazioni tecniche utili.
 
-## Perché esiste
+## Panoramica
 
-Apple non offre un SDK desktop per Windows o Linux. Il web player è limitato a AAC
-256 kbps e un'app basata su browser non può controllare formato, buffer, modalità
-esclusiva o DSP. Questo progetto prende l'altra strada: legge il manifest Apple, scarica
-le rese Lossless, **decifra FairPlay in locale** e decodifica ALAC a valle, così il
-formato, il dispositivo e il percorso restano sotto il nostro controllo.
+- **Catalogo Apple Music:** ricerca, home, album, artisti, playlist, stazioni,
+  raccomandazioni, libreria, preferiti, valutazione e testi sincronizzati.
+- **Audio:** streaming HLS/fMP4, selezione della resa dal manifest, decifratura
+  FairPlay in Rust, decodifica ALAC/AAC e uscita WASAPI, ALSA o CPAL.
+- **Qualità misurata:** codec, sample rate, bit depth e canali vengono letti dal
+  manifest o dal file; i fallback per group ID sconosciuti sono segnalati più sotto.
+- **Bit-perfect:** obiettivo solo quando il percorso è esclusivo, il formato coincide
+  e non vengono applicati volume digitale, DSP o resampling; il verdetto va verificato
+  sul backend specifico, soprattutto ALSA.
+- **Automix:** analisi offline di BPM, tonalità, energia e struttura, crossfade e
+  time-stretch WSOLA sono presenti, ma il percorso automatico end-to-end non è ancora
+  considerato verificato.
+- **Libreria locale:** scansione, metadati, artwork, brani custom, playlist e coda.
+- **Cloud:** upload diretto dei brani custom, download/aggiornamento della libreria,
+  pin e riordino delle playlist tramite REST e DAAP.
+- **Interfaccia:** desktop `rust-glass`, miniplayer, menu contestuali, conferme di
+  eliminazione, notifiche e persistenza dello stato della finestra/riproduzione.
 
-I dettagli, le fonti e i limiti sono in [docs/FEASIBILITY.md](docs/FEASIBILITY.md).
+### Limiti attuali
 
-## Cosa fa
-
-- **Apple Music**: accesso con developer token + `media-user-token`, ricerca, album,
-  artisti, playlist, libreria, preferiti, testi sincronizzati.
-- **Dispositivo automatico**: al primo accesso il client crea da sé i profili ADI
-  Windows e Store, con entropia hardware, selector e nonce nuovi; nessun seed e nessun
-  passaggio Python.
-- **FairPlay nativo**: SPC v2 e CKC gestiti in Rust, firma SAP della sessione Store,
-  chiavi per traccia richieste al servizio FPS di Apple e decifratura `cbcs`
-  (AES-128-CBC con sottocampioni) campione per campione.
-- **Streaming**: i frammenti HLS vengono scaricati, decifrati e passati al decoder uno
-  alla volta con un canale limitato; il brano parte dopo il primo frammento e la RAM
-  resta costante. Il seek riapre il flusso dal segmento che contiene il punto richiesto.
-- **Modalità connessione lenta**: opzionale e **spenta di default** (Impostazioni →
-  Connessione → Modalità connessione lenta). Tiene in RAM i segmenti già scaricati e
-  decifrati del brano corrente, così tornando indietro non vengono riscaricati; si
-  attiva a caldo e vale dai segmenti successivi. Usa più memoria, soprattutto su
-  Hi-Res.
-- **Qualità misurata**: ogni brano riporta la resa reale letta dal manifest
-  (`alac` 16/24-bit, 44.1–192 kHz, Atmos, AAC). Nessun badge inventato.
-- **Motore audio indipendente**: thread di decodifica, ring buffer lock-free, callback
-  di output senza allocazioni; il seek è sfumato in ingresso e in uscita per evitare
-  click sul taglio.
-- **Bit-Perfect Mode**: nessun DSP, nessun volume digitale, nessun resampling quando la
-  sorgente e il dispositivo coincidono e la modalità è esclusiva.
-- **Backend**: WASAPI esclusivo su Windows, ALSA `hw:` su Linux, condiviso via CPAL.
-- **Diagnostica**: codec, bit depth, sample rate, canali, dispositivo, formato di uscita,
-  limitazioni del percorso, verdetto bit-perfect.
-- **Automix**: BPM, tonalità (Camelot), energia, struttura; profili Smooth, DJ,
-  Harmonic, Energetic, Intelligent; time-stretch WSOLA.
-- **Libreria locale**: scansione, tag, artwork, ricerca, preferiti, cronologia.
-
-## Cosa non fa (ancora)
-
-- L'accesso con il solo cookie `media-user-token` consente il catalogo ma non la
-  riproduzione: il servizio FPS richiede la sessione Store ottenuta con email e password.
-- Nessun download offline persistente dei brani Apple.
-- Nessun backend di media-session di sistema (MPRIS/SMTC) — è previsto.
-- Atmos viene mostrato e seleso, non decodificato in multicanale.
-- L'accesso di sistema ai file (`rfd`) non è collegato: l'import cartella si pilotta
-  dalla configurazione.
+- Il solo cookie `media-user-token` può bastare per alcune letture del catalogo, ma non
+  per tutto il percorso FairPlay: il login Store completo è necessario per la
+  riproduzione e per i flussi cloud che lo richiedono.
+- Non è presente un download offline persistente dei brani Apple.
+- Atmos viene riconosciuto e selezionato come resa, non decodificato in multicanale.
+- I backend di media-session di sistema (MPRIS/SMTC) non sono completati.
+- Le API private e i protocolli osservati possono cambiare senza preavviso.
 
 ## Requisiti
 
-- Rust stabile ≥ 1.90.
-- Windows 10/11 con MSVC, oppure Linux con le dipendenze di compilazione di `rust-glass`/WGPU e ALSA.
-  Su Debian/Ubuntu:
+- Rust stabile con versione minima dichiarata nel workspace: **1.90**.
+- Windows 10/11 con toolchain MSVC, oppure Linux con le dipendenze di build di ALSA,
+  `rust-glass` e WGPU.
+- Account Apple Music con abbonamento attivo per le funzioni che richiedono account.
+- Connessione di rete al primo accesso e per il provisioning del dispositivo.
 
-  ```bash
-  sudo apt-get install -y build-essential libasound2-dev pkg-config libxkbcommon-dev \
-    libwayland-dev libxrandr-dev libx11-dev libxi-dev libxcursor-dev \
-    libvulkan-dev mesa-vulkan-drivers
-  ```
+Su Debian/Ubuntu, le dipendenze tipiche sono:
 
-  (Su Fedora i pacchetti equivalenti sono `gcc`, `alsa-lib-devel`, `pkgconf-pkg-config`,
-  `libxkbcommon-devel`, `wayland-devel`, `libXrandr-devel`, `libX11-devel`,
-  `libXi-devel`, `libXcursor-devel`, `vulkan-loader-devel`.)
-- Account Apple Music con abbonamento attivo.
-- Connessione a internet al primo accesso, per il provisioning del dispositivo.
+```bash
+sudo apt-get install -y build-essential libasound2-dev pkg-config libxkbcommon-dev \
+  libwayland-dev libxrandr-dev libx11-dev libxi-dev libxcursor-dev \
+  libvulkan-dev mesa-vulkan-drivers
+```
 
-## Compilare
+Su Fedora usare i pacchetti equivalenti per GCC, ALSA, pkg-config, X11/Wayland e
+Vulkan. La CI usa Windows e Ubuntu e installa le stesse classi di dipendenze.
+
+## Build e avvio
+
+Dal repository:
 
 ```bash
 cargo build --release -p am-app
 ```
 
-Eseguire:
-
-```bash
-./target/release/apple-music-rust
-```
-
-Su Windows, dal repository:
+Su Windows è disponibile anche il launcher:
 
 ```bat
 avvia.cmd
 ```
 
-oppure direttamente `target\release\apple-music-rust.exe`. Se `cargo` non viene
-riconosciuto, la sua directory (`%USERPROFILE%\.cargo\bin`) non è nel PATH: apri un
-terminale nuovo dopo averla aggiunta, oppure usa il percorso completo del binario. Il
-launcher `avvia.cmd` non richiede cargo.
-
-Configurazione: `%APPDATA%\apple-music-rust\AppleMusicRust\config.toml`
-(Windows) o `~/.config/applemusicrust/config.toml` (Linux).
-
-### Nota Linux: sample rate, EasyEffects e bit-perfect
-
-In uscita condivisa l'app chiede al backend il sample rate e il formato della
-sorgente, ma il suono passa comunque da PipeWire/PulseAudio. Il rate che arriva al
-DAC dipende da chi gestisce il grafo:
-
-- EasyEffects (o qualunque equalizzatore) modifica i campioni: non può essere
-  bit-perfect per definizione, anche se il grafo resta a 192 kHz. In Diagnostica
-  il verdetto è `non bit-perfect`, con le voci del mixer di sistema e
-  dell'accesso non esclusivo.
-- Un programma che cattura il monitor del DAC, per esempio GPU Screen Recorder,
-  può tenere il grafo a 48 kHz: in quel caso il FiiO mostra 48 kHz anche se il
-  brano è 192 kHz. Per riportare il grafo a 192 kHz si può forzare a runtime con
-  `pw-metadata -n settings 0 clock.force-rate 192000` (vale fino al riavvio di
-  PipeWire), oppure fissarlo in modo persistente in
-  `~/.config/pipewire/pipewire.conf.d/99-samplerate.conf` con
-  `default.clock.rate = 192000` e `default.clock.allowed-rates = [ 192000 ]`
-  (in quel caso tutto l'audio del sistema viene risamplerato a 192 kHz).
-  In alternativa, rimuovi la cattura del monitor dal programma di registrazione.
-- Per il **bit-perfect** serve Uscita esclusiva (Impostazioni → Audio), il
-  dispositivo `hw:` del DAC, volume al 100% e nessun DSP/EQ. Il DAC non deve
-  essere tenuto aperto da PipeWire o da altri programmi, altrimenti l'apertura
-  fallisce con `Device or resource busy`.
-
-## Accedere all'account
-
-Serve un abbonamento attivo. L'accesso consigliato usa email e password Apple ID
-(SRP, con codice a due fattori se richiesto). Al primo accesso il client provisiona da
-sé i profili dispositivo (`auth_device.json`, `store_device.json`) e l'identità locale
-(`identity.json`), poi salva la sessione. Al primo utilizzo su un PC nuovo l'account può
-occupare un ulteriore slot dispositivo.
-
-Da terminale:
+Su Linux il binario si trova in `target/release/apple-music-rust`; il pacchetto
+tarball può essere generato con:
 
 ```bash
-# da un export Netscape
+./scripts/package-linux.sh [versione]
+```
+
+Il workspace usa `rust-glass` locale tramite `[patch.crates-io]` in `Cargo.toml`.
+SQLite è compilato con feature bundled; non serve un database esterno.
+
+### Percorsi di runtime
+
+`am-config::Paths::resolve()` è l'unica fonte autorevole per i percorsi. L'applicazione
+crea le directory necessarie e usa:
+
+| File/directory | Contenuto |
+|---|---|
+| `config.toml` | configurazione TOML |
+| `session.json` e file di sessione Store/ADI | credenziali e stato del dispositivo, locali |
+| `tokens/` | cache dei token |
+| `artwork/` | cache delle copertine |
+| `logs/` | log dell'applicazione |
+| database SQLite | libreria, cronologia, preferiti e cache di analisi |
+
+I file di sessione, cookie, token e profili dispositivo non devono essere committati.
+
+## Comandi del binario
+
+```text
+apple-music-rust [opzioni]
+```
+
+| Opzione | Funzione |
+|---|---|
+| `--login` | salva una sessione da cookie; per FairPlay serve il login Store completo |
+| `--cookie <valore>` | fornisce il valore del cookie `media-user-token` |
+| `--cookie-file <file>` | importa un export cookie in formato Netscape |
+| `--login-password` | accesso Apple ID con email e password; 2FA quando richiesto |
+| `--email <email>` | email per `--login-password` |
+| `--whoami` | verifica la sessione salvata |
+| `--logout` | elimina la sessione salvata |
+| `--devices` | elenca le uscite audio e i formati dichiarati |
+| `--exclusive` | forza l'accesso esclusivo con `--play` o per l'enumerazione |
+| `--scan <testo>` | mostra la qualità reale dei primi risultati |
+| `--search <testo>` | cerca nel catalogo con la sessione salvata |
+| `--lyrics <id>` | verifica il testo di un brano |
+| `--probe <id>` | prova decifratura, decodifica e misura PCM su un brano |
+| `--play <id>` | riproduce un brano sul motore reale per N secondi |
+| `--play-file <path>` | riproduce un file locale per N secondi |
+| `--seconds <n>` | durata delle sonde; default 2 per `--probe`, 8 per `--play` |
+| `--storefront <XX>` | forza lo storefront, per esempio `it` |
+| `--version`, `-V` | stampa la versione |
+| `--help`, `-h` | mostra l'aiuto |
+
+Esempi:
+
+```bash
 apple-music-rust --login --cookie-file cookies.txt
-# oppure incollando il solo valore
-apple-music-rust --login
-
-apple-music-rust --login-password --email nome@esempio.com
-apple-music-rust --whoami            # verifica la sessione
-apple-music-rust --probe <id-brano>  # prova il percorso lossless e misura il PCM
+apple-music-rust --login-password --email utente@esempio.invalid
+apple-music-rust --whoami
+apple-music-rust --probe <id-brano> --seconds 3
+apple-music-rust --play-file <percorso-file>
 ```
 
-Da interfaccia: **Account** nella barra superiore, inserisci email e password (e il codice
-a due fattori se richiesto), premi **Accedi**.
+Non incollare credenziali reali in documenti, issue, log o commit.
 
-La sessione è salvata in `session.json` nella directory dati con permessi del solo
-proprietario, insieme alla sessione Store necessaria per FairPlay. Il developer token
-viene ricavato dal bundle web e rinnovato prima della scadenza. `--probe` scarica una
-porzione di audio, la decifra, la decodifica e riporta formato misurato, RMS e picco: è
-la verifica end-to-end del percorso.
+## Configurazione
 
-## Struttura
+Il file è opzionale. Se manca o non è leggibile/valido, il programma usa i default e
+segnala un avviso. Le chiavi sconosciute sono generalmente respinte: un refuso non
+viene ignorato silenziosamente. Il loader rimuove però le vecchie chiavi
+`engine`, `key_source` e `wrapper_url` per compatibilità con le configurazioni storiche.
+Il schema tipizzato è in `crates/am-config/src/lib.rs`; `docs/config.example.toml` è un
+esempio completo dello schema, con le chiavi opzionali commentate. I default qui sotto
+sono quelli dello schema Rust.
 
+### `[audio]`
+
+| Chiave | Default | Significato |
+|---|---|---|
+| `output_mode` | `shared` | `shared` per mixer di sistema; `exclusive` per bit-perfect |
+| `mode` | `pure-lossless` | `pure-lossless` senza DSP oppure `automix` |
+| `volume` | `1.0` | guadagno digitale; 1.0 non altera i campioni |
+| `volume_step` | `0.05` | incremento per rotellina del mouse o scorciatoia; normalizzato fra 0.01 e 0.5 |
+| `device` | `None` | nome stabile del dispositivo; il default del schema è `None` |
+| `buffer_frames` | `2048` | frame anticipati dal decoder; normalizzato fra 64 e 65536 |
+| `allow_conversion` | `true` | consente conversione quando sorgente e dispositivo differiscono |
+| `exclusive_fallback` | `true` | degrada a shared se l'apertura esclusiva fallisce |
+| `minimum_tier` | `None` | tetto minimo opzionale per la selezione della resa |
+| `resume_last_queue` | `true` | riprende la coda all'avvio |
+
+### `[apple_music]`
+
+| Chiave | Default | Significato |
+|---|---|---|
+| `storefront` | `None` | storefront automaticamente rilevato oppure valore esplicito |
+| `language` | `en-US` | lingua dei metadati, parametro `l=` |
+| `download_concurrency` | `4` | concurrency dei download a byte range |
+| `token_refresh_skew` | `600` | secondi di anticipo per il refresh del developer token |
+| `prefer_high_res` | `true` | preferisce la resa Hi-Res annunciata |
+| `cache_track_in_ram` | `false` | mantiene in RAM i segmenti del brano corrente per il seek |
+
+### `[automix]`
+
+| Chiave | Default | Significato |
+|---|---|---|
+| `enabled` | `true` | abilita le transizioni |
+| `profile` | `intelligent` | profilo di automix |
+| `crossfade_secs` | `6.0` | sovrapposizione in secondi; normalizzata fra 0 e 30 |
+| `beat_match` | `true` | segue il tempo del brano seguente |
+| `max_tempo_delta` | `0.06` | variazione massima del tempo come frazione |
+| `harmonic_only` | `false` | limita il mix a tonalità compatibili |
+| `prefetch_analysis` | `true` | analizza in background quando un brano entra in coda |
+
+### `[library]`
+
+| Chiave | Default | Significato |
+|---|---|---|
+| `folders` | `[]` | cartelle da scansionare |
+| `watch` | `false` | observa le cartelle per modifiche |
+| `extensions` | `flac`, `alac`, `m4a`, `mp3`, `aac`, `wav`, `aiff`, `ogg`, `opus` | estensioni importate |
+| `min_file_bytes` | `4096` | ignora file più piccoli |
+| `import_sample_kind` | `s16` | formato PCM dichiarato per l'import; i valori serializzati sono in kebab-case |
+
+### `[ui]`
+
+| Chiave | Default | Significato |
+|---|---|---|
+| `dark` | `false` | tema scuro |
+| `scale` | `1.0` | scala dell'interfaccia |
+| `show_diagnostics` | `false` | mostra la diagnostica |
+| `debug` | `false` | statistiche audio live |
+| `row_height` | `36.0` | altezza delle righe |
+| `playlist_sort` | `{}` | ordinamento persistente per playlist, come `id:direzione` |
+
+**Una chiave dichiarata non garantisce un consumer completo.** La revisione statica non ha
+trovato un uso attivo in tutti i percorsi per `audio.mode`, `audio.allow_conversion`,
+`audio.minimum_tier`, `apple_music.download_concurrency`,
+`apple_music.token_refresh_skew`, `apple_music.prefer_high_res`, i dettagli di
+`automix` oltre a `enabled`/`profile`, `library.folders`, `library.watch`,
+`library.import_sample_kind`, `ui.scale`, `ui.row_height` e `ui.show_diagnostics`.
+Considerare questi campi come schema/impostazioni da verificare prima di basarci su di
+essi. Non confondere una stringa vuota per `device` con l'assenza della chiave.
+
+### Variabili di ambiente e override diagnostici
+
+Le variabili principali sono:
+
+- `AM_LOG`: filtro dei log; `AM_DEBUG`: attiva output diagnostico aggiuntivo.
+- `AM_PASSWORD`: password per il login headless; preferire il prompt interattivo.
+- `AM_COOKIE`, `AM_COOKIE_FILE`, `AM_TOKEN_FILE`, `AM_SESSION`: import/export di
+  credenziali e sessioni per test; sono sensibili.
+- `AM_DAAP_BASE`, `AM_DAAP_DUMP_DIR`, `AM_DUMP_DIR`, `AM_DUMP_REQ`, `AM_BODY_FILE`:
+  override e dump per i probe di rete; i dump possono contenere dati sensibili.
+- `AM_CUID`, `AM_LIBRARY_PERSISTENT_ID`, `AM_TRACK_PERSISTENT_ID`, `AM_ALBUM_ID`,
+  `AM_RESUME_UPLOAD_URL`, `AM_RESUME_UPDATE_ID`: override degli identificatori per test
+  cloud; non committare valori reali dell'account.
+- `AM_SAP_SIG_BODY`, `AM_NO_SAP`, `AM_FP_FILE`: override del percorso di firma/FairPlay
+  per diagnostica.
+- `AM_GAPLESS_DURATION`, `AM_GAPLESS_DELAY`, `AM_GAPLESS_DRAIN`, `AM_GAPLESS_RESYNCH`:
+  override dei parametri gapless per test.
+- `AM_ARTIST`, `AM_COVER_MP4`: input di esempio per probe UI/motion.
+
+Le variabili di test presenti nei singoli moduli sono documentate nei commenti del
+codice. Non trasformarle in credenziali versionate.
+
+## Architettura del workspace
+
+Le dipendenze puntano verso il basso: nessun crate conosce un livello superiore.
+
+```text
+am-app
+ └── am-ui
+      └── am-catalog ──> am-applemusic ──> am-fps
+           │                  └──────────> am-auth
+           │                  └──────────> am-audio ──> am-output
+           └── am-db              └──────> am-analysis / am-automix
+ └── am-platform / am-config / am-meta / am-local / am-cloudsync
 ```
-crates/
-  am-core        tipi di dominio, descrittori di formato, tier di qualità
-  am-config      configurazione tipizzata, percorsi
-  am-db          SQLite (libreria, cronologia, preferiti, cache analisi)
-  am-fps         FairPlay Streaming: SPC v2, CKC e `cbcs` (porta di kotone, MIT)
-  am-output      enumerazione dispositivi, WASAPI esclusivo, ALSA hw, condiviso CPAL
-  am-audio       motore: deck, ring buffer, trasporto, diagnostica, bit-perfect
-  am-analysis    DSP offline: BPM, tonalità, energia, loudness, struttura
-  am-automix     pianificazione transizioni, WSOLA
-  am-applemusic  token, client API, manifest, chiavi FPS, streaming+decifratura, testi
-  am-auth        SRP, GSA/ADI, provisioning nativo, FPS
-  am-catalog     facciata neutra su Apple e libreria locale
-  am-local       scansione e import
-  am-meta        tag e artwork
-  am-platform    informazioni di piattaforma, media control
-  am-ui          interfaccia rust-glass; Tokio gestisce i task asincroni
-  am-tests       test di integrazione fra crate (scansione → catalogo → motore)
-  am-app         binario
+
+| Crate | Responsabilità |
+|---|---|
+| `am-core` | modello di dominio, identificatori, codec, sample rate e tier di qualità |
+| `am-config` | configurazione tipizzata, normalizzazione e percorsi |
+| `am-db` | SQLite per libreria, cronologia, preferiti e cache |
+| `am-fps` | FairPlay Streaming: SPC v2, CKC, TLLV, `cbcs` |
+| `am-auth` | Apple ID/SRP, GSA/ADI, provisioning, Store session, SAP e FPS |
+| `am-applemusic` | client API, manifest HLS, streaming, chiavi, testi e artwork |
+| `am-cloudsync` | bag, SGCourier/UCGovernor, DAAP, upload e sync cloud |
+| `am-output` | dispositivi, WASAPI esclusivo, ALSA `hw:` e CPAL shared |
+| `am-audio` | decoder, ring buffer, deck, trasporto, gain e diagnostica |
+| `am-analysis` | BPM, beat, tonalità, energia, loudness e struttura |
+| `am-automix` | piano delle transizioni e WSOLA |
+| `am-catalog` | faccia neutra fra UI, Apple e libreria locale |
+| `am-local` | scansione e brani custom locali |
+| `am-meta` | tag e artwork tramite `lofty` |
+| `am-platform` | piattaforma e hook media-session |
+| `am-ui` | interfaccia `rust-glass`, servizi asincroni e stato UI |
+| `am-app` | binaire, argomenti, runtime Tokio e wiring dei servizi |
+| `am-tests` | test di integrazione fra crate |
+
+Regole importanti:
+
+- La UI usa l'API di controllo del motore attraverso `Services` e consuma `Event`;
+  resta separata dai dettagli di provider/rete, ma non è disconnessa da `Engine`.
+- `am-audio` non dipende da `am-applemusic`; una sorgente audio espone `TrackSource`.
+- `am-automix` produce un `Transition`, non tocca il dispositivo.
+- `am-db` non contiene la logica di riproduzione.
+- `thiserror` è usato nei crate di libreria; `anyhow` è riservato al binario.
+
+### Threading, stato e cache
+
+- Il loop UI Tokio usa un tick di circa 80 ms. Il motore ha un control loop, un thread
+  decoder per deck e un callback di output; rete e lavoro bloccante non devono essere
+  eseguiti nel callback audio.
+- Lo snapshot account è pianificato al massimo ogni cinque secondi, solo con account
+  connesso e senza una snapshot già in corso. I contatori di generazione scartano risposte
+  obsolete; playlist, libreria e preferiti sono richiesti solo quando servono alla
+  schermata. I pin DAAP sono preferiti al fallback REST e una lettura fallita non cancella
+  i pin già visualizzati.
+- `ui-state.json` contiene finestra, route, coda/indice, brano corrente, posizione,
+  shuffle, repeat e trasporto. I salvataggi usano file temporaneo e rename; il volume
+  resta in `config.toml` come `audio.volume`. `audio.resume_last_queue` controlla il
+  ripristino audio, non la persistenza di finestra/route.
+- La cache artwork su disco usa nomi con hash e file temporanei; la pulizia all'avvio
+  limita la cache agli ultimi 200 MiB. La cache RAM dei segmenti è opt-in e non ha un limite
+  di byte esplicito: può crescere senza controllo, soprattutto con Hi-Res.
+
+## Riproduzione e backend audio
+
+```text
+UI: play(track)
+  ├─ locale  → Engine::load_file
+  └─ Apple   → AppleTrackSource::open
+                 ├─ song(id) → enhancedHls
+                 ├─ select_rendition → resa misurata
+                 ├─ FPS/CKC → chiave e IV
+                 ├─ init + segmenti HLS/fMP4
+                 ├─ parse_fragment + cbcs
+                 └─ frammenti in chiaro su un canale limitato
+Engine::load(source)
+  ├─ diagnostics::plan
+  ├─ ensure_sink → WASAPI / ALSA / CPAL
+  ├─ decoder thread → ring buffer lock-free
+  └─ packer → volume, crossfade, conversione finale
 ```
 
-Le regole di dipendenza sono in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+| Piattaforma | Condiviso | Esclusivo/bit-perfect |
+|---|---|---|
+| Windows | CPAL → WASAPI shared | WASAPI event-driven exclusive |
+| Linux | CPAL → PipeWire/PulseAudio | ALSA `hw:` diretto |
+| Altri | CPAL shared | non disponibile |
 
-## Test
+Note operative:
+
+- WASAPI shared e PipeWire/PulseAudio shared non sono bit-perfect per definizione.
+- Su Windows 24 bit usa un contenitore a 32 bit con `wValidBitsPerSample = 24`.
+- Su Linux `hw:` bypassa il plug layer; il rate effettivamente negotiato viene letto
+  dal driver e mostrato nella diagnostica.
+- Un underrun ALSA (`EPIPE`) viene recuperato con `snd_pcm_prepare`.
+- `PathReport::is_bit_perfect` richiede formato identico, percorso intatto, accesso
+  esclusivo e assenza di limitazioni. Nel codice attuale `Event::Stats.bit_perfect` è
+  calcolato dalle sole capacità dei sink e `AlsaSink::caps()` dichiara alcuni valori
+  `true` in modo statico: il badge non va preso come prova end-to-end, specialmente ALSA.
+- Il guadagno diverso da unità è una limitazione prevista; il backend ALSA esclusivo non
+  consuma attualmente `OpenRequest.volume`. Il controllo volume UI è 0.0–1.0, mentre il
+  motore interno applica un limite 0.0–4.0: verificare il comportamento sul dispositivo.
+- Il seek e il cambio di formato ricostruiscono lo stato necessario; il resampler ha
+  una cronologia limitata e non accumula padding a ogni callback.
+- La modalità `cache_track_in_ram` è opzionale, non ha un limite di byte esplicito e
+  può aumentare la memoria, soprattutto con Hi-Res.
+- La UI espone lo stato automix, ma la revisione non ha trovato una chiamata UI a
+  `Engine::crossfade`: non dichiarare l'automix end-to-end come completato.
+
+## Protocolli e endpoint Apple Music
+
+Questa sezione raccoglie i dettagli tecnici non sensibili trovati nel progetto.
+**I valori delle credenziali non sono inclusi.** Per l'implementazione esatta fare
+riferimento ai moduli indicati.
+
+### Catalogo REST
+
+Il client usa come default `https://amp-api.music.apple.com` perché espone le estensioni
+del web player, tra cui `extendedAssetUrls` e lingua localizzata. L'host pubblico
+documentato è `https://api.music.apple.com`.
+
+| Superficie | Esempio di percorso |
+|---|---|
+| Account/storefront | `GET /v1/me/storefront` |
+| Ricerca | `GET /v1/catalog/{storefront}/search` con `term`, `types`, `limit`, `l` |
+| Suggerimenti | `GET /v1/catalog/{storefront}/search/suggestions` |
+| Brano | `GET /v1/catalog/{storefront}/songs/{id}` |
+| Album | `GET /v1/catalog/{storefront}/albums/{id}` |
+| Artista | `GET /v1/catalog/{storefront}/artists/{id}` |
+| Top songs | `GET /v1/catalog/{storefront}/artists/{id}/view/top-songs` |
+| Playlist catalogo | `GET /v1/catalog/{storefront}/playlists/{id}` |
+| Editorial/home | `GET /v1/editorial/{storefront}/groupings` |
+| Charts | `GET /v1/catalog/{storefront}/charts` |
+| Libreria brani | `GET /v1/me/library/songs` |
+| Libreria playlist | `GET /v1/me/library/playlists` |
+| Aggiunta alla libreria | `POST /v1/me/library` |
+| Rimozione brano | `DELETE /v1/me/library/songs/{id}` |
+| Playlist library | `GET /v1/me/library/playlists/{id}` |
+| Brani di playlist | `GET /v1/me/library/playlists/{id}/tracks` |
+| Pin | `GET /v1/me/library/pins`, `POST`/`DELETE` e move su `/pins/{id}` |
+| Preferiti/valutazione | `/v1/me/ratings/songs` e `/v1/me/ratings/songs/{id}` |
+| Recenti/raccomandazioni | `/v1/me/recent/played`, `/v1/me/recommendations` |
+| Testi | `/v1/catalog/{storefront}/songs/{id}/syllable-lyrics` oppure `/lyrics` |
+| Stazioni | `/v1/me/stations/next-tracks/{id}` |
+
+Le risposte sono incartate in `data`/`results`; la paginazione usa i campi `next`,
+`offset` o `cursor`. I tipi `songs` e `library-songs` non vanno confusi: i brani custom
+cloud usano l'ID REST opaco della libreria.
+
+Il metodo client `/v1/me/favorites` esiste nel codice, ma una nota live storica registra
+un 404: non considerarlo la fonte affidabile dei preferiti. Il percorso di sync attuale
+deriva i preferiti dalle valutazioni positive dei brani.
+
+Header tipici:
+
+- `Authorization: Bearer <developer-token>`;
+- `Cookie: media-user-token=<...>; itcouid=<storefront>` per le richieste account;
+- `Origin: https://music.apple.com` e un User-Agent compatibile con il web player;
+- `Accept: application/json`.
+
+Il client rinnova il developer token prima della scadenza. Su `401` prova un refresh;
+`429` e `5xx` usano backoff; `404` viene restituito senza retry cieco.
+
+### Login, token e provisioning
+
+Esistono due flussi distinti:
+
+- **Web player (`am-applemusic`):** `GET https://music.apple.com`, scoperta del bundle
+  JS `assets/index~*.js`, estrazione/rinnovo del JWT developer token e importazione del
+  cookie `media-user-token` da header o file Netscape.
+- **Nativo (`am-auth`):** SRP-6a su `idmsa.apple.com`, con endpoint
+  `/appleauth/auth/signin/init`, `/appleauth/auth/signin/complete` e, se necessario,
+  `/appleauth/auth/verify/trusteddevice/securitycode`; scambio tramite GSA
+  (`gsa.apple.com/grandslam/GsService2` e `/lookup`), Store native/fast
+  (`auth.itunes.apple.com/auth/v1/native` e `/fast`) e
+  `play.itunes.apple.com/.../createMusicToken`. Lo scambio della sessione Store è
+  gestito da questi moduli.
+
+Il provisioning crea o riutilizza `identity.json`, `auth_device.json` e
+`store_device.json` senza sovrascrivere i profili esistenti. La bag versionata è
+`https://init.itunes.apple.com/bag.xml` (il codice usa la variante `?ix=6`). Le sessioni
+vengono salvate con file temporaneo e ridenominazione; su Unix i permessi sono solo del
+proprietario, mentre sui sistemi non Unix si ereditano gli ACL del profilo utente.
+
+I nomi dei campi osservati comprendono `guid`, `dsid`/`dsPersonId`, `assertion`,
+`storefront`, `cuid`, `media-user-token` e `itcouid`. I valori non vanno copiati qui.
+
+### Streaming HLS e FairPlay
+
+Il percorso principale è nativo Rust; `webPlayback` è anche un fallback per brani di
+libreria/custom che non passano dal percorso catalogo. Alcuni asset custom possono
+essere restituiti come file non protetti, quindi non ogni brano usa necessariamente
+lo stesso servizio di chiavi FPS.
+
+```text
+catalogo → manifest enhancedHls → fMP4 → SPC v2 → CKC → AES-128-CBC cbcs → decoder
+webPlayback (fallback library/custom) → asset/key source appropriato → decoder
+```
+
+Endpoint e primitive rilevanti:
+
+- `https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/webPlayback`;
+- `https://play.itunes.apple.com/WebObjects/MZPlay.woa/music/fps`;
+- `https://s.mzstatic.com/skdtool_2021_certbundle.bin`;
+- `https://s.mzstatic.com/sap/setupCert.plist` e
+  `https://s.mzstatic.com/content/sign-sap-setup-cert.plist`;
+- `https://fpinit.itunes.apple.com/v1/signSapSetup` e la variante `/legacy`;
+- manifest HLS con `EXT-X-MEDIA`, `EXT-X-KEY`, `EXT-X-MAP`, `EXT-X-BYTERANGE`;
+- SPC v2, CKC, TLLV, RSA-OAEP-SHA256, `KDGenMovieId` e decifratura `cbcs`
+  (AES-128-CBC con sottocampioni).
+
+Il parser riconosce le famiglie di group ID come `audio-alac-stereo-<rate>-<depth>`,
+`audio-stereo-<bitrate>`, `audio-atmos-ec3-*` e varianti AAC. I suffissi di chiave
+osservati sono `c22` per AAC, `c23` per ALAC, `c24` per Atmos/downmix/binaurale e `c6`
+per il contesto preshare. Per i group ID sconosciuti il codice corrente può applicare
+un fallback AAC: la correttezza del badge va quindi verificata sul manifest reale,
+non data per scontata. SAP è usato in modo specifico per piattaforma/richiesta, non
+universalmente su ogni richiesta di playback. Questi sono dettagli del parser, non
+chiavi da pubblicare.
+
+Non serve Python, un wrapper HTTP o un servizio esterno di chiavi nel percorso attuale.
+Le vecchie note su wrapper/Temari/preshare sono storiche e non descrivono l'implementazione
+corrente.
+
+### Bag, SGCourier e upload della libreria
+
+Il flusso cloud attivo è in `am-cloudsync/src/sgcourier.rs`; `upload_track` ne è il
+wrapper pubblico. L'attivazione della cloud library usa anche
+`https://buy.itunes.apple.com/commerce/music/cloudLibrary/enable`. La base attiva è
+`https://genius-3.itunes.apple.com`; i vecchi `requestLibraryUpdate` e
+`checkUpdateProcessingStatus` restano soprattutto in codice diagnostico/storico.
+
+Sequenza implementata:
+
+1. caricamento della sessione/dispositivo salvati e aggiornamento della sessione Store
+   a miglior sforzo;
+2. `GET https://init.itunes.apple.com/bag.xml?ix=6` e cloud info;
+3. setup SAP/anisette opzionale; se fallisce si continua senza firma e si disattiva il
+   flag di capacità di firma;
+4. a miglior sforzo `SGCourier/shouldPreFingerprint/`, poi, se serve,
+   `WebObjects/UCGovernor.woa/wa/requestCloudLibraryUpdate`;
+5. `updateLibrary` sul servizio di upload indicato dal bag/risposta, con plist gzip;
+6. `checkCloudUpdateStatus` e polling con rispetto di `retry-in-ms` e deadline;
+7. opzionale `getLibraryUpdateResponse`, poi `SGCourier/downloadRequests`;
+8. azioni server-driven `hash-track`, `prepare-fingerprint`, `upload-fingerprint`,
+   `prepare-track`, `upload-track`, `complete`;
+9. PUT presigned degli asset audio/artwork/fingerprint e report su
+   `SGCourier/uploadResponses`;
+10. successo solo dopo `all-work-completed`.
+
+**Stato sperimentale:** il fingerprint di default è sintetico (`synthetic_fingerprint`),
+con override file per test; non è stabilito qui un generatore Gracenote nativo completo.
+Le vecchie note riportano upload live riusciti, ma non sono una verifica corrente:
+servono un test controllato con account e file reali prima di considerare la
+functionalità pronta per la produzione.
+
+Campi e costanti non sensibili del corpo includono `auto-update`,
+`cloud-incremental-update`, `cloud-manual-update`, `cuid`, `incremental`,
+`itunes-match-protocol-version`, `itunes-platform`, `itunes-version`, `library-name`,
+`machine-name`, `min-compatible-version`, `min-itunes-match-compatible-version`,
+`num-tracks`, `protocol-version`, `signature-generation-capable`, `sims-are-optional`,
+`troveid`, `update-id`, `persistent-library-id` e `tracks`.
+
+Il corpo è generalmente plist XML compresso gzip; la firma `X-Apple-ActionSignature`
+è calcolata sul corpo esatto inviato, non su una versione semanticamente equivalente.
+Le date plist vengono troncate ai secondi. Lo SHA256 di `hash-track` segue la distinzione
+osservata fra frame audio e tag ID3v2, mentre MD5, `file-size` e il PUT coprono l'intero
+file. Gli asset presigned usano firma AWS SigV4 e host `store-*.blobstore.apple.com`.
+
+Gli stati di risposta e i retry sono gestiti dal codice; non reinterpretare un codice
+HTTP come conferma che l'upload sia finito.
+
+### Playlist REST
+
+`am-applemusic/src/playlist_edit.rs` implementa:
+
+- `POST /v1/me/library/playlists` per creare;
+- `POST /v1/me/library/playlists/{id}/catalog` per la relazione catalogo;
+- `POST /v1/me/library/playlists/{id}/tracks` per aggiungere un brano;
+- `DELETE /v1/me/library/playlists/{id}/tracks` per rimuovere le occorrenze;
+- `PUT /v1/me/library/playlists/{id}/tracks` per sostituire l'ordine completo
+  (prepend/riordino);
+- `DELETE /v1/me/library/playlists/{id}` per eliminare.
+
+La selezione del tipo è `library-songs` per gli ID library e `songs` per il catalogo.
+Prepend e riordino leggono la playlist esistente e riscrivono l'ordine completo; la
+paginazione segue i link `next` con retry per i 404 transitori. I pin REST usano
+`GET`/`POST`/`DELETE /v1/me/library/pins...`; la creazione è asincrona con `202 Accepted`.
+
+### DAAP, playlist e pin
+
+Base DAAP:
+
+```text
+https://librarydaap.itunes.apple.com/WebObjects/MZDaap.woa/daap
+```
+
+Endpoint utilizzati:
+
+```text
+POST /update
+POST /databases/1/containers
+POST /databases/1/pins
+POST /databases/1/edit
+```
+
+I probe di sola lettura includono anche `/server-info` e `/databases/1/items`; la scrittura
+pin/playlist passa da `/databases/1/edit`.
+
+Le letture usano i campi form `session-id=0`, `revision-number=1`, `delta=0`; `/pins`
+usa anche `type=music` e `meta=all`. La mappatura degli identificatori è:
+
+- `ulid`: ID REST della playlist;
+- `miid`: ID numerico cloud usato negli edit DMAP;
+- `mper`: persistent ID a 64 bit;
+- `minm`: nome della playlist.
+
+L'envelope degli edit usa i tag `ajne`, `mstc`, `mlid`, `musr`, `mbcl` e le operazioni
+`ajna` (append/pin), `ajnd` (unpin/delete), `ajnm` (move), `ajpn` (action update).
+I campi rilevanti sono `miid`, `mikd`, `ajlp`, `ajli`, `ajpt`; la risposta attesa è
+`ajns` con `mstt=200`.
+
+Per ogni append e per ogni move va generato un **nuovo UUID** per `ajlp`: riusare il
+`positionUUID` dello snapshot può produrre una risposta di successo senza effetto.
+Per move in cima si usa `ajpt=1`; per move dopo un altro pin si usa `ajli` con il
+location UUID del pin precedente. Dopo la scrittura il client rilegge lo snapshot DAAP.
+
+### Artwork, testi e emoji
+
+- Le copertine Apple usano URL con segnaposto `{w}x{h}` e formato `{f}`; il client
+  sostituisce dimensioni/formato e mantiene una cache su disco.
+- I testi Apple sono TTML; `am-applemusic/src/lyrics.rs` converte anche in LRC.
+- `assets/fonts/AppleColorEmoji.ttf` è un font Apple non ridistribuibile ed è ignorato
+  da Git. Il build usa il font locale se presente; non forzare l'aggiunta a Git.
+- `vendor/rust-glass` contiene la UI e la propria documentazione/licenze.
+
+## Libreria locale, custom e sincronizzazione
+
+- `am-local` scansiona le cartelle, legge i tag con `am-meta` e crea o aggiorna le righe
+  SQLite senza seguire loop di symlink; l'uso delle singole chiavi `library` è
+  richiamato nell'avvertenza di configurazione.
+- I brani custom locali e cloud hanno un modello comune in `am-catalog`: titolo, artista
+  e durata vengono usati per il gemello cloud; per i custom si accetta una tolleranza
+  di durata di circa 3 secondi quando i metadati artista sono incompleti o diversi.
+- L'upload custom non usa la corrispondenza: il file viene caricato direttamente nel flusso
+  SGCourier. È un percorso sperimentale: il completamento richiede `all-work-completed`
+  e una verifica live prima di garantire la disponibilità nelle playlist cloud.
+- La sincronizzazione account copre playlist, pin, libreria cloud e preferiti. I aggiornamenti
+  devono preservare le righe locali e non cancellare dati solo perché una risposta cloud
+  è parziale.
+- Le operazioni di eliminazione/rimozione dalla libreria richiedono conferma nell'UI;
+  le azioni di playlist e coda hanno notifiche e menu contestuali coerenti.
+
+## Stato UI e comportamento implementato
+
+- Persistenza di dimensione finestra, pagina, coda, posizione e trasporto; il volume è
+  salvato in `config.toml` come `audio.volume`, non in `ui-state.json`.
+- Ripristino della sessione audio senza far avanzare la coda per eventi di fine brano
+  prematuri; all'avvio il brano ripristinato parte in pausa e un'azione esplicita annulla
+  il ripristino.
+- La coda supporta aggiunta, inserimento successivo, inserimento casuale, rimozione dei
+  brani upcoming, shuffle e repeat Off/All/One; solo `All` fa wrapping e `One` ripete il
+  brano corrente. Fino a tre brani consecutivi falliti vengono saltati prima di fermare
+  con un errore.
+- Icona dell'applicazione incorporata in `crates/am-ui/assets/app-icon.png`.
+- Etichetta audio delle righe locali basata sulla misura reale del file, non sul nome.
+- Menu contestuali sul miniplayer e chiusura del menu precedente quando se ne apre un
+  altro; azioni di eliminazione in basso e in rosso con conferma.
+- Notifiche popup `rust-glass` per aggiunta, rimozione, spostamento e altre azioni.
+- Copertina piccola e indicatore pin per le playlist pinnate nella barra di navigazione.
+- Volume controllabile con la rotellina del mouse e passo configurabile in `[audio]`.
+- Indicatore del brano in riproduzione nella lista e gestione della coda quando si
+  termina l'ultimo brano.
+
+Questi comportamenti sono implementati in `am-ui`; le prove visive sul dispositivo
+restano una verifica separata dai test automatici.
+
+## Test e diagnostica
+
+Comandi standard:
 
 ```bash
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo build --workspace
+cargo build --release -p am-app
 ```
 
-## Licenza
+La CI (`.github/workflows/ci.yml`) esegue fmt, clippy, test e build release su Windows
+e Linux.
 
-MIT OR Apache-2.0 per il codice del progetto. Il crate `am-fps` è un port in Rust di
-parti di [kotone](https://pypi.org/project/kotone/) (MIT, WorldObservationLog); il testo
-della licenza originale è in `crates/am-fps/LICENSE-kotone`. Il protocollo ADI e il
-provisioning in `am-auth` derivano dal codice di
-[hiro](https://github.com/WorldObservationLog/hiro) (AGPL-3.0-only): prima di
-distribuire un binario che include queste parti vanno rispettati gli obblighi AGPL.
-Dettagli in [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md).
+Test importanti:
 
-Apple Music è un marchio di Apple Inc. Questo progetto non è affiliato ad Apple.
+- `am-audio/tests/transport.rs`: trasporto, seek, gapless, ripristino e percorso sample-exact.
+- `am-audio/tests/realtime_alloc.rs`: allocazioni nel percorso real-time.
+- `am-tests/tests/library_flow.rs`: scansione, catalogo e motore.
+- `am-tests/tests/ui_playback.rs`: stato UI, fine coda, recupero dei controlli e etichetta.
+- Test unitari in `am-fps`, `am-applemusic`, `am-cloudsync`, `am-config` e `am-ui` per
+  parser, protocolli, cache e comportamento delle playlist.
+
+### Livello di evidenza
+
+- **Verificato nel codice:** struttura dei crate, schema di configurazione, backend,
+  sorgenti audio, coda, persistenza UI, cache e logica di sincronizzazione.
+- **Test presenti:** i file elencati sopra; la loro esistenza non significa che sono stati
+  rieseguiti in questa sessione di cleanup.
+- **Verifiche live precedenti:** login/provisioning, Lossless/Hi-Res, bit-perfect,
+  upload e propagazione cross-device sono riportati in note storiche, non ritestati qui.
+  Ripetere le prove sul sistema e sul dispositivo di destinazione.
+
+Le directory `examples/` dei crate `am-auth`, `am-applemusic` e `am-cloudsync` contengono probe
+diagnostici: alcuni richiedono una sessione reale, rete o un file audio. Non sono test
+autocontenuti e non devono essere eseguiti in CI come se avessero credenziali.
+
+`testdata/` contiene vettori e asset di test; `crates/am-audio/tests/assets/` contiene
+un asset audio di test. I dump generati da `AM_DUMP_*` non vanno committati.
+
+## Documentazione, pulizia e file conservati
+
+`README.md` è la fonte unica di progetto. Sono stati consolidati o rimossi:
+
+- `DEVELOPMENT.md`, `MASTER-SALVATAGGIO.md` e i file `SALVATAGGIO-*.md`;
+- `docs/ARCHITECTURE.md`, `docs/BACKENDS.md`, `docs/FEASIBILITY.md`;
+- `tone.wav` e `docs/ui-smoke.png`.
+
+Restano volutamente:
+
+- `docs/config.example.toml` (esempio completo dello schema);
+- `assets/fonts/README.md` e `scripts/setup.ps1` (quest'ultimo aggiornato per non
+  più proporre il servizio `wrapper` rimosso);
+- `LICENSE`, `LICENSE-MIT`, `LICENSE-THIRD-PARTY.md` e le licenze dei crate;
+- `docs/APPLEMUSICDECRYPT-LICENSE.txt` e la documentazione vendor di `rust-glass`;
+- esempi diagnostici, test, migrazioni, testdata e `avvia.cmd`.
+
+## Credenziali, chiavi e sicurezza
+
+Questo documento contiene endpoint, nomi dei campi, algoritmi e riferimenti al codice,
+ma **non valori** di:
+
+- password, email/account, cookie, token JWT o `media-user-token`;
+- `X-Token`, `X-Dsid`, `X-Guid`/`X-Apple-Cuid`, `X-Apple-I-MD*`, `X-Apple-AMD*` o
+  `X-Apple-ActionSignature` con valori reali;
+- CUID, update ID, session ID, persistent ID, GUID o identificatori privati dell'account;
+- chiavi di sessione FairPlay, CKC, SAP/ADI o altre chiavi private;
+- percorsi utente, catture di rete o dump contenenti dati personali.
+
+I materiali crittografici e le tabelle del protocollo sono isolati in `am-auth`,
+`am-cloudsync` e `am-fps`; i vettori di test sono separati dai dati dell'account.
+
+**Avvertenze di sicurezza del codice attuale:** alcuni builder HTTP in `am-auth`,
+`am-auth/src/provision.rs` e `am-cloudsync` usano `danger_accept_invalid_certs(true)`.
+Non presentare il client come un'implementazione di produzione sicura finché questo
+comportamento non è corretto e testato. I dump controllati da `AM_DUMP_*` e
+`AM_DAAP_DUMP_DIR` possono contenere header, body, cookie o token: non pubblicarli.
+
+Prima di ogni commit verificare che non siano stati aggiunti `session.json`, cookie,
+token, dump o file di configurazione locale.
+
+## Limiti, note storiche e fonti
+
+- Le API pubbliche Apple documentano catalogo e metadati, non un SDK desktop per il PCM
+  Lossless. Il percorso FairPlay locale è un'implementazione di terze parti e non è
+  ufficialmente supportato da Apple.
+- Le sezioni storiche su `wrapper`, Temari, il servizio di chiavi esterno e il login
+  delegato sono superate: il codice attuale usa FairPlay nativo SPC v2 → CKC → `cbcs`
+  e provisioning ADI nativo.
+- Le note di salvataggio contenevano anche stato dell'account e identificatori locali;
+  non sono state trasferite in questo README per sicurezza e perché erano note di
+  processo, non documentazione stabile.
+- Documentazione ufficiale: [Apple Music API](https://developer.apple.com/documentation/applemusicapi/)
+  e [MusicKit](https://developer.apple.com/musickit/).
+- Riferimenti storici e licenze: [AppleMusicDecrypt](https://github.com/WorldObservationLog/AppleMusicDecrypt),
+  [Temari](https://github.com/WorldObservationLog/Temari),
+  [Sidra](https://github.com/wimpysworld/sidra),
+  [hiro](https://github.com/WorldObservationLog/hiro) e
+  [kotone](https://pypi.org/project/kotone/). Sono citati per tracciare le origini,
+  non per indicare il percorso corrente.
+
+## Licenze
+
+Il codice originale del progetto è disponibile con **MIT OR Apache-2.0**. Parti derivate:
+
+- `am-fps`: adattamento di parti di kotone (MIT); testo in `crates/am-fps/LICENSE-kotone`.
+- `am-auth`: protocolli/provisioning derivati da hiro (AGPL-3.0-only); testo in
+  `crates/am-auth/LICENSE-hiro`.
+- `AppleMusicDecrypt`: riferimento architetturale; testo in
+  `docs/APPLEMUSICDECRYPT-LICENSE.txt`.
+- `rust-glass`: licenze e documentazione in `vendor/rust-glass/`.
+
+Prima di distribuire un binario leggere `LICENSE-THIRD-PARTY.md` e rispettare gli obblighi
+delle licenze incluse. Apple Music è un marchio di Apple Inc.; questo progetto non è
+affiliato ad Apple.

@@ -427,7 +427,7 @@ impl Catalog {
 
     /// Uploads the file of a local track straight into the account's cloud
     /// library (the Genius Fiber / UCGovernor flow of the official client,
-    /// reversed in `re-am/findings-upload.md`) and waits until Apple's
+    /// documented in the project README) and waits until Apple's
     /// library answers for it, so the song can join playlists and reorder
     /// like every other track of the account.
     ///

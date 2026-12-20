@@ -1,7 +1,8 @@
 //! Genius Fiber: apertura della sessione di aggiornamento libreria
 //! (`requestLibraryUpdate`) presso UCGovernor.
 //!
-//! Protocollo ricavato da `re-am/findings-upload.md`:
+//! Percorso legacy/diagnostico; il flusso attivo è in `sgcourier.rs`.
+//! Riferimento consolidato: `README.md`.
 //! - endpoint `https://genius-3.itunes.apple.com/WebObjects/UCGovernor.woa/wa/requestLibraryUpdate`
 //!   (dal bag: `library-update-request`);
 //! - body plist con versione protocollo `1.7.3.57` e piattaforma `Windows`

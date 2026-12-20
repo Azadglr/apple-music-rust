@@ -2,12 +2,12 @@
 //! custom e aggiornamenti della libreria cloud).
 //!
 //! Implementa il flusso **Genius Fiber / UCGovernor** osservato nel client
-//! Windows ufficiale (AMPLibraryAgent), ricavato dal reverse engineering in
-//! `re-am/findings-upload.md`:
+//! Windows ufficiale (AMPLibraryAgent). Il riferimento tecnico consolidato è
+//! `README.md`, sezione "Bag, SGCourier e upload della libreria":
 //!
 //! 1. bag versionato (`bag.xml?ix=6`) → URL dei servizi;
 //! 2. sessione SAP/Mescal (capacità di firma opzionale, con degrado nativo);
-//! 3. `requestLibraryUpdate` → lo scheduler apre una sessione sul cloud;
+//! 3. `requestCloudLibraryUpdate` → lo scheduler apre una sessione sul cloud;
 //! 4. ciclo di download/upload del payload della libreria con retry.
 //!
 //! La firma della richiesta è il file di progetto `am-cloudsync`, mentre le
