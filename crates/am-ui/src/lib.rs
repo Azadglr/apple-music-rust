@@ -300,6 +300,8 @@ pub enum Message {
         Result<(Vec<am_core::Playlist>, Option<Vec<(String, Option<String>)>>), String>,
     ),
     SyncAccount,
+    /// One step of the DAAP change listener has finished.
+    DaapWatchStep(WatchHandoff),
     AccountSyncLoaded {
         generation: u64,
         result: Result<AccountSyncSnapshot, String>,
@@ -534,6 +536,31 @@ const MAX_CONSECUTIVE_SKIPS: u32 = 3;
 const MAX_HISTORY: usize = 32;
 const ACCOUNT_SYNC_INTERVAL: Duration = Duration::from_secs(5);
 const PINS_SYNC_INTERVAL: Duration = Duration::from_secs(30);
+/// While the DAAP change listener works, the account is downloaded again only
+/// when Apple reports a change; this is just a safety net.
+const WATCHED_SYNC_SAFETY_INTERVAL: Duration = Duration::from_secs(180);
+/// Pause before the change listener reconnects after a failure.
+const WATCH_RETRY_DELAY: Duration = Duration::from_secs(60);
+
+/// Hands the change listener (not `Clone`) from a background task back to the
+/// app through a `Message`.
+#[derive(Clone)]
+pub struct WatchHandoff(
+    Arc<
+        parking_lot::Mutex<
+            Option<(
+                am_cloudsync::daap::DaapWatcher,
+                Result<am_cloudsync::daap::WatchOutcome, String>,
+            )>,
+        >,
+    >,
+);
+
+impl std::fmt::Debug for WatchHandoff {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WatchHandoff")
+    }
+}
 
 /// State of a local track whose file is being loaded in the cloud library.
 #[derive(Debug, Clone, Copy)]
@@ -612,6 +639,17 @@ pub struct App {
     last_account_sync: Option<std::time::Instant>,
     /// When the pin list was last downloaded: it needs a full DAAP session.
     last_pins_sync: Option<std::time::Instant>,
+    /// Listens for library changes made by other clients (DAAP long-poll).
+    daap_watcher: Option<am_cloudsync::daap::DaapWatcher>,
+    daap_watch_running: bool,
+    /// The listener answered correctly the last time: periodic polling is off.
+    daap_watch_healthy: bool,
+    daap_watch_retry_at: Option<std::time::Instant>,
+    /// Playlists the DAAP delta reported as changed: the next sync refreshes
+    /// only those instead of the whole account.
+    pending_changed_playlists: Option<Vec<String>>,
+    /// A change without a usable delta is waiting: the next sync is complete.
+    pending_full_sync: bool,
     /// Whether the last account snapshot changed data visible in the interface.
     account_sync_changed: bool,
     /// Playlist with a pin, unpin or move operation still running.
@@ -785,6 +823,12 @@ impl App {
             account_sync_generation: 0,
             last_account_sync: None,
             last_pins_sync: None,
+            daap_watcher: Some(am_cloudsync::daap::DaapWatcher::new()),
+            daap_watch_running: false,
+            daap_watch_healthy: false,
+            daap_watch_retry_at: None,
+            pending_changed_playlists: None,
+            pending_full_sync: false,
             account_sync_changed: false,
             pin_pending: HashSet::new(),
             library: LibrarySnapshot::default(),
@@ -1135,6 +1179,32 @@ impl App {
         self.favourites = favourites;
     }
 
+    /// Starts the next step of the library change listener, if it is idle.
+    fn start_daap_watch(&mut self) -> Option<Task<Message>> {
+        if self.daap_watch_running || self.services.apple.read().is_none() {
+            return None;
+        }
+        if self
+            .daap_watch_retry_at
+            .is_some_and(|at| std::time::Instant::now() < at)
+        {
+            return None;
+        }
+        let watcher = self.daap_watcher.take()?;
+        self.daap_watch_running = true;
+        let data_dir = self.services.paths.data_dir.clone();
+        Some(Task::perform(
+            async move {
+                let (watcher, outcome) = watcher.step(&data_dir).await;
+                WatchHandoff(Arc::new(parking_lot::Mutex::new(Some((
+                    watcher,
+                    outcome.map_err(|error| error.to_string()),
+                )))))
+            },
+            Message::DaapWatchStep,
+        ))
+    }
+
     fn start_account_sync(&mut self) -> Option<Task<Message>> {
         if self.account_sync_running || self.services.apple.read().is_none() {
             return None;
@@ -1154,6 +1224,20 @@ impl App {
             // server may not have applied that edit yet.
             None
         };
+        // A DAAP delta that names the changed playlists limits the download to
+        // them: no library, no ratings, and the open playlist only if it is
+        // one of those.
+        let targeted = if self.pending_full_sync {
+            None
+        } else {
+            self.pending_changed_playlists.take()
+        };
+        self.pending_full_sync = false;
+        self.pending_changed_playlists = None;
+        let open_playlist = match (&targeted, open_playlist) {
+            (Some(changed), Some(id)) => changed.contains(&id).then_some(id),
+            (_, open) => open,
+        };
         let open_playlist_edit_generation = self.playlist_edit_generation;
         // Pins come from a complete DAAP handshake and snapshot: on the five-second
         // poll that was a heavy exchange for a list that rarely changes. A forced
@@ -1165,12 +1249,12 @@ impl App {
         if include_pins {
             self.last_pins_sync = Some(std::time::Instant::now());
         }
-        let include_favourites = matches!(self.screen, Screen::Favourites);
+        let include_favourites = targeted.is_none() && matches!(self.screen, Screen::Favourites);
         let include_library = include_favourites
-            || matches!(
+            || (targeted.is_none() && matches!(
                 self.screen,
                 Screen::Home | Screen::Library | Screen::RecentlyAdded | Screen::Songs
-            );
+            ));
         Some(Task::perform(
             async move {
                 sync_account(
@@ -1565,6 +1649,60 @@ impl App {
                     return task;
                 }
                 return Task::none();
+            }
+            Message::DaapWatchStep(handoff) => {
+                self.daap_watch_running = false;
+                let Some((watcher, outcome)) = handoff.0.lock().take() else {
+                    return Task::none();
+                };
+                self.daap_watcher = Some(watcher);
+                match outcome {
+                    Ok(am_cloudsync::daap::WatchOutcome::Baseline(_)) => {
+                        self.daap_watch_healthy = true;
+                    }
+                    Ok(am_cloudsync::daap::WatchOutcome::Changed {
+                        revision,
+                        playlists,
+                    }) => {
+                        tracing::info!(revision, ?playlists, "library changed by another client");
+                        self.daap_watch_healthy = true;
+                        // Only the playlists listed by the DAAP delta are
+                        // refreshed; without a usable delta (or with an empty
+                        // one: songs or ratings changed) everything is.
+                        match playlists.filter(|list| !list.is_empty()) {
+                            Some(list) if !self.pending_full_sync => {
+                                let pending = self
+                                    .pending_changed_playlists
+                                    .get_or_insert_with(Vec::new);
+                                for id in list {
+                                    if !pending.contains(&id) {
+                                        pending.push(id);
+                                    }
+                                }
+                            }
+                            _ => {
+                                self.pending_full_sync = true;
+                                self.pending_changed_playlists = None;
+                            }
+                        }
+                        // Same as a forced sync: the next tick downloads the
+                        // account data (pins included) at once.
+                        self.last_account_sync = None;
+                    }
+                    Ok(am_cloudsync::daap::WatchOutcome::Quiet) => {
+                        self.daap_watch_healthy = true;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "DAAP change listener failed; polling instead");
+                        self.daap_watch_healthy = false;
+                        self.daap_watch_retry_at =
+                            Some(std::time::Instant::now() + WATCH_RETRY_DELAY);
+                    }
+                }
+                return match self.start_daap_watch() {
+                    Some(task) => task,
+                    None => Task::none(),
+                };
             }
             Message::AccountSyncLoaded { generation, result } => {
                 self.account_sync_changed = false;
@@ -2386,9 +2524,18 @@ impl App {
                 for event in events {
                     tasks.push(self.apply_engine_event(event));
                 }
-                if self.last_account_sync.map_or(true, |last| {
-                    last.elapsed() >= ACCOUNT_SYNC_INTERVAL
-                }) {
+                if let Some(task) = self.start_daap_watch() {
+                    tasks.push(task);
+                }
+                let sync_interval = if self.daap_watch_healthy {
+                    WATCHED_SYNC_SAFETY_INTERVAL
+                } else {
+                    ACCOUNT_SYNC_INTERVAL
+                };
+                if self
+                    .last_account_sync
+                    .map_or(true, |last| last.elapsed() >= sync_interval)
+                {
                     if let Some(task) = self.start_account_sync() {
                         tasks.push(task);
                     }
@@ -2637,6 +2784,8 @@ impl App {
                 self.account_sync_running = false;
                 self.account_sync_generation += 1;
                 self.last_account_sync = None;
+                self.daap_watch_retry_at = None;
+                self.daap_watch_healthy = false;
                 self.pin_pending.clear();
                 self.playlist_edit_pending = 0;
                 self.playlists.clear();

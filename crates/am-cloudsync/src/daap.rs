@@ -412,9 +412,10 @@ fn one_root(nodes: Vec<DmapNode>, expected: &str) -> Result<DmapNode, CloudSyncE
 }
 
 fn list_items(root: &DmapNode) -> Result<Vec<&DmapNode>, CloudSyncError> {
-    let list = root
-        .child("mlcl")
-        .ok_or_else(|| dmap_error("mlcl assente"))?;
+    // Una lista vuota (per esempio nessun pin) arriva senza `mlcl`.
+    let Some(list) = root.child("mlcl") else {
+        return Ok(Vec::new());
+    };
     Ok(list
         .children
         .iter()
@@ -516,6 +517,110 @@ impl DaapClient {
         })
     }
 
+    /// Revisione corrente della libreria, senza scaricare playlist o pin.
+    pub async fn current_revision(&self) -> Result<u32, CloudSyncError> {
+        let update = self
+            .post_form("/update", &[("session-id", "0".to_string())])
+            .await?;
+        let root = one_root(parse_dmap(&update)?, "mupd")?;
+        required_u32(&root, "musr")
+    }
+
+    /// Long-poll DAAP: `/update?revision-number=<since>` resta in attesa finché
+    /// un altro client modifica la libreria. Restituisce la nuova revisione,
+    /// oppure `None` se `wait` scade senza novità (o il server risponde con la
+    /// stessa revisione).
+    pub async fn wait_for_revision(
+        &self,
+        since: u32,
+        wait: std::time::Duration,
+    ) -> Result<Option<u32>, CloudSyncError> {
+        // Il client ufficiale passa `revision-number` nella query string: nel
+        // corpo form il server risponde subito con la revisione corrente.
+        let fields = [("session-id", "0".to_string())];
+        let path = format!("/update?revision-number={since}");
+        let request = self.post_form(&path, &fields);
+        match tokio::time::timeout(wait, request).await {
+            Err(_elapsed) => Ok(None),
+            Ok(Err(error)) => Err(error),
+            Ok(Ok(bytes)) => {
+                let root = one_root(parse_dmap(&bytes)?, "mupd")?;
+                let revision = required_u32(&root, "musr")?;
+                Ok((revision != since).then_some(revision))
+            }
+        }
+    }
+
+    /// Richiesta `delta`: solo i contenitori (playlist) cambiati tra
+    /// `since` e `current`. Restituisce la risposta DMAP grezza decodificata.
+    pub async fn containers_delta(
+        &self,
+        current: u32,
+        since: u32,
+    ) -> Result<Vec<DmapNode>, CloudSyncError> {
+        let bytes = self
+            .post_form(
+                "/databases/1/containers",
+                &[
+                    ("session-id", "0".to_string()),
+                    ("revision-number", current.to_string()),
+                    ("delta", since.to_string()),
+                    ("meta", CONTAINERS_META.to_string()),
+                ],
+            )
+            .await?;
+        parse_dmap(&bytes)
+    }
+
+    /// Elementi di una playlist (`miid`) con delta: aggiunti in `mlcl`,
+    /// cancellati in `mudl`. Solo per sondare il formato della risposta.
+    pub async fn container_items_delta(
+        &self,
+        container: u32,
+        current: u32,
+        since: u32,
+    ) -> Result<Vec<DmapNode>, CloudSyncError> {
+        let bytes = self
+            .post_form(
+                &format!("/databases/1/containers/{container}/items"),
+                &[
+                    ("session-id", "0".to_string()),
+                    ("revision-number", current.to_string()),
+                    ("delta", since.to_string()),
+                    ("meta", "all".to_string()),
+                ],
+            )
+            .await?;
+        parse_dmap(&bytes)
+    }
+
+    /// ID delle playlist cambiate tra `since` e `current` secondo il delta
+    /// DAAP. `None` quando la risposta segnala cancellazioni (`mudl`) o non è
+    /// interpretabile: il chiamante deve ripiegare su una sync completa.
+    pub async fn changed_playlists(
+        &self,
+        current: u32,
+        since: u32,
+    ) -> Result<Option<Vec<String>>, CloudSyncError> {
+        let nodes = self.containers_delta(current, since).await?;
+        let root = one_root(nodes, "aply")?;
+        if root
+            .child("mudl")
+            .is_some_and(|deleted| !deleted.children.is_empty())
+        {
+            return Ok(None);
+        }
+        if root.child("mlcl").is_none() {
+            return Ok(Some(Vec::new()));
+        }
+        Ok(Some(
+            parse_playlists(&root)?
+                .into_iter()
+                .map(|playlist| playlist.id)
+                .collect(),
+        ))
+    }
+
     /// Scrive una sequenza di edit pin e rilegge lo snapshot.
     ///
     /// La chiamata modifica lo stato dell'account: è deliberatamente separata
@@ -544,6 +649,94 @@ impl DaapClient {
             });
         }
         self.snapshot().await
+    }
+}
+
+/// Esito di un passo di [`DaapWatcher`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WatchOutcome {
+    /// Prima lettura della revisione: nessun cambiamento da segnalare.
+    Baseline(u32),
+    /// Un altro client ha modificato la libreria. `playlists` sono gli ID
+    /// (`ulid`) delle sole playlist cambiate secondo il delta DAAP; `None`
+    /// se il delta non è disponibile o contiene cancellazioni: serve una sync
+    /// completa.
+    Changed {
+        revision: u32,
+        playlists: Option<Vec<String>>,
+    },
+    /// Nessuna novità entro l'attesa.
+    Quiet,
+}
+
+/// Resta in ascolto delle modifiche della libreria Apple (DAAP `/update`
+/// long-poll) riusando una sola sessione, invece di riscaricare tutto a
+/// intervalli fissi. Il valore passa per mano tra un passo e il successivo:
+/// non serve alcun lock.
+#[derive(Default)]
+pub struct DaapWatcher {
+    client: Option<DaapClient>,
+    revision: Option<u32>,
+}
+
+impl DaapWatcher {
+    /// Attesa massima di una singola richiesta long-poll.
+    pub const WAIT: std::time::Duration = std::time::Duration::from_secs(25);
+    /// Se il server risponde subito senza novità (niente long-poll vero),
+    /// si aspetta almeno questo tempo prima di richiedere di nuovo.
+    const MIN_CYCLE: std::time::Duration = std::time::Duration::from_secs(5);
+
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Un passo: connette se serve, poi attende una nuova revisione. In caso
+    /// di errore la sessione viene scartata e si riparte da capo.
+    pub async fn step(mut self, data_dir: &Path) -> (Self, Result<WatchOutcome, CloudSyncError>) {
+        let result = self.step_inner(data_dir).await;
+        if result.is_err() {
+            self.client = None;
+            self.revision = None;
+        }
+        (self, result)
+    }
+
+    async fn step_inner(&mut self, data_dir: &Path) -> Result<WatchOutcome, CloudSyncError> {
+        if self.client.is_none() {
+            self.client = Some(DaapClient::connect(data_dir).await?);
+            self.revision = None;
+        }
+        let client = self.client.as_ref().expect("client appena creato");
+        let Some(known) = self.revision else {
+            let revision = client.current_revision().await?;
+            self.revision = Some(revision);
+            return Ok(WatchOutcome::Baseline(revision));
+        };
+        let started = std::time::Instant::now();
+        let outcome = client.wait_for_revision(known, Self::WAIT).await?;
+        match outcome {
+            Some(revision) => {
+                self.revision = Some(revision);
+                let playlists = match client.changed_playlists(revision, known).await {
+                    Ok(list) => list,
+                    Err(error) => {
+                        tracing::warn!("delta DAAP non disponibile ({error}); sync completa");
+                        None
+                    }
+                };
+                Ok(WatchOutcome::Changed {
+                    revision,
+                    playlists,
+                })
+            }
+            None => {
+                let elapsed = started.elapsed();
+                if elapsed < Self::MIN_CYCLE {
+                    tokio::time::sleep(Self::MIN_CYCLE - elapsed).await;
+                }
+                Ok(WatchOutcome::Quiet)
+            }
+        }
     }
 }
 

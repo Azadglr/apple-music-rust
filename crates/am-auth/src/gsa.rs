@@ -526,12 +526,24 @@ pub async fn sign_in(
     let client = srp::Client::new(email, password);
     let public = client.public_minimal();
     // The session has to exist first: Apple ties the SRP exchange to the lookup.
-    let mut lookup_headers = headers();
-    anisette(&mut lookup_headers, state, now);
-    let lookup = http.get(LOOKUP).headers(lookup_headers).send().await?;
-    let lookup_status = lookup.status().as_u16();
-    if lookup_status != 200 {
+    // Apple's frontend sometimes answers 502/503/504 («Threads not available»)
+    // when it is overloaded: that is temporary, so retry a few times.
+    let mut attempt = 0u32;
+    loop {
+        let mut lookup_headers = headers();
+        anisette(&mut lookup_headers, state, now);
+        let lookup = http.get(LOOKUP).headers(lookup_headers).send().await?;
+        let lookup_status = lookup.status().as_u16();
+        if lookup_status == 200 {
+            break;
+        }
         let body = lookup.text().await.unwrap_or_default();
+        if matches!(lookup_status, 502 | 503 | 504) && attempt < 4 {
+            attempt += 1;
+            tracing::warn!(lookup_status, attempt, "GrandSlam lookup unavailable; retrying");
+            tokio::time::sleep(std::time::Duration::from_secs(1 << attempt)).await;
+            continue;
+        }
         return Err(frontend_refusal(lookup_status, "lookup", &body));
     }
 
