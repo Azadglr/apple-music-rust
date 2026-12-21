@@ -92,7 +92,7 @@ pub(super) fn line(
     ui.ctx.set(id, scroll);
     if overflows && !hovered {
         ui.ctx
-            .request_repaint_after(std::time::Duration::from_millis(16));
+            .request_repaint_after(std::time::Duration::from_millis(33));
     }
 
     // Room above and below for the glow and the growth.

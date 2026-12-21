@@ -159,6 +159,11 @@ fn spawn_decode(url: String, bytes: Vec<u8>, pending: &PendingArtwork, waker: &S
     });
 }
 
+/// The timeline moves under a pixel in this time, so ticks that stay within
+/// one step do not redraw the window (it was 12 redraws a second of blur and
+/// glass for nothing).
+const POSITION_REDRAW_MS: u64 = 250;
+
 fn should_wake_renderer(is_tick: bool, is_account_sync: bool, changed: bool) -> bool {
     changed || (!is_tick && !is_account_sync)
 }
@@ -188,7 +193,7 @@ fn dispatch_message(
         let app = app.lock();
         (
             app.transport,
-            app.position_ms,
+            app.position_ms / POSITION_REDRAW_MS,
             app.status.clone(),
             app.error.clone(),
             app.notification_count(),
@@ -205,7 +210,7 @@ fn dispatch_message(
         before
             != (
                 app.transport,
-                app.position_ms,
+                app.position_ms / POSITION_REDRAW_MS,
                 app.status.clone(),
                 app.error.clone(),
                 app.notification_count(),
