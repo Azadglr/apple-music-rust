@@ -186,8 +186,8 @@ impl App {
                 let db = self.db();
                 let catalog = self.services.catalog.clone_refs();
                 let favourite = !self.favourite_ids.contains(&track.id.0);
-                let apple_rating = !am_catalog::is_local(&track.id.0)
-                    && !track.id.0.starts_with("i.");
+                let apple_rating =
+                    !am_catalog::is_local(&track.id.0) && !track.id.0.starts_with("i.");
                 let status = if favourite {
                     format!("Aggiunto ai preferiti: {}", track.title)
                 } else {
@@ -317,6 +317,37 @@ impl App {
                                 .map_err(|e| e.to_string())?;
                         } else {
                             db.append_playlist_item(playlist, KIND, &track.id.0)
+                                .await
+                                .map_err(|e| e.to_string())?;
+                        }
+                        load(db).await
+                    },
+                    Message::CollectionsLoaded,
+                );
+            }
+            Message::AddToPlaylistRandom { playlist, track } => {
+                let db = self.db();
+                let status = format!("Aggiunto alla playlist: {}", track.title);
+                self.status = Some(status.clone());
+                self.notify(Icon::Check, status);
+                return Task::perform(
+                    async move {
+                        remember(&db, &track).await?;
+                        db.append_playlist_item(playlist, KIND, &track.id.0)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        // It went in last: move it to a random place.
+                        let len = db
+                            .playlist_items(playlist)
+                            .await
+                            .map_err(|e| e.to_string())?
+                            .len();
+                        let nanos = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.subsec_nanos() as usize);
+                        let to = (nanos ^ (nanos >> 9)) % len.max(1);
+                        if len > 1 && to != len - 1 {
+                            db.move_playlist_item(playlist, len - 1, to)
                                 .await
                                 .map_err(|e| e.to_string())?;
                         }

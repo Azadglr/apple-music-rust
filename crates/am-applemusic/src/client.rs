@@ -793,7 +793,12 @@ async fn decode<T: DeserializeOwned>(response: Response) -> Result<T> {
 pub struct SongLinks {
     /// Id and name of each artist, in the order Apple lists them.
     pub artists: Vec<(String, String)>,
+    /// Url template (`{w}x{h}`) of each artist's picture, same order as
+    /// `artists`; `None` where Apple lists none.
+    pub artist_pictures: Vec<Option<String>>,
     pub album: Option<String>,
+    /// Apple Music web page of the song, the link to share.
+    pub url: Option<String>,
 }
 
 impl SongLinks {
@@ -801,6 +806,17 @@ impl SongLinks {
         let related = &body["data"][0]["relationships"];
         let list = |key: &str| related[key]["data"].as_array().into_iter().flatten();
         Self {
+            artist_pictures: list("artists")
+                .filter(|artist| artist["attributes"]["name"].is_string())
+                .map(|artist| {
+                    artist["attributes"]["artwork"]["url"]
+                        .as_str()
+                        .map(str::to_string)
+                })
+                .collect(),
+            url: body["data"][0]["attributes"]["url"]
+                .as_str()
+                .map(str::to_string),
             artists: list("artists")
                 .filter_map(|artist| {
                     Some((

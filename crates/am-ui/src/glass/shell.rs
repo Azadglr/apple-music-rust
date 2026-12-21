@@ -4,13 +4,13 @@ use rust_glass::prelude::*;
 
 use super::{logo, GlassApp, PlaylistDeletion};
 use crate::chrome::TITLE_BAR;
-use crate::theme::{colors, SIDEBAR_WIDTH};
 #[cfg(target_os = "linux")]
 use crate::theme::Metrics;
-#[cfg(target_os = "linux")]
-use rust_glass::winit::window::ResizeDirection;
+use crate::theme::{colors, SIDEBAR_WIDTH};
 use crate::widgets;
 use crate::{App, Message, Screen};
+#[cfg(target_os = "linux")]
+use rust_glass::winit::window::ResizeDirection;
 
 const ROW: f32 = 30.0;
 const HEADER: f32 = 34.0;
@@ -251,8 +251,12 @@ impl GlassApp {
                             ui.painter().icon(pin, 10.0, Icon::Pin, Color::WHITE);
                         }
                     } else {
-                        ui.painter()
-                            .icon(vec2(row.min.x + 18.0, row.center().y), 16.0, *icon, tint);
+                        ui.painter().icon(
+                            vec2(row.min.x + 18.0, row.center().y),
+                            16.0,
+                            *icon,
+                            tint,
+                        );
                     }
                     widgets::text(
                         ui,
@@ -282,10 +286,8 @@ impl GlassApp {
                         if local || account {
                             let menu = response.id.with("ctx");
                             let pid = pid.clone();
-                            let pin_index = app
-                                .pinned_playlists
-                                .iter()
-                                .position(|(id, _)| *id == pid);
+                            let pin_index =
+                                app.pinned_playlists.iter().position(|(id, _)| *id == pid);
                             let pinned = pin_index.is_some();
                             // The pins around this one, to move it up or down.
                             let (prev_pin, next_pin, pin_pos) = match pin_index {
@@ -298,16 +300,37 @@ impl GlassApp {
                                 None => (None, None, None),
                             };
                             context_menu(ui.ctx, &response, 220.0, |ui| {
+                                if ui
+                                    .add(MenuItem::new("Riproduci").icon(Icon::Play))
+                                    .clicked()
+                                {
+                                    self.send(Message::PlayPlaylist {
+                                        id: pid.clone(),
+                                        shuffle: false,
+                                    });
+                                    ui.ctx.set_popup(menu, false);
+                                }
+                                if ui
+                                    .add(MenuItem::new("Riproduci in casuale").icon(Icon::Flash))
+                                    .clicked()
+                                {
+                                    self.send(Message::PlayPlaylist {
+                                        id: pid.clone(),
+                                        shuffle: true,
+                                    });
+                                    ui.ctx.set_popup(menu, false);
+                                }
+                                if ui.add(MenuItem::new("Apri").icon(Icon::Folder)).clicked() {
+                                    self.send(Message::OpenPlaylist(pid.clone()));
+                                    ui.ctx.set_popup(menu, false);
+                                }
                                 if account {
                                     let label = if pinned {
                                         "Rimuovi pin"
                                     } else {
-                                        "Pinnata"
+                                        "Pinna playlist"
                                     };
-                                    if ui
-                                        .add(MenuItem::new(label).icon(Icon::Pin))
-                                        .clicked()
-                                    {
+                                    if ui.add(MenuItem::new(label).icon(Icon::Pin)).clicked() {
                                         self.send(Message::PlaylistEdit(
                                             crate::playlist_edit::PlaylistEdit::TogglePin {
                                                 playlist: pid.clone(),
@@ -354,7 +377,9 @@ impl GlassApp {
                                         next_pin.as_ref().and_then(|p| p.1.clone())
                                     {
                                         if ui
-                                            .add(MenuItem::new("Sposta giù").icon(Icon::ChevronDown))
+                                            .add(
+                                                MenuItem::new("Sposta giù").icon(Icon::ChevronDown),
+                                            )
                                             .clicked()
                                         {
                                             self.send(Message::PlaylistEdit(
@@ -426,12 +451,7 @@ impl GlassApp {
             return;
         }
         let right_inset = if metrics.sidebar { 0.0 } else { 72.0 };
-        let drag = rect(
-            84.0,
-            0.0,
-            (width - 84.0 - right_inset).max(0.0),
-            TITLE_BAR,
-        );
+        let drag = rect(84.0, 0.0, (width - 84.0 - right_inset).max(0.0), TITLE_BAR);
         let buttons = rect(12.0, 10.0, 64.0, 20.0);
         if drag.contains(pointer) && !buttons.contains(pointer) {
             if ctx.input.double_clicked {

@@ -26,13 +26,14 @@ mod local_editor;
 mod playlist_edit;
 mod playlist_view;
 mod queue;
-mod session;
 mod search;
+mod session;
 mod song_tone;
 mod task;
 mod taskbar;
 mod theme;
 mod track_drag;
+mod track_menu;
 mod widgets;
 
 pub(crate) use collections::{local_playlist_id, Collections};
@@ -52,8 +53,8 @@ use am_core::{Album, Artwork, Id, Playlist, QualityTier, Track};
 use am_output::DeviceInfo;
 use am_platform::PlatformInfo;
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
 use rust_glass::icon::Icon;
+use serde::{Deserialize, Serialize};
 
 /// Shared slot used to carry a decoded source through a `Clone`-able message.
 #[derive(Clone, Default)]
@@ -288,6 +289,19 @@ pub enum Message {
         first: usize,
     },
     PlayStation(String),
+    /// Opens a playlist and starts it as soon as its first page is in.
+    PlayPlaylist {
+        id: String,
+        shuffle: bool,
+    },
+    /// Adds the track at a random place of a playlist kept here.
+    AddToPlaylistRandom {
+        playlist: i64,
+        track: Box<Track>,
+    },
+    TrackMenu(track_menu::TrackMenuMessage),
+    /// The Properties window took the data that was loaded for it.
+    PropertiesTaken,
     StationLoaded {
         id: String,
         generation: u64,
@@ -297,7 +311,13 @@ pub enum Message {
     /// in pin order, as saved on Apple's servers.
     /// `None` pins means that both pin readers failed; keep the old pins.
     PlaylistsLoaded(
-        Result<(Vec<am_core::Playlist>, Option<Vec<(String, Option<String>)>>), String>,
+        Result<
+            (
+                Vec<am_core::Playlist>,
+                Option<Vec<(String, Option<String>)>>,
+            ),
+            String,
+        >,
     ),
     SyncAccount,
     /// One step of the DAAP change listener has finished.
@@ -634,6 +654,12 @@ pub struct App {
     /// The account playlists pinned to the top, in pin order: each entry is
     /// the playlist id and the pin's positionUUID, used to move it.
     pinned_playlists: Vec<(String, Option<String>)>,
+    /// Library songs the account has pinned.
+    pinned_songs: std::collections::HashSet<String>,
+    /// What the Properties window asked for, until it takes it.
+    properties_loaded: Option<track_menu::PropertiesData>,
+    /// Playlist to start once its page is loaded, and whether shuffled.
+    play_after_load: Option<(String, bool)>,
     account_sync_running: bool,
     account_sync_generation: u64,
     last_account_sync: Option<std::time::Instant>,
@@ -795,10 +821,7 @@ impl App {
                 if matches!(&station.source, ContinuationSource::Station) {
                     // MusicKit's next-tracks action is stateful; its response
                     // link can be identical for every batch.
-                    station.next = Some(format!(
-                        "/v1/me/stations/next-tracks/{}",
-                        station.id
-                    ));
+                    station.next = Some(format!("/v1/me/stations/next-tracks/{}", station.id));
                 } else if station.next.is_none() {
                     return None;
                 }
@@ -819,6 +842,9 @@ impl App {
             search_state: Default::default(),
             playlists: Vec::new(),
             pinned_playlists: Vec::new(),
+            pinned_songs: Default::default(),
+            properties_loaded: None,
+            play_after_load: None,
             account_sync_running: false,
             account_sync_generation: 0,
             last_account_sync: None,
@@ -844,7 +870,11 @@ impl App {
             playlist_edit_generation: 0,
             playlist_edit_pending: 0,
             detail_playlist: None,
-            queue: if resume { session.queue.clone() } else { Vec::new() },
+            queue: if resume {
+                session.queue.clone()
+            } else {
+                Vec::new()
+            },
             queue_index: if resume { session.queue_index } else { 0 },
             station: restored_station,
             station_generation,
@@ -854,7 +884,11 @@ impl App {
             session_saved: Some(session.clone()),
             last_session_save: None,
             skipped: 0,
-            now: if resume { session.current_track.clone() } else { None },
+            now: if resume {
+                session.current_track.clone()
+            } else {
+                None
+            },
             transport: if resume && session.current_track.is_some() {
                 startup_transport.into()
             } else if resume {
@@ -864,7 +898,10 @@ impl App {
             },
             position_ms: if resume { session.position_ms } else { 0 },
             duration_ms: if resume {
-                session.current_track.as_ref().and_then(|track| track.duration_ms)
+                session
+                    .current_track
+                    .as_ref()
+                    .and_then(|track| track.duration_ms)
             } else {
                 None
             },
@@ -873,7 +910,11 @@ impl App {
             debug: config.ui.debug,
             stats: None,
             shuffle: if resume { session.shuffle } else { false },
-            unshuffled: if resume { session.unshuffled.clone() } else { None },
+            unshuffled: if resume {
+                session.unshuffled.clone()
+            } else {
+                None
+            },
             repeat: if resume { session.repeat } else { Repeat::Off },
             automix: config.automix.enabled,
             profile: profile_from(&config.automix.profile),
@@ -999,7 +1040,9 @@ impl App {
         self.last_session_save = Some(std::time::Instant::now());
         match session::save(&self.services.paths.data_dir, &state) {
             Ok(()) => self.session_saved = Some(state),
-            Err(error) => tracing::warn!(%error, "salvataggio periodico dello stato UI non riuscito"),
+            Err(error) => {
+                tracing::warn!(%error, "salvataggio periodico dello stato UI non riuscito")
+            }
         }
     }
 
@@ -1081,7 +1124,10 @@ impl App {
     }
 
     fn is_detail_screen(screen: &Screen) -> bool {
-        matches!(screen, Screen::Album(_) | Screen::Playlist(_) | Screen::Artist(_))
+        matches!(
+            screen,
+            Screen::Album(_) | Screen::Playlist(_) | Screen::Artist(_)
+        )
     }
 
     /// Drops the detail working set when its route is left. Returning to the
@@ -1133,10 +1179,8 @@ impl App {
     /// Rebuilds the visible library without discarding either local or cloud
     /// rows. This is called after either source changes.
     fn rebuild_library_tracks(&mut self) {
-        self.library.tracks = merge_library_tracks(
-            &self.library.local_tracks,
-            &self.library.account_tracks,
-        );
+        self.library.tracks =
+            merge_library_tracks(&self.library.local_tracks, &self.library.account_tracks);
     }
 
     /// Combines device-local favourites with the latest Apple ratings. The
@@ -1154,10 +1198,7 @@ impl App {
                 }
             }
         }
-        let mut ids: HashSet<String> = favourites
-            .iter()
-            .map(|track| track.id.0.clone())
-            .collect();
+        let mut ids: HashSet<String> = favourites.iter().map(|track| track.id.0.clone()).collect();
         // Twins always share title and artist, so bucketing by those turns the
         // favourites x library comparison (millions of lower-casing pairs on a
         // big library) into a handful of comparisons per favourite.
@@ -1251,10 +1292,11 @@ impl App {
         }
         let include_favourites = targeted.is_none() && matches!(self.screen, Screen::Favourites);
         let include_library = include_favourites
-            || (targeted.is_none() && matches!(
-                self.screen,
-                Screen::Home | Screen::Library | Screen::RecentlyAdded | Screen::Songs
-            ));
+            || (targeted.is_none()
+                && matches!(
+                    self.screen,
+                    Screen::Home | Screen::Library | Screen::RecentlyAdded | Screen::Songs
+                ));
         Some(Task::perform(
             async move {
                 sync_account(
@@ -1365,9 +1407,10 @@ impl App {
         let open_is_stale = snapshot.open_playlist.is_some()
             && snapshot.open_playlist_edit_generation != self.playlist_edit_generation;
         let open_is_current = !open_is_stale
-            && snapshot.open_playlist.as_ref().is_some_and(|open| {
-                matches!(&self.screen, Screen::Playlist(id) if *id == open.id)
-            });
+            && snapshot
+                .open_playlist
+                .as_ref()
+                .is_some_and(|open| matches!(&self.screen, Screen::Playlist(id) if *id == open.id));
         let missing_open = open_is_current
             && snapshot.open_playlist.as_ref().is_some_and(|open| {
                 open.id.starts_with("p.")
@@ -1483,10 +1526,7 @@ impl App {
             Message::RemoveTrackFromLibrary(track) => {
                 let id = track.id.0.clone();
                 self.removal_pending.insert(id.clone());
-                self.status = Some(format!(
-                    "Rimozione di «{}» dalla libreria…",
-                    track.title
-                ));
+                self.status = Some(format!("Rimozione di «{}» dalla libreria…", track.title));
                 self.error = None;
                 let catalog = self.services.catalog.clone_refs();
                 let title = track.title.clone();
@@ -1518,18 +1558,16 @@ impl App {
                         self.error = Some(error);
                     }
                 }
-            },
+            }
 
             Message::UploadToCloudThenAdd {
                 playlist,
                 track,
                 front,
             } => {
-                self.uploads.insert(track.id.0.clone(), UploadPhase::Running);
-                self.status = Some(format!(
-                    "Carico «{}» nella libreria cloud…",
-                    track.title
-                ));
+                self.uploads
+                    .insert(track.id.0.clone(), UploadPhase::Running);
+                self.status = Some(format!("Carico «{}» nella libreria cloud…", track.title));
                 let catalog = self.services.catalog.clone_refs();
                 let data_dir = self.services.paths.data_dir.clone();
                 let local_id = track.id.0.clone();
@@ -1604,6 +1642,12 @@ impl App {
                 }
             }
             Message::PlaylistEdit(message) => return self.update_playlist_edit(message),
+            Message::TrackMenu(message) => return self.update_track_menu(message),
+            Message::PropertiesTaken => self.properties_loaded = None,
+            Message::PlayPlaylist { id, shuffle } => {
+                self.play_after_load = Some((id.clone(), shuffle));
+                return Task::done(Message::OpenPlaylist(id));
+            }
             message @ (Message::LoadCollections
             | Message::CollectionsLoaded(_)
             | Message::ToggleFavourite(_)
@@ -1611,6 +1655,7 @@ impl App {
             | Message::PlaylistNameChanged(_)
             | Message::CreatePlaylist
             | Message::PlaylistCreated(_)
+            | Message::AddToPlaylistRandom { .. }
             | Message::AddToPlaylist { .. }) => return self.update_collections(message),
             Message::DismissStatus => {
                 self.status = None;
@@ -1671,9 +1716,8 @@ impl App {
                         // one: songs or ratings changed) everything is.
                         match playlists.filter(|list| !list.is_empty()) {
                             Some(list) if !self.pending_full_sync => {
-                                let pending = self
-                                    .pending_changed_playlists
-                                    .get_or_insert_with(Vec::new);
+                                let pending =
+                                    self.pending_changed_playlists.get_or_insert_with(Vec::new);
                                 for id in list {
                                     if !pending.contains(&id) {
                                         pending.push(id);
@@ -1765,7 +1809,7 @@ impl App {
                             self.pinned_playlists = pins;
                         }
                     }
-                    return self.prefetch_artworks(artworks);
+                    return Task::batch([self.prefetch_artworks(artworks), self.load_song_pins()]);
                 }
                 Err(error) => {
                     tracing::error!(%error, "caricamento playlist account fallito");
@@ -2059,9 +2103,26 @@ impl App {
                         // playback, not downloaded in full while its page is open.
                         self.detail_loading = next.is_some() && !generated_station;
                         let artwork = self.load_artwork(playlist.artwork.as_ref());
+                        // Started from the menu of the sidebar: play it now.
+                        let start = match self.play_after_load.take() {
+                            Some((pending, shuffle)) if pending == id => {
+                                let tracks = self.detail_tracks.clone();
+                                Some(if shuffle {
+                                    Message::PlayShuffled(tracks)
+                                } else {
+                                    Message::PlayTracks { tracks, start: 0 }
+                                })
+                            }
+                            other => {
+                                self.play_after_load = other;
+                                None
+                            }
+                        };
+                        let start = start.map_or_else(Task::none, Task::done);
                         if let Some(next) = next.filter(|_| !generated_station) {
                             return Task::batch([
                                 artwork,
+                                start,
                                 Task::done(Message::LoadPlaylistPage {
                                     generation,
                                     id,
@@ -2069,7 +2130,7 @@ impl App {
                                 }),
                             ]);
                         }
-                        return artwork;
+                        return Task::batch([artwork, start]);
                     }
                     Err(error) => {
                         self.detail_loading = false;
@@ -2237,9 +2298,7 @@ impl App {
                         self.services.engine.load(decoded, true);
                     }
                     self.status = Some(format!("Riproduzione: {}", track.title));
-                    self.position_ms = restoring
-                        .as_ref()
-                        .map_or(0, |pending| pending.position_ms);
+                    self.position_ms = restoring.as_ref().map_or(0, |pending| pending.position_ms);
                     let played = if restoring.is_some() {
                         Task::none()
                     } else {
@@ -2270,9 +2329,7 @@ impl App {
                     self.services.engine.load_file(path, true);
                 }
                 self.status = Some(format!("Riproduzione: {}", track.title));
-                self.position_ms = restoring
-                    .as_ref()
-                    .map_or(0, |pending| pending.position_ms);
+                self.position_ms = restoring.as_ref().map_or(0, |pending| pending.position_ms);
                 let played = if restoring.is_some() {
                     Task::none()
                 } else {
@@ -2459,8 +2516,26 @@ impl App {
             Message::LoadLyrics(id) => {
                 let catalog = self.services.catalog.clone_refs();
                 let result_id = id.clone();
+                let duration = self.now.as_ref().and_then(|t| t.duration_ms).unwrap_or(0);
                 return Task::perform(
-                    async move { catalog.lyrics(&id).await.map_err(|e| e.to_string()) },
+                    async move {
+                        // Lyrics written by hand in the Properties window win
+                        // over the ones of Apple.
+                        let own = catalog.db().track_props(&id).await.ok().flatten();
+                        let own = own
+                            .and_then(|json| {
+                                serde_json::from_str::<track_menu::TrackProps>(&json).ok()
+                            })
+                            .map(|props| props.lyrics)
+                            .filter(|text| !text.trim().is_empty());
+                        if let Some(text) = own {
+                            return Ok(track_menu::plain_lyrics(&text, duration));
+                        }
+                        if am_catalog::is_local(&id) {
+                            return Ok(Vec::new());
+                        }
+                        catalog.lyrics(&id).await.map_err(|e| e.to_string())
+                    },
                     move |result| Message::LyricsLoaded {
                         id: result_id,
                         result,
@@ -2757,8 +2832,7 @@ impl App {
                             .map(|w| !w.cookie.as_deref().unwrap_or("").is_empty())
                             .unwrap_or(false);
                         if !windows_ready {
-                            if let Err(error) =
-                                am_cloudsync::refresh_saved_session(&data_dir).await
+                            if let Err(error) = am_cloudsync::refresh_saved_session(&data_dir).await
                             {
                                 tracing::warn!(
                                     %error,
@@ -2819,7 +2893,11 @@ impl App {
                         ) {
                             reload = Task::batch([reload, Task::done(Message::LoadCollections)]);
                         }
-                        if self.pending_restore.as_ref().is_some_and(|pending| !pending.started) {
+                        if self
+                            .pending_restore
+                            .as_ref()
+                            .is_some_and(|pending| !pending.started)
+                        {
                             reload = Task::batch([reload, Task::done(Message::RestoreSession)]);
                         }
                     }
@@ -3171,11 +3249,7 @@ impl App {
         let art = self.load_artwork(track.artwork.clone().as_ref());
         // `hasLyrics` is often missing on library songs, so every Apple song
         // is tried: Apple answers 404 when there really are none.
-        let lyrics = if !am_catalog::is_local(track.id.as_str()) {
-            self.update(Message::LoadLyrics(track.id.0.clone()))
-        } else {
-            Task::none()
-        };
+        let lyrics = self.update(Message::LoadLyrics(track.id.0.clone()));
         self.lyrics.clear();
         self.lyrics_missing = false;
         if let Some(row) = am_catalog::local_row(track.id.as_str()) {
@@ -3326,8 +3400,7 @@ impl App {
         if urls.is_empty() {
             return Task::none();
         }
-        self
-            .artwork_pending
+        self.artwork_pending
             .extend(urls.iter().map(|(_, key)| key.clone()));
         let client = self.services.artwork_http.clone();
         let dir = self.services.paths.artwork_cache.clone();
@@ -3468,20 +3541,25 @@ async fn sync_account(
         Err(String::new())
     } else {
         match catalog.apple_pins_native(&data_dir).await {
-        Ok(pins) => Ok(pins),
-        Err(error) => {
-            tracing::warn!(%error, "DAAP pin list failed during account sync; using REST fallback");
-            match catalog.apple_pins().await {
-                Ok(pins) => Ok(pins),
-                Err(fallback) => Err(format!("{error}; REST fallback: {fallback}")),
+            Ok(pins) => Ok(pins),
+            Err(error) => {
+                tracing::warn!(%error, "DAAP pin list failed during account sync; using REST fallback");
+                match catalog.apple_pins().await {
+                    Ok(pins) => Ok(pins),
+                    Err(fallback) => Err(format!("{error}; REST fallback: {fallback}")),
+                }
             }
-        }
         }
     };
     // The complete library is expensive (several pages), so it is requested
     // only while a screen that displays it is open.
     let library = if include_library || include_favourites {
-        Some(catalog.apple_library_songs().await.map_err(|e| e.to_string()))
+        Some(
+            catalog
+                .apple_library_songs()
+                .await
+                .map_err(|e| e.to_string()),
+        )
     } else {
         None
     };
@@ -3769,7 +3847,6 @@ async fn login_client(
     Ok(sign_in)
 }
 
-
 #[cfg(test)]
 mod account_sync_tests {
     use super::*;
@@ -3814,7 +3891,6 @@ mod account_sync_tests {
     }
 }
 
-
 #[cfg(test)]
 mod artwork_cache_tests {
     use super::{artwork_cache_key, artwork_disk, download_artwork};
@@ -3839,10 +3915,8 @@ mod artwork_cache_tests {
 
     #[tokio::test]
     async fn old_signed_cache_entry_is_migrated() {
-        let dir = std::env::temp_dir().join(format!(
-            "am-ui-artwork-migration-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("am-ui-artwork-migration-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("test directory");
         let old_url = "http://127.0.0.1:9/image?X-Amz-Signature=old";

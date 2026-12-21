@@ -13,7 +13,10 @@ use crate::chrome::{self, WindowHandle, TITLE_BAR};
 use crate::collections::local_playlist_row;
 use crate::theme::{self, colors, rounded, spacing, typography, Metrics};
 use crate::widgets;
-use crate::{artwork_cache_key, App, Message, Screen, Services, Task, ARTWORK_DETAIL_SIZE, ARTWORK_THUMBNAIL_SIZE};
+use crate::{
+    artwork_cache_key, App, Message, Screen, Services, Task, ARTWORK_DETAIL_SIZE,
+    ARTWORK_THUMBNAIL_SIZE,
+};
 use rust_glass::Waker;
 
 const NAV_ITEMS: [(Icon, &str); 5] = [
@@ -109,6 +112,7 @@ mod marquee;
 mod motion;
 mod player;
 mod playlists;
+mod properties;
 mod search;
 mod shell;
 
@@ -214,7 +218,8 @@ fn dispatch_message(
                 app.status.clone(),
                 app.error.clone(),
                 app.notification_count(),
-            ) || (is_account_sync && app.account_sync_changed)
+            )
+            || (is_account_sync && app.account_sync_changed)
     };
     // An unchanged account poll must not redraw every cover on screen.
     if should_wake_renderer(is_tick, is_account_sync, changed) {
@@ -336,6 +341,8 @@ struct GlassApp {
     playlist_deletion: Option<PlaylistDeletion>,
     /// Track waiting for the library deletion confirmation, if any.
     track_deletion: Option<TrackDeletion>,
+    /// The Properties window of a track, while it is open.
+    properties: Option<properties::PropertiesWindow>,
 }
 
 impl GlassApp {
@@ -363,7 +370,10 @@ impl GlassApp {
     fn cover(&self, artwork: &am_core::Artwork) -> Option<&artwork::Cover> {
         self.covers
             .get(&artwork_cache_key(&artwork.sized(ARTWORK_DETAIL_SIZE)))
-            .or_else(|| self.covers.get(&artwork_cache_key(&artwork.sized(ARTWORK_THUMBNAIL_SIZE))))
+            .or_else(|| {
+                self.covers
+                    .get(&artwork_cache_key(&artwork.sized(ARTWORK_THUMBNAIL_SIZE)))
+            })
     }
 
     /// The image of something on screen. A missing one is asked for, as it may
@@ -409,7 +419,10 @@ impl GlassApp {
         let artwork = artwork?;
         self.covers
             .peek(&artwork_cache_key(&artwork.sized(ARTWORK_DETAIL_SIZE)))
-            .or_else(|| self.covers.peek(&artwork_cache_key(&artwork.sized(ARTWORK_THUMBNAIL_SIZE))))
+            .or_else(|| {
+                self.covers
+                    .peek(&artwork_cache_key(&artwork.sized(ARTWORK_THUMBNAIL_SIZE)))
+            })
             .map(|cover| cover.image)
     }
 
@@ -1486,7 +1499,9 @@ impl GlassApp {
         }
         if choice == Some(1) {
             self.playlist_deletion = None;
-            self.send(Message::RemoveTrackFromLibrary(Box::new(confirmation.track)));
+            self.send(Message::RemoveTrackFromLibrary(Box::new(
+                confirmation.track,
+            )));
         }
         choice.is_none() && open
     }
@@ -1556,7 +1571,9 @@ impl AppTrait for GlassApp {
     fn close_requested(&mut self, ctx: &mut Context) -> bool {
         tracing::info!("native window close requested");
         let mut app = self.app.lock();
-        let size = self.last_window_size.unwrap_or((ctx.screen.width(), ctx.screen.height()));
+        let size = self
+            .last_window_size
+            .unwrap_or((ctx.screen.width(), ctx.screen.height()));
         if size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0 {
             app.window_size = Some(size);
         }
@@ -1675,7 +1692,8 @@ impl AppTrait for GlassApp {
         drop(app);
         let confirming_playlist_delete = self.draw_playlist_deletion_confirmation(ctx);
         let confirming_track_delete = self.draw_track_deletion_confirmation(ctx);
-        if !confirming_playlist_delete && !confirming_track_delete {
+        let showing_properties = self.draw_properties(ctx);
+        if !confirming_playlist_delete && !confirming_track_delete && !showing_properties {
             self.handle_keyboard(ctx);
         }
     }
@@ -1769,6 +1787,7 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
             drag_rows: Vec::new(),
             playlist_deletion: None,
             track_deletion: None,
+            properties: None,
         },
     );
     tracing::info!(?result, "native event loop returned");
@@ -1900,12 +1919,14 @@ mod preview_tests {
     async fn signed_artwork_variants_are_deduplicated() {
         let services = services().await;
         let (mut app, _) = App::new(services);
-        let art = |signature: &str| am_core::Artwork {
+        let art = |signature: &str| {
+            am_core::Artwork {
             url_template: format!(
                 "https://store-033.blobstore.apple.com/sq/image?X-Amz-Date=20261220T120000Z&X-Amz-Signature={signature}"
             ),
             width: None,
             height: None,
+        }
         };
         drop(app.dispatch(Message::PrefetchArtworks(vec![art("one"), art("two")])));
         assert_eq!(app.artwork_pending.len(), 1);
@@ -2045,6 +2066,7 @@ mod preview_tests {
             drag_rows: Vec::new(),
             playlist_deletion: None,
             track_deletion: None,
+            properties: None,
         }
     }
 
@@ -2413,6 +2435,7 @@ mod preview_tests {
             drag_rows: Vec::new(),
             playlist_deletion: None,
             track_deletion: None,
+            properties: None,
         };
         let mut headless = Headless::new(1440, 900, 1.0).expect("GPU headless renderer");
         app.setup(&mut headless.ctx);

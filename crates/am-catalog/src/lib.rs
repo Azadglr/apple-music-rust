@@ -345,7 +345,8 @@ impl Catalog {
                 track.artist, track.title
             )));
         }
-        self.add_to_apple_playlist_front(playlist, &track.id.0).await
+        self.add_to_apple_playlist_front(playlist, &track.id.0)
+            .await
     }
 
     /// Matches a local track with its REST library twin. Custom uploads can
@@ -439,9 +440,8 @@ impl Catalog {
         track: &Track,
         data_dir: &std::path::Path,
     ) -> Result<Track, CatalogError> {
-        let row_id = local_row(&track.id.0).ok_or_else(|| {
-            CatalogError::NotFound("il brano non è un brano locale".into())
-        })?;
+        let row_id = local_row(&track.id.0)
+            .ok_or_else(|| CatalogError::NotFound("il brano non è un brano locale".into()))?;
         let row = self
             .db
             .list_local_tracks()
@@ -462,8 +462,7 @@ impl Catalog {
             .and_then(|info| info.cover)
             .and_then(|path| std::fs::read(path).ok())
             .or_else(|| {
-                am_meta::read_artwork(std::path::Path::new(&row.path))
-                    .map(|(bytes, _)| bytes)
+                am_meta::read_artwork(std::path::Path::new(&row.path)).map(|(bytes, _)| bytes)
             });
         let upload = am_cloudsync::upload::TrackUpload {
             persistent_id: track.id.0.clone(),
@@ -545,6 +544,62 @@ impl Catalog {
         Ok(apple.link_catalog(playlist).await?)
     }
 
+    /// "Suggest less like this": stores a dislike on the song, which Apple
+    /// uses to tune the recommendations of every device of the account.
+    pub async fn suggest_less(&self, id: &str) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple
+            .rate_song(id, am_applemusic::track_actions::DISLIKE)
+            .await?)
+    }
+
+    /// Pins (`pin` true) or unpins a library song of the account.
+    pub async fn pin_library_song(&self, id: &str, pin: bool) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        if pin {
+            Ok(apple.pin_song(id).await?)
+        } else {
+            Ok(apple.unpin_song(id).await?)
+        }
+    }
+
+    /// The library songs the account has pinned.
+    pub async fn pinned_library_songs(&self) -> Result<Vec<String>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple
+            .library_pins()
+            .await?
+            .into_iter()
+            .map(|(id, _)| id)
+            .filter(|id| id.starts_with("i."))
+            .collect())
+    }
+
+    /// Adds a track at a random place of an account playlist: it goes in last
+    /// and is then moved to `slot` (a number the caller draws), which Apple's
+    /// servers store like any other order change.
+    pub async fn add_track_to_apple_playlist_random(
+        &self,
+        playlist: &str,
+        track: &Track,
+        slot: usize,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let before = apple
+            .library_playlist(playlist)
+            .await?
+            .track_list()
+            .data
+            .len();
+        self.add_track_to_apple_playlist(playlist, track).await?;
+        let to = slot % (before + 1);
+        if to < before {
+            // The order is already saved: a refused move leaves the song last.
+            apple.reorder_playlist(playlist, before, to).await?;
+        }
+        Ok(())
+    }
+
     /// Pins one of the account's playlists to the top of the sidebar, on
     /// Apple's servers so that every other client shows it pinned too.
     pub async fn pin_apple_playlist(&self, playlist: &str) -> Result<(), CatalogError> {
@@ -595,10 +650,7 @@ impl Catalog {
         if snapshot.pin_for(&playlist).is_some() {
             return Ok(native_pin_list(&snapshot));
         }
-        let edit = am_cloudsync::daap::PinEdit::append(
-            playlist,
-            uuid::Uuid::new_v4().to_string(),
-        );
+        let edit = am_cloudsync::daap::PinEdit::append(playlist, uuid::Uuid::new_v4().to_string());
         let updated = client
             .write_pin_edits_with_snapshot(&snapshot, &[edit])
             .await?;
@@ -729,11 +781,7 @@ impl Catalog {
     }
 
     /// Changes the Apple rating of a catalog song.
-    pub async fn set_apple_favourite(
-        &self,
-        id: &str,
-        favourite: bool,
-    ) -> Result<(), CatalogError> {
+    pub async fn set_apple_favourite(&self, id: &str, favourite: bool) -> Result<(), CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         Ok(apple.set_favourite(id, favourite).await?)
     }
@@ -872,9 +920,7 @@ fn native_playlist(
         .ok_or_else(|| CatalogError::NotFound(format!("playlist DAAP non trovata: {id}")))
 }
 
-fn native_pin_list(
-    snapshot: &am_cloudsync::daap::DaapSnapshot,
-) -> Vec<(String, Option<String>)> {
+fn native_pin_list(snapshot: &am_cloudsync::daap::DaapSnapshot) -> Vec<(String, Option<String>)> {
     snapshot
         .pins
         .iter()
@@ -1083,13 +1129,17 @@ mod tests {
             let body = r#"{"data":[
                 {"id":"101","attributes":{"rating":1}},
                 {"id":"102","attributes":{"rating":-1}}
-            ]}"#.to_string();
+            ]}"#
+            .to_string();
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(),
                 body
             );
-            socket.write_all(response.as_bytes()).await.expect("response");
+            socket
+                .write_all(response.as_bytes())
+                .await
+                .expect("response");
             request
         });
         let client = AppleClient::new(am_applemusic::ClientConfig {
@@ -1227,7 +1277,10 @@ Connection: close
                     body.len(),
                     body
                 );
-                socket.write_all(response.as_bytes()).await.expect("response");
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("response");
                 requests.push(request);
             }
             requests
@@ -1298,7 +1351,10 @@ Connection: close
                     "HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         .to_string()
                 };
-                socket.write_all(response.as_bytes()).await.expect("response");
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("response");
             }
             requests
         });

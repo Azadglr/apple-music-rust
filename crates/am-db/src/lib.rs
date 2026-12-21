@@ -236,6 +236,37 @@ impl Db {
         Ok(())
     }
 
+    // -- properties kept only on this computer -----------------------------
+
+    /// The JSON document saved for `track_id` by the Properties window.
+    pub async fn track_props(&self, track_id: &str) -> Result<Option<String>, DbError> {
+        let row = sqlx::query("SELECT json FROM track_props WHERE track_id = ?1")
+            .bind(track_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(|r| r.get("json")))
+    }
+
+    pub async fn set_track_props(&self, track_id: &str, json: &str) -> Result<(), DbError> {
+        sqlx::query("INSERT OR REPLACE INTO track_props (track_id, json) VALUES (?1, ?2)")
+            .bind(track_id)
+            .bind(json)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// How many times and when `entity_id` was played, from the local history.
+    pub async fn play_stats(&self, entity_id: &str) -> Result<(i64, Option<String>), DbError> {
+        let row = sqlx::query(
+            "SELECT COUNT(*) AS n, MAX(played_at) AS last FROM plays WHERE entity_id = ?1",
+        )
+        .bind(entity_id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok((row.get::<i64, _>("n"), row.get::<Option<String>, _>("last")))
+    }
+
     /// Cover image path of every track that has one, by file path.
     pub async fn custom_covers(&self) -> Result<HashMap<String, String>, DbError> {
         let rows = sqlx::query("SELECT path, cover FROM local_custom WHERE cover IS NOT NULL")

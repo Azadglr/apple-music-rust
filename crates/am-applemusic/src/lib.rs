@@ -42,12 +42,13 @@ pub mod lyrics;
 pub mod manifest;
 pub mod model;
 pub mod motion;
-mod playlist_edit;
 mod pins;
+mod playlist_edit;
 pub mod search;
 pub mod session;
 pub mod stream;
 pub mod track;
+pub mod track_actions;
 mod webplay;
 
 pub use account::AccountInfo;
