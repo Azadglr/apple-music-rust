@@ -218,6 +218,7 @@ mod native {
     #[derive(Clone, Copy)]
     pub struct WindowHandle;
 
+    #[allow(dead_code)]
     impl WindowHandle {
         pub fn of(_window: &Window) -> Option<Self> {
             None

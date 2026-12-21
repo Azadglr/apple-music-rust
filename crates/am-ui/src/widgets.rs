@@ -338,7 +338,7 @@ pub fn playing_indicator(ui: &mut Ui, _id: Id, area: Rect, playing: bool, color:
     let time = ui.ctx.time;
     if playing {
         ui.ctx
-            .request_repaint_after(std::time::Duration::from_millis(50));
+            .request_repaint_after(std::time::Duration::from_millis(16));
     }
     for bar in 0..3 {
         let phase = time * 5.0 + bar as f64 * 1.7;

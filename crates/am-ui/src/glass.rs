@@ -314,6 +314,7 @@ struct GlassApp {
     /// Thumbnails already asked for, so a frame does not ask twice.
     artwork_requested: RefCell<HashSet<String>>,
     window: Option<WindowHandle>,
+    window_maximized: bool,
     last_window_size: Option<(f32, f32)>,
     seeking: bool,
     nav_index: usize,
@@ -1520,6 +1521,7 @@ impl AppTrait for GlassApp {
     fn window_created(&mut self, window: &rust_glass::winit::window::Window) {
         tracing::info!("native window created");
         self.window = WindowHandle::of(window);
+        self.window_maximized = window.is_maximized();
         if let Some(handle) = self.window {
             handle.install(window);
         }
@@ -1535,6 +1537,7 @@ impl AppTrait for GlassApp {
     }
 
     fn window_resized(&mut self, window: &rust_glass::winit::window::Window) {
+        self.window_maximized = window.is_maximized();
         self.capture_window_size(window);
     }
 
@@ -1661,6 +1664,8 @@ impl AppTrait for GlassApp {
             self.draw_player(ctx, &app, metrics);
             self.draw_big_player(ctx, &app);
         }
+        #[cfg(target_os = "linux")]
+        self.handle_window_input(ctx, metrics);
         self.draw_window_buttons(ctx);
         chrome::set_title_bar_insets(84.0, if metrics.sidebar { 0.0 } else { 72.0 });
         // A carried row keeps the hand closed wherever the pointer goes.
@@ -1726,10 +1731,13 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
     let options = Options {
         title: "Apple Music".into(),
         size: window_size,
-        decorations: !cfg!(target_os = "windows"),
+        decorations: !cfg!(any(target_os = "windows", target_os = "linux")),
         shrink_to_fit,
         min_size,
         icon: crate::app_icon::load(),
+        // On Linux use the high-performance adapter and a 60 FPS delivery cap.
+        low_power: !cfg!(target_os = "linux"),
+        max_fps: cfg!(target_os = "linux").then_some(60),
         ..Options::default()
     };
     tracing::info!("starting native event loop");
@@ -1746,6 +1754,7 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
             covers: Default::default(),
             artwork_requested: Default::default(),
             window: None,
+            window_maximized: false,
             last_window_size: None,
             seeking: false,
             nav_index: 0,
@@ -2021,6 +2030,7 @@ mod preview_tests {
             covers: Default::default(),
             artwork_requested: Default::default(),
             window: None,
+            window_maximized: false,
             last_window_size: None,
             seeking: false,
             nav_index: 0,
@@ -2388,6 +2398,7 @@ mod preview_tests {
             covers: Default::default(),
             artwork_requested: Default::default(),
             window: None,
+            window_maximized: false,
             last_window_size: None,
             seeking: false,
             nav_index: 0,

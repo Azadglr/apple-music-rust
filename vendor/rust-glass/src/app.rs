@@ -140,6 +140,8 @@ pub struct Options {
     pub min_size: (f32, f32),
     /// Wait for the display refresh before showing a frame.
     pub vsync: bool,
+    /// Optional upper bound on delivered frames per second.
+    pub max_fps: Option<u32>,
     /// Prefer the integrated GPU on machines with two.
     pub low_power: bool,
     /// Show the window once the first frame is ready. With `false` the app
@@ -164,6 +166,7 @@ impl Default for Options {
             shrink_to_fit: true,
             min_size: (480.0, 360.0),
             vsync: true,
+            max_fps: None,
             low_power: true,
             visible: true,
             icon: None,
@@ -252,6 +255,7 @@ struct Host<A: App> {
     events: Vec<Event>,
     start: Instant,
     last: Instant,
+    next_frame: Option<Instant>,
     info: FrameInfo,
     clipboard: Option<arboard::Clipboard>,
     redraw: bool,
@@ -265,6 +269,7 @@ struct Host<A: App> {
     /// Native occlusion and explicit tray hiding suspend rendering.
     occluded: bool,
     hidden: bool,
+    minimized: bool,
     suspended: bool,
 }
 
@@ -285,6 +290,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         events: Vec::new(),
         start,
         last: Instant::now(),
+        next_frame: None,
         info: FrameInfo::default(),
         clipboard: None,
         redraw: true,
@@ -296,6 +302,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         window_dark: None,
         occluded: false,
         hidden: false,
+        minimized: false,
         suspended: false,
     };
     el.run_app(&mut host).map_err(|e| e.to_string())?;
@@ -308,6 +315,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
 impl<A: App> Host<A> {
     fn suspension_requested(&self) -> bool {
         self.hidden
+            || self.minimized
             || self.occluded
             || self.live.as_ref().is_some_and(|live| {
                 live.window.is_minimized().unwrap_or(false)
@@ -333,6 +341,7 @@ impl<A: App> Host<A> {
     fn suspend_frame(&mut self) {
         self.redraw = false;
         self.wake_at = None;
+        self.next_frame = None;
         self.was_animating = false;
     }
 
@@ -378,8 +387,17 @@ impl<A: App> Host<A> {
             .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
             .ok_or("the surface is not supported by the adapter")?;
         config.format = format;
-        config.present_mode =
-            if o.vsync { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync };
+        config.present_mode = if o.vsync {
+            if cfg!(target_os = "linux")
+                && caps.present_modes.contains(&wgpu::PresentMode::Mailbox)
+            {
+                wgpu::PresentMode::Mailbox
+            } else {
+                wgpu::PresentMode::AutoVsync
+            }
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
         config.desired_maximum_frame_latency = 1;
         surface.configure(&gpu.device, &config);
         let renderer = Renderer::new(&gpu, format);
@@ -404,6 +422,9 @@ impl<A: App> Host<A> {
             live.surface.configure(&live.gpu.device, &live.config);
         }
         let now = Instant::now();
+        self.next_frame = self.options.max_fps.map(|fps| {
+            now + Duration::from_secs_f64(1.0 / f64::from(fps.max(1)))
+        });
         let mut interval = 0.0;
         if self.was_animating {
             interval = (now - self.last).as_secs_f32() * 1000.0;
@@ -555,7 +576,35 @@ impl<A: App> Host<A> {
                     }
                 }
                 HostCommand::OpenUrl(u) => open_url(&u),
-                HostCommand::Close => el.exit(),
+                HostCommand::Close => {
+                    if self.app.close_requested(&mut self.ctx) {
+                        el.exit();
+                    }
+                }
+                HostCommand::Minimize => {
+                    self.minimized = true;
+                    self.suspend_frame();
+                    if let Some(l) = &self.live {
+                        l.window.set_minimized(true);
+                    }
+                }
+                HostCommand::ToggleMaximize => {
+                    if let Some(l) = &self.live {
+                        let maximized = l.window.is_maximized();
+                        l.window.set_maximized(!maximized);
+                    }
+                    self.redraw = true;
+                }
+                HostCommand::Drag => {
+                    if let Some(l) = &self.live {
+                        let _ = l.window.drag_window();
+                    }
+                }
+                HostCommand::Resize(direction) => {
+                    if let Some(l) = &self.live {
+                        let _ = l.window.drag_resize_window(direction);
+                    }
+                }
                 HostCommand::Hide => {
                     self.hidden = true;
                     self.suspend_frame();
@@ -565,7 +614,9 @@ impl<A: App> Host<A> {
                 }
                 HostCommand::Show => {
                     self.hidden = false;
+                    self.minimized = false;
                     self.occluded = false;
+                    self.next_frame = None;
                     if let Some(l) = &self.live {
                         l.window.set_visible(true);
                         l.window.set_minimized(false);
@@ -679,7 +730,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             }
             WindowEvent::RedrawRequested => {
                 self.redraw = false;
-                self.frame();
+                if self.next_frame.is_some_and(|at| Instant::now() < at) {
+                    self.redraw = true;
+                } else {
+                    self.frame();
+                }
                 dirty = false;
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -754,6 +809,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             WindowEvent::Focused(f) => {
                 if f {
                     self.occluded = false;
+                    self.minimized = false;
                 }
                 self.events.push(Event::Focus(f));
             }
@@ -799,20 +855,25 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             self.wake_at = None;
             self.redraw = true;
         }
-        if self.redraw {
-            live.window.request_redraw();
-            el.set_control_flow(ControlFlow::Wait);
-            return;
-        }
-        // Nothing to draw, but measurements may still be on their way.
         let mut until = self.wake_at;
         if live.renderer.stats_pending() {
             let stats = live.renderer.poll_stats();
             if self.ctx.apply_stats(stats) {
-                live.window.request_redraw();
+                self.redraw = true;
             }
             let soon = now + Duration::from_millis(8);
             until = Some(until.map_or(soon, |at| at.min(soon)));
+        }
+        if self.redraw {
+            if let Some(at) = self.next_frame {
+                if now < at {
+                    el.set_control_flow(ControlFlow::WaitUntil(at));
+                    return;
+                }
+            }
+            live.window.request_redraw();
+            el.set_control_flow(ControlFlow::Wait);
+            return;
         }
         el.set_control_flow(match until {
             Some(at) => ControlFlow::WaitUntil(at),

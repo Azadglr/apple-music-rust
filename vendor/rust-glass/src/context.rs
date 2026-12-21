@@ -214,8 +214,16 @@ pub enum HostCommand {
     Copy(String),
     /// Open a web address in the default browser.
     OpenUrl(String),
-    /// Close the window and end [`run`](crate::run).
+    /// Ask the application to close the window and end [`run`](crate::run).
     Close,
+    /// Minimize the window.
+    Minimize,
+    /// Toggle between maximized and restored.
+    ToggleMaximize,
+    /// Start an interactive window move.
+    Drag,
+    /// Start an interactive window resize.
+    Resize(winit::window::ResizeDirection),
     /// Hide the window. The app keeps running and can show it again.
     Hide,
     /// Show the window and bring it to the front.
@@ -1273,6 +1281,31 @@ impl Context {
     /// Shows the window and brings it to the front.
     pub fn show_window(&mut self) {
         self.host_commands.push(HostCommand::Show);
+    }
+
+    /// Asks the application to close the window.
+    pub fn close_window(&mut self) {
+        self.host_commands.push(HostCommand::Close);
+    }
+
+    /// Minimizes the window.
+    pub fn minimize_window(&mut self) {
+        self.host_commands.push(HostCommand::Minimize);
+    }
+
+    /// Toggles between maximized and restored.
+    pub fn toggle_maximize_window(&mut self) {
+        self.host_commands.push(HostCommand::ToggleMaximize);
+    }
+
+    /// Starts an interactive move of the window.
+    pub fn drag_window(&mut self) {
+        self.host_commands.push(HostCommand::Drag);
+    }
+
+    /// Starts an interactive resize in `direction`.
+    pub fn resize_window(&mut self, direction: winit::window::ResizeDirection) {
+        self.host_commands.push(HostCommand::Resize(direction));
     }
 
     /// Puts `text` on the clipboard.

@@ -5,6 +5,10 @@ use rust_glass::prelude::*;
 use super::{logo, GlassApp, PlaylistDeletion};
 use crate::chrome::TITLE_BAR;
 use crate::theme::{colors, SIDEBAR_WIDTH};
+#[cfg(target_os = "linux")]
+use crate::theme::Metrics;
+#[cfg(target_os = "linux")]
+use rust_glass::winit::window::ResizeDirection;
 use crate::widgets;
 use crate::{App, Message, Screen};
 
@@ -383,12 +387,69 @@ impl GlassApp {
         }
     }
 
-    /// Close, minimise and maximise, where macOS puts them.
-    pub(super) fn draw_window_buttons(&mut self, ctx: &mut Context) {
-        let Some(window) = self.window else {
+    /// Handles title-bar dragging and edge resizing without native Linux decorations.
+    #[cfg(target_os = "linux")]
+    pub(super) fn handle_window_input(&mut self, ctx: &mut Context, metrics: Metrics) {
+        if !ctx.input.pressed {
+            return;
+        }
+        let Some(pointer) = ctx.input.pointer else {
             return;
         };
-        let maximized = window.is_maximized();
+        let width = ctx.screen.width();
+        let height = ctx.screen.height();
+        const BORDER: f32 = 6.0;
+        let left = pointer.x < BORDER;
+        let right = pointer.x >= width - BORDER;
+        let top = pointer.y < BORDER;
+        let bottom = pointer.y >= height - BORDER;
+        let direction = if self.window_maximized {
+            None
+        } else {
+            match (left, right, top, bottom) {
+                (true, _, true, _) => Some(ResizeDirection::NorthWest),
+                (_, true, true, _) => Some(ResizeDirection::NorthEast),
+                (true, _, _, true) => Some(ResizeDirection::SouthWest),
+                (_, true, _, true) => Some(ResizeDirection::SouthEast),
+                (true, _, _, _) => Some(ResizeDirection::West),
+                (_, true, _, _) => Some(ResizeDirection::East),
+                (_, _, true, _) => Some(ResizeDirection::North),
+                (_, _, _, true) => Some(ResizeDirection::South),
+                _ => None,
+            }
+        };
+        if let Some(direction) = direction {
+            ctx.resize_window(direction);
+            return;
+        }
+        if pointer.y >= TITLE_BAR {
+            return;
+        }
+        let right_inset = if metrics.sidebar { 0.0 } else { 72.0 };
+        let drag = rect(
+            84.0,
+            0.0,
+            (width - 84.0 - right_inset).max(0.0),
+            TITLE_BAR,
+        );
+        let buttons = rect(12.0, 10.0, 64.0, 20.0);
+        if drag.contains(pointer) && !buttons.contains(pointer) {
+            if ctx.input.double_clicked {
+                self.window_maximized = !self.window_maximized;
+                ctx.toggle_maximize_window();
+            } else {
+                ctx.drag_window();
+            }
+        }
+    }
+
+    /// Close, minimise and maximise inside the client on Windows and Linux.
+    pub(super) fn draw_window_buttons(&mut self, ctx: &mut Context) {
+        if !cfg!(any(target_os = "windows", target_os = "linux")) {
+            return;
+        }
+        let maximized = self.window_maximized;
+        let mut toggle_maximize = false;
         region(ctx, "window-buttons", rect(12.0, 10.0, 70.0, 20.0), |ui| {
             let buttons = [
                 ("Chiudi", Color::hex(0xFF5F57), Icon::Close),
@@ -435,12 +496,18 @@ impl GlassApp {
                 ui.focus_ring(response.id, area, Corner::Capsule);
                 if response.clicked {
                     match index {
-                        0 => window.close(),
-                        1 => window.minimize(),
-                        _ => window.toggle_maximize(),
+                        0 => ui.ctx.close_window(),
+                        1 => ui.ctx.minimize_window(),
+                        _ => {
+                            toggle_maximize = true;
+                            ui.ctx.toggle_maximize_window();
+                        }
                     }
                 }
             }
         });
+        if toggle_maximize {
+            self.window_maximized = !self.window_maximized;
+        }
     }
 }
