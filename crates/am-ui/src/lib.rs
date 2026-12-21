@@ -394,7 +394,10 @@ pub enum Message {
     DevicesLoaded(Result<Vec<DeviceInfo>, String>),
     SelectDevice(String),
     LoadLyrics(String),
-    LyricsLoaded(Result<Vec<am_applemusic::lyrics::LyricLine>, String>),
+    LyricsLoaded {
+        id: String,
+        result: Result<Vec<am_applemusic::lyrics::LyricLine>, String>,
+    },
     Tick,
     WindowResized(f32, f32),
     RestoreSession,
@@ -530,6 +533,7 @@ pub struct AccountSyncSnapshot {
 const MAX_CONSECUTIVE_SKIPS: u32 = 3;
 const MAX_HISTORY: usize = 32;
 const ACCOUNT_SYNC_INTERVAL: Duration = Duration::from_secs(5);
+const PINS_SYNC_INTERVAL: Duration = Duration::from_secs(30);
 
 /// State of a local track whose file is being loaded in the cloud library.
 #[derive(Debug, Clone, Copy)]
@@ -606,6 +610,8 @@ pub struct App {
     account_sync_running: bool,
     account_sync_generation: u64,
     last_account_sync: Option<std::time::Instant>,
+    /// When the pin list was last downloaded: it needs a full DAAP session.
+    last_pins_sync: Option<std::time::Instant>,
     /// Whether the last account snapshot changed data visible in the interface.
     account_sync_changed: bool,
     /// Playlist with a pin, unpin or move operation still running.
@@ -778,6 +784,7 @@ impl App {
             account_sync_running: false,
             account_sync_generation: 0,
             last_account_sync: None,
+            last_pins_sync: None,
             account_sync_changed: false,
             pin_pending: HashSet::new(),
             library: LibrarySnapshot::default(),
@@ -1103,15 +1110,24 @@ impl App {
                 }
             }
         }
-        let library_tracks = self.library.tracks.clone();
         let mut ids: HashSet<String> = favourites
             .iter()
             .map(|track| track.id.0.clone())
             .collect();
+        // Twins always share title and artist, so bucketing by those turns the
+        // favourites x library comparison (millions of lower-casing pairs on a
+        // big library) into a handful of comparisons per favourite.
+        let key = |track: &Track| (track.title.to_lowercase(), track.artist.to_lowercase());
+        let mut buckets: HashMap<(String, String), Vec<&Track>> = HashMap::new();
+        for track in self.library.tracks.iter().chain(favourites.iter()) {
+            buckets.entry(key(track)).or_default().push(track);
+        }
         for favourite in &favourites {
-            for track in library_tracks.iter().chain(favourites.iter()) {
-                if Self::same_song(favourite, track) {
-                    ids.insert(track.id.0.clone());
+            if let Some(candidates) = buckets.get(&key(favourite)) {
+                for track in candidates {
+                    if Self::same_song(favourite, track) {
+                        ids.insert(track.id.0.clone());
+                    }
                 }
             }
         }
@@ -1139,6 +1155,16 @@ impl App {
             None
         };
         let open_playlist_edit_generation = self.playlist_edit_generation;
+        // Pins come from a complete DAAP handshake and snapshot: on the five-second
+        // poll that was a heavy exchange for a list that rarely changes. A forced
+        // sync (`last_account_sync` cleared) still refreshes them at once.
+        let include_pins = self.last_account_sync.is_none()
+            || self
+                .last_pins_sync
+                .map_or(true, |last| last.elapsed() >= PINS_SYNC_INTERVAL);
+        if include_pins {
+            self.last_pins_sync = Some(std::time::Instant::now());
+        }
         let include_favourites = matches!(self.screen, Screen::Favourites);
         let include_library = include_favourites
             || matches!(
@@ -1153,6 +1179,7 @@ impl App {
                     open_playlist,
                     include_library,
                     include_favourites,
+                    include_pins,
                     open_playlist_edit_generation,
                 )
                 .await
@@ -1220,11 +1247,25 @@ impl App {
         let Some(current) = self.detail_playlist.as_ref() else {
             return true;
         };
+        // While the remaining pages are still downloading, the displayed list is
+        // partial by design: do not restart the download.
+        if self.detail_loading {
+            return false;
+        }
+        // `detail_next` is deliberately not compared: once every page is loaded
+        // it is `None`, whereas the first page always carries a cursor, so the
+        // comparison would report a change on every poll and reload a
+        // multi-page playlist in an endless loop.
+        let _ = next;
+        let shown = self.detail_tracks.len();
+        let total_differs = match (self.detail_total, playlist.track_count) {
+            (Some(local), Some(remote)) => local != remote,
+            _ => false,
+        };
         current.id.0 != open.id
             || current != playlist
-            || self.detail_total != playlist.track_count
-            || self.detail_next.as_ref() != next.as_ref()
-            || tracks.len() > self.detail_tracks.len()
+            || total_differs
+            || tracks.len() > shown
             || tracks
                 .iter()
                 .zip(self.detail_tracks.iter())
@@ -2279,12 +2320,19 @@ impl App {
             }
             Message::LoadLyrics(id) => {
                 let catalog = self.services.catalog.clone_refs();
+                let result_id = id.clone();
                 return Task::perform(
                     async move { catalog.lyrics(&id).await.map_err(|e| e.to_string()) },
-                    Message::LyricsLoaded,
+                    move |result| Message::LyricsLoaded {
+                        id: result_id,
+                        result,
+                    },
                 );
             }
-            Message::LyricsLoaded(result) => match result {
+            Message::LyricsLoaded { id, result } => match result {
+                // A slow answer for the previous song must not replace the
+                // lyrics of the one now playing.
+                _ if self.now.as_ref().is_none_or(|now| now.id.0 != id) => {}
                 Ok(lines) => {
                     // An empty list is shown by the lyrics page itself.
                     self.lyrics_missing = lines.is_empty();
@@ -2972,7 +3020,9 @@ impl App {
         self.duration_ms = track.duration_ms;
         self.path = PathReport::empty();
         let art = self.load_artwork(track.artwork.clone().as_ref());
-        let lyrics = if track.has_lyrics && !am_catalog::is_local(track.id.as_str()) {
+        // `hasLyrics` is often missing on library songs, so every Apple song
+        // is tried: Apple answers 404 when there really are none.
+        let lyrics = if !am_catalog::is_local(track.id.as_str()) {
             self.update(Message::LoadLyrics(track.id.0.clone()))
         } else {
             Task::none()
@@ -3257,13 +3307,18 @@ async fn sync_account(
     open_playlist: Option<String>,
     include_library: bool,
     include_favourites: bool,
+    include_pins: bool,
     open_playlist_edit_generation: u64,
 ) -> Result<AccountSyncSnapshot, String> {
     let playlists = catalog
         .library_playlists(100)
         .await
         .map_err(|e| e.to_string())?;
-    let pins = match catalog.apple_pins_native(&data_dir).await {
+    let pins = if !include_pins {
+        // An error leaves the pins as they are (see `apply_account_sync`).
+        Err(String::new())
+    } else {
+        match catalog.apple_pins_native(&data_dir).await {
         Ok(pins) => Ok(pins),
         Err(error) => {
             tracing::warn!(%error, "DAAP pin list failed during account sync; using REST fallback");
@@ -3271,6 +3326,7 @@ async fn sync_account(
                 Ok(pins) => Ok(pins),
                 Err(fallback) => Err(format!("{error}; REST fallback: {fallback}")),
             }
+        }
         }
     };
     // The complete library is expensive (several pages), so it is requested
@@ -3464,7 +3520,7 @@ impl App {
             && self
                 .now
                 .as_ref()
-                .is_some_and(|track| track.has_lyrics && !am_catalog::is_local(track.id.as_str()))
+                .is_some_and(|track| !am_catalog::is_local(track.id.as_str()))
     }
 
     pub(crate) fn lyrics(&self) -> &[am_applemusic::lyrics::LyricLine] {

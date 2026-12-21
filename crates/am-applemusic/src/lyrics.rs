@@ -61,34 +61,65 @@ pub fn format_lrc_time(seconds: f64) -> String {
 /// the first is used for ordering and the rest are ignored.
 pub fn parse_lrc(text: &str) -> Vec<LyricLine> {
     let stamp = Regex::new(r"^\[(\d{1,3}:\d{2}(?:[.,]\d{1,3})?)\]").expect("static regex");
+    let offset_tag = Regex::new(r"(?i)^\[offset:\s*([+-]?\d+)\s*\]").expect("static regex");
+    // `[offset:+250]` shifts every line earlier by that many milliseconds.
+    let mut offset = 0.0;
     let mut out = Vec::new();
     for line in text.lines() {
-        let line = line.trim();
+        let line = line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() {
             continue;
         }
-        if let Some(caps) = stamp.captures(line) {
-            let begin = parse_lrc_time(&caps[1]).unwrap_or(0.0);
-            let rest = &line[caps[0].len()..];
-            if !rest.trim().is_empty() {
-                out.push(LyricLine {
-                    begin,
-                    end: None,
-                    text: rest.to_string(),
-                    ..Default::default()
-                });
-            }
+        if let Some(caps) = offset_tag.captures(line) {
+            offset = caps[1].parse::<f64>().map_or(0.0, |ms| ms / 1000.0);
+            continue;
+        }
+        // Several stamps may share one line (`[00:10.00][00:50.00]chorus`):
+        // each one yields its own entry with the same text.
+        let mut rest = line;
+        let mut begins = Vec::new();
+        while let Some(caps) = stamp.captures(rest) {
+            begins.push(parse_lrc_time(&caps[1]).unwrap_or(0.0));
+            rest = &rest[caps[0].len()..];
+        }
+        if begins.is_empty() || rest.trim().is_empty() {
+            continue;
+        }
+        for begin in begins {
+            out.push(LyricLine {
+                begin: (begin - offset).max(0.0),
+                end: None,
+                text: rest.to_string(),
+                ..Default::default()
+            });
         }
     }
+    out.sort_by(|a, b| a.begin.total_cmp(&b.begin));
     out
 }
 
 fn attr(text: &str, key: &str) -> Option<String> {
-    let needle = format!("{key}=\"");
-    let start = text.find(&needle)? + needle.len();
-    let rest = &text[start..];
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
+    // Both quote styles are valid XML. The key must start an attribute, so that
+    // `begin` does not match inside `xml:begin`-like names.
+    for quote in ['"', '\''] {
+        let needle = format!("{key}={quote}");
+        let mut from = 0;
+        while let Some(found) = text[from..].find(&needle) {
+            let at = from + found;
+            let boundary = text[..at]
+                .chars()
+                .next_back()
+                .is_none_or(char::is_whitespace);
+            let start = at + needle.len();
+            if boundary {
+                if let Some(end) = text[start..].find(quote) {
+                    return Some(text[start..start + end].to_string());
+                }
+            }
+            from = start;
+        }
+    }
+    None
 }
 
 /// Parses a TTML clock value: `12.3`, `12.3s`, `1:02.345` or `1:00:02.345`.
@@ -126,10 +157,26 @@ pub fn parse_ttml(text: &str) -> Vec<LyricLine> {
     let mut out = Vec::new();
     for caps in p.captures_iter(text) {
         let attrs = &caps[1];
+        let body = parse_body(&token, &caps[2]);
+        // Some documents time only the words: the line then starts with its
+        // first word instead of at 0, which would pin it to the song start.
         let begin = attr(attrs, "begin")
             .and_then(|v| parse_ttml_time(&v))
+            .or_else(|| {
+                body.syllables
+                    .first()
+                    .or_else(|| body.background.first())
+                    .map(|s| s.begin)
+            })
             .unwrap_or(0.0);
-        let end = attr(attrs, "end").and_then(|v| parse_ttml_time(&v));
+        let end = attr(attrs, "end")
+            .and_then(|v| parse_ttml_time(&v))
+            .or_else(|| {
+                body.syllables
+                    .last()
+                    .or_else(|| body.background.last())
+                    .map(|s| s.end)
+            });
         let agent = attr(attrs, "ttm:agent");
         if lead_voice.is_none() {
             lead_voice.clone_from(&agent);
@@ -137,7 +184,6 @@ pub fn parse_ttml(text: &str) -> Vec<LyricLine> {
         // `v1000` is Apple's id for "everyone", which stays on the lead side.
         let opposite = agent.is_some_and(|a| a != "v1000" && lead_voice.as_ref() != Some(&a));
 
-        let body = parse_body(&token, &caps[2]);
         let lead = clean_lines(&body.lead_text);
         let text = if lead.is_empty() {
             clean_lines(&body.background_text)
@@ -321,6 +367,22 @@ mod tests {
         assert_eq!(lines[0].background[0].text, "(oh)");
         assert!(!lines[0].opposite);
         assert!(lines[1].opposite);
+    }
+
+    #[test]
+    fn lrc_handles_repeated_stamps_and_offset() {
+        let lines = parse_lrc("[offset:500]\n[00:10.00][00:02.00]chorus\n[00:05.00]verse\n");
+        let seen: Vec<_> = lines.iter().map(|l| (l.begin, l.text.as_str())).collect();
+        assert_eq!(seen, [(1.5, "chorus"), (4.5, "verse"), (9.5, "chorus")]);
+    }
+
+    #[test]
+    fn ttml_line_without_begin_starts_with_its_first_word() {
+        let lines = parse_ttml(
+            r#"<p><span begin='12.5' end='13'>Hi</span> <span begin='13' end='14'>there</span></p>"#,
+        );
+        assert_eq!(lines[0].begin, 12.5);
+        assert_eq!(lines[0].end, Some(14.0));
     }
 
     #[test]

@@ -718,6 +718,12 @@ impl AppleClient {
         }
     }
 
+    /// The line-by-line variant only, for when the word-by-word document cannot
+    /// be read.
+    pub async fn line_lyrics(&self, song_id: &str) -> Result<LyricsBody> {
+        absent_as_empty(self.lyrics_from("lyrics", song_id).await)
+    }
+
     async fn lyrics_from(&self, kind: &str, song_id: &str) -> Result<LyricsBody> {
         let sf = self.config.storefront.0.clone();
         // Lyrics are part of the subscription: without the account token Apple

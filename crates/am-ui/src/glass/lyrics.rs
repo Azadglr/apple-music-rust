@@ -5,6 +5,9 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use am_applemusic::lyrics::{active_line, LyricLine, Syllable};
+
+/// Typical delay between the engine's position and what is audible.
+const OUTPUT_LATENCY_S: f64 = 0.08;
 use rust_glass::paint::Feather;
 use rust_glass::prelude::*;
 use rust_glass::text::TextLayout;
@@ -408,7 +411,10 @@ impl GlassApp {
             _ => Instant::now(),
         };
         self.lyrics_view.clock = Some((reported, seen));
-        reported as f64 / 1000.0 + seen.elapsed().as_secs_f64().min(1.0)
+        // The engine counts frames handed to the device; the sound leaves the
+        // speakers a buffer later. Without this the words run ahead of the voice.
+        (reported as f64 / 1000.0 + seen.elapsed().as_secs_f64().min(1.0) - OUTPUT_LATENCY_S)
+            .max(0.0)
     }
 
     fn lyrics_lines(&mut self, ui: &mut Ui, app: &App, view: Rect) {
@@ -437,7 +443,7 @@ impl GlassApp {
         let position = self.lyrics_position(app);
         // Plain lyrics carry no times: they are read and scrolled by hand.
         let plain = lines.iter().all(|line| line.begin == 0.0);
-        let current = active_line(lines, position + 0.05).filter(|_| !plain);
+        let current = active_line(lines, position).filter(|_| !plain);
         if self.lyrics_view.song != lines[0].text {
             self.lyrics_view.song.clone_from(&lines[0].text);
             self.lyrics_view.manual = None;

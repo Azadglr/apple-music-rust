@@ -817,8 +817,17 @@ impl Catalog {
         song_id: &str,
     ) -> Result<Vec<am_applemusic::lyrics::LyricLine>, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
-        let body = apple.lyrics(song_id).await?;
-        if let Some(ttml) = body.ttml {
+        let mut body = apple.lyrics(song_id).await?;
+        if let Some(ttml) = body.ttml.take() {
+            let lines = am_applemusic::lyrics::parse_ttml(&ttml);
+            if !lines.is_empty() {
+                return Ok(lines);
+            }
+            // The word-by-word document was unreadable: use the line-by-line one.
+            tracing::warn!(song_id, "TTML dei testi senza righe; uso i testi a righe");
+            body = apple.line_lyrics(song_id).await?;
+        }
+        if let Some(ttml) = body.ttml.take() {
             let lines = am_applemusic::lyrics::parse_ttml(&ttml);
             if !lines.is_empty() {
                 return Ok(lines);
