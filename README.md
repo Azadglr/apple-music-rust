@@ -37,7 +37,7 @@ libreria locale, upload di brani custom e sincronizzazione con i servizi Apple.
 - Il solo cookie `media-user-token` può bastare per alcune letture del catalogo, ma non
   per tutto il percorso FairPlay: il login Store completo è necessario per la
   riproduzione e per i flussi cloud che lo richiedono.
-- Non è presente un download offline persistente dei brani Apple.
+- I download offline persistenti dei brani Apple sono implementati con registro locale, dimensione, eliminazione e progress; la riproduzione offline e i download di playlist vanno ritestati sul sistema di destinazione.
 - Atmos viene riconosciuto e selezionato come resa, non decodificato in multicanale.
 - I backend di media-session di sistema (MPRIS/SMTC) non sono completati.
 - Le API private e i protocolli osservati possono cambiare senza preavviso.
@@ -383,7 +383,7 @@ documentato è `https://api.music.apple.com`.
 | Preferiti/valutazione | `/v1/me/ratings/songs` e `/v1/me/ratings/songs/{id}` |
 | Recenti/raccomandazioni | `/v1/me/recent/played`, `/v1/me/recommendations` |
 | Testi | `/v1/catalog/{storefront}/songs/{id}/syllable-lyrics` oppure `/lyrics` |
-| Stazioni | `/v1/me/stations/next-tracks/{id}` |
+| Stazioni | `GET /v1/catalog/{storefront}/stations/{id}` per **Crea stazione**; `/v1/me/stations/next-tracks/{id}` per i brani; `/v1/me/recent/radio-stations` per la cronologia radio |
 
 Le risposte sono incartate in `data`/`results`; la paginazione usa i campi `next`,
 `offset` o `cursor`. I tipi `songs` e `library-songs` non vanno confusi: i brani custom
@@ -542,6 +542,8 @@ Endpoint utilizzati:
 ```text
 POST /update
 POST /databases/1/containers
+POST /databases/1/containers/{miid}/items
+POST /databases/1/items
 POST /databases/1/pins
 POST /databases/1/edit
 ```
@@ -566,6 +568,49 @@ Per ogni append e per ogni move va generato un **nuovo UUID** per `ajlp`: riusar
 `positionUUID` dello snapshot può produrre una risposta di successo senza effetto.
 Per move in cima si usa `ajpt=1`; per move dopo un altro pin si usa `ajli` con il
 location UUID del pin precedente. Dopo la scrittura il client rilegge lo snapshot DAAP.
+
+### Stazioni MusicKit
+
+- Il comando **Crea stazione** segue l'azione del web originale: per un brano
+  catalogo usa l'ID deterministico `ra.<id catalogo>` e legge
+  `GET /v1/catalog/{storefront}/stations/{id}`. Non usa
+  `/v1/me/stations/continuous`, che serve invece all'autoplay della coda, e non
+  aggiunge il brano alla libreria.
+- La risorsa Apple fornisce nome, artwork e `playParams.stationHash`. La
+  riproduzione usa `/v1/me/stations/next-tracks/{id}` e registra il container
+  radio con `station-id`, `station-personalized-id`, `station-hash` e
+  `radio-adam-id`; il refresh della shelf recente aggiorna Home/Radio →
+  **Ascoltati di recente**, dove la stazione è visibile anche dagli altri client.
+- Il vecchio flusso DAAP sotto resta disponibile per le stazioni Genius già
+  presenti e per la compatibilità; non è il percorso del comando **Crea stazione**.
+
+### Stazioni Genius DAAP (compatibilità)
+
+- La creazione DAAP usa `AddPlaylists` (`meba`) con `mikd=1`, tracker `mlcl/mlit`,
+  `aePK=3`, `aePD`, `aeGS/miid` e `mida` vuota per gli item espliciti.
+- Il seed deve essere un brano della libreria Apple: il client risolve un ID
+  catalogo nel corrispondente `i.*` con letture esistenti, poi usa il `miid`
+  numerico. Non aggiunge automaticamente il brano alla libreria.
+- `aePD` è un binary plist con `isDefaultSmartPlaylist`, `smartInfo` di 112 byte
+  e `geniusSeedTrackIDs`. I tag `aePs`/`aePr` sono distinti da `aepd` (minuscolo)
+  e da `aePD` (maiuscolo); il builder usa i valori del blocco nativo azzerato
+  (`aePs=8`, `aePr=0`).
+- L'eliminazione usa `DeletePlaylists` (`mebr`) con `mikd=1` e gli ID cloud
+  `miid` piatti in `mida`; la UI controlla `aePK=3` prima di eliminare.
+- La lettura delle stazioni usa `/databases/1/containers/{miid}/items` (root
+  `apso`, solo ID `miid`) e `/databases/1/items` (root `adbs`, metadati e mapping
+  `ulid`/`miid`). Il server ignora offset/limit su questi endpoint: gli ID sono
+  cache shared nel `Catalog` e paginati localmente a 10. Alla fine viene chiesto
+  un refresh; se il server restituisce lo stesso elenco, il client ruota sulla
+  cache invece di fermarsi o ripetere richieste vuote, mentre un elenco nuovo
+  riparte dalla nuova generazione. Un refresh vuoto conserva l'ultimo elenco
+  utilizzabile.
+- I brani DAAP mantengono `ulid` `i.*` e usano il resolver webPlayback già
+  presente. La creazione e la delete sono state validate live con cleanup; il
+  comportamento di continuazione con un elenco Genius invariato va ancora
+  validato sul client di destinazione. `NewGeniusPlaylist` nativo (`0x3f5`) resta
+  uno stub e il comando originale `Create Station` MusicKit `ra.*` non va confuso
+  con questo flusso.
 
 ### Artwork, testi e emoji
 

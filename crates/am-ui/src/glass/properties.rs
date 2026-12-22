@@ -1,9 +1,9 @@
 //! The Properties window of a track: six sections in a rounded glass panel.
 //!
 //! The tags of a song of Apple Music cannot be changed (Apple has no call for
-//! it) and those of a file of this computer are changed with the form of the
-//! library, so both are shown here. What the tags have no place for is edited
-//! here and kept on this computer.
+//! it), and those of a file of this computer are changed with the form of the
+//! library. Details are editable here as explicit local overrides in
+//! `TrackProps`; they do not rewrite either kind of audio tag.
 
 use am_core::Track;
 use rust_glass::prelude::*;
@@ -78,8 +78,10 @@ impl GlassApp {
                     .as_ref()
                     .filter(|data| data.track.id == window.track.id)
                 {
+                    let mut data = data.clone();
+                    data.props.ensure_details(&data.track, data.local.as_ref());
                     window.props = data.props.clone();
-                    window.data = Some(data.clone());
+                    window.data = Some(data);
                     self.send(Message::PropertiesTaken);
                 }
             }
@@ -106,7 +108,7 @@ impl GlassApp {
                 .height(BODY_HEIGHT)
                 .show(ui, |ui| match window.tab {
                     0 => editing |= details(ui, &data, &mut window.props, dark),
-                    1 => artwork(ui, &data, &app),
+                    1 => editing |= artwork(ui, &data, &mut window.props, &app, self),
                     2 => editing |= lyrics(ui, &mut window.props, &app, &window.track),
                     3 => editing |= options(ui, &mut window.props),
                     4 => editing |= sorting(ui, &data, &mut window.props),
@@ -151,6 +153,19 @@ fn field(ui: &mut Ui, label: &str, value: &mut String) -> bool {
     response.focused
 }
 
+/// An editable Detail field with the original value as a hint. The original is
+/// repeated only when the local value differs, keeping the form compact.
+fn detail_field(ui: &mut Ui, label: &str, value: &mut String, original: &str) -> bool {
+    ui.secondary(label);
+    let hint = if original.is_empty() { label } else { original };
+    let response = ui.add(TextEdit::new(value).hint(hint).width(540.0));
+    if value.as_str() != original && !original.is_empty() {
+        ui.secondary(&format!("Originale: {original}"));
+    }
+    ui.space(spacing::XS);
+    response.focused
+}
+
 fn info(ui: &mut Ui, label: &str, value: &str) {
     ui.horizontal(|ui| {
         ui.secondary(&format!("{label}:"));
@@ -161,58 +176,64 @@ fn info(ui: &mut Ui, label: &str, value: &str) {
 fn details(ui: &mut Ui, data: &PropertiesData, props: &mut TrackProps, _dark: bool) -> bool {
     let track = &data.track;
     let local = data.local.as_ref();
+    props.ensure_details(track, local);
+
+    let original_album_artist = local
+        .and_then(|facts| facts.album_artist.as_deref())
+        .unwrap_or("");
+    let original_composer = local
+        .and_then(|facts| facts.composer.as_deref())
+        .unwrap_or("");
+    let original_genre = local
+        .and_then(|facts| facts.genre.as_deref())
+        .or(track.info.genre.as_deref())
+        .unwrap_or("");
+    let original_year = local
+        .and_then(|facts| facts.year)
+        .map(|year| year.to_string())
+        .unwrap_or_default();
+    let original_track = track
+        .track_number
+        .map(|number| number.to_string())
+        .unwrap_or_default();
+    let original_disc = track
+        .disc_number
+        .map(|number| number.to_string())
+        .unwrap_or_default();
+    let original_comment = local
+        .and_then(|facts| facts.comment.as_deref())
+        .unwrap_or("");
+
     ui.checkbox(&mut props.use_work_movement, "Usa opera e movimento");
     ui.space(spacing::SM);
-    // These tags are read here: a file of this computer changes them with
-    // "Modifica tag del file", a song of Apple cannot be changed.
-    info(ui, "Titolo", &track.title);
-    info(ui, "Album", &track.album);
+    let mut focused = detail_field(ui, "Titolo", &mut props.title, &track.title);
+    focused |= detail_field(ui, "Album", &mut props.album, &track.album);
     ui.checkbox(&mut props.compilation, "L'album è una compilation");
-    info(ui, "Artista", &track.artist);
-    info(
+    focused |= detail_field(ui, "Artista", &mut props.artist, &track.artist);
+    focused |= detail_field(
         ui,
         "Artista dell'album",
-        local.and_then(|l| l.album_artist.as_deref()).unwrap_or(""),
+        &mut props.album_artist,
+        original_album_artist,
     );
-    info(
-        ui,
-        "Compositore",
-        local.and_then(|l| l.composer.as_deref()).unwrap_or(""),
-    );
+    focused |= detail_field(ui, "Compositore", &mut props.composer, original_composer);
     ui.checkbox(
         &mut props.show_composer_everywhere,
         "Mostra il compositore in tutte le viste",
     );
-    let mut focused = field(ui, "Raggruppamento", &mut props.grouping);
-    info(
+    focused |= field(ui, "Raggruppamento", &mut props.grouping);
+    focused |= detail_field(ui, "Genere", &mut props.genre, original_genre);
+    focused |= detail_field(ui, "Anno", &mut props.year, &original_year);
+    focused |= detail_field(
         ui,
-        "Genere",
-        &local
-            .and_then(|l| l.genre.clone())
-            .or_else(|| track.info.genre.clone())
-            .unwrap_or_default(),
+        "Numero traccia",
+        &mut props.track_number,
+        &original_track,
     );
-    info(
-        ui,
-        "Anno",
-        &local
-            .and_then(|l| l.year)
-            .map(|y| y.to_string())
-            .unwrap_or_default(),
-    );
-    info(
-        ui,
-        "Traccia",
-        &track
-            .track_number
-            .map(|n| n.to_string())
-            .unwrap_or_default(),
-    );
-    info(
-        ui,
-        "Disco",
-        &track.disc_number.map(|n| n.to_string()).unwrap_or_default(),
-    );
+    focused |= detail_field(ui, "Totale tracce", &mut props.track_total, "");
+    focused |= detail_field(ui, "Numero disco", &mut props.disc_number, &original_disc);
+    focused |= detail_field(ui, "Totale dischi", &mut props.disc_total, "");
+
     ui.secondary("Valutazione (stelle)");
     let mut stars = props.rating as usize;
     if ui
@@ -232,33 +253,99 @@ fn details(ui: &mut Ui, data: &PropertiesData, props: &mut TrackProps, _dark: bo
         "Riproduzioni",
         &format!("{}{last} (cronologia di questo computer)", data.plays),
     );
-    ui.secondary("Commento");
-    let mut comment = local.and_then(|l| l.comment.clone()).unwrap_or_default();
-    let response = ui.add(
-        TextEdit::new(&mut comment)
-            .hint("Si modifica con «Modifica tag del file»")
-            .width(540.0),
+    focused |= detail_field(ui, "Commento", &mut props.comment, original_comment);
+    ui.secondary(
+        "I dettagli modificati sono override locali: non cambiano i tag del file né Apple Music.",
     );
-    focused |= response.focused;
     focused
 }
 
-fn artwork(ui: &mut Ui, data: &PropertiesData, _app: &App) {
+fn artwork(
+    ui: &mut Ui,
+    data: &PropertiesData,
+    props: &mut TrackProps,
+    app: &App,
+    glass: &GlassApp,
+) -> bool {
+    props.ensure_details(&data.track, data.local.as_ref());
+    let original_path = data
+        .local
+        .as_ref()
+        .and_then(|facts| facts.cover.clone())
+        .or_else(|| {
+            data.track.artwork.as_ref().and_then(|artwork| {
+                artwork
+                    .url_template
+                    .strip_prefix("file:")
+                    .map(str::to_string)
+            })
+        })
+        .unwrap_or_default();
+    let custom_path = props.artwork_path.trim().to_string();
+    let custom_artwork = local_artwork(&custom_path);
+    let original_artwork = data
+        .track
+        .artwork
+        .clone()
+        .or_else(|| local_artwork(&original_path));
+    let preview = custom_artwork.as_ref().or(original_artwork.as_ref());
+    let image = glass.large_artwork(preview);
+    let area = ui.allocate_response(vec2(160.0, 160.0), Sense::Hover);
+    widgets::cover(ui, area.rect, image, 12.0, app.dark);
+    ui.space(spacing::SM);
+
     ui.secondary("Copertina del brano");
-    let source = if data.local.is_some() {
-        "La copertina di un file di questo computer si cambia con «Modifica tag del file» nel menu del brano."
+    let focused = detail_field(
+        ui,
+        "Percorso immagine locale",
+        &mut props.artwork_path,
+        &original_path,
+    );
+    if !custom_path.is_empty() && ui.button("Ripristina copertina originale").clicked() {
+        props.artwork_path.clear();
+    }
+    let source = if custom_path.is_empty() && data.local.is_none() {
+        "La copertina Apple Music viene dal catalogo: Apple non offre una chiamata per cambiarla."
+    } else if custom_path.is_empty() {
+        "Nessun override locale: uso la copertina del file o del catalogo."
     } else {
-        "La copertina di un brano di Apple Music viene dal catalogo e non si può cambiare: Apple non offre una chiamata per farlo."
+        "Override locale salvato in TrackProps: il file audio e Apple Music non vengono modificati."
     };
     ui.label(source);
+    focused
+}
+
+/// Builds the same `file:` artwork URL used by the local catalog. The existing
+/// artwork loader reads this path; no new network or server endpoint is needed.
+fn local_artwork(path: &str) -> Option<am_core::Artwork> {
+    let path = path.trim();
+    if path.is_empty() || path == "file:" {
+        return None;
+    }
+    let url_template = if path.starts_with("file:") {
+        path.to_string()
+    } else {
+        format!("file:{path}")
+    };
+    Some(am_core::Artwork {
+        url_template,
+        width: None,
+        height: None,
+    })
 }
 
 fn lyrics(ui: &mut Ui, props: &mut TrackProps, app: &App, track: &Track) -> bool {
-    ui.secondary("Testo (sostituisce quello di Apple su questo computer)");
-    if props.lyrics.is_empty()
-        && app.now_playing().is_some_and(|now| now.id == track.id)
-        && !app.lyrics().is_empty()
-    {
+    let is_current = app.now_playing().is_some_and(|now| now.id == track.id);
+    let has_own = !props.lyrics.trim().is_empty();
+    let source = if has_own {
+        "Testo locale salvato: sostituisce quello di Apple solo su questo computer."
+    } else if is_current && !app.lyrics().is_empty() {
+        "Testi di Apple Music: nessun override locale."
+    } else {
+        "Nessun testo locale; puoi scriverne uno qui."
+    };
+    ui.secondary(source);
+    if !has_own && is_current && !app.lyrics().is_empty() {
         // The lyrics now shown are offered as the text to edit.
         if ui.button("Parti dal testo attuale").clicked() {
             props.lyrics = app
@@ -275,7 +362,14 @@ fn lyrics(ui: &mut Ui, props: &mut TrackProps, app: &App, track: &Track) -> bool
             .rows(12)
             .width(540.0),
     );
-    response.focused
+    let focused = response.focused;
+    if has_own && ui.button("Elimina testo locale").clicked() {
+        props.lyrics.clear();
+    }
+    ui.secondary(
+        "Senza timing Apple, le righe locali sono distribuite approssimativamente sul brano.",
+    );
+    focused
 }
 
 fn options(ui: &mut Ui, props: &mut TrackProps) -> bool {
@@ -290,6 +384,15 @@ fn options(ui: &mut Ui, props: &mut TrackProps) -> bool {
     ui.checkbox(&mut props.stop_on, "Fine");
     if props.stop_on {
         focused |= field(ui, "Fine (m:ss)", &mut props.stop);
+    }
+    if !props.start_on && !props.start.is_empty() {
+        info(ui, "Inizio salvato (disattivato)", &props.start);
+    }
+    if !props.stop_on && !props.stop.is_empty() {
+        info(ui, "Fine salvata (disattivata)", &props.stop);
+    }
+    if let Err(error) = props.validate_options() {
+        ui.secondary(&format!("Controllo: {error}"));
     }
     ui.checkbox(
         &mut props.remember_position,
@@ -347,6 +450,14 @@ fn sorting(ui: &mut Ui, data: &PropertiesData, props: &mut TrackProps) -> bool {
             .unwrap_or(""),
     );
     focused |= field(ui, "Ordina compositore come", &mut props.sort_composer);
+    if ui.button("Ripristina ordinamento").clicked() {
+        props.sort_title.clear();
+        props.sort_album.clear();
+        props.sort_artist.clear();
+        props.sort_album_artist.clear();
+        props.sort_composer.clear();
+    }
+    ui.secondary("Gli ordinamenti personalizzati sono salvati solo in questo computer.");
     focused
 }
 
@@ -360,6 +471,7 @@ fn file_info(ui: &mut Ui, data: &PropertiesData) {
         "File audio Apple Music"
     };
     info(ui, "Tipo", kind);
+    info(ui, "Identificativo", &track.id.0);
     let formats: Vec<String> = track
         .qualities
         .iter()
@@ -411,7 +523,32 @@ fn file_info(ui: &mut Ui, data: &PropertiesData) {
         },
     );
     info(ui, "Posizione", local.map_or("Cloud", |l| l.path.as_str()));
-    info(ui, "Data di modifica", "");
-    info(ui, "Data di aggiunta", "");
-    info(ui, "Copyright", "");
+    let file_state = match local {
+        Some(facts) if facts.file_exists => "File presente sul disco",
+        Some(_) => "File non trovato sul disco",
+        None => "Non applicabile: brano Apple Music in streaming",
+    };
+    info(ui, "Stato file", file_state);
+    let unavailable = if local.is_some() {
+        "Non esposta dalle API locali"
+    } else {
+        "Non disponibile per Apple Music"
+    };
+    info(ui, "Data di modifica", unavailable);
+    info(ui, "Data di aggiunta", unavailable);
+    info(ui, "Copyright", unavailable);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_artwork;
+
+    #[test]
+    fn local_artwork_uses_the_existing_file_url_convention() {
+        let artwork = local_artwork("C:/covers/custom.png").expect("local artwork");
+        assert_eq!(artwork.url_template, "file:C:/covers/custom.png");
+        let already_prefixed = local_artwork("file:/covers/custom.png").expect("file URL");
+        assert_eq!(already_prefixed.url_template, "file:/covers/custom.png");
+        assert!(local_artwork("  ").is_none());
+    }
 }

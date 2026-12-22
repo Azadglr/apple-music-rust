@@ -21,7 +21,9 @@ use std::time::Duration;
 
 use am_core::Storefront;
 use parking_lot::RwLock;
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, COOKIE, ORIGIN, USER_AGENT};
+use reqwest::header::{
+    HeaderMap, HeaderValue, ACCEPT, AUTHORIZATION, CONTENT_TYPE, COOKIE, ORIGIN, USER_AGENT,
+};
 use reqwest::{Client, Method, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
@@ -633,6 +635,63 @@ impl AppleClient {
         .await
     }
 
+    /// Publishes a MusicKit play-activity descriptor.
+    ///
+    /// This is a telemetry write, not the unverified `/v1/me/recent/played`
+    /// read endpoint. The descriptor is built by [`crate::activity`], while
+    /// authentication stays in the explicit MusicKit headers. A 401 refreshes
+    /// the developer token once; telemetry is never retried blindly on 5xx.
+    pub async fn send_play_activity(&self, body: serde_json::Value) -> Result<()> {
+        self.send_play_activity_to(crate::activity::ACTIVITY_URL, body)
+            .await
+    }
+
+    async fn send_play_activity_to(&self, url: &str, body: serde_json::Value) -> Result<()> {
+        let mut attempt = 0u32;
+        loop {
+            attempt += 1;
+            let creds = self.creds.read().clone();
+            let user = creds.user_token.as_deref().ok_or(AppleError::NoUserToken)?;
+            let bearer = format!("Bearer {}", creds.developer_token);
+            let mut headers = HeaderMap::new();
+            headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            headers.insert(ORIGIN, HeaderValue::from_static(auth::WEB_ORIGIN));
+            headers.insert(USER_AGENT, HeaderValue::from_static(BROWSER_AGENT));
+            headers.insert(
+                AUTHORIZATION,
+                HeaderValue::from_str(&bearer).map_err(|e| AppleError::KeySource(e.to_string()))?,
+            );
+            headers.insert(
+                "media-user-token",
+                HeaderValue::from_str(user).map_err(|e| AppleError::KeySource(e.to_string()))?,
+            );
+
+            let response = self
+                .http
+                .post(url)
+                .headers(headers)
+                .json(&body)
+                .send()
+                .await?;
+            let status = response.status();
+            if status.is_success() {
+                return Ok(());
+            }
+            if status == StatusCode::UNAUTHORIZED && attempt == 1 {
+                self.sign_in().await?;
+                continue;
+            }
+            // Telemetry responses can contain account-related diagnostics;
+            // keep them out of logs and errors. The status is sufficient for
+            // the best-effort recent-played writer.
+            return Err(AppleError::Rejected {
+                status: status.as_u16(),
+                body: String::new(),
+            });
+        }
+    }
+
     // -- account ---------------------------------------------------------
 
     /// Library songs, page by page.
@@ -649,6 +708,14 @@ impl AppleClient {
             None,
         )
         .await
+    }
+
+    /// Risolve un ID catalogho nel corrispondente brano della libreria (`i.*`).
+    ///
+    /// Usa il mapping appreso dalle risposte library già lette; se serve, legge
+    /// le pagine della libreria. Restituisce `None` quando il brano non è presente.
+    pub async fn library_id_for_catalog(&self, catalog_id: &str) -> Option<String> {
+        crate::webplay::library_id(self, catalog_id).await
     }
 
     pub async fn add_library_song(&self, id: &str) -> Result<serde_json::Value> {
@@ -679,7 +746,12 @@ impl AppleClient {
 
     /// Favourite / unfavourite a song.
     pub async fn set_favourite(&self, song_id: &str, favourite: bool) -> Result<()> {
-        let path = format!("/v1/me/ratings/songs/{song_id}");
+        let kind = if song_id.starts_with("i.") {
+            "library-songs"
+        } else {
+            "songs"
+        };
+        let path = format!("/v1/me/ratings/{kind}/{song_id}");
         let method = if favourite {
             Method::PUT
         } else {
@@ -692,14 +764,36 @@ impl AppleClient {
     /// Ratings for a batch of song ids. Apple does not expose a separate
     /// favourites listing: a positive rating is the favourite state.
     pub async fn song_ratings(&self, ids: &[String]) -> Result<serde_json::Value> {
-        self.request(
-            Method::GET,
-            "/v1/me/ratings/songs",
-            &[("ids", ids.join(","))],
-            true,
-            None,
-        )
-        .await
+        let (catalog, library): (Vec<String>, Vec<String>) = ids
+            .iter()
+            .cloned()
+            .partition(|id| !id.starts_with("i."));
+        let mut data = Vec::new();
+        if !catalog.is_empty() {
+            let response: serde_json::Value = self
+                .request(
+                    Method::GET,
+                    "/v1/me/ratings/songs",
+                    &[("ids", catalog.join(","))],
+                    true,
+                    None,
+                )
+                .await?;
+            data.extend(response["data"].as_array().into_iter().flatten().cloned());
+        }
+        if !library.is_empty() {
+            let response: serde_json::Value = self
+                .request(
+                    Method::GET,
+                    "/v1/me/ratings/library-songs",
+                    &[("ids", library.join(","))],
+                    true,
+                    None,
+                )
+                .await?;
+            data.extend(response["data"].as_array().into_iter().flatten().cloned());
+        }
+        Ok(serde_json::json!({ "data": data }))
     }
 
     /// Favourites listing.
@@ -1045,6 +1139,56 @@ mod tests {
             .playlist_track_page("/t?offset=100", true)
             .await
             .expect("page after retry");
+    }
+
+    #[tokio::test]
+    async fn play_activity_uses_musickit_headers_and_json_envelope() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server");
+        let address = listener.local_addr().expect("server address");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("connection");
+            let mut buffer = [0u8; 8192];
+            let read = socket.read(&mut buffer).await.expect("request");
+            let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+            socket
+                .write_all(
+                    b"HTTP/1.1 204 No Content
+Content-Length: 0
+Connection: close
+
+"
+                )
+                .await
+                .expect("response");
+            request
+        });
+        let client = AppleClient::new(ClientConfig {
+            host: format!("http://{address}"),
+            timeout: Duration::from_secs(2),
+            ..ClientConfig::default()
+        })
+        .expect("client");
+        client.set_credentials(Credentials::new("developer"));
+        client.set_user_token("user");
+        let body = serde_json::json!({
+            "client_id": "JSCLIENT",
+            "event_type": "JSPLAY",
+            "data": [{"event-type": 1, "ids": {"subscription-adam-id": "123"}}]
+        });
+        client
+            .send_play_activity_to(&format!("http://{address}/play"), body)
+            .await
+            .expect("activity");
+        let request = server.await.expect("server task");
+        assert!(request.starts_with("POST /play "));
+        assert!(request.to_ascii_lowercase().contains("authorization: bearer developer"));
+        assert!(request.to_ascii_lowercase().contains("media-user-token: user"));
+        assert!(request.to_ascii_lowercase().contains("content-type: application/json"));
+        assert!(request.contains("\"event-type\":1"));
     }
 
     #[tokio::test]

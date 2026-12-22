@@ -48,6 +48,12 @@ pub struct SongAttributes {
 #[serde(default)]
 pub struct SongRelationships {
     pub catalog: ResourceList<SongResource>,
+    /// Album relationships returned by catalog and library song responses.
+    /// Apple uses both spellings in different API versions.
+    #[serde(default)]
+    pub albums: ResourceList<AlbumResource>,
+    #[serde(default)]
+    pub album: ResourceList<AlbumResource>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -332,12 +338,19 @@ impl SongResource {
     /// the manifest, not here.
     pub fn to_track(&self) -> Track {
         let a = &self.attributes;
+        let album_id = self
+            .relationships
+            .albums
+            .data
+            .first()
+            .or_else(|| self.relationships.album.data.first())
+            .map(|album| Id::new(album.id.clone()));
         Track {
             id: Id::new(self.playback_id()),
             title: a.name.clone(),
             artist: a.artist_name.clone(),
             album: a.album_name.clone(),
-            album_id: None,
+            album_id,
             artist_id: None,
             artwork: a.artwork.as_ref().map(ArtworkUrl::to_artwork),
             duration_ms: a.duration_in_millis,
@@ -474,6 +487,21 @@ mod tests {
             .expect("urls")
             .enhanced_hls
             .is_some());
+    }
+
+    #[test]
+    fn song_album_relationship_is_preserved_for_recent_played() {
+        let res: SongResource = serde_json::from_str(
+            r#"{
+              "id": "123",
+              "attributes": {"name": "Song"},
+              "relationships": {
+                "albums": {"data": [{"id": "456", "type": "albums"}]}
+              }
+            }"#,
+        )
+        .expect("song with album");
+        assert_eq!(res.to_track().album_id.map(|id| id.0), Some("456".into()));
     }
 
     #[test]

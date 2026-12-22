@@ -147,7 +147,7 @@ impl GlassApp {
                 3 => self.author_choices(ui, menu, face_id, track, app),
                 _ => ScrollArea::new()
                     .id("track-menu")
-                    .height(limit.min(MAIN_MENU_HEIGHT))
+                    .max_height(limit.min(MAIN_MENU_HEIGHT))
                     .show(ui, |ui| self.track_actions(ui, menu, face_id, track, app)),
             }
         });
@@ -184,6 +184,24 @@ impl GlassApp {
                 close(ui);
             }
         }
+        if !am_catalog::is_local(&track.id.0) {
+            if app.is_downloaded(&track.id.0) {
+                if ui
+                    .add(MenuItem::new("Rimuovi download").icon(Icon::Download))
+                    .clicked()
+                {
+                    self.send(Message::RemoveDownload(track.id.0.clone()));
+                    close(ui);
+                }
+            } else if app.download_pending(&track.id.0) {
+                ui.add_enabled(false, |ui| {
+                    ui.add(MenuItem::new("Scaricamento…").icon(Icon::Download));
+                });
+            } else if ui.add(MenuItem::new("Scarica").icon(Icon::Download)).clicked() {
+                self.send(Message::DownloadTrack(Box::new(track.clone())));
+                close(ui);
+            }
+        }
         if ui
             .add(
                 MenuItem::new("Aggiungi a playlist")
@@ -195,11 +213,18 @@ impl GlassApp {
             ui.ctx.set(face_id, 1u8);
             ui.ctx.request_repaint();
         }
-        let this_playing = app.now_playing().is_some_and(|now| now.id == track.id)
-            && app.transport_state() == am_audio::Transport::Playing;
-        if this_playing {
-            if ui.add(MenuItem::new("Ferma").icon(Icon::Pause)).clicked() {
-                self.send(Message::Pause);
+        let current = app.now_playing().is_some_and(|now| now.id == track.id);
+        if current {
+            let playing = app.transport_state() == am_audio::Transport::Playing;
+            let (label, icon) = if playing {
+                ("Ferma", Icon::Pause)
+            } else {
+                ("Riproduci", Icon::Play)
+            };
+            if ui.add(MenuItem::new(label).icon(icon)).clicked() {
+                // TogglePlay resume a paused current track instead of
+                // restarting it from zero through PlayTrack.
+                self.send(Message::TogglePlay);
                 close(ui);
             }
         } else if ui
@@ -233,12 +258,12 @@ impl GlassApp {
             self.send(Message::QueueRemove(track.id.0.clone()));
             close(ui);
         }
-        if catalog_song
+        if (catalog_song || local_row.is_some())
             && ui
                 .add(MenuItem::new("Crea stazione").icon(Icon::Flash))
                 .clicked()
         {
-            self.send(Message::PlayStation(format!("ra.{}", track.id.0)));
+            self.send(Message::CreateStation(Box::new(track.clone())));
             close(ui);
         }
         let favourite = app.favourite_ids.contains(&track.id.0);
@@ -304,10 +329,15 @@ impl GlassApp {
             });
             close(ui);
         }
-        let album = track.album_id.clone().map(|id| id.0).or_else(|| {
-            (local_row.is_some() && !track.album.is_empty())
-                .then(|| format!("local:{}", track.album))
-        });
+        let album = track
+            .album_id
+            .clone()
+            .map(|id| id.0)
+            .or_else(|| app.links_for(track).and_then(|links| links.album.clone()))
+            .or_else(|| {
+                (local_row.is_some() && !track.album.is_empty())
+                    .then(|| format!("local:{}", track.album))
+            });
         if let Some(album) = album {
             if ui
                 .add(MenuItem::new("Mostra album").icon(Icon::Music))
@@ -543,12 +573,14 @@ impl GlassApp {
                         let name = widgets::fitted(&playlist.name, 200.0, 17.0);
                         if ui.add(MenuItem::new(&name).icon(Icon::Heart)).clicked() {
                             if local {
-                                // Uploaded songs join the end or the start:
-                                // there is no random place for them yet.
+                                // The upload flow keeps the requested position;
+                                // random is resolved after Apple returns the
+                                // library twin of the uploaded song.
                                 self.send(Message::UploadToCloudThenAdd {
                                     playlist: Some(playlist.id.0.clone()),
                                     track: Box::new(track.clone()),
                                     front: position == 1,
+                                    random: position == 2,
                                 });
                             } else if position == 2 {
                                 self.send(Message::TrackMenu(

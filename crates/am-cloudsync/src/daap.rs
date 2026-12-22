@@ -49,6 +49,12 @@ impl DmapNode {
         Some(u32::from_be_bytes(bytes))
     }
 
+    /// Intero a 16 bit big-endian.
+    pub fn u16(&self) -> Option<u16> {
+        let bytes: [u8; 2] = self.payload.as_slice().try_into().ok()?;
+        Some(u16::from_be_bytes(bytes))
+    }
+
     /// Intero a 64 bit big-endian.
     pub fn u64(&self) -> Option<u64> {
         let bytes: [u8; 8] = self.payload.as_slice().try_into().ok()?;
@@ -90,8 +96,12 @@ fn known_container(tag: &str) -> bool {
             | "agal"
             | "adbs"
             | "aply"
+            | "apso"
             | "ajnr"
             | "ajne"
+            | "mebs"
+            | "meba"
+            | "aeGS"
             | "ajns"
             | "mebr"
             | "mebp"
@@ -103,6 +113,11 @@ fn known_container(tag: &str) -> bool {
             | "ajnm"
             | "ajnd"
             | "ajpn"
+            | "aeBA"
+            | "ajLi"
+            | "aeBR"
+            | "ajLr"
+            | "mdcl"
     )
 }
 
@@ -291,6 +306,25 @@ pub struct PlaylistRef {
     pub persistent_id: u64,
     /// ID della playlist catalogue, se presente (`ajPG`).
     pub catalog_id: Option<String>,
+    /// `aePK`: 1 per una playlist ordinaria, 3 per una stazione Genius.
+    pub kind: u8,
+    /// Seed Genius risoltti nella libreria (`aeGS/miid`).
+    pub genius_seed_cloud_ids: Vec<u32>,
+}
+
+/// Un brano della libreria DAAP, con il mapping necessario ai seed Genius.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DaapTrackRef {
+    /// ID REST/library (`ulid`, per esempio `i.b1JEoQEioxvNL3Q`).
+    pub id: String,
+    pub name: String,
+    pub artist: String,
+    pub album: String,
+    pub duration_ms: Option<u64>,
+    pub disc_number: Option<u32>,
+    pub track_number: Option<u32>,
+    /// ID numerico cloud (`miid`), usato in `aeGS/miid`.
+    pub cloud_id: u32,
 }
 
 /// Un pin letto da `/databases/1/pins`.
@@ -319,6 +353,15 @@ impl DaapSnapshot {
         self.pins
             .iter()
             .find(|pin| pin.cloud_id == playlist.cloud_id)
+    }
+
+    /// una stazione Genius, non una playlist ordinaria con lo stesso nome.
+    pub fn station(&self, id: &str) -> Option<&PlaylistRef> {
+        self.playlist(id).filter(|playlist| playlist.kind == 3)
+    }
+
+    pub fn stations(&self) -> impl Iterator<Item = &PlaylistRef> {
+        self.playlists.iter().filter(|playlist| playlist.kind == 3)
     }
 }
 
@@ -447,15 +490,92 @@ fn parse_playlists(root: &DmapNode) -> Result<Vec<PlaylistRef>, CloudSyncError> 
             .and_then(DmapNode::u64)
             .unwrap_or(cloud_id as u64);
         let catalog_id = item.child("ajPG").map(DmapNode::text);
+        let kind = item
+            .child("aePK")
+            .and_then(|node| {
+                if node.payload.len() == 1 {
+                    Some(node.payload[0])
+                } else {
+                    node.u32().map(|value| value as u8)
+                }
+            })
+            .unwrap_or(0);
+        let genius_seed_cloud_ids = item
+            .child("aeGS")
+            .map(|node| {
+                let children = if node.children.is_empty() && !node.payload.is_empty() {
+                    parse_dmap(&node.payload).unwrap_or_default()
+                } else {
+                    node.children.clone()
+                };
+                children
+                    .iter()
+                    .filter(|child| child.tag == "miid")
+                    .filter_map(DmapNode::u32)
+                    .collect()
+            })
+            .unwrap_or_default();
         playlists.push(PlaylistRef {
             id,
             name,
             cloud_id,
             persistent_id,
             catalog_id,
+            kind,
+            genius_seed_cloud_ids,
         });
     }
     Ok(playlists)
+}
+
+fn parse_library_tracks(root: &DmapNode) -> Result<Vec<DaapTrackRef>, CloudSyncError> {
+    let mut tracks = Vec::new();
+    for item in list_items(root)? {
+        if item
+            .child("mikd")
+            .and_then(|node| node.payload.first().copied())
+            != Some(2)
+        {
+            continue;
+        }
+        let Some(id) = item
+            .child("ulid")
+            .map(DmapNode::text)
+            .filter(|value| !value.is_empty())
+        else {
+            continue;
+        };
+        let Ok(cloud_id) = required_u32(item, "miid") else {
+            continue;
+        };
+        tracks.push(DaapTrackRef {
+            id,
+            name: item.child("minm").map(DmapNode::text).unwrap_or_default(),
+            artist: item.child("asar").map(DmapNode::text).unwrap_or_default(),
+            album: item.child("asal").map(DmapNode::text).unwrap_or_default(),
+            duration_ms: item
+                .child("astm")
+                .and_then(DmapNode::u32)
+                .map(u64::from),
+            disc_number: item
+                .child("asdn")
+                .and_then(DmapNode::u16)
+                .map(u32::from),
+            track_number: item
+                .child("astn")
+                .and_then(DmapNode::u16)
+                .map(u32::from),
+            cloud_id,
+        });
+    }
+    Ok(tracks)
+}
+
+fn parse_station_item_cloud_ids(root: &DmapNode) -> Result<Vec<u32>, CloudSyncError> {
+    Ok(list_items(root)?
+        .into_iter()
+        .filter_map(|item| item.child("miid").and_then(DmapNode::u32))
+        .collect())
 }
 
 fn parse_pins(root: &DmapNode) -> Result<Vec<PinRef>, CloudSyncError> {
@@ -515,6 +635,63 @@ impl DaapClient {
             playlists,
             pins,
         })
+    }
+
+    /// Letti i brani della libreria DAAP con il mapping `ulid`/`miid`.
+    ///
+    /// È una richiesta di sola lettura: i seed Genius usano il `miid` numerico,
+    /// non l'ID catalog (`i.*`) esposto da MusicKit.
+    pub async fn library_tracks(&self) -> Result<Vec<DaapTrackRef>, CloudSyncError> {
+        let bytes = self
+            .post_form(
+                "/databases/1/items",
+                &[
+                    ("session-id", "0".to_string()),
+                    ("revision-number", "1".to_string()),
+                    ("delta", "0".to_string()),
+                    ("type", "music".to_string()),
+                    ("meta", "all".to_string()),
+                ],
+            )
+            .await?;
+        let root = one_root(parse_dmap(&bytes)?, "adbs")?;
+        parse_library_tracks(&root)
+    }
+
+    /// ID cloud di tutti i brani di una playlist/stazione DAAP.
+    ///
+    /// Il server ignora offset/limit su questo endpoint e restituisce l'elenco
+    /// completo `apso`: il caller lo pagina localmente e lo riutilizza in cache.
+    pub async fn station_item_cloud_ids(
+        &self,
+        cloud_id: u32,
+    ) -> Result<Vec<u32>, CloudSyncError> {
+        let path = format!("/databases/1/containers/{cloud_id}/items");
+        let bytes = self
+            .post_form(
+                &path,
+                &[
+                    ("session-id", "0".to_string()),
+                    ("revision-number", "1".to_string()),
+                    ("delta", "0".to_string()),
+                    ("type", "music".to_string()),
+                    ("meta", "all".to_string()),
+                ],
+            )
+            .await?;
+        let nodes = parse_dmap(&bytes)?;
+        let root = nodes
+            .iter()
+            .find(|node| matches!(node.tag.as_str(), "adbs" | "aply" | "apso"))
+            .ok_or_else(|| {
+                let tags = nodes
+                    .iter()
+                    .map(|node| node.tag.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                dmap_error(format!("root items DAAP inattesa: {tags}"))
+            })?;
+        parse_station_item_cloud_ids(root)
     }
 
     /// Revisione corrente della libreria, senza scaricare playlist o pin.
@@ -619,6 +796,123 @@ impl DaapClient {
                 .map(|playlist| playlist.id)
                 .collect(),
         ))
+    }
+
+    /// Richiede gli URL/artwork/lyrics cloud con il body DMAP nativo.
+    ///
+    /// Il metodo usa `POST` e `application/x-dmap-tagged`, come verificato
+    /// staticamente sul client ufficiale. Non esegue upload degli asset.
+    pub async fn cloud_asset_info(
+        &self,
+        database: u32,
+        request_type: CloudAssetRequestType,
+        assets: &[CloudAssetInfo],
+    ) -> Result<CloudAssetInfoResponse, CloudSyncError> {
+        let body = build_cloud_asset_info_body(
+            request_type,
+            assets,
+            upload::now_seconds(),
+        )?;
+        let response = self
+            .post(
+                &request_type.path(database),
+                body,
+                "application/x-dmap-tagged",
+            )
+            .await?;
+        parse_cloud_asset_info_response(request_type, &response)
+    }
+
+    /// Scrive un edit `ChangeTracks` e restituisce la response `mebp`.
+    ///
+    /// La chiamata modifica lo stato dell'account: è deliberatamente separata
+    /// dal probe e va usata solo dopo la validazione offline e l'autorizzazione.
+    pub async fn write_change_tracks_edit(
+        &self,
+        database: u32,
+        edit: &ChangeTracksEdit,
+    ) -> Result<DmapNode, CloudSyncError> {
+        let body = build_change_tracks_edit_body(edit)?;
+        let response = self
+            .post(
+                &format!("/databases/{database}/edit"),
+                body,
+                "application/x-dmap-tagged",
+            )
+            .await?;
+        let root = one_root(parse_dmap(&response)?, "mebp")?;
+        let status = root.find("mstt").and_then(DmapNode::u32).unwrap_or(0);
+        if status != 200 {
+            return Err(CloudSyncError::Unexpected {
+                status: 200,
+                body: format_dmap(&response),
+            });
+        }
+        Ok(root)
+    }
+
+    /// Scrive un edit `AddPlaylists` Genius e verifica la response `mebp`.
+    ///
+    /// La chiamata cambia lo stato dell'account: va usata solo dopo la
+    /// validazione offline e l'autorizzazione esplicita.
+    pub async fn write_add_genius_playlist_edit(
+        &self,
+        database: u32,
+        edit: &AddGeniusPlaylistEdit,
+    ) -> Result<DmapNode, CloudSyncError> {
+        let mut edit = edit.clone();
+        if edit.timestamp.is_none() {
+            edit.timestamp = Some(upload::now_seconds() as u32);
+        }
+        let body = build_add_genius_playlist_edit_body(&edit)?;
+        let response = self
+            .post(
+                &format!("/databases/{database}/edit"),
+                body,
+                "application/x-dmap-tagged",
+            )
+            .await?;
+        let root = one_root(parse_dmap(&response)?, "mebp")?;
+        let status = root.find("mstt").and_then(DmapNode::u32).unwrap_or(0);
+        if status != 200 {
+            return Err(CloudSyncError::Unexpected {
+                status: 200,
+                body: format_dmap(&response),
+            });
+        }
+        Ok(root)
+    }
+
+    /// Scrive un edit `DeletePlaylists` e verifica la response `mebp`.
+    ///
+    /// Come per gli altri edit, la chiamata cambia lo stato dell'account e
+    /// va usata solo dopo la validazione offline e l'autorizzazione.
+    pub async fn write_delete_playlists_edit(
+        &self,
+        database: u32,
+        edit: &DeletePlaylistsEdit,
+    ) -> Result<DmapNode, CloudSyncError> {
+        let mut edit = edit.clone();
+        if edit.timestamp.is_none() {
+            edit.timestamp = Some(upload::now_seconds() as u32);
+        }
+        let body = build_delete_playlists_edit_body(&edit)?;
+        let response = self
+            .post(
+                &format!("/databases/{database}/edit"),
+                body,
+                "application/x-dmap-tagged",
+            )
+            .await?;
+        let root = one_root(parse_dmap(&response)?, "mebp")?;
+        let status = root.find("mstt").and_then(DmapNode::u32).unwrap_or(0);
+        if status != 200 {
+            return Err(CloudSyncError::Unexpected {
+                status: 200,
+                body: format_dmap(&response),
+            });
+        }
+        Ok(root)
     }
 
     /// Scrive una sequenza di edit pin e rilegge lo snapshot.
@@ -755,6 +1049,14 @@ fn dmap_u32(tag: &[u8; 4], value: u32) -> Vec<u8> {
     dmap_element(tag, value.to_be_bytes().to_vec())
 }
 
+fn dmap_u16(tag: &[u8; 4], value: u16) -> Vec<u8> {
+    dmap_element(tag, value.to_be_bytes().to_vec())
+}
+
+fn dmap_u64(tag: &[u8; 4], value: u64) -> Vec<u8> {
+    dmap_element(tag, value.to_be_bytes().to_vec())
+}
+
 fn dmap_byte(tag: &[u8; 4], value: u8) -> Vec<u8> {
     dmap_element(tag, vec![value])
 }
@@ -837,6 +1139,576 @@ pub fn build_pin_edit_body(
             tracker,
         ],
     ))
+}
+
+/// Output di `FUN_14063f834` per un blocco di opzioni smart azzerato.
+///
+/// Il probe è stato eseguito localmente sul serializzatore nativo, senza rete:
+/// produce 112 byte con il solo byte 3 a `1`. Non è una capture di una stazione:
+/// la semantica Genius viene validata separatamente con `aePK`, `aeGS` e seed.
+pub fn native_zero_options_smart_info() -> [u8; 112] {
+    let mut info = [0u8; 112];
+    info[3] = 1;
+    info
+}
+
+/// Una nuova stazione Genius serializzata come edit `AddPlaylists` (`meba`).
+///
+/// I seed sono ID cloud numerici della libreria (`miid`), non ID cataloghi
+/// MusicKit. `smart_info` deve essere un blob di 112 byte prodotto dal
+/// serializzatore nativo; il builder non inventa una semantica per i suoi campi.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddGeniusPlaylistEdit {
+    pub revision: u32,
+    pub session_id: u32,
+    pub timestamp: Option<u32>,
+    pub aj_fa: Option<u8>,
+    pub aj_fl: Option<u8>,
+    pub name: String,
+    pub seed_cloud_ids: Vec<u32>,
+    pub smart_info: [u8; 112],
+    pub is_default_smart_playlist: bool,
+    /// Valori opzionali dei tag nativi `aePs` e `aePr`.
+    pub special_playlist: Option<u8>,
+    pub special_playlist_flags: Option<u8>,
+    /// Item espliciti opzionali in `mida`; una Genius nuova ne usa normalmente zero.
+    pub item_cloud_ids: Vec<u32>,
+}
+
+impl AddGeniusPlaylistEdit {
+    pub fn new(
+        name: impl Into<String>,
+        seed_cloud_ids: Vec<u32>,
+        smart_info: [u8; 112],
+    ) -> Self {
+        Self {
+            revision: 0,
+            session_id: 0,
+            timestamp: None,
+            aj_fa: None,
+            aj_fl: None,
+            name: name.into(),
+            seed_cloud_ids,
+            smart_info,
+            is_default_smart_playlist: false,
+            // Valori del blocco playlist azzerato letto dal writer nativo.
+            special_playlist: Some(8),
+            special_playlist_flags: Some(0),
+            item_cloud_ids: Vec::new(),
+        }
+    }
+}
+
+fn genius_playlist_data(edit: &AddGeniusPlaylistEdit) -> Result<Vec<u8>, CloudSyncError> {
+    let mut dictionary = plist::Dictionary::new();
+    dictionary.insert(
+        "isDefaultSmartPlaylist".to_string(),
+        plist::Value::Boolean(edit.is_default_smart_playlist),
+    );
+    dictionary.insert(
+        "smartInfo".to_string(),
+        plist::Value::Data(edit.smart_info.to_vec()),
+    );
+    dictionary.insert(
+        "geniusSeedTrackIDs".to_string(),
+        plist::Value::Array(
+            edit.seed_cloud_ids
+                .iter()
+                .map(|id| plist::Value::Integer(plist::Integer::from(*id)))
+                .collect(),
+        ),
+    );
+    let mut data = Vec::new();
+    plist::Value::Dictionary(dictionary)
+        .to_writer_binary(&mut data)
+        .map_err(|error| CloudSyncError::Plist(error.to_string()))?;
+    Ok(data)
+}
+
+/// Serializza il body DMAP `meba` di una nuova stazione Genius.
+///
+/// L'ordine segue `CollectNewPlaylistInfo`: `aePK`, `aePs`/`aePr`, `aePD`,
+/// `aeGS` con i seed `miid`, poi `mida` per gli item espliciti (normalmente vuoto).
+pub fn build_add_genius_playlist_edit_body(
+    edit: &AddGeniusPlaylistEdit,
+) -> Result<Vec<u8>, CloudSyncError> {
+    if edit.name.trim().is_empty() {
+        return Err(dmap_error("nome della stazione vuoto"));
+    }
+    if edit.seed_cloud_ids.is_empty() {
+        return Err(dmap_error("nessun seed Genius"));
+    }
+    if edit.seed_cloud_ids.iter().any(|id| *id == 0) {
+        return Err(dmap_error("seed Genius con cloud ID zero"));
+    }
+
+    let mut item = vec![
+        dmap_text(b"minm", &edit.name),
+        dmap_byte(b"aePK", 3),
+    ];
+    if let Some(value) = edit.special_playlist {
+        item.push(dmap_byte(b"aePs", value));
+    }
+    if let Some(value) = edit.special_playlist_flags {
+        item.push(dmap_byte(b"aePr", value));
+    }
+    item.push(dmap_element(b"aePD", genius_playlist_data(edit)?));
+    item.push(dmap_container(
+        b"aeGS",
+        edit
+            .seed_cloud_ids
+            .iter()
+            .map(|id| dmap_u32(b"miid", *id))
+            .collect(),
+    ));
+    item.push(dmap_container(
+        b"mida",
+        edit
+            .item_cloud_ids
+            .iter()
+            .map(|id| dmap_u32(b"miid", *id))
+            .collect(),
+    ));
+
+    let mut envelope = Vec::new();
+    if let Some(timestamp) = edit.timestamp.filter(|value| *value < 0x8000_0000) {
+        envelope.push(dmap_u32(b"mstc", timestamp));
+    }
+    envelope.push(dmap_u32(b"mlid", edit.session_id));
+    envelope.push(dmap_u32(b"musr", edit.revision));
+    for (tag, value) in [(b"ajFA", edit.aj_fa), (b"ajFL", edit.aj_fl)] {
+        if let Some(value) = value {
+            if value != 1 && value != 2 {
+                return Err(dmap_error(format!(
+                    "flag {} non valido: atteso 1 o 2",
+                    String::from_utf8_lossy(tag)
+                )));
+            }
+            envelope.push(dmap_byte(tag, value));
+        }
+    }
+    envelope.push(dmap_byte(b"mikd", 1));
+    envelope.push(dmap_container(
+        b"mlcl",
+        vec![dmap_container(b"mlit", item)],
+    ));
+    Ok(dmap_container(b"meba", envelope))
+}
+
+/// Una richiesta `DeletePlaylists` (`mebr`) con ID cloud delle playlist.
+///
+/// Il client nativo serializza gli ID come elementi `miid` diretti dentro
+/// `mida`; non aggiunge una finta lista `mlit`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeletePlaylistsEdit {
+    pub revision: u32,
+    pub session_id: u32,
+    pub timestamp: Option<u32>,
+    pub aj_fa: Option<u8>,
+    pub aj_fl: Option<u8>,
+    pub cloud_ids: Vec<u32>,
+}
+
+impl DeletePlaylistsEdit {
+    pub fn new(cloud_id: u32) -> Self {
+        Self {
+            revision: 0,
+            session_id: 0,
+            timestamp: None,
+            aj_fa: None,
+            aj_fl: None,
+            cloud_ids: vec![cloud_id],
+        }
+    }
+}
+
+/// Serializza l'envelope comune e il tracker `mida` dell'edit nativo.
+pub fn build_delete_playlists_edit_body(
+    edit: &DeletePlaylistsEdit,
+) -> Result<Vec<u8>, CloudSyncError> {
+    if edit.cloud_ids.is_empty() {
+        return Err(dmap_error("nessuna playlist da eliminare"));
+    }
+    let mut envelope = Vec::new();
+    if let Some(timestamp) = edit.timestamp.filter(|value| *value < 0x8000_0000) {
+        envelope.push(dmap_u32(b"mstc", timestamp));
+    }
+    envelope.push(dmap_u32(b"mlid", edit.session_id));
+    envelope.push(dmap_u32(b"musr", edit.revision));
+    for (tag, value) in [(b"ajFA", edit.aj_fa), (b"ajFL", edit.aj_fl)] {
+        if let Some(value) = value {
+            if value != 1 && value != 2 {
+                return Err(dmap_error(format!(
+                    "flag {} non valido: atteso 1 o 2",
+                    String::from_utf8_lossy(tag)
+                )));
+            }
+            envelope.push(dmap_byte(tag, value));
+        }
+    }
+    // DeletePlaylists usa mikd=1 e una lista piatta di miid in mida.
+    envelope.push(dmap_byte(b"mikd", 1));
+    envelope.push(dmap_container(
+        b"mida",
+        edit
+            .cloud_ids
+            .iter()
+            .map(|cloud_id| dmap_u32(b"miid", *cloud_id))
+            .collect(),
+    ));
+    Ok(dmap_container(b"mebr", envelope))
+}
+
+/// Modifica esplicita dei metadati di un singolo track per `ChangeTracks`.
+///
+/// I campi `None` non vengono serializzati. L'ordine di scrittura segue le
+/// tre tabelle descriptor native; non viene eseguito change-detection
+/// automatico come nel client ufficiale.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrackMetadataEdit {
+    pub cloud_id: u32,
+    pub title: Option<String>,
+    pub album: Option<String>,
+    pub artist: Option<String>,
+    pub album_artist: Option<String>,
+    pub composer: Option<String>,
+    pub grouping: Option<String>,
+    pub genre: Option<String>,
+    pub year: Option<u16>,
+    /// Sorgente UInt32: il writer nativo la limita a `0xffff`.
+    pub track_number: Option<u32>,
+    pub track_count: Option<u16>,
+    pub disc_number: Option<u16>,
+    pub disc_count: Option<u16>,
+    /// Sorgente UInt16: il writer nativo la limita a `0xff`.
+    pub rating: Option<u16>,
+    pub bpm: Option<u16>,
+    pub play_count: Option<u32>,
+    /// Valore separato di `ashp`; va fornito insieme a `play_count` per
+    /// riprodurre il percorso speciale nativo del play data.
+    pub has_been_played: Option<bool>,
+    pub comment: Option<String>,
+    pub sort_title: Option<String>,
+    pub sort_artist: Option<String>,
+    pub sort_album_artist: Option<String>,
+    pub sort_album: Option<String>,
+    pub sort_composer: Option<String>,
+    pub sort_series_name: Option<String>,
+}
+
+impl TrackMetadataEdit {
+    pub fn new(cloud_id: u32) -> Self {
+        Self {
+            cloud_id,
+            ..Self::default()
+        }
+    }
+
+    fn dmap_fields(&self) -> Vec<Vec<u8>> {
+        let mut fields = Vec::new();
+        macro_rules! text {
+            ($field:ident, $tag:expr) => {
+                if let Some(value) = &self.$field {
+                    fields.push(dmap_text($tag, value));
+                }
+            };
+        }
+        macro_rules! u16_field {
+            ($field:ident, $tag:expr) => {
+                if let Some(value) = self.$field {
+                    fields.push(dmap_u16($tag, value));
+                }
+            };
+        }
+
+        // Table 0, nell'ordine dei record binari.
+        text!(album, b"asal");
+        text!(artist, b"asar");
+        text!(comment, b"ascm");
+        text!(composer, b"ascp");
+        u16_field!(disc_count, b"asdc");
+        u16_field!(disc_number, b"asdn");
+        text!(genre, b"asgn");
+        u16_field!(track_count, b"astc");
+        if let Some(value) = self.track_number {
+            fields.push(dmap_u16(
+                b"astn",
+                value.min(u16::MAX as u32) as u16,
+            ));
+        }
+        if let Some(value) = self.rating {
+            fields.push(dmap_byte(b"asur", value.min(u8::MAX as u16) as u8));
+        }
+        u16_field!(year, b"asyr");
+        text!(title, b"minm");
+        u16_field!(bpm, b"asbt");
+        text!(grouping, b"agrp");
+        text!(album_artist, b"asaa");
+
+        // Table 1. `ashp` precede i sort fields; `aspc` è più avanti
+        // nella stessa tabella, come nei descriptor nativi.
+        if let Some(value) = self.has_been_played {
+            fields.push(dmap_byte(b"ashp", u8::from(value)));
+        }
+        text!(sort_title, b"assn");
+        text!(sort_artist, b"assa");
+        text!(sort_album_artist, b"assl");
+        text!(sort_album, b"assu");
+        text!(sort_composer, b"assc");
+        text!(sort_series_name, b"asss");
+        if let Some(value) = self.play_count {
+            fields.push(dmap_u32(b"aspc", value));
+        }
+        fields
+    }
+}
+
+/// Envelope di una richiesta `ChangeTracks` (`mebs`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeTracksEdit {
+    pub revision: u32,
+    pub session_id: u32,
+    /// Valore grezzo da scrivere in `mstc`; `None` o fuori dal range signed
+    /// a 32 bit omettono il campo. La conversione dell'epoch va fatta dal
+    /// caller come nel client nativo.
+    pub timestamp: Option<u32>,
+    /// Valori dei flag consentiti: solo 1 o 2.
+    pub aj_fa: Option<u8>,
+    pub aj_fl: Option<u8>,
+    pub tracks: Vec<TrackMetadataEdit>,
+}
+
+/// Serializza il body DMAP `mebs` di una richiesta ChangeTracks.
+///
+/// La root e l'ordine dei campi esterni sono verificati staticamente sul
+/// client. Questo builder non esegue rete e non inventa i campi non forniti
+/// dall'editor; in particolare non aggiunge automaticamente `ashp` quando
+/// viene impostato solamente `play_count`.
+pub fn build_change_tracks_edit_body(
+    edit: &ChangeTracksEdit,
+) -> Result<Vec<u8>, CloudSyncError> {
+    if edit.tracks.is_empty() {
+        return Err(dmap_error("nessun track da serializzare"));
+    }
+
+    let mut items = Vec::new();
+    for track in &edit.tracks {
+        let mut fields = vec![dmap_u32(b"miid", track.cloud_id)];
+        fields.extend(track.dmap_fields());
+        items.push(dmap_container(b"mlit", fields));
+    }
+
+    let mut envelope = Vec::new();
+    if let Some(timestamp) = edit.timestamp.filter(|value| *value < 0x8000_0000) {
+        envelope.push(dmap_u32(b"mstc", timestamp));
+    }
+    envelope.push(dmap_u32(b"mlid", edit.session_id));
+    envelope.push(dmap_u32(b"musr", edit.revision));
+    for (tag, value) in [(b"ajFA", edit.aj_fa), (b"ajFL", edit.aj_fl)] {
+        if let Some(value) = value {
+            if value != 1 && value != 2 {
+                return Err(dmap_error(format!(
+                    "flag {} non valido: atteso 1 o 2",
+                    String::from_utf8_lossy(tag)
+                )));
+            }
+            envelope.push(dmap_byte(tag, value));
+        }
+    }
+    envelope.push(dmap_byte(b"mikd", 2));
+    envelope.push(dmap_container(b"mlcl", items));
+    Ok(dmap_container(b"mebs", envelope))
+}
+
+/// Tipo di asset richiesto al servizio cloud DAAP.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloudAssetRequestType {
+    TrackLyrics,
+    TrackArtwork,
+    PlaylistArtwork,
+    ArtistArtwork,
+    AlbumArtwork,
+}
+
+impl CloudAssetRequestType {
+    /// Codice della richiesta usato da `CloudDAAPStoreRequest::GetURL`.
+    pub fn request_code(self) -> u32 {
+        match self {
+            Self::TrackLyrics => 0xfc,
+            _ => 0xfa,
+        }
+    }
+
+    /// Tag della root DMAP del body di richiesta.
+    pub fn request_root_tag(self) -> &'static [u8; 4] {
+        match self {
+            Self::TrackLyrics => b"ajLi",
+            _ => b"aeBA",
+        }
+    }
+
+    /// Tag della root DMAP della risposta.
+    pub fn response_root_tag(self) -> &'static str {
+        match self {
+            Self::TrackLyrics => "ajLr",
+            _ => "aeBR",
+        }
+    }
+
+    /// Percorso relativo al database DAAP.
+    pub fn path(self, database: u32) -> String {
+        match self {
+            Self::TrackLyrics => format!(
+                "/databases/{database}/extra_data/cloud-lyrics-info"
+            ),
+            _ => format!("/databases/{database}/extra_data/cloud-artwork-info"),
+        }
+    }
+
+    fn media_kind(self) -> u8 {
+        match self {
+            Self::TrackLyrics | Self::TrackArtwork => 2,
+            Self::PlaylistArtwork => 1,
+            Self::ArtistArtwork => 6,
+            Self::AlbumArtwork => 7,
+        }
+    }
+}
+
+/// Identificativo di un asset nella richiesta `cloud-*-info`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CloudAssetInfo {
+    /// Cloud/Saga ID a 32 bit (`miid`).
+    SagaId(u32),
+    /// Purchase ID a 64 bit (`mild`).
+    PurchaseId(u64),
+    /// Artist ID (`arid`).
+    ArtistId(String),
+    /// Album ID (`ajAi`).
+    AlbumId(String),
+}
+
+/// Serializza il body nativo di una richiesta `cloud-artwork-info` o
+/// `cloud-lyrics-info`. Gli identificatori sono elementi distinti dentro
+/// `mida`, come nel client ufficiale; non viene aggiunto un `mlit` finto.
+///
+/// `timestamp_unix` è espresso in secondi Unix. Nel client nativo
+/// `CFAbsoluteTimeGetCurrent()` viene convertito con la costante 1904→2001
+/// (`3061152000`) e il caller sottrae `2082844800`: il risultato è Unix.
+/// Come nel writer nativo, `mstc` viene omesso fuori dal range signed a 32 bit.
+pub fn build_cloud_asset_info_body(
+    request_type: CloudAssetRequestType,
+    assets: &[CloudAssetInfo],
+    timestamp_unix: u64,
+) -> Result<Vec<u8>, CloudSyncError> {
+    if assets.is_empty() {
+        return Err(dmap_error("nessun asset da richiedere"));
+    }
+    let timestamp = u32::try_from(timestamp_unix)
+        .ok()
+        .filter(|value| *value < 0x8000_0000);
+    let mut items = Vec::new();
+    for asset in assets {
+        items.push(match asset {
+            CloudAssetInfo::SagaId(id) => dmap_u32(b"miid", *id),
+            CloudAssetInfo::PurchaseId(id) => dmap_u64(b"mild", *id),
+            CloudAssetInfo::ArtistId(id) => dmap_text(b"arid", id),
+            CloudAssetInfo::AlbumId(id) => dmap_text(b"ajAi", id),
+        });
+    }
+    let mut fields = Vec::new();
+    if let Some(timestamp) = timestamp {
+        fields.push(dmap_u32(b"mstc", timestamp));
+    }
+    fields.push(dmap_byte(b"mikd", request_type.media_kind()));
+    fields.push(dmap_container(b"mida", items));
+    Ok(dmap_container(request_type.request_root_tag(), fields))
+}
+
+/// Una voce della risposta `cloud-*-info`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloudAssetInfoEntry {
+    pub cloud_id: Option<u32>,
+    pub purchase_id: Option<u64>,
+    /// Identificativo testuale (`aeAI`, `ajAi` o `arid`).
+    pub identifier: Option<String>,
+    pub status: u32,
+    /// Dizionario `mdcl`, in ordine di apparizione (`mdky`/`mdvl`).
+    pub dictionary: Vec<(String, String)>,
+}
+
+/// Risposta completa di una richiesta asset info.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloudAssetInfoResponse {
+    pub status: u32,
+    pub entries: Vec<CloudAssetInfoEntry>,
+}
+
+/// Legge il dizionario DMAP `mdcl`. Il tag della chiave è `mdky` (non
+/// `mkdy`); valori e chiavi sono stringhe UTF-8 nel client nativo.
+pub fn parse_dmap_dictionary(node: &DmapNode) -> Result<Vec<(String, String)>, CloudSyncError> {
+    if node.tag != "mdcl" {
+        return Err(dmap_error("il nodo non è un dizionario mdcl"));
+    }
+    let mut result = Vec::new();
+    let mut key: Option<String> = None;
+    for child in &node.children {
+        match child.tag.as_str() {
+            "mdky" => {
+                if key.is_some() {
+                    return Err(dmap_error("chiave mdky senza mdvl"));
+                }
+                key = Some(
+                    String::from_utf8(child.payload.clone())
+                        .map_err(|_| dmap_error("chiave mdky non UTF-8"))?,
+                );
+            }
+            "mdvl" => {
+                let key = key
+                    .take()
+                    .ok_or_else(|| dmap_error("valore mdvl senza chiave mdky"))?;
+                let value = String::from_utf8(child.payload.clone())
+                    .map_err(|_| dmap_error("valore mdvl non UTF-8"))?;
+                result.push((key, value));
+            }
+            _ => {}
+        }
+    }
+    if key.is_some() {
+        return Err(dmap_error("chiave mdky senza valore mdvl"));
+    }
+    Ok(result)
+}
+
+/// Parsa la risposta nativa `aeBR`/`ajLr`, inclusi status e dizionari degli
+/// asset. Non esegue alcuna richiesta di rete.
+pub fn parse_cloud_asset_info_response(
+    request_type: CloudAssetRequestType,
+    data: &[u8],
+) -> Result<CloudAssetInfoResponse, CloudSyncError> {
+    let root = one_root(parse_dmap(data)?, request_type.response_root_tag())?;
+    let status = required_u32(&root, "mstt")?;
+    let mut entries = Vec::new();
+    for item in list_items(&root)? {
+        let cloud_id = item.child("miid").and_then(DmapNode::u32);
+        let purchase_id = item.child("mild").and_then(DmapNode::u64);
+        let identifier = ["aeAI", "ajAi", "arid"]
+            .iter()
+            .find_map(|tag| item.child(tag).map(DmapNode::text));
+        let item_status = required_u32(item, "mstt")?;
+        let dictionary = match item.child("mdcl") {
+            Some(node) => parse_dmap_dictionary(node)?,
+            None => Vec::new(),
+        };
+        entries.push(CloudAssetInfoEntry {
+            cloud_id,
+            purchase_id,
+            identifier,
+            status: item_status,
+            dictionary,
+        });
+    }
+    Ok(CloudAssetInfoResponse { status, entries })
 }
 
 fn value_preview(node: &DmapNode) -> String {
@@ -1049,6 +1921,214 @@ mod tests {
     }
 
     #[test]
+    fn cloud_asset_request_uses_native_flat_mida_and_unix_mstc() {
+        let body = build_cloud_asset_info_body(
+            CloudAssetRequestType::TrackArtwork,
+            &[
+                CloudAssetInfo::SagaId(0x0102_0304),
+                CloudAssetInfo::PurchaseId(0x0102_0304_0506_0708),
+            ],
+            1_700_000_000,
+        )
+        .expect("asset request");
+        let roots = parse_dmap(&body).expect("request DMAP");
+        let root = &roots[0];
+        assert_eq!(root.tag, "aeBA");
+        assert_eq!(root.child("mstc").and_then(DmapNode::u32), Some(1_700_000_000));
+        assert_eq!(
+            root.child("mikd").and_then(|node| node.payload.first().copied()),
+            Some(2)
+        );
+        let items = root.child("mida").expect("mida");
+        assert_eq!(items.children.len(), 2);
+        assert_eq!(items.children[0].tag, "miid");
+        assert_eq!(items.children[0].u32(), Some(0x0102_0304));
+        assert_eq!(items.children[1].tag, "mild");
+        assert_eq!(
+            items.children[1].u64(),
+            Some(0x0102_0304_0506_0708)
+        );
+        assert_eq!(
+            CloudAssetRequestType::TrackLyrics.path(1),
+            "/databases/1/extra_data/cloud-lyrics-info"
+        );
+
+        let late_body = build_cloud_asset_info_body(
+            CloudAssetRequestType::TrackArtwork,
+            &[CloudAssetInfo::SagaId(1)],
+            0x8000_0000,
+        )
+        .expect("late asset request");
+        let late_roots = parse_dmap(&late_body).expect("late asset DMAP");
+        assert!(late_roots[0].child("mstc").is_none());
+    }
+
+    #[test]
+    fn cloud_asset_response_reads_status_and_mdcl_dictionary() {
+        let dictionary = element(
+            b"mdcl",
+            &[
+                element(b"mdky", b"upload-info"),
+                element(b"mdvl", b"descriptor"),
+            ]
+            .concat(),
+        );
+        let item = element(
+            b"mlit",
+            &[
+                integer(b"miid", 42),
+                element(b"aeAI", b"asset-key"),
+                integer(b"mstt", 200),
+                dictionary,
+            ]
+            .concat(),
+        );
+        let response = element(
+            b"aeBR",
+            &[integer(b"mstt", 200), element(b"mlcl", &item)].concat(),
+        );
+        let parsed = parse_cloud_asset_info_response(
+            CloudAssetRequestType::TrackArtwork,
+            &response,
+        )
+        .expect("asset response");
+        assert_eq!(parsed.status, 200);
+        assert_eq!(parsed.entries.len(), 1);
+        let entry = &parsed.entries[0];
+        assert_eq!(entry.cloud_id, Some(42));
+        assert_eq!(entry.identifier.as_deref(), Some("asset-key"));
+        assert_eq!(entry.status, 200);
+        assert_eq!(
+            entry.dictionary,
+            vec![("upload-info".to_string(), "descriptor".to_string())]
+        );
+    }
+
+    #[test]
+    fn change_tracks_body_uses_native_envelope_and_descriptor_order() {
+        let mut track = TrackMetadataEdit::new(0x0102_0304);
+        track.album = Some("Album".into());
+        track.artist = Some("Artist".into());
+        track.comment = Some("Comment".into());
+        track.composer = Some("Composer".into());
+        track.disc_count = Some(2);
+        track.disc_number = Some(1);
+        track.genre = Some("Hip-Hop/Rap".into());
+        track.track_count = Some(12);
+        track.track_number = Some(70_000);
+        track.rating = Some(300);
+        track.year = Some(2024);
+        track.title = Some("Caffè".into());
+        track.bpm = Some(128);
+        track.grouping = Some("Grouping".into());
+        track.album_artist = Some("Album Artist".into());
+        track.has_been_played = Some(true);
+        track.sort_title = Some("Sort Title".into());
+        track.sort_artist = Some("Sort Artist".into());
+        track.sort_album_artist = Some("Sort Album Artist".into());
+        track.sort_album = Some("Sort Album".into());
+        track.sort_composer = Some("Sort Composer".into());
+        track.sort_series_name = Some("Sort Series".into());
+        track.play_count = Some(7);
+        let edit = ChangeTracksEdit {
+            revision: 0x0102_0304,
+            session_id: 0x0506_0708,
+            timestamp: Some(0x1112_1314),
+            aj_fa: Some(1),
+            aj_fl: Some(2),
+            tracks: vec![track],
+        };
+        let body = build_change_tracks_edit_body(&edit).expect("ChangeTracks body");
+        let roots = parse_dmap(&body).expect("ChangeTracks DMAP");
+        assert_eq!(roots.len(), 1);
+        let root = &roots[0];
+        assert_eq!(root.tag, "mebs");
+        let envelope_tags: Vec<_> = root
+            .children
+            .iter()
+            .map(|node| node.tag.as_str())
+            .collect();
+        assert_eq!(
+            envelope_tags,
+            vec!["mstc", "mlid", "musr", "ajFA", "ajFL", "mikd", "mlcl"]
+        );
+        assert_eq!(root.child("mstc").and_then(DmapNode::u32), Some(0x1112_1314));
+        assert_eq!(root.child("mlid").and_then(DmapNode::u32), Some(0x0506_0708));
+        assert_eq!(root.child("musr").and_then(DmapNode::u32), Some(0x0102_0304));
+        assert_eq!(root.child("mikd").and_then(|node| node.payload.first().copied()), Some(2));
+
+        let list = root.child("mlcl").expect("mlcl");
+        assert_eq!(list.children.len(), 1);
+        let item = &list.children[0];
+        assert_eq!(item.tag, "mlit");
+        let item_tags: Vec<_> = item
+            .children
+            .iter()
+            .map(|node| node.tag.as_str())
+            .collect();
+        assert_eq!(
+            item_tags,
+            vec![
+                "miid", "asal", "asar", "ascm", "ascp", "asdc", "asdn", "asgn",
+                "astc", "astn", "asur", "asyr", "minm", "asbt", "agrp", "asaa",
+                "ashp", "assn", "assa", "assl", "assu", "assc", "asss", "aspc",
+            ]
+        );
+        assert_eq!(item.child("miid").and_then(DmapNode::u32), Some(0x0102_0304));
+        assert_eq!(item.child("astn").map(|node| node.payload.clone()), Some(vec![0xff, 0xff]));
+        assert_eq!(item.child("asur").map(|node| node.payload.clone()), Some(vec![0xff]));
+        assert_eq!(item.child("asyr").map(|node| node.payload.clone()), Some(2024u16.to_be_bytes().to_vec()));
+        assert_eq!(item.child("minm").map(DmapNode::text).as_deref(), Some("Caffè"));
+        assert_eq!(item.child("ashp").map(|node| node.payload.clone()), Some(vec![1]));
+        assert_eq!(item.child("aspc").and_then(DmapNode::u32), Some(7));
+    }
+
+    #[test]
+    fn change_tracks_optional_fields_and_play_count_are_explicit() {
+        let edit = ChangeTracksEdit {
+            revision: 10,
+            session_id: 20,
+            timestamp: None,
+            aj_fa: None,
+            aj_fl: None,
+            tracks: vec![TrackMetadataEdit::new(42)],
+        };
+        let body = build_change_tracks_edit_body(&edit).expect("minimal ChangeTracks");
+        let roots = parse_dmap(&body).expect("minimal DMAP");
+        let tags: Vec<_> = roots[0]
+            .children
+            .iter()
+            .map(|node| node.tag.as_str())
+            .collect();
+        assert_eq!(tags, vec!["mlid", "musr", "mikd", "mlcl"]);
+
+        let mut late = edit.clone();
+        late.timestamp = Some(0x8000_0000);
+        let late_body = build_change_tracks_edit_body(&late).expect("late ChangeTracks");
+        let late_roots = parse_dmap(&late_body).expect("late ChangeTracks DMAP");
+        assert!(late_roots[0].child("mstc").is_none());
+
+        let mut invalid = edit.clone();
+        invalid.aj_fa = Some(3);
+        assert!(build_change_tracks_edit_body(&invalid).is_err());
+        let mut empty = edit.clone();
+        empty.tracks.clear();
+        assert!(build_change_tracks_edit_body(&empty).is_err());
+
+        let mut play_only = TrackMetadataEdit::new(42);
+        play_only.play_count = Some(9);
+        let edit = ChangeTracksEdit {
+            tracks: vec![play_only],
+            ..edit
+        };
+        let body = build_change_tracks_edit_body(&edit).expect("play count only");
+        let roots = parse_dmap(&body).expect("play count DMAP");
+        let item = &roots[0].child("mlcl").expect("mlcl").children[0];
+        assert!(item.child("ashp").is_none());
+        assert_eq!(item.child("aspc").and_then(DmapNode::u32), Some(9));
+    }
+
+    #[test]
     fn form_encoding_matches_daap_meta() {
         let body = encode_form(&[("meta", "dmap.itemid,dmap.itemname".to_string())]);
         assert_eq!(body, b"meta=dmap.itemid%2Cdmap.itemname");
@@ -1066,6 +2146,8 @@ mod tests {
             cloud_id: 256_001_809,
             persistent_id: 256_001_809,
             catalog_id: Some("pl.u-pMyl1DaFW7EkeM2".to_string()),
+            kind: 1,
+            genius_seed_cloud_ids: Vec::new(),
         }
     }
 
@@ -1208,4 +2290,184 @@ mod tests {
         );
         assert!(after.child("ajpt").is_none());
     }
+    #[test]
+    fn delete_playlists_uses_flat_mida_cloud_ids() {
+        let mut edit = DeletePlaylistsEdit::new(0x0f42_4401);
+        edit.revision = 0x0102_0304;
+        edit.session_id = 0x0506_0708;
+        edit.timestamp = Some(0x1112_1314);
+        edit.cloud_ids.push(42);
+        let body = build_delete_playlists_edit_body(&edit).expect("delete body");
+        let root = one_root(parse_dmap(&body).expect("parse"), "mebr").expect("root");
+        assert_eq!(root.child("mstc").and_then(DmapNode::u32), Some(0x1112_1314));
+        assert_eq!(root.child("mlid").and_then(DmapNode::u32), Some(0x0506_0708));
+        assert_eq!(root.child("musr").and_then(DmapNode::u32), Some(0x0102_0304));
+        assert_eq!(root.child("mikd").and_then(|node| node.payload.first().copied()), Some(1));
+        let tracker = root.child("mida").expect("mida");
+        assert!(tracker.child("mlit").is_none());
+        let ids: Vec<u32> = tracker
+            .children
+            .iter()
+            .filter(|node| node.tag == "miid")
+            .filter_map(DmapNode::u32)
+            .collect();
+        assert_eq!(ids, [0x0f42_4401, 42]);
+
+        let mut empty = DeletePlaylistsEdit::new(1);
+        empty.cloud_ids.clear();
+        assert!(build_delete_playlists_edit_body(&empty).is_err());
+    }
+
+    #[test]
+    fn writes_genius_add_playlists_with_binary_smart_data() {
+        let mut edit = AddGeniusPlaylistEdit::new(
+            "Stazione di test",
+            vec![0x0102_0304, 0x0506_0708],
+            native_zero_options_smart_info(),
+        );
+        edit.revision = 0x0102_0304;
+        edit.session_id = 0x0506_0708;
+        edit.timestamp = Some(0x1112_1314);
+        let body = build_add_genius_playlist_edit_body(&edit).expect("AddPlaylists body");
+        let root = one_root(parse_dmap(&body).expect("parse request"), "meba").expect("root");
+        assert_eq!(root.child("mstc").and_then(DmapNode::u32), Some(0x1112_1314));
+        assert_eq!(root.child("mlid").and_then(DmapNode::u32), Some(0x0506_0708));
+        assert_eq!(root.child("musr").and_then(DmapNode::u32), Some(0x0102_0304));
+        assert_eq!(root.child("mikd").and_then(|node| node.payload.first().copied()), Some(1));
+        let item = root
+            .child("mlcl")
+            .and_then(|list| list.child("mlit"))
+            .expect("mlit");
+        assert_eq!(item.child("minm").map(DmapNode::text).as_deref(), Some("Stazione di test"));
+        assert_eq!(item.child("aePK").and_then(|node| node.payload.first().copied()), Some(3));
+        assert_eq!(item.child("aePs").and_then(|node| node.payload.first().copied()), Some(8));
+        assert_eq!(item.child("aePr").and_then(|node| node.payload.first().copied()), Some(0));
+        let seeds: Vec<u32> = item
+            .child("aeGS")
+            .expect("aeGS")
+            .children
+            .iter()
+            .filter(|node| node.tag == "miid")
+            .filter_map(DmapNode::u32)
+            .collect();
+        assert_eq!(seeds, [0x0102_0304, 0x0506_0708]);
+        assert!(item.child("mida").expect("mida").children.is_empty());
+
+        let data = &item.child("aePD").expect("aePD").payload;
+        assert!(data.starts_with(b"bplist00"));
+        let value = plist::Value::from_reader(std::io::Cursor::new(data))
+            .expect("binary plist");
+        let dictionary = value.as_dictionary().expect("dictionary");
+        assert_eq!(
+            dictionary.get("isDefaultSmartPlaylist").and_then(plist::Value::as_boolean),
+            Some(false)
+        );
+        assert_eq!(
+            dictionary.get("smartInfo").and_then(plist::Value::as_data),
+            Some(native_zero_options_smart_info().as_slice())
+        );
+        let ids: Vec<u64> = dictionary
+            .get("geniusSeedTrackIDs")
+            .and_then(plist::Value::as_array)
+            .expect("seed array")
+            .iter()
+            .map(|value| value.as_unsigned_integer().expect("seed integer"))
+            .collect();
+        assert_eq!(ids, [0x0102_0304, 0x0506_0708]);
+    }
+
+    #[test]
+    fn genius_add_playlists_rejects_missing_or_invalid_seeds() {
+        let mut edit = AddGeniusPlaylistEdit::new(
+            "Stazione",
+            Vec::new(),
+            native_zero_options_smart_info(),
+        );
+        assert!(build_add_genius_playlist_edit_body(&edit).is_err());
+        edit.seed_cloud_ids.push(0);
+        assert!(build_add_genius_playlist_edit_body(&edit).is_err());
+        edit.seed_cloud_ids.push(42);
+        edit.name.clear();
+        assert!(build_add_genius_playlist_edit_body(&edit).is_err());
+    }
+
+    #[test]
+    fn reads_library_track_ulid_to_cloud_id_mapping() {
+        let track = dmap_container(
+            b"mlit",
+            vec![
+                dmap_byte(b"mikd", 2),
+                dmap_text(b"ulid", "i.b1JEoQEioxvNL3Q"),
+                dmap_text(b"minm", "Needs"),
+                dmap_text(b"asar", "Verzache"),
+                dmap_text(b"asal", "Needs - Single"),
+                dmap_u32(b"astm", 177_479),
+                dmap_u16(b"asdn", 1),
+                dmap_u16(b"astn", 2),
+                dmap_u32(b"miid", 182_857_478),
+            ],
+        );
+        let other = dmap_container(
+            b"mlit",
+            vec![dmap_byte(b"mikd", 1), dmap_text(b"ulid", "p.other")],
+        );
+        let bytes = dmap_container(b"adbs", vec![dmap_container(b"mlcl", vec![track, other])]);
+        let nodes = parse_dmap(&bytes).expect("library DMAP");
+        let tracks = parse_library_tracks(&nodes[0]).expect("library tracks");
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].id, "i.b1JEoQEioxvNL3Q");
+        assert_eq!(tracks[0].cloud_id, 182_857_478);
+        assert_eq!(tracks[0].artist, "Verzache");
+        assert_eq!(tracks[0].album, "Needs - Single");
+        assert_eq!(tracks[0].duration_ms, Some(177_479));
+        assert_eq!(tracks[0].disc_number, Some(1));
+        assert_eq!(tracks[0].track_number, Some(2));
+    }
+
+    #[test]
+    fn reads_station_item_ids_without_ulid() {
+        let first = dmap_container(
+            b"mlit",
+            vec![dmap_byte(b"mikd", 2), dmap_u32(b"miid", 42)],
+        );
+        let second = dmap_container(b"mlit", vec![dmap_u32(b"miid", 84)]);
+        let bytes = dmap_container(
+            b"apso",
+            vec![dmap_container(b"mlcl", vec![first, second])],
+        );
+        let nodes = parse_dmap(&bytes).expect("station DMAP");
+        let ids = parse_station_item_cloud_ids(&nodes[0]).expect("station ids");
+        assert_eq!(ids, [42, 84]);
+    }
+
+    #[test]
+    fn reads_genius_kind_and_seed_cloud_ids() {
+        let item = dmap_container(
+            b"mlit",
+            vec![
+                dmap_text(b"ulid", "p.station"),
+                dmap_text(b"minm", "Stazione di prova"),
+                dmap_u32(b"miid", 123),
+                dmap_byte(b"aePK", 3),
+                dmap_container(
+                    b"aeGS",
+                    vec![dmap_u32(b"miid", 456), dmap_u32(b"miid", 789)],
+                ),
+            ],
+        );
+        let root = dmap_container(b"aply", vec![dmap_container(b"mlcl", vec![item])]);
+        let nodes = parse_dmap(&root).expect("parse containers");
+        let playlists = parse_playlists(&nodes[0]).expect("playlists");
+        assert_eq!(playlists.len(), 1);
+        assert_eq!(playlists[0].kind, 3);
+        assert_eq!(playlists[0].genius_seed_cloud_ids, [456, 789]);
+        let snapshot = DaapSnapshot {
+            revision: 1,
+            playlists,
+            pins: Vec::new(),
+        };
+        assert!(snapshot.station("p.station").is_some());
+        assert!(snapshot.stations().next().is_some());
+    }
+
 }

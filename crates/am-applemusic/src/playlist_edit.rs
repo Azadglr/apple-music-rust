@@ -56,6 +56,18 @@ impl AppleClient {
         } else {
             "songs"
         };
+        self.add_playlist_track_kind(playlist, id, kind).await
+    }
+
+    /// Appends a song with an explicit resource kind. This matters when a
+    /// library song also has a catalog id: the id alone cannot describe the
+    /// resource that the playlist endpoint expects.
+    pub async fn add_playlist_track_kind(
+        &self,
+        playlist: &str,
+        id: &str,
+        kind: &str,
+    ) -> Result<()> {
         let _: serde_json::Value = self
             .request(
                 Method::POST,
@@ -63,6 +75,30 @@ impl AppleClient {
                 &[],
                 true,
                 Some(serde_json::json!({ "data": [{ "id": id, "type": kind }] })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Replaces the complete track list of an account playlist, preserving the
+    /// supplied order and resource kinds. Apple's web player uses the same PUT
+    /// for prepend and reorder operations.
+    pub async fn replace_playlist_tracks(
+        &self,
+        playlist: &str,
+        tracks: &[(String, String)],
+    ) -> Result<()> {
+        let data: Vec<serde_json::Value> = tracks
+            .iter()
+            .map(|(id, kind)| serde_json::json!({ "id": id, "type": kind }))
+            .collect();
+        let _: serde_json::Value = self
+            .request(
+                Method::PUT,
+                &format!("/v1/me/library/playlists/{playlist}/tracks"),
+                &[],
+                true,
+                Some(serde_json::json!({ "data": data })),
             )
             .await?;
         Ok(())
@@ -134,20 +170,7 @@ impl AppleClient {
         }
         let moved = order.remove(from);
         order.insert(to, moved);
-        let data: Vec<serde_json::Value> = order
-            .into_iter()
-            .map(|(id, kind)| serde_json::json!({ "id": id, "type": kind }))
-            .collect();
-        let _: serde_json::Value = self
-            .request(
-                Method::PUT,
-                &format!("/v1/me/library/playlists/{playlist}/tracks"),
-                &[],
-                true,
-                Some(serde_json::json!({ "data": data })),
-            )
-            .await?;
-        Ok(())
+        self.replace_playlist_tracks(playlist, &order).await
     }
     /// Deletes one of the account's own playlists on Apple's servers, like the
     /// web player does: `DELETE /v1/me/library/playlists/{id}`. The playlist

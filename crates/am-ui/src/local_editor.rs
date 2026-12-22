@@ -286,6 +286,7 @@ impl App {
                                 playlist: None,
                                 track: Box::new(track),
                                 front: false,
+                                random: false,
                             },
                             Err(error) => Message::Scanned(Err(error)),
                         },

@@ -271,6 +271,10 @@ struct Host<A: App> {
     hidden: bool,
     minimized: bool,
     suspended: bool,
+    /// Native size before the asynchronous initial resize and its requested target.
+    initial_window_size: Option<(PhysicalSize<u32>, PhysicalSize<u32>)>,
+    /// Keep the native window hidden until that initial resize has arrived.
+    show_pending: bool,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -304,6 +308,8 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         hidden: false,
         minimized: false,
         suspended: false,
+        initial_window_size: None,
+        show_pending: false,
     };
     el.run_app(&mut host).map_err(|e| e.to_string())?;
     match host.error {
@@ -336,6 +342,30 @@ impl<A: App> Host<A> {
 
     fn is_suspended(&self) -> bool {
         self.suspended
+    }
+
+    fn initial_size_ready(&self) -> bool {
+        let Some(live) = &self.live else { return false };
+        let Some((original, target)) = self.initial_window_size else { return true };
+        let current = live.window.inner_size();
+        let usable_fallback = current.width >= target.width.min(390)
+            && current.height >= target.height.min(480);
+        current == target || (current != original && usable_fallback)
+    }
+
+    fn maybe_finish_initial_show(&mut self) {
+        if !self.show_pending || self.is_suspended() || !self.initial_size_ready() {
+            return;
+        }
+        self.show_pending = false;
+        self.initial_window_size = None;
+        self.frame();
+        if self.options.visible {
+            if let Some(live) = &self.live {
+                live.window.set_visible(true);
+            }
+        }
+        self.redraw = true;
     }
 
     fn suspend_frame(&mut self) {
@@ -371,7 +401,10 @@ impl<A: App> Host<A> {
         })));
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
-        fit_on_screen(&window, o.shrink_to_fit);
+        let original_size = window.inner_size();
+        let target_size = fit_on_screen(&window, o.shrink_to_fit, o.size);
+        self.initial_window_size = Some((original_size, target_size));
+        self.show_pending = o.visible;
         let instance = Gpu::instance();
         let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let gpu = Gpu::new(instance, Some(&surface), o.low_power)?;
@@ -382,7 +415,9 @@ impl<A: App> Host<A> {
             .copied()
             .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
             .unwrap_or(caps.formats[0]);
-        let size = window.inner_size();
+        // SetWindowPos uses SWP_ASYNCWINDOWPOS on Windows. Configure for the
+        // requested target instead of the temporary CW_USEDEFAULT size.
+        let size = target_size;
         let mut config = surface
             .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
             .ok_or("the surface is not supported by the adapter")?;
@@ -409,6 +444,9 @@ impl<A: App> Host<A> {
         self.update_suspension();
         if self.is_suspended() {
             self.suspend_frame();
+            return;
+        }
+        if self.show_pending && !self.initial_size_ready() {
             return;
         }
         let Some(live) = &mut self.live else { return };
@@ -690,13 +728,13 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.app.window_created(&l.window);
                 self.live = Some(l);
                 self.app.setup(&mut self.ctx);
-                self.frame();
-                if let Some(l) = &self.live
-                    && self.options.visible
-                {
-                    l.window.set_visible(true);
+                if self.options.visible {
+                    self.redraw = false;
+                    self.maybe_finish_initial_show();
+                } else {
+                    self.frame();
+                    self.redraw = true;
                 }
-                self.redraw = true;
                 self.run_commands(el);
             }
             Err(e) => {
@@ -818,6 +856,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 if let Some(l) = &self.live {
                     self.app.window_resized(&l.window);
                 }
+                self.maybe_finish_initial_show();
             }
             WindowEvent::Occluded(occluded) => {
                 self.occluded = occluded;
@@ -848,6 +887,15 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             self.suspend_frame();
             el.set_control_flow(ControlFlow::Wait);
             return;
+        }
+        if self.show_pending {
+            self.maybe_finish_initial_show();
+            if self.show_pending {
+                el.set_control_flow(ControlFlow::WaitUntil(
+                    Instant::now() + Duration::from_millis(16),
+                ));
+                return;
+            }
         }
         let Some(live) = &mut self.live else { return };
         let now = Instant::now();
@@ -883,26 +931,38 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 }
 
 /// Center the window on its monitor, optionally reducing it to fit.
-fn fit_on_screen(window: &Window, shrink_to_fit: bool) {
-    let Some(m) = window.current_monitor().or_else(|| window.primary_monitor()) else { return };
+/// Returns the requested physical size so the first frame does not use the
+/// temporary size assigned by the platform while creation is asynchronous.
+fn fit_on_screen(
+    window: &Window,
+    shrink_to_fit: bool,
+    requested: (f32, f32),
+) -> PhysicalSize<u32> {
+    let requested = LogicalSize::new(requested.0, requested.1)
+        .to_physical::<u32>(window.scale_factor());
+    let Some(m) = window.current_monitor().or_else(|| window.primary_monitor()) else {
+        let _ = window.request_inner_size(requested.clone());
+        return requested;
+    };
     let (area, at) = (m.size(), m.position());
     // Room for a taskbar or dock and the title bar.
     let reserve = (96.0 * m.scale_factor()) as u32;
-    let size = window.inner_size();
+    let max_width = area.width.saturating_sub(reserve / 4).max(1);
+    let max_height = area.height.saturating_sub(reserve).max(1);
     let (w, h) = if shrink_to_fit {
-        (
-            size.width.min(area.width.saturating_sub(reserve / 4)),
-            size.height.min(area.height.saturating_sub(reserve)),
-        )
+        (requested.width.min(max_width), requested.height.min(max_height))
     } else {
-        (size.width, size.height)
+        (requested.width, requested.height)
     };
-    if (w, h) != (size.width, size.height) {
-        let _ = window.request_inner_size(PhysicalSize::new(w, h));
+    let target = PhysicalSize::new(w.max(1), h.max(1));
+    if target != window.inner_size() {
+        let _ = window.request_inner_size(target.clone());
     }
-    let x = at.x + (area.width.saturating_sub(w) / 2) as i32;
-    let y = at.y + (area.height.saturating_sub(h + reserve / 2) / 3) as i32;
+    let x = at.x + (area.width.saturating_sub(target.width) / 2) as i32;
+    let y = at.y
+        + (area.height.saturating_sub(target.height + reserve / 2) / 3) as i32;
     window.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+    target
 }
 
 fn open_url(u: &str) {

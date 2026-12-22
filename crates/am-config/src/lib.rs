@@ -277,14 +277,24 @@ impl Paths {
         })
     }
 
+    /// Directory for persistent Apple Music offline downloads.
+    ///
+    /// This is a method rather than a new public field so existing `Paths`
+    /// literals in embedders and tests remain source-compatible.
+    pub fn downloads_dir(&self) -> PathBuf {
+        self.data_dir.join("downloads")
+    }
+
     /// Creates every directory the app writes to.
     pub fn ensure(&self) -> std::io::Result<()> {
+        let downloads = self.downloads_dir();
         for d in [
             &self.data_dir,
             &self.cache_dir,
             &self.log_dir,
             &self.artwork_cache,
             &self.token_cache,
+            &downloads,
         ] {
             std::fs::create_dir_all(d)?;
         }
@@ -445,6 +455,19 @@ mod tests {
         assert_eq!(cfg.audio.output_mode, OutputMode::Shared);
         assert!(!cfg.apple_music.cache_track_in_ram);
         assert_eq!(cfg.audio.volume_step, 0.05);
+    }
+
+    #[test]
+    fn downloads_are_kept_under_the_data_directory() {
+        let paths = Paths {
+            config_file: PathBuf::from("config.toml"),
+            data_dir: PathBuf::from("data"),
+            cache_dir: PathBuf::from("cache"),
+            log_dir: PathBuf::from("logs"),
+            artwork_cache: PathBuf::from("artwork"),
+            token_cache: PathBuf::from("tokens"),
+        };
+        assert_eq!(paths.downloads_dir(), PathBuf::from("data/downloads"));
     }
 
     #[test]

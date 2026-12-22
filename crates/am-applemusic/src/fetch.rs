@@ -168,7 +168,7 @@ pub(crate) fn plain_file(
 pub async fn fetch_track(
     job: &FetchJob<'_>,
     out_path: &Path,
-    mut on_progress: impl FnMut(u64, Option<u64>),
+    on_progress: impl FnMut(u64, Option<u64>),
 ) -> Result<FetchReport> {
     let prepared = prepare_playlist(
         &job.http,
@@ -177,6 +177,29 @@ pub async fn fetch_track(
         job.prefer_high_res,
     )
     .await?;
+    fetch_prepared(
+        &job.http,
+        job.keys,
+        &job.adam_id,
+        &prepared,
+        job.max_bytes,
+        out_path,
+        on_progress,
+    )
+    .await
+}
+
+/// Writes an already resolved playlist. This is shared by streaming-independent
+/// downloads, including library playlists which do not have a master manifest.
+pub(crate) async fn fetch_prepared(
+    http: &Client,
+    key_source: &dyn crate::key_source::KeySource,
+    adam_id: &str,
+    prepared: &PreparedPlaylist,
+    max_bytes: Option<u64>,
+    out_path: &Path,
+    mut on_progress: impl FnMut(u64, Option<u64>),
+) -> Result<FetchReport> {
     let mut keys: std::collections::HashMap<String, am_auth::fps::ContentKey> =
         std::collections::HashMap::new();
     let mut report = FetchReport {
@@ -184,18 +207,18 @@ pub async fn fetch_track(
         fragments: 0,
         samples: 0,
         quality: prepared.quality,
-        key_source: job.keys.describe(),
+        key_source: key_source.describe(),
     };
     let mut file = tokio::fs::File::create(out_path).await?;
     file.write_all(&prepared.init).await?;
     report.bytes += prepared.init.len() as u64;
 
     for segment in &prepared.media.segments {
-        let raw = get_segment(&job.http, segment, &prepared.media_base).await?;
+        let raw = get_segment(http, segment, &prepared.media_base).await?;
         let key = match &segment.key {
             Some(key) => {
                 if !keys.contains_key(key) {
-                    let content = job.keys.key(&job.adam_id, key).await?;
+                    let content = key_source.key(adam_id, key).await?;
                     keys.insert(key.clone(), content);
                 }
                 keys.get(key).cloned()
@@ -204,8 +227,14 @@ pub async fn fetch_track(
         };
         let Some(key) = key else {
             // No key for this fragment: write it through untouched.
+            let written = raw.len() as u64;
             file.write_all(&raw).await?;
+            report.bytes += written;
             report.fragments += 1;
+            on_progress(report.bytes, max_bytes);
+            if max_bytes.is_some_and(|m| report.bytes >= m) {
+                break;
+            }
             continue;
         };
         let decrypted = decrypt_segment(&raw, &key, &prepared.tencs)?;
@@ -214,8 +243,8 @@ pub async fn fetch_track(
         report.fragments += decrypted.fragments;
         report.samples += decrypted.samples;
 
-        on_progress(report.bytes, job.max_bytes);
-        if job.max_bytes.is_some_and(|m| report.bytes >= m) {
+        on_progress(report.bytes, max_bytes);
+        if max_bytes.is_some_and(|m| report.bytes >= m) {
             break;
         }
         tracing::debug!(

@@ -18,6 +18,7 @@ mod artist;
 mod artwork_disk;
 mod chrome;
 mod collections;
+mod downloads;
 mod fonts;
 mod glass;
 mod glyphs;
@@ -28,6 +29,7 @@ mod playlist_view;
 mod queue;
 mod search;
 mod session;
+mod stations;
 mod song_tone;
 mod task;
 mod taskbar;
@@ -225,6 +227,7 @@ pub enum Screen {
     /// The form of a local track.
     ImportTrack,
     Home,
+    Stations,
     Browse,
     Search,
     Library,
@@ -236,6 +239,8 @@ pub enum Screen {
     Albums,
     Artists,
     Songs,
+    /// Persistent offline downloads, including failed and in-progress records.
+    Downloaded,
     Playlists,
     NewPlaylist,
     Playlist(String),
@@ -289,6 +294,66 @@ pub enum Message {
         first: usize,
     },
     PlayStation(String),
+    /// Creates and saves a station from the selected seed track.
+    CreateStation(Box<Track>),
+    StationCreated {
+        track: Box<Track>,
+        result: Result<am_applemusic::home::StationDetails, String>,
+    },
+    /// Starts a saved station definition by its persistent id.
+    PlaySavedStation(String),
+    DeleteStation(String),
+    StationDeleted {
+        id: String,
+        result: Result<(), String>,
+    },
+    LoadNativeStations,
+    NativeStationsLoaded(Result<Vec<am_cloudsync::daap::PlaylistRef>, String>),
+    /// Loads the persistent offline-download registry.
+    LoadDownloads,
+    DownloadsLoaded {
+        generation: u64,
+        result: Result<Vec<am_db::DownloadRecord>, String>,
+    },
+    /// Metadata cached under the existing `track_meta:` keys.
+    DownloadMetadataLoaded(Result<HashMap<String, Track>, String>),
+    /// Real metadata obtained while starting a download.
+    DownloadMetadataUpdated(Track),
+    /// A track finished inside a playlist; update the visible registry at once.
+    DownloadRecordUpdated(am_db::DownloadRecord),
+    /// Downloads an Apple track for offline playback.
+    DownloadTrack(Box<Track>),
+    DownloadTrackProgress {
+        id: String,
+        bytes: u64,
+        total: Option<u64>,
+    },
+    DownloadFinished {
+        id: String,
+        result: Result<am_db::DownloadRecord, String>,
+    },
+    /// Downloads every page of an Apple Music playlist, sequentially.
+    DownloadPlaylist(String),
+    PlaylistDownloadProgress {
+        playlist: String,
+        generation: u64,
+        loading: bool,
+        completed: usize,
+        total: usize,
+        current: Option<String>,
+        bytes: u64,
+        total_bytes: Option<u64>,
+    },
+    PlaylistDownloadFinished {
+        playlist: String,
+        generation: u64,
+        result: Result<usize, String>,
+    },
+    RemoveDownload(String),
+    RemoveDownloadFinished {
+        id: String,
+        result: Result<(), String>,
+    },
     /// Opens a playlist and starts it as soon as its first page is in.
     PlayPlaylist {
         id: String,
@@ -459,6 +524,8 @@ pub enum Message {
     DismissStatus,
     LoadCollections,
     CollectionsLoaded(Result<Box<Collections>, String>),
+    /// Result of the best-effort MusicKit recent-played telemetry write.
+    PlayActivitySent(Result<(), String>),
     ToggleFavourite(Box<Track>),
     OpenArtist(String),
     /// The artist clicked on a track row: looked up by the song id.
@@ -478,18 +545,37 @@ pub enum Message {
         track: Box<Track>,
         front: bool,
     },
+    /// A local playlist mutation has been saved. The collections are loaded
+    /// first; the cloud reconciliation starts only after a successful write.
+    LocalPlaylistChanged {
+        playlist: i64,
+        collections: Result<Box<Collections>, String>,
+        upload_id: Option<String>,
+    },
+    /// Reconciles a local playlist with its linked Apple playlist. Uploading
+    /// missing local tracks is limited to the explicit add/random operations.
+    SyncLocalPlaylist {
+        playlist: i64,
+        upload_id: Option<String>,
+    },
+    LocalPlaylistSynced {
+        playlist: i64,
+        result: Result<bool, String>,
+    },
     /// Uploads a local track's file into the cloud library and, when the
     /// upload lands, adds it to the account playlist named here.
     UploadToCloudThenAdd {
         playlist: Option<String>,
         track: Box<Track>,
         front: bool,
+        random: bool,
     },
     TrackUploadFinished {
         id: String,
         playlist: Option<String>,
         track: Box<Track>,
         front: bool,
+        random: bool,
         result: Result<(), String>,
     },
     PlaylistEdit(playlist_edit::PlaylistEdit),
@@ -540,6 +626,8 @@ pub struct AccountSyncSnapshot {
     /// `Err` means that both pin readers failed; it must not erase the pins
     /// already shown while the network is unavailable.
     pub pins: Result<Vec<(String, Option<String>)>, String>,
+    /// Library-song pins, refreshed with the same interval as playlist pins.
+    pub song_pins: Option<Result<Vec<String>, String>>,
     /// Requested only on library screens, so a background playlist refresh
     /// does not download the whole cloud library.
     pub library: Option<Result<Vec<Track>, String>>,
@@ -597,12 +685,16 @@ pub(crate) type Notification = (Option<Icon>, String);
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum ContinuationSource {
     Station,
+    Local,
+    Daap,
     Playlist { personal: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StationPlayback {
     id: String,
+    #[serde(default)]
+    hash: Option<String>,
     next: Option<String>,
     generation: u64,
     loading: bool,
@@ -641,10 +733,42 @@ struct PendingRestore {
     started: bool,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct PlaylistDownloadState {
+    pub playlist: String,
+    pub generation: u64,
+    pub title: String,
+    pub loading: bool,
+    pub completed: usize,
+    pub total: usize,
+    pub current: Option<String>,
+    pub bytes: u64,
+    pub total_bytes: Option<u64>,
+}
+
 pub struct App {
     home: home::Home,
+    stations: Vec<stations::StationDefinition>,
+    station_create_pending: bool,
+    station_native_loading: bool,
+    station_delete_pending: HashSet<String>,
     artists: artist::Artists,
     services: Arc<Services>,
+    downloads: am_catalog::DownloadManager,
+    /// The registry is the single source of truth for persistent download state.
+    download_records: Vec<am_db::DownloadRecord>,
+    /// Incremented for every registry request so stale responses are ignored.
+    download_load_generation: u64,
+    /// Track metadata already stored by the collections `track_meta:` cache.
+    download_metadata: HashMap<String, Track>,
+    /// Ephemeral byte counters for single-track downloads.
+    download_progress: HashMap<String, (u64, Option<u64>)>,
+    download_pending: HashSet<String>,
+    /// Removals are separate from downloads: they must not show a download
+    /// spinner or make an ephemeral download row appear.
+    download_removing: HashSet<String>,
+    playlist_download: Option<PlaylistDownloadState>,
+    playlist_download_generation: u64,
     screen: Screen,
     history: Vec<Screen>,
     search: String,
@@ -656,6 +780,8 @@ pub struct App {
     pinned_playlists: Vec<(String, Option<String>)>,
     /// Library songs the account has pinned.
     pinned_songs: std::collections::HashSet<String>,
+    /// Song pin toggles still waiting for Apple's response.
+    song_pin_pending: std::collections::HashSet<String>,
     /// What the Properties window asked for, until it takes it.
     properties_loaded: Option<track_menu::PropertiesData>,
     /// Playlist to start once its page is loaded, and whether shuffled.
@@ -711,6 +837,8 @@ pub struct App {
     window_size: Option<(f32, f32)>,
     /// Restores the saved position only for the track that requested it.
     pending_restore: Option<PendingRestore>,
+    /// The first session restore waits for the offline registry.
+    startup_restore_pending: bool,
     /// A non-playing restored track must not advance the queue on its first
     /// late TrackEnded event.
     suppress_track_end: bool,
@@ -719,6 +847,9 @@ pub struct App {
     /// Failed tracks skipped since one last played to its end or was chosen by hand.
     skipped: u32,
     now: Option<Track>,
+    /// Start timestamp and container of the current remote play activity.
+    activity_started_at_ms: Option<u64>,
+    activity_container: Option<am_applemusic::activity::ActivityContainer>,
     transport: Transport,
     position_ms: u64,
     duration_ms: Option<u64>,
@@ -791,6 +922,16 @@ impl App {
     pub fn new(services: Arc<Services>) -> (Self, Task<Message>) {
         let config = services.config.lock().clone();
         let session = session::load(&services.paths.data_dir);
+        let (stations, station_error) = match stations::load(&services.paths.data_dir) {
+            Ok(stations) => (stations, None),
+            Err(error) => {
+                tracing::warn!(%error, "stazioni non leggibili");
+                (
+                    Vec::new(),
+                    Some(format!("Stazioni non lette: {error}")),
+                )
+            }
+        };
         let resume = config.audio.resume_last_queue;
         // Opening the client must never autoplay: keep the saved position and
         // queue, but restore the current track in Paused state.
@@ -822,6 +963,15 @@ impl App {
                     // MusicKit's next-tracks action is stateful; its response
                     // link can be identical for every batch.
                     station.next = Some(format!("/v1/me/stations/next-tracks/{}", station.id));
+                } else if matches!(&station.source, ContinuationSource::Local) {
+                    if !stations.iter().any(|definition| {
+                        definition.id.as_str() == station.id.as_str()
+                    }) {
+                        return None;
+                    }
+                    if station.next.is_none() {
+                        station.next = Some(crate::stations::initial_local_cursor());
+                    }
                 } else if station.next.is_none() {
                     return None;
                 }
@@ -831,10 +981,24 @@ impl App {
             None
         };
         let station_generation = if restored_station.is_some() { 1 } else { 0 };
+        let downloads = services.catalog.downloads(services.paths.downloads_dir());
         let app = Self {
             home: Default::default(),
+            stations,
+            station_create_pending: false,
+            station_native_loading: false,
+            station_delete_pending: HashSet::new(),
             artists: Default::default(),
             services,
+            downloads,
+            download_records: Vec::new(),
+            download_load_generation: 0,
+            download_metadata: HashMap::new(),
+            download_progress: HashMap::new(),
+            download_pending: HashSet::new(),
+            download_removing: HashSet::new(),
+            playlist_download: None,
+            playlist_download_generation: 0,
             screen: session.screen.clone(),
             history: Vec::new(),
             search: String::new(),
@@ -843,6 +1007,7 @@ impl App {
             playlists: Vec::new(),
             pinned_playlists: Vec::new(),
             pinned_songs: Default::default(),
+            song_pin_pending: std::collections::HashSet::new(),
             properties_loaded: None,
             play_after_load: None,
             account_sync_running: false,
@@ -880,6 +1045,7 @@ impl App {
             station_generation,
             window_size: session.window_size,
             pending_restore,
+            startup_restore_pending: true,
             suppress_track_end: false,
             session_saved: Some(session.clone()),
             last_session_save: None,
@@ -889,6 +1055,8 @@ impl App {
             } else {
                 None
             },
+            activity_started_at_ms: None,
+            activity_container: None,
             transport: if resume && session.current_track.is_some() {
                 startup_transport.into()
             } else if resume {
@@ -929,7 +1097,7 @@ impl App {
             artwork_pending: HashSet::new(),
             detail_artwork: None,
             status: None,
-            error: None,
+            error: station_error,
             notifications: Vec::new(),
             progress: None,
             cookie_input: String::new(),
@@ -962,9 +1130,10 @@ impl App {
             app,
             Task::batch([
                 Task::done(Message::RefreshLibrary),
+                Task::done(Message::LoadDownloads),
                 Task::done(Message::LoadDevices),
                 Task::done(Message::LoadHome),
-                Task::done(Message::RestoreSession),
+                Task::done(Message::LoadNativeStations),
             ]),
         )
     }
@@ -1087,6 +1256,8 @@ impl App {
                 Task::done(Message::SyncAccount),
             ]),
             Screen::History | Screen::Playlists => Task::done(Message::LoadCollections),
+            Screen::Downloaded => Task::done(Message::LoadDownloads),
+            Screen::Stations => Task::done(Message::LoadNativeStations),
             Screen::Devices => Task::done(Message::LoadDevices),
             Screen::Search => Task::done(Message::Search(search::SearchMsg::LoadCategories)),
             _ => Task::none(),
@@ -1103,6 +1274,7 @@ impl App {
             // and Search are the only ones that need an additional request.
             Screen::Browse => self.load_browse(),
             Screen::Search => Task::done(Message::Search(search::SearchMsg::LoadCategories)),
+            Screen::Downloaded => Task::done(Message::LoadDownloads),
             _ => Task::none(),
         }
     }
@@ -1404,6 +1576,14 @@ impl App {
             Ok(pins) => self.pinned_playlists != *pins,
             Err(_) => false,
         };
+        let song_pins_changed = match &snapshot.song_pins {
+            Some(Ok(pins)) => {
+                let remote: std::collections::HashSet<String> =
+                    pins.iter().cloned().collect();
+                self.song_pin_pending.is_empty() && self.pinned_songs != remote
+            }
+            _ => false,
+        };
         let open_is_stale = snapshot.open_playlist.is_some()
             && snapshot.open_playlist_edit_generation != self.playlist_edit_generation;
         let open_is_current = !open_is_stale
@@ -1434,6 +1614,11 @@ impl App {
         if pins_changed && self.pin_pending.is_empty() {
             if let Ok(pins) = snapshot.pins {
                 self.pinned_playlists = pins;
+            }
+        }
+        if let Some(Ok(pins)) = snapshot.song_pins {
+            if self.song_pin_pending.is_empty() {
+                self.pinned_songs = pins.into_iter().collect();
             }
         }
         let mut library_changed = false;
@@ -1479,6 +1664,7 @@ impl App {
         }
         self.account_sync_changed = playlists_changed
             || (pins_changed && self.pin_pending.is_empty())
+            || song_pins_changed
             || library_changed
             || favourites_changed
             || missing_open;
@@ -1564,6 +1750,7 @@ impl App {
                 playlist,
                 track,
                 front,
+                random,
             } => {
                 self.uploads
                     .insert(track.id.0.clone(), UploadPhase::Running);
@@ -1585,6 +1772,7 @@ impl App {
                         playlist,
                         track,
                         front,
+                        random,
                         result,
                     },
                 );
@@ -1594,6 +1782,7 @@ impl App {
                 playlist,
                 track,
                 front,
+                random,
                 result,
             } => {
                 match result {
@@ -1625,6 +1814,14 @@ impl App {
                         }
                         if let Some(playlist) = playlist {
                             if cloud_twin {
+                                if random {
+                                    return self.update_track_menu(
+                                        track_menu::TrackMenuMessage::AddRandomToAccount {
+                                            playlist,
+                                            track,
+                                        },
+                                    );
+                                }
                                 return self.update_playlist_edit(
                                     playlist_edit::PlaylistEdit::AddToAccount {
                                         playlist,
@@ -1650,6 +1847,10 @@ impl App {
             }
             message @ (Message::LoadCollections
             | Message::CollectionsLoaded(_)
+            | Message::PlayActivitySent(_)
+            | Message::LocalPlaylistChanged { .. }
+            | Message::SyncLocalPlaylist { .. }
+            | Message::LocalPlaylistSynced { .. }
             | Message::ToggleFavourite(_)
             | Message::OpenArtist(_)
             | Message::PlaylistNameChanged(_)
@@ -1684,11 +1885,33 @@ impl App {
                 self.home.pages.insert(index, first);
             }
             Message::PlayStation(id) => return self.play_station(id),
+            Message::CreateStation(track) => return self.create_station(*track),
+            Message::StationCreated { track, result } => {
+                return self.station_created(*track, result);
+            }
+            Message::PlaySavedStation(id) => return self.play_saved_station(id),
+            Message::DeleteStation(id) => return self.delete_station(id),
+            Message::StationDeleted { id, result } => self.station_deleted(id, result),
+            Message::LoadNativeStations => return self.load_native_stations(),
+            Message::NativeStationsLoaded(result) => self.native_stations_loaded(result),
             Message::StationLoaded {
                 id,
                 generation,
                 result,
             } => return self.station_loaded(id, generation, result),
+            message @ (Message::LoadDownloads
+            | Message::DownloadsLoaded { .. }
+            | Message::DownloadMetadataLoaded(_)
+            | Message::DownloadMetadataUpdated(_)
+            | Message::DownloadRecordUpdated(_)
+            | Message::DownloadTrack(_)
+            | Message::DownloadTrackProgress { .. }
+            | Message::DownloadFinished { .. }
+            | Message::DownloadPlaylist(_)
+            | Message::PlaylistDownloadProgress { .. }
+            | Message::PlaylistDownloadFinished { .. }
+            | Message::RemoveDownload(_)
+            | Message::RemoveDownloadFinished { .. }) => return self.update_downloads(message),
             Message::SyncAccount => {
                 if let Some(task) = self.start_account_sync() {
                     return task;
@@ -2390,7 +2613,7 @@ impl App {
                 self.skipped = 0;
                 self.queue_index = self.queue_index.saturating_sub(1);
                 if let Some(previous) = self.queue.get(self.queue_index).cloned() {
-                    return self.play(previous);
+                    return self.play_with_end_reason(previous, 14);
                 }
             }
             Message::Seek(ms) => {
@@ -2563,6 +2786,7 @@ impl App {
                 }
             }
             Message::RestoreSession => {
+                self.startup_restore_pending = false;
                 let screen_task = self.restore_screen();
                 let Some(track) = self.now.clone() else {
                     return screen_task;
@@ -3160,20 +3384,29 @@ impl App {
                     return Task::none();
                 }
                 self.skipped = 0;
+                let end = self.finish_activity(7);
                 match self.repeat {
                     Repeat::One => match self.now.clone() {
-                        Some(track) => return self.play(track),
-                        None => return Task::none(),
+                        Some(track) => {
+                            let play = self.play(track);
+                            return Task::batch([end, play]);
+                        }
+                        None => return end,
                     },
-                    _ if self.should_refill_station() => return self.refill_station(),
+                    _ if self.should_refill_station() => {
+                        return Task::batch([end, self.refill_station()]);
+                    }
                     _ => match self.advance() {
-                        Some(next) => return self.play(next),
+                        Some(next) => {
+                            let play = self.play(next);
+                            return Task::batch([end, play]);
+                        }
                         None => {
                             let task = self.refill_station();
                             if self.station.is_none() {
                                 self.transport = Transport::Ended;
                             }
-                            return task;
+                            return Task::batch([end, task]);
                         }
                     },
                 }
@@ -3235,10 +3468,21 @@ impl App {
 
     /// Starts a track, resolving an Apple stream first when needed.
     fn play(&mut self, track: Track) -> Task<Message> {
+        self.play_with_end_reason(track, 2)
+    }
+
+    fn play_with_end_reason(&mut self, track: Track, end_reason_type: u8) -> Task<Message> {
         // Any explicit play action supersedes a startup restore.
         self.cancel_restore();
+        let end_reason_type = if self.transport == Transport::Ended {
+            7
+        } else {
+            end_reason_type
+        };
+        let end = self.finish_activity(end_reason_type);
         self.prune_station_history();
-        self.play_inner(track)
+        let task = self.play_inner(track);
+        Task::batch([end, task])
     }
 
     fn play_inner(&mut self, track: Track) -> Task<Message> {
@@ -3259,6 +3503,31 @@ impl App {
             let catalog = self.services.catalog.clone_refs();
             let load = Task::perform(
                 async move { catalog.local_path(row).await.map_err(|e| e.to_string()) },
+                move |result| match result {
+                    Ok(path) => Message::LocalPathReady {
+                        track: Box::new(track.clone()),
+                        path,
+                    },
+                    Err(error) => Message::TrackFailed {
+                        track: Box::new(track.clone()),
+                        error,
+                    },
+                },
+            );
+            return Task::batch([art, lyrics, load]);
+        }
+        if self.is_downloaded(&track.id.0) {
+            self.transport = Transport::Playing;
+            let catalog = self.services.catalog.clone_refs();
+            let id = track.id.0.clone();
+            let load = Task::perform(
+                async move {
+                    match catalog.offline_path(&id).await {
+                        Ok(Some(path)) => Ok(path),
+                        Ok(None) => Err(format!("Download non più disponibile per {id}")),
+                        Err(error) => Err(error.to_string()),
+                    }
+                },
                 move |result| match result {
                     Ok(path) => Message::LocalPathReady {
                         track: Box::new(track.clone()),
@@ -3551,6 +3820,16 @@ async fn sync_account(
             }
         }
     };
+    let song_pins = if include_pins {
+        Some(
+            catalog
+                .pinned_library_songs()
+                .await
+                .map_err(|error| error.to_string()),
+        )
+    } else {
+        None
+    };
     // The complete library is expensive (several pages), so it is requested
     // only while a screen that displays it is open.
     let library = if include_library || include_favourites {
@@ -3588,6 +3867,7 @@ async fn sync_account(
     Ok(AccountSyncSnapshot {
         playlists,
         pins,
+        song_pins,
         library,
         favourites,
         open_playlist,
@@ -3624,6 +3904,29 @@ impl App {
 
     pub(crate) fn library(&self) -> &LibrarySnapshot {
         &self.library
+    }
+
+    pub(crate) fn stations(&self) -> &[crate::stations::StationDefinition] {
+        &self.stations
+    }
+
+    pub(crate) fn is_downloaded(&self, id: &str) -> bool {
+        self.download_records.iter().any(|record| {
+            record.apple_id == id
+                && record.status == am_db::DownloadStatus::Completed
+                && std::path::Path::new(&record.path).is_file()
+        })
+    }
+
+    pub(crate) fn download_removing(&self, id: &str) -> bool {
+        self.download_removing.contains(id)
+    }
+
+    pub(crate) fn download_pending(&self, id: &str) -> bool {
+        self.download_pending.contains(id)
+            || self.playlist_download.as_ref().is_some_and(|state| {
+                state.current.as_deref() == Some(id)
+            })
     }
 
     /// Whether a pin operation is still running for this playlist.

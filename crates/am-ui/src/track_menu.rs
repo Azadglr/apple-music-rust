@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{App, Message, Task};
 
-/// The values the Properties window keeps for a track that its tags have no
-/// place for. They are saved on this computer only: Apple offers no field for
-/// them, so no other device sees them.
+/// The values the Properties window keeps for a track. Details are explicit
+/// local overrides; the other values are local preferences. They are saved on
+/// this computer only: Apple offers no field for them, so no other device sees
+/// them and the audio tags are not rewritten.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TrackProps {
@@ -17,6 +18,51 @@ pub struct TrackProps {
     pub compilation: bool,
     pub show_composer_everywhere: bool,
     pub grouping: String,
+    /// Local details overrides. Empty fields mean that no value was entered.
+    /// `details_initialized` distinguishes an old JSON document from a
+    /// deliberate empty value, so loading an old document never erases an edit.
+    pub title: String,
+    pub album: String,
+    pub artist: String,
+    pub album_artist: String,
+    pub composer: String,
+    pub genre: String,
+    #[serde(
+        default,
+        with = "optional_u32_string",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub year: String,
+    #[serde(
+        default,
+        with = "optional_u32_string",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub track_number: String,
+    #[serde(
+        default,
+        with = "optional_u32_string",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub track_total: String,
+    #[serde(
+        default,
+        with = "optional_u32_string",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub disc_number: String,
+    #[serde(
+        default,
+        with = "optional_u32_string",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub disc_total: String,
+    pub comment: String,
+    /// Path of a local image. Empty keeps the artwork supplied by the catalog.
+    pub artwork_path: String,
+    /// Internal migration marker; not a user-visible property.
+    #[serde(default)]
+    pub details_initialized: bool,
     /// 0 to 5 stars.
     pub rating: u8,
     pub bpm: String,
@@ -39,6 +85,166 @@ pub struct TrackProps {
     pub lyrics: String,
 }
 
+impl TrackProps {
+    /// Initializes the detail fields when reading a JSON document written
+    /// before Details were editable. Once initialized, empty values are kept:
+    /// clearing a field is a real local override, not a request to reload the
+    /// original tag on every opening of the window.
+    pub(crate) fn ensure_details(&mut self, track: &Track, local: Option<&LocalFacts>) {
+        if self.details_initialized {
+            return;
+        }
+
+        let album_artist = local.and_then(|facts| facts.album_artist.clone());
+        let composer = local.and_then(|facts| facts.composer.clone());
+        let genre = local
+            .and_then(|facts| facts.genre.clone())
+            .or_else(|| track.info.genre.clone());
+        let year = local
+            .and_then(|facts| facts.year)
+            .map(|year| year.to_string());
+        let comment = local.and_then(|facts| facts.comment.clone());
+        let artwork_path = local.and_then(|facts| facts.cover.clone()).or_else(|| {
+            track.artwork.as_ref().and_then(|artwork| {
+                artwork
+                    .url_template
+                    .strip_prefix("file:")
+                    .map(str::to_string)
+            })
+        });
+
+        fill_if_empty(&mut self.title, Some(track.title.clone()));
+        fill_if_empty(&mut self.album, Some(track.album.clone()));
+        fill_if_empty(&mut self.artist, Some(track.artist.clone()));
+        fill_if_empty(&mut self.album_artist, album_artist);
+        fill_if_empty(&mut self.composer, composer);
+        fill_if_empty(&mut self.genre, genre);
+        fill_if_empty(&mut self.year, year);
+        fill_if_empty(
+            &mut self.track_number,
+            track.track_number.map(|number| number.to_string()),
+        );
+        fill_if_empty(
+            &mut self.disc_number,
+            track.disc_number.map(|number| number.to_string()),
+        );
+        fill_if_empty(&mut self.comment, comment);
+        fill_if_empty(&mut self.artwork_path, artwork_path);
+        self.details_initialized = true;
+    }
+
+    /// Validates Details and the optional playback range before writing JSON.
+    /// Empty numbers are allowed and mean "not set".
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        for (label, value) in [
+            ("Anno", self.year.as_str()),
+            ("Numero traccia", self.track_number.as_str()),
+            ("Totale tracce", self.track_total.as_str()),
+            ("Numero disco", self.disc_number.as_str()),
+            ("Totale dischi", self.disc_total.as_str()),
+        ] {
+            let value = value.trim();
+            if !value.is_empty() {
+                value.parse::<u32>().map_err(|_| {
+                    format!("{label}: scrivi solo un numero oppure lascia vuoto il campo")
+                })?;
+            }
+        }
+        self.validate_options()
+    }
+
+    /// Validates only the optional playback range. The engine does not apply
+    /// these values yet; validation merely prevents saving a malformed range.
+    pub(crate) fn validate_options(&self) -> Result<(), String> {
+        let start = if self.start_on && !self.start.trim().is_empty() {
+            Some(parse_time(&self.start).map_err(|_| "Inizio: usa il formato m:ss (o i secondi)")?)
+        } else {
+            None
+        };
+        let stop = if self.stop_on && !self.stop.trim().is_empty() {
+            Some(parse_time(&self.stop).map_err(|_| "Fine: usa il formato m:ss (o i secondi)")?)
+        } else {
+            None
+        };
+        if let (Some(start), Some(stop)) = (start, stop) {
+            if stop <= start {
+                return Err("Fine deve essere successiva all'inizio".to_string());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn parse_time(value: &str) -> Result<u64, ()> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(());
+    }
+    let mut parts = value.split(':');
+    let first = parts.next().ok_or(())?;
+    let second = parts.next();
+    if parts.next().is_some() {
+        return Err(());
+    }
+    let (minutes, seconds) = match second {
+        Some(seconds) => (
+            first.parse::<u64>().map_err(|_| ())?,
+            seconds.parse::<u64>().map_err(|_| ())?,
+        ),
+        None => (0, first.parse::<u64>().map_err(|_| ())?),
+    };
+    if second.is_some() && seconds >= 60 {
+        return Err(());
+    }
+    minutes
+        .checked_mul(60)
+        .and_then(|total| total.checked_add(seconds))
+        .ok_or(())
+}
+
+/// Keeps the form's numeric values as strings while storing JSON numbers.
+/// Both representations are accepted when reading, which also makes hand-written
+/// and older JSON documents safe to load.
+mod optional_u32_string {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S>(value: &String, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let value = value.trim();
+        if value.is_empty() {
+            return serializer.serialize_none();
+        }
+        let number = value.parse::<u32>().map_err(serde::ser::Error::custom)?;
+        serializer.serialize_some(&number)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<String, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Value {
+            Number(u32),
+            Text(String),
+        }
+
+        Ok(match Option::<Value>::deserialize(deserializer)? {
+            Some(Value::Number(number)) => number.to_string(),
+            Some(Value::Text(text)) => text,
+            None => String::new(),
+        })
+    }
+}
+
+fn fill_if_empty(target: &mut String, value: Option<String>) {
+    if target.is_empty() {
+        *target = value.unwrap_or_default();
+    }
+}
+
 /// Everything the Properties window shows about one track.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PropertiesData {
@@ -54,11 +260,14 @@ pub struct PropertiesData {
 pub struct LocalFacts {
     pub path: String,
     pub size_bytes: u64,
+    pub file_exists: bool,
     pub album_artist: Option<String>,
     pub genre: Option<String>,
     pub year: Option<u32>,
     pub composer: Option<String>,
     pub comment: Option<String>,
+    /// Cover stored through the existing local custom-info API.
+    pub cover: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -91,7 +300,11 @@ pub enum TrackMenuMessage {
         track_id: String,
         props: Box<TrackProps>,
     },
-    PropertiesSaved(Result<String, String>),
+    PropertiesSaved {
+        result: Result<String, String>,
+        /// Set only when the saved track is the one currently playing.
+        reload_lyrics: Option<String>,
+    },
 }
 
 impl App {
@@ -115,6 +328,7 @@ impl App {
     pub(crate) fn update_track_menu(&mut self, message: TrackMenuMessage) -> Task<Message> {
         match message {
             TrackMenuMessage::Pin { id, pin } => {
+                self.song_pin_pending.insert(id.clone());
                 // The change shows at once; Apple's refusal puts it back.
                 if pin {
                     self.pinned_songs.insert(id.clone());
@@ -135,10 +349,12 @@ impl App {
             }
             TrackMenuMessage::Pinned { id, pin, result } => match result {
                 Ok(()) => {
+                    self.song_pin_pending.remove(&id);
                     let text = if pin { "Brano pinnato" } else { "Pin rimosso" };
                     self.notify(Icon::Pin, text);
                 }
                 Err(error) => {
+                    self.song_pin_pending.remove(&id);
                     if pin {
                         self.pinned_songs.remove(&id);
                     } else {
@@ -148,7 +364,9 @@ impl App {
                 }
             },
             TrackMenuMessage::PinsLoaded(pins) => {
-                self.pinned_songs = pins.into_iter().collect();
+                if self.song_pin_pending.is_empty() {
+                    self.pinned_songs = pins.into_iter().collect();
+                }
             }
             TrackMenuMessage::SuggestLess(track) => {
                 let catalog = self.services.catalog.clone_refs();
@@ -225,34 +443,68 @@ impl App {
                 );
             }
             TrackMenuMessage::PropertiesLoaded(data) => {
-                self.properties_loaded = Some(*data);
+                let mut data = *data;
+                data.props.ensure_details(&data.track, data.local.as_ref());
+                self.properties_loaded = Some(data);
             }
             TrackMenuMessage::SaveProperties { track_id, props } => {
                 let db = self.services.catalog.db().clone();
-                let reload = self.now.as_ref().is_some_and(|now| now.id.0 == track_id);
-                let lyrics = reload.then(|| Message::LoadLyrics(track_id.clone()));
-                let save = Task::perform(
+                let reload_lyrics = self
+                    .now
+                    .as_ref()
+                    .is_some_and(|now| now.id.0 == track_id)
+                    .then(|| track_id.clone());
+                let completed_reload = reload_lyrics.clone();
+                // LoadLyrics is deliberately not in this task: it is emitted by
+                // PropertiesSaved only after set_track_props has completed.
+                return Task::perform(
                     async move {
+                        props.validate()?;
                         let json = serde_json::to_string(&*props).map_err(|e| e.to_string())?;
                         db.set_track_props(&track_id, &json)
                             .await
                             .map_err(|e| e.to_string())?;
                         Ok("Proprietà salvate su questo computer".to_string())
                     },
-                    |result| Message::TrackMenu(TrackMenuMessage::PropertiesSaved(result)),
+                    move |result| {
+                        Message::TrackMenu(TrackMenuMessage::PropertiesSaved {
+                            result,
+                            reload_lyrics: completed_reload,
+                        })
+                    },
                 );
-                // The song playing takes its new lyrics at once.
-                return match lyrics {
-                    Some(lyrics) => Task::batch([save, Task::done(lyrics)]),
-                    None => save,
+            }
+            TrackMenuMessage::PropertiesSaved {
+                result,
+                reload_lyrics,
+            } => {
+                let reload_lyrics = reload_lyrics_after_save(&result, reload_lyrics);
+                match result {
+                    Ok(text) => self.notify(Icon::Check, text),
+                    Err(error) => self.error = Some(error),
+                }
+                // This task is created by the completion handler, after the
+                // database write (and only for a successful write).
+                return match reload_lyrics {
+                    Some(id) => Task::done(Message::LoadLyrics(id)),
+                    None => Task::none(),
                 };
             }
-            TrackMenuMessage::PropertiesSaved(result) => match result {
-                Ok(text) => self.notify(Icon::Check, text),
-                Err(error) => self.error = Some(error),
-            },
         }
         Task::none()
+    }
+}
+
+/// The completion handler is the only place that can request the lyrics reload.
+/// A failed save must leave the currently displayed lyrics untouched.
+fn reload_lyrics_after_save(
+    result: &Result<String, String>,
+    reload: Option<String>,
+) -> Option<String> {
+    if result.is_ok() {
+        reload
+    } else {
+        None
     }
 }
 
@@ -265,13 +517,17 @@ async fn local_facts(catalog: &am_catalog::Catalog, row: i64) -> Option<LocalFac
         .into_iter()
         .find(|t| t.id == row)?;
     let custom = db.custom_info(&track.path).await.ok().flatten();
+    let file_exists = std::path::Path::new(&track.path).is_file();
+    let cover = custom.as_ref().and_then(|info| info.cover.clone());
     Some(LocalFacts {
         size_bytes: track.size_bytes,
+        file_exists,
         album_artist: track.album_artist,
         genre: track.genre,
         year: track.year,
         composer: custom.as_ref().and_then(|c| c.composer.clone()),
         comment: custom.and_then(|c| c.comment),
+        cover,
         path: track.path,
     })
 }
@@ -303,4 +559,193 @@ pub(crate) fn plain_lyrics(text: &str, duration_ms: u64) -> Vec<am_applemusic::l
             ..Default::default()
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use am_core::{Id, TrackInfo};
+
+    fn track() -> Track {
+        Track {
+            id: Id::new("local:7"),
+            title: "Original title".into(),
+            artist: "Original artist".into(),
+            album: "Original album".into(),
+            album_id: None,
+            artist_id: None,
+            artwork: Some(am_core::Artwork {
+                url_template: "file:/covers/original.png".into(),
+                width: None,
+                height: None,
+            }),
+            duration_ms: Some(180_000),
+            disc_number: Some(2),
+            track_number: Some(3),
+            qualities: Vec::new(),
+            has_lyrics: false,
+            is_favourite: false,
+            info: TrackInfo {
+                genre: Some("Catalog genre".into()),
+                ..Default::default()
+            },
+        }
+    }
+
+    fn local() -> LocalFacts {
+        LocalFacts {
+            path: "C:/Music/song.flac".into(),
+            size_bytes: 1024,
+            file_exists: true,
+            album_artist: Some("Local album artist".into()),
+            genre: Some("Local genre".into()),
+            year: Some(2024),
+            composer: Some("Local composer".into()),
+            comment: Some("Local comment".into()),
+            cover: Some("C:/covers/custom.png".into()),
+        }
+    }
+
+    #[test]
+    fn old_json_is_preserved_and_details_are_initialized_once() {
+        let old = r#"{"grouping":"Work","rating":4,"lyrics":"first line","start_on":true,"start":"1:00"}"#;
+        let mut props: TrackProps = serde_json::from_str(old).expect("old JSON");
+        assert_eq!(props.grouping, "Work");
+        assert_eq!(props.rating, 4);
+        assert_eq!(props.lyrics, "first line");
+        assert!(!props.details_initialized);
+
+        props.ensure_details(&track(), Some(&local()));
+        assert_eq!(props.title, "Original title");
+        assert_eq!(props.album, "Original album");
+        assert_eq!(props.artist, "Original artist");
+        assert_eq!(props.album_artist, "Local album artist");
+        assert_eq!(props.composer, "Local composer");
+        assert_eq!(props.genre, "Local genre");
+        assert_eq!(props.year, "2024");
+        assert_eq!(props.track_number, "3");
+        assert_eq!(props.disc_number, "2");
+        assert_eq!(props.comment, "Local comment");
+        assert_eq!(props.artwork_path, "C:/covers/custom.png");
+        assert!(props.details_initialized);
+
+        let json = serde_json::to_string(&props).expect("serialize");
+        let restored: TrackProps = serde_json::from_str(&json).expect("new JSON");
+        assert_eq!(restored, props);
+        assert_eq!(restored.lyrics, "first line");
+        let value: serde_json::Value = serde_json::from_str(&json).expect("JSON value");
+        assert_eq!(value["year"].as_u64(), Some(2024));
+        assert_eq!(value["track_number"].as_u64(), Some(3));
+        assert_eq!(value["disc_number"].as_u64(), Some(2));
+    }
+
+    #[test]
+    fn numeric_json_and_numeric_strings_are_both_accepted() {
+        let props: TrackProps =
+            serde_json::from_str(r#"{"year":2024,"track_number":"3","disc_total":2}"#)
+                .expect("numeric JSON");
+        assert_eq!(props.year, "2024");
+        assert_eq!(props.track_number, "3");
+        assert_eq!(props.disc_total, "2");
+    }
+
+    #[test]
+    fn deliberately_empty_details_survive_reload() {
+        let mut props = TrackProps::default();
+        props.ensure_details(&track(), Some(&local()));
+        props.title.clear();
+        props.year.clear();
+        props.track_number.clear();
+        props.comment.clear();
+        props.artwork_path.clear();
+
+        let json = serde_json::to_string(&props).expect("serialize");
+        let mut restored: TrackProps = serde_json::from_str(&json).expect("deserialize");
+        restored.ensure_details(&track(), Some(&local()));
+        assert!(restored.title.is_empty());
+        assert!(restored.year.is_empty());
+        assert!(restored.track_number.is_empty());
+        assert!(restored.comment.is_empty());
+        assert!(restored.artwork_path.is_empty());
+        assert!(restored.details_initialized);
+    }
+
+    #[test]
+    fn apple_artwork_url_is_not_mistaken_for_a_local_path() {
+        let mut props = TrackProps::default();
+        let mut apple = track();
+        apple.artwork = Some(am_core::Artwork {
+            url_template: "https://example.invalid/{w}x{h}.jpg".into(),
+            width: None,
+            height: None,
+        });
+        props.ensure_details(&apple, None);
+        assert!(props.artwork_path.is_empty());
+        assert_eq!(props.genre, "Catalog genre");
+    }
+
+    #[test]
+    fn invalid_numbers_and_ranges_are_rejected() {
+        let empty_range = TrackProps {
+            start_on: true,
+            ..Default::default()
+        };
+        assert!(empty_range.validate_options().is_ok());
+
+        let props = TrackProps {
+            year: "not-a-year".into(),
+            ..Default::default()
+        };
+        assert!(props.validate().is_err());
+
+        let props = TrackProps {
+            start_on: true,
+            start: "1:00".into(),
+            stop_on: true,
+            stop: "0:59".into(),
+            ..Default::default()
+        };
+        assert!(props.validate_options().is_err());
+
+        let props = TrackProps {
+            start_on: true,
+            start: "1:60".into(),
+            ..Default::default()
+        };
+        assert!(props.validate_options().is_err());
+
+        let props = TrackProps {
+            start_on: true,
+            start: "1:00".into(),
+            stop_on: true,
+            stop: "1:01".into(),
+            ..Default::default()
+        };
+        assert!(props.validate_options().is_ok());
+    }
+
+    #[test]
+    fn lyrics_reload_is_requested_only_after_a_successful_save() {
+        let saved: Result<String, String> = Ok("saved".into());
+        assert_eq!(
+            reload_lyrics_after_save(&saved, Some("local:7".into())),
+            Some("local:7".into())
+        );
+        assert_eq!(reload_lyrics_after_save(&saved, None), None);
+
+        let failed: Result<String, String> = Err("disk error".into());
+        assert_eq!(
+            reload_lyrics_after_save(&failed, Some("local:7".into())),
+            None
+        );
+    }
+
+    #[test]
+    fn plain_lyrics_distribute_lines_over_the_duration() {
+        let lines = plain_lyrics("first\nsecond", 2_000);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].begin, 0.0);
+        assert_eq!(lines[1].begin, 1.0);
+        assert_eq!(lines[1].end, Some(2.0));
+    }
 }

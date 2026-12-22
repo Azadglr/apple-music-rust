@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use am_core::{Codec, SampleKind};
+use am_core::{Codec, SampleKind, SourceQuality};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
@@ -33,6 +33,44 @@ pub struct LocalTrack {
     pub channels: u8,
     pub bitrate: Option<u32>,
     pub size_bytes: u64,
+}
+
+/// Lifecycle of a persistent Apple Music download.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadStatus {
+    /// Queued by a caller; no bytes have been fetched yet.
+    Pending,
+    /// A fetch is currently writing a temporary file.
+    Downloading,
+    /// The complete file is available for offline playback.
+    Completed,
+    /// The last fetch failed; `error` contains the diagnostic.
+    Failed,
+}
+
+impl DownloadStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Downloading => "downloading",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// One row of the persistent Apple Music download registry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DownloadRecord {
+    pub apple_id: String,
+    /// Filesystem path of the final file, not of the temporary download file.
+    pub path: String,
+    /// `None` while the rendition is still unknown.
+    pub quality: Option<SourceQuality>,
+    pub status: DownloadStatus,
+    pub size_bytes: u64,
+    pub error: Option<String>,
 }
 
 /// The fields of a hand-edited track that the library row has no column for.
@@ -80,6 +118,10 @@ pub enum DbError {
     UnknownCodec(String),
     #[error("value `{0}` is not a known sample kind")]
     UnknownSampleKind(String),
+    #[error("value `{0}` is not a known download status")]
+    UnknownDownloadStatus(String),
+    #[error("invalid download quality: {0}")]
+    DownloadQuality(#[from] serde_json::Error),
 }
 
 /// Handle to the database.
@@ -206,6 +248,82 @@ impl Db {
             .fetch_one(&self.pool)
             .await?;
         Ok(row.get::<i64, _>("n"))
+    }
+
+    // -- Apple Music offline downloads -----------------------------------
+
+    /// Inserts a download or replaces its mutable state while preserving its
+    /// creation time. The caller owns the final path; temporary files never
+    /// need to be represented in the registry.
+    pub async fn upsert_apple_download(&self, record: &DownloadRecord) -> Result<(), DbError> {
+        let quality = record
+            .quality
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        sqlx::query(
+            "INSERT INTO apple_downloads
+                (apple_id, path, quality, status, size_bytes, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(apple_id) DO UPDATE SET
+                path=excluded.path, quality=excluded.quality, status=excluded.status,
+                size_bytes=excluded.size_bytes, error=excluded.error,
+                updated_at=datetime('now')",
+        )
+        .bind(&record.apple_id)
+        .bind(&record.path)
+        .bind(quality)
+        .bind(record.status.as_str())
+        .bind(record.size_bytes as i64)
+        .bind(&record.error)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn apple_download(&self, apple_id: &str) -> Result<Option<DownloadRecord>, DbError> {
+        let row = sqlx::query(
+            "SELECT apple_id, path, quality, status, size_bytes, error
+             FROM apple_downloads WHERE apple_id = ?1",
+        )
+        .bind(apple_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(row_to_download).transpose()
+    }
+
+    /// Every known download, including failed and in-progress rows.
+    pub async fn list_apple_downloads(&self) -> Result<Vec<DownloadRecord>, DbError> {
+        let rows = sqlx::query(
+            "SELECT apple_id, path, quality, status, size_bytes, error
+             FROM apple_downloads ORDER BY apple_id COLLATE NOCASE",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(row_to_download).collect()
+    }
+
+    /// Deletes a registry row and reports whether it existed.
+    pub async fn delete_apple_download(&self, apple_id: &str) -> Result<bool, DbError> {
+        let result = sqlx::query("DELETE FROM apple_downloads WHERE apple_id = ?1")
+            .bind(apple_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() != 0)
+    }
+
+    /// Resolves an Apple id only when the complete download is marked ready.
+    /// Filesystem existence is checked by the playback-facing service.
+    pub async fn apple_download_path(&self, apple_id: &str) -> Result<Option<String>, DbError> {
+        let row = sqlx::query(
+            "SELECT path FROM apple_downloads
+             WHERE apple_id = ?1 AND status = ?2",
+        )
+        .bind(apple_id)
+        .bind(DownloadStatus::Completed.as_str())
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| r.get::<String, _>("path")))
     }
 
     // -- hand-edited tracks ----------------------------------------------
@@ -729,6 +847,32 @@ impl Db {
     }
 }
 
+fn row_to_download(r: sqlx::sqlite::SqliteRow) -> Result<DownloadRecord, DbError> {
+    let quality: Option<String> = r.get("quality");
+    let quality = quality
+        .map(|json| serde_json::from_str::<SourceQuality>(&json))
+        .transpose()?;
+    let status: String = r.get("status");
+    Ok(DownloadRecord {
+        apple_id: r.get("apple_id"),
+        path: r.get("path"),
+        quality,
+        status: parse_download_status(&status)?,
+        size_bytes: r.get::<i64, _>("size_bytes").max(0) as u64,
+        error: r.get("error"),
+    })
+}
+
+fn parse_download_status(value: &str) -> Result<DownloadStatus, DbError> {
+    match value {
+        "pending" => Ok(DownloadStatus::Pending),
+        "downloading" => Ok(DownloadStatus::Downloading),
+        "completed" => Ok(DownloadStatus::Completed),
+        "failed" => Ok(DownloadStatus::Failed),
+        other => Err(DbError::UnknownDownloadStatus(other.to_string())),
+    }
+}
+
 fn row_to_track(r: sqlx::sqlite::SqliteRow) -> Result<LocalTrack, DbError> {
     let codec: String = r.get("codec");
     let kind: String = r.get("sample_kind");
@@ -928,5 +1072,75 @@ mod tests {
             db.load_queue().await.expect("load"),
             Some(("[\"a\"]".into(), 3))
         );
+    }
+
+    #[tokio::test]
+    async fn apple_download_registry_round_trips_and_filters_playback_paths() {
+        let db = Db::open_memory().await.expect("db");
+        let quality = SourceQuality::new(
+            Codec::Alac,
+            SampleKind::S24,
+            96_000,
+            am_core::ChannelLayout::Stereo,
+        );
+        let completed = DownloadRecord {
+            apple_id: "123".into(),
+            path: "/downloads/123.m4a".into(),
+            quality: Some(quality),
+            status: DownloadStatus::Completed,
+            size_bytes: 456,
+            error: None,
+        };
+        db.upsert_apple_download(&completed)
+            .await
+            .expect("completed row");
+        let failed = DownloadRecord {
+            apple_id: "456".into(),
+            path: "/downloads/456.m4a".into(),
+            quality: None,
+            status: DownloadStatus::Failed,
+            size_bytes: 0,
+            error: Some("network".into()),
+        };
+        db.upsert_apple_download(&failed).await.expect("failed row");
+
+        assert_eq!(
+            db.apple_download("123").await.expect("get"),
+            Some(completed)
+        );
+        assert_eq!(
+            db.apple_download_path("123").await.expect("path"),
+            Some("/downloads/123.m4a".into())
+        );
+        assert_eq!(db.apple_download_path("456").await.expect("path"), None);
+        assert_eq!(db.list_apple_downloads().await.expect("list").len(), 2);
+        assert!(db.delete_apple_download("123").await.expect("delete"));
+        assert!(!db.delete_apple_download("123").await.expect("delete again"));
+        assert_eq!(db.apple_download("123").await.expect("get"), None);
+    }
+
+    #[tokio::test]
+    async fn apple_download_survives_a_database_reopen() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("registry.db");
+        let record = DownloadRecord {
+            apple_id: "persistent".into(),
+            path: "/downloads/persistent.m4a".into(),
+            quality: None,
+            status: DownloadStatus::Completed,
+            size_bytes: 99,
+            error: None,
+        };
+        {
+            let db = Db::open(&path).await.expect("open");
+            db.upsert_apple_download(&record).await.expect("insert");
+            db.close().await;
+        }
+        let db = Db::open(&path).await.expect("reopen");
+        assert_eq!(
+            db.apple_download("persistent").await.expect("get"),
+            Some(record)
+        );
+        db.close().await;
     }
 }

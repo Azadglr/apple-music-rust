@@ -30,6 +30,8 @@ pub enum AppleError {
     },
     #[error("manifest: {0}")]
     Manifest(String),
+    #[error("station: {0}")]
+    Station(String),
     #[error("byte range {start}+{len} is invalid for a {total} byte file")]
     BadRange { start: u64, len: u64, total: u64 },
     #[error("FairPlay: {0}")]

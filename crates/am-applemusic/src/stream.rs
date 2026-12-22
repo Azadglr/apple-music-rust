@@ -406,16 +406,25 @@ impl Worker {
     }
 }
 
-/// Opens a native FairPlay playback stream for `song_id`.
-pub async fn open_stream(
+/// A playlist resolved through the same catalog/library path used by playback.
+pub(crate) struct ResolvedPlaylist {
+    pub prepared: PreparedPlaylist,
+    pub adam_id: String,
+    pub keys: Arc<dyn KeySource>,
+    /// Set only for a plain uploaded file, whose container is not necessarily fMP4.
+    pub plain_file_url: Option<String>,
+}
+
+/// Resolves a song without opening a decoder or starting a streaming worker.
+/// Keeping this separate lets the offline fetcher reuse the exact endpoints and
+/// FairPlay key selection of normal playback.
+pub(crate) async fn resolve_playlist(
     client: &AppleClient,
     mut keys: Arc<dyn KeySource>,
     song_id: &str,
-    preferred: Option<SourceQuality>,
+    preferred: Option<&SourceQuality>,
     prefer_high_res: bool,
-    max_bytes: Option<u64>,
-    ram_cache: Option<Arc<RamCachePolicy>>,
-) -> Result<StreamHandle> {
+) -> Result<ResolvedPlaylist> {
     let http = client.http_client();
     // `Err` carries why the catalog cannot serve it, for when the library cannot either.
     let catalog = if song_id.starts_with("i.") {
@@ -433,9 +442,10 @@ pub async fn open_stream(
     };
     // The key service wants the id Apple names in the playback answer.
     let mut adam_id = song_id.to_string();
+    let mut plain_file_url = None;
     let prepared = match catalog {
         Ok(master_url) => {
-            fetch::prepare_playlist(&http, &master_url, preferred.as_ref(), prefer_high_res).await?
+            fetch::prepare_playlist(&http, &master_url, preferred, prefer_high_res).await?
         }
         Err(error) => {
             let library_id = if song_id.starts_with("i.") {
@@ -457,11 +467,37 @@ pub async fn open_stream(
                     fetch::prepare_media(&http, &playlist_url, LIBRARY_AAC).await?
                 }
                 LibraryAsset::File { url, duration_ms } => {
+                    plain_file_url = Some(url.clone());
                     fetch::plain_file(&url, duration_ms, LIBRARY_AAC)?
                 }
             }
         }
     };
+    Ok(ResolvedPlaylist {
+        prepared,
+        adam_id,
+        keys,
+        plain_file_url,
+    })
+}
+
+/// Opens a native FairPlay playback stream for `song_id`.
+pub async fn open_stream(
+    client: &AppleClient,
+    keys: Arc<dyn KeySource>,
+    song_id: &str,
+    preferred: Option<SourceQuality>,
+    prefer_high_res: bool,
+    max_bytes: Option<u64>,
+    ram_cache: Option<Arc<RamCachePolicy>>,
+) -> Result<StreamHandle> {
+    let http = client.http_client();
+    let ResolvedPlaylist {
+        prepared,
+        adam_id,
+        keys,
+        plain_file_url: _,
+    } = resolve_playlist(client, keys, song_id, preferred.as_ref(), prefer_high_res).await?;
     let PreparedPlaylist {
         quality,
         media,

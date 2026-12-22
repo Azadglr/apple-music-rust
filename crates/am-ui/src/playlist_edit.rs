@@ -29,7 +29,10 @@ pub enum PlaylistEdit {
         to: usize,
     },
     Added(Result<String, String>),
-    Reordered(Result<(), String>),
+    Reordered {
+        playlist: i64,
+        result: Result<(), String>,
+    },
     /// The order of one of the account's playlists was saved on the servers.
     ReorderedOnAccount {
         playlist: String,
@@ -105,7 +108,7 @@ impl App {
         let finished = matches!(
             &message,
             PlaylistEdit::Added(_)
-                | PlaylistEdit::Reordered(_)
+                | PlaylistEdit::Reordered { .. }
                 | PlaylistEdit::ReorderedOnAccount { .. }
                 | PlaylistEdit::Removed { .. }
                 | PlaylistEdit::Deleted { .. }
@@ -201,7 +204,12 @@ impl App {
                                 .map(|_| ())
                                 .map_err(|e| e.to_string())
                         },
-                        |result| Message::PlaylistEdit(PlaylistEdit::Reordered(result)),
+                        move |result| {
+                            Message::PlaylistEdit(PlaylistEdit::Reordered {
+                                playlist: row,
+                                result,
+                            })
+                        },
                     );
                 }
                 // An account playlist: the order is saved on Apple's servers.
@@ -236,12 +244,25 @@ impl App {
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
             }
-            PlaylistEdit::Reordered(Ok(())) => {
+            PlaylistEdit::Reordered {
+                playlist,
+                result: Ok(()),
+            } => {
                 let status = "Ordine della playlist aggiornato".to_string();
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
+                return Task::batch([
+                    Task::done(Message::LoadCollections),
+                    Task::done(Message::SyncLocalPlaylist {
+                        playlist,
+                        upload_id: None,
+                    }),
+                ]);
             }
-            PlaylistEdit::Reordered(Err(error)) => self.error = Some(error),
+            PlaylistEdit::Reordered {
+                result: Err(error),
+                ..
+            } => self.error = Some(error),
             PlaylistEdit::Removed {
                 playlist,
                 track_id,
@@ -254,8 +275,14 @@ impl App {
                     self.detail_tracks.retain(|t| t.id.0 != track_id);
                     self.detail_total = u32::try_from(self.detail_tracks.len()).ok();
                 }
-                if local_playlist_row(&playlist).is_some() {
-                    return Task::done(Message::LoadCollections);
+                if let Some(row) = local_playlist_row(&playlist) {
+                    return Task::batch([
+                        Task::done(Message::LoadCollections),
+                        Task::done(Message::SyncLocalPlaylist {
+                            playlist: row,
+                            upload_id: None,
+                        }),
+                    ]);
                 }
             }
             PlaylistEdit::Added(Err(error))
@@ -399,12 +426,32 @@ impl App {
                 let id = playlist.clone();
                 return Task::perform(
                     async move {
-                        if pin {
+                        let native = if pin {
                             catalog.pin_apple_playlist_native(&data_dir, &id).await
                         } else {
                             catalog.unpin_apple_playlist_native(&data_dir, &id).await
+                        };
+                        match native {
+                            Ok(pins) => Ok(pins),
+                            Err(native_error) => {
+                                // DAAP is preferred because the official clients
+                                // use it, but REST must not leave the operation
+                                // half-finished when that protocol is unavailable.
+                                let rest = if pin {
+                                    catalog.pin_apple_playlist(&id).await
+                                } else {
+                                    catalog.unpin_apple_playlist(&id).await
+                                };
+                                match rest {
+                                    Ok(()) => catalog.apple_pins().await.map_err(|error| {
+                                        format!("DAAP: {native_error}; REST: {error}")
+                                    }),
+                                    Err(rest_error) => Err(format!(
+                                        "DAAP: {native_error}; REST: {rest_error}"
+                                    )),
+                                }
+                            }
                         }
-                        .map_err(|e| e.to_string())
                     },
                     move |result| {
                         Message::PlaylistEdit(PlaylistEdit::PinChanged {
@@ -448,10 +495,22 @@ impl App {
                 let place = after.clone();
                 return Task::perform(
                     async move {
-                        catalog
+                        let native = catalog
                             .move_apple_pin_native(&data_dir, &id, &place)
-                            .await
-                            .map_err(|e| e.to_string())
+                            .await;
+                        match native {
+                            Ok(pins) => Ok(pins),
+                            Err(native_error) => {
+                                match catalog.move_apple_pin(&id, &place).await {
+                                    Ok(()) => catalog.apple_pins().await.map_err(|error| {
+                                        format!("DAAP: {native_error}; REST: {error}")
+                                    }),
+                                    Err(rest_error) => Err(format!(
+                                        "DAAP: {native_error}; REST: {rest_error}"
+                                    )),
+                                }
+                            }
+                        }
                     },
                     move |result| {
                         Message::PlaylistEdit(PlaylistEdit::PinMoved {

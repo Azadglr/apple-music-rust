@@ -7,10 +7,13 @@ use rust_glass::prelude::*;
 use super::GlassApp;
 use crate::theme::{colors, rounded, spacing, Metrics};
 use crate::widgets;
-use crate::{App, Message};
+use crate::{App, Message, Screen};
 
 /// Songs of a chart listed before "next".
 const SONG_ROWS: usize = 5;
+
+/// Reserved Home-page key for the local Stations shelf.
+const STATIONS_SHELF_PAGE: usize = usize::MAX - 1;
 
 /// Keeps the pages of Esplora apart from those of Home.
 const BROWSE_PAGES: usize = 1000;
@@ -259,6 +262,102 @@ impl GlassApp {
         }
         if response.clicked() {
             self.open_home_item(item);
+        }
+    }
+
+    /// The user's stations are a local shelf, independent of Apple's Home
+    /// response. It is drawn even when Apple returned several shelves.
+    pub(super) fn draw_station_shelf(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        metrics: Metrics,
+    ) {
+        let stations = app.stations();
+        let columns = metrics.album_columns().max(1);
+        let count = stations.len();
+        let first = app
+            .home
+            .pages
+            .get(&STATIONS_SHELF_PAGE)
+            .copied()
+            .unwrap_or(0)
+            .min(count.saturating_sub(1));
+        ui.horizontal(|ui| {
+            widgets::section_title(ui, "Stazioni", app.dark);
+            if ui
+                .add(Button::new(if stations.is_empty() { "Apri" } else { "Vedi tutte" }).icon(Icon::ChevronRight))
+                .clicked()
+            {
+                self.send(Message::Navigate(Screen::Stations));
+            }
+            if count > columns {
+                self.draw_pager(ui, STATIONS_SHELF_PAGE, first, count, columns);
+            }
+        });
+        if !stations.is_empty() {
+            ui.grid(columns, spacing::XL, |ui, column| {
+                if let Some(station) = stations.get(first + column) {
+                    self.station_card(ui, app, station);
+                }
+            });
+        }
+        ui.space(spacing::XL);
+    }
+
+    /// The complete Stations page, with every saved definition available to
+    /// start again after a restart.
+    pub(super) fn draw_stations(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
+        widgets::page_title(
+            ui,
+            "Stazioni",
+            Some("Le stazioni create da te sono salvate su questo dispositivo."),
+            app.dark,
+        );
+        if app.stations().is_empty() {
+            widgets::empty_state(
+                ui,
+                "Nessuna stazione salvata",
+                "Apri il menu di un brano e scegli “Crea stazione”.",
+                app.dark,
+            );
+            return;
+        }
+        let columns = metrics.album_columns().max(1);
+        for row in app.stations().chunks(columns) {
+            ui.grid(columns, spacing::XL, |ui, column| {
+                if let Some(station) = row.get(column) {
+                    self.station_card(ui, app, station);
+                }
+            });
+            ui.space(spacing::XL);
+        }
+    }
+
+    fn station_card(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        station: &crate::stations::StationDefinition,
+    ) {
+        let artwork = station.seed.artwork.as_ref();
+        let image = self.listed_artwork(artwork);
+        let subtitle = if station.seed.artist.is_empty() {
+            station.seed.title.clone()
+        } else {
+            format!("{} · {}", station.seed.title, station.seed.artist)
+        };
+        let response = widgets::album_card(ui, &station.name, &subtitle, image, app.dark);
+        let visible = response.rect.intersects(&ui.clip);
+        self.request_card_artwork(visible, artwork);
+        if response.clicked() {
+            self.send(Message::PlaySavedStation(station.id.clone()));
+        }
+        if ui
+            .add(Button::new("Elimina").icon(Icon::Trash))
+            .clicked()
+        {
+            self.send(Message::DeleteStation(station.id.clone()));
         }
     }
 }

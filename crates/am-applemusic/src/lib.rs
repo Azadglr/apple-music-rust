@@ -29,10 +29,12 @@
 //! | [`lyrics`] | TTML/LRC conversion |
 
 pub mod account;
+pub mod activity;
 pub mod artist;
 pub mod auth;
 pub mod browse;
 pub mod client;
+pub mod download;
 pub mod error;
 pub mod fetch;
 pub mod fmp4;
@@ -53,6 +55,7 @@ mod webplay;
 
 pub use account::AccountInfo;
 pub use client::{AppleClient, ClientConfig};
+pub use download::{download_track, DownloadReport};
 pub use error::{AppleError, Result};
 pub use key_source::{FpsKeySource, KeySource};
 pub use model::{AlbumResource, ArtistResource, PlaylistResource, SearchResponse, SongResource};

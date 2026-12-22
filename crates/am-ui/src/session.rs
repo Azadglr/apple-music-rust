@@ -86,8 +86,10 @@ impl SessionState {
         self.window_size = self.window_size.filter(|(width, height)| {
             width.is_finite()
                 && height.is_finite()
-                && (1.0..=16_384.0).contains(width)
-                && (1.0..=16_384.0).contains(height)
+                // Sizes below the UI minimum are usually a transient native
+                // size, not a preference worth restoring.
+                && (390.0..=16_384.0).contains(width)
+                && (480.0..=16_384.0).contains(height)
         });
         self.queue_index = if self.queue.is_empty() {
             0
@@ -163,6 +165,16 @@ mod tests {
     fn invalid_window_dimensions_are_discarded() {
         let state = SessionState {
             window_size: Some((f32::NAN, 800.0)),
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!(state.window_size, None);
+    }
+
+    #[test]
+    fn transient_tiny_window_dimensions_are_discarded() {
+        let state = SessionState {
+            window_size: Some((158.0, 26.0)),
             ..Default::default()
         }
         .normalized();

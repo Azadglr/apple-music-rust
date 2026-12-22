@@ -19,12 +19,14 @@ use crate::{
 };
 use rust_glass::Waker;
 
-const NAV_ITEMS: [(Icon, &str); 5] = [
+const NAV_ITEMS: [(Icon, &str); 7] = [
     (Icon::Home, "Home"),
     (Icon::Grid, "Scopri"),
     (Icon::Music, "Libreria"),
+    (Icon::Flash, "Stazioni"),
     (Icon::Layers, "Coda"),
     (Icon::Search, "Cerca"),
+    (Icon::Download, "Scaricate"),
 ];
 
 struct Genre {
@@ -102,6 +104,7 @@ mod artwork;
 mod big_player;
 mod card_motion;
 mod collections;
+mod downloads;
 mod glow;
 mod home;
 mod icons;
@@ -191,8 +194,26 @@ fn dispatch_message(
         _ => {}
     }
 
-    let is_tick = matches!(message, Message::Tick);
-    let is_account_sync = matches!(message, Message::AccountSyncLoaded { .. });
+    let is_tick = matches!(&message, Message::Tick);
+    let is_account_sync = matches!(&message, Message::AccountSyncLoaded { .. });
+    // Progress messages change download state without changing transport or
+    // status. Wake the renderer explicitly so bars and spinners stay live.
+    let is_download = matches!(
+        &message,
+        Message::LoadDownloads
+            | Message::DownloadsLoaded { .. }
+            | Message::DownloadMetadataLoaded(_)
+            | Message::DownloadMetadataUpdated(_)
+            | Message::DownloadRecordUpdated(_)
+            | Message::DownloadTrack(_)
+            | Message::DownloadTrackProgress { .. }
+            | Message::DownloadFinished { .. }
+            | Message::DownloadPlaylist(_)
+            | Message::PlaylistDownloadProgress { .. }
+            | Message::PlaylistDownloadFinished { .. }
+            | Message::RemoveDownload(_)
+            | Message::RemoveDownloadFinished { .. }
+    );
     let before = {
         let app = app.lock();
         (
@@ -222,7 +243,7 @@ fn dispatch_message(
             || (is_account_sync && app.account_sync_changed)
     };
     // An unchanged account poll must not redraw every cover on screen.
-    if should_wake_renderer(is_tick, is_account_sync, changed) {
+    if is_download || should_wake_renderer(is_tick, is_account_sync, changed) {
         if let Some(waker) = waker.lock().clone() {
             waker.wake();
         }
@@ -477,7 +498,9 @@ impl GlassApp {
             0 => Screen::Home,
             1 => Screen::Browse,
             2 => Screen::Library,
-            3 => Screen::Queue,
+            3 => Screen::Stations,
+            4 => Screen::Queue,
+            6 => Screen::Downloaded,
             _ => Screen::Search,
         }
     }
@@ -487,8 +510,10 @@ impl GlassApp {
             Screen::Home => Some(0),
             Screen::Browse => Some(1),
             Screen::Library => Some(2),
-            Screen::Queue => Some(3),
-            Screen::Search => Some(4),
+            Screen::Stations => Some(3),
+            Screen::Queue => Some(4),
+            Screen::Search => Some(5),
+            Screen::Downloaded => Some(6),
             _ => None,
         };
         if let Some(index) = index {
@@ -546,9 +571,11 @@ impl GlassApp {
     fn draw_page(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         match &app.screen {
             Screen::Home => self.draw_home(ui, app, metrics),
+            Screen::Stations => self.draw_stations(ui, app, metrics),
             Screen::Browse => self.draw_browse(ui, app, metrics),
             Screen::Search => self.draw_search(ui, app, metrics),
             Screen::Library => self.draw_library(ui, app, metrics),
+            Screen::Downloaded => self.draw_downloaded(ui, app),
             Screen::Artist(name) if app.artists.pages.contains_key(name) => {
                 self.draw_artist(ui, app, metrics, name)
             }
@@ -576,6 +603,16 @@ impl GlassApp {
             Screen::ImportTrack => self.draw_local_editor(ui, app),
             Screen::FullPlayer => self.draw_full_player(ui, app),
         }
+        // Keep playlist progress visible while the listener moves to another
+        // page. The downloaded and playlist pages draw it in their own layout.
+        let local_playlist_progress = matches!(&app.screen, Screen::Downloaded)
+            || matches!(&app.screen, Screen::Playlist(id) if app
+                .playlist_download()
+                .is_some_and(|state| &state.playlist == id));
+        if !local_playlist_progress {
+            downloads::draw_playlist_progress_global(ui, app);
+        }
+        downloads::draw_single_downloads_global(ui, app);
         if let Some(error) = app.error.as_deref() {
             ui.space(spacing::XL);
             ui.card(|ui| {
@@ -601,7 +638,11 @@ impl GlassApp {
 
     fn draw_home(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         widgets::page_title(ui, "Home", None, app.dark);
-        if self.draw_shelves(ui, app, metrics) {
+        let apple_shelves = self.draw_shelves(ui, app, metrics);
+        // This shelf is local and must remain visible with or without Apple
+        // content; returning early for Apple shelves would hide it.
+        self.draw_station_shelf(ui, app, metrics);
+        if apple_shelves || !app.stations().is_empty() {
             return;
         }
         if app.home.loading {
@@ -1224,6 +1265,7 @@ impl GlassApp {
                 info: &track.info,
                 audio,
                 upload: app.upload_badge(&track.id.0),
+                downloaded: app.is_downloaded(&track.id.0),
                 playing: active && app.transport == am_audio::Transport::Playing,
             };
             // The row stays in its place, faded, while its copy is carried.
@@ -1425,6 +1467,7 @@ impl GlassApp {
             info: &track.info,
             audio,
             upload: app.upload_badge(&track.id.0),
+            downloaded: app.is_downloaded(&track.id.0),
             playing: false,
         };
         let image = self.listed_artwork(track.artwork.as_ref());
@@ -1705,7 +1748,9 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
     let (app, initial_task) = App::new(services);
     let saved_window_size = app.window_size;
     let window_size = saved_window_size.unwrap_or((1440.0, 900.0));
-    let shrink_to_fit = saved_window_size.is_none();
+    // A saved size is a preference, not a reason to open off-screen or with
+    // a transient platform size. Always fit the initial request to the monitor.
+    let shrink_to_fit = true;
     // Never let the minimum override a size the user explicitly saved.
     let min_size = match saved_window_size {
         Some((width, height)) => (390.0_f32.min(width), 480.0_f32.min(height)),
@@ -1941,6 +1986,7 @@ mod preview_tests {
         let snapshot = |pins| crate::AccountSyncSnapshot {
             playlists: Vec::new(),
             pins: Ok(pins),
+            song_pins: None,
             library: None,
             favourites: None,
             open_playlist: None,

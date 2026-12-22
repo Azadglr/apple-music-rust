@@ -20,6 +20,8 @@ use crate::widgets::press::rubber_band;
 /// Long lists draw only what is visible with [`Self::show_rows`].
 pub struct ScrollArea {
     height: Option<f32>,
+    /// Upper bound when the height should follow the content instead.
+    max_height: Option<f32>,
     width: Option<f32>,
     x: bool,
     y: bool,
@@ -57,6 +59,7 @@ impl ScrollArea {
     pub fn new() -> Self {
         Self {
             height: None,
+            max_height: None,
             width: None,
             x: false,
             y: true,
@@ -88,6 +91,12 @@ impl ScrollArea {
     /// Sets the height. The default is the height left in the layout.
     pub fn height(mut self, height: f32) -> Self {
         self.height = Some(height);
+        self
+    }
+    /// Sets an upper bound and lets the area shrink to its content height.
+    /// The first frame measures the content; subsequent frames use that size.
+    pub fn max_height(mut self, height: f32) -> Self {
+        self.max_height = Some(height.max(0.0));
         self
     }
     /// Sets the width. The default is the width left in the layout.
@@ -172,10 +181,22 @@ impl ScrollArea {
     /// `f` gets the visible part of the content, relative to its top left.
     fn show_inner<R>(self, ui: &mut Ui, f: impl FnOnce(&mut Ui, Rect) -> R) -> R {
         let id = ui.make_id(self.id);
-        let h = self.height.unwrap_or_else(|| ui.available_height());
+        let mut s: State = ui.ctx.get(id);
+        let h = self.height.unwrap_or_else(|| {
+            if let Some(max) = self.max_height {
+                if s.axes[1].content > 0.0 {
+                    s.axes[1].content.min(max)
+                } else {
+                    // The content is measured below even with a zero-height
+                    // viewport; the next frame can then size the popup.
+                    0.0
+                }
+            } else {
+                ui.available_height()
+            }
+        });
         let w = self.width.unwrap_or_else(|| ui.available_width());
         let view = ui.allocate(vec2(w, h));
-        let mut s: State = ui.ctx.get(id);
         let dt = ui.ctx.dt;
         let on = [self.x, self.y];
         let size = [w, h];
@@ -388,6 +409,35 @@ mod tests {
             });
             ctx.end_frame();
         }
+    }
+
+    #[test]
+    fn max_height_follows_short_content_and_caps_long_content() {
+        let mut ctx = Context::new();
+        let mut short_height = 0.0;
+        let mut long_height = 0.0;
+        for t in 0..6 {
+            ctx.begin_frame(vec2(400.0, 300.0), 1.0, t as f64 / 60.0, &[]);
+            region(&mut ctx, "short-page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
+                ScrollArea::new().id("short").max_height(100.0).show(ui, |ui| {
+                    for _ in 0..2 {
+                        ui.label("Row");
+                    }
+                });
+                short_height = ui.used().height();
+            });
+            region(&mut ctx, "long-page", rect(0.0, 0.0, 400.0, 300.0), |ui| {
+                ScrollArea::new().id("long").max_height(100.0).show(ui, |ui| {
+                    for _ in 0..20 {
+                        ui.label("Row");
+                    }
+                });
+                long_height = ui.used().height();
+            });
+            ctx.end_frame();
+        }
+        assert!(short_height > 0.0 && short_height < 100.0, "short height: {short_height}");
+        assert!(long_height <= 100.0, "long height: {long_height}");
     }
 
     #[test]

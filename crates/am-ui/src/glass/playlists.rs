@@ -119,6 +119,9 @@ impl GlassApp {
                 ordered.as_slice()
             });
         self.detail_header(ui, app, metrics, all);
+        if matches!(app.screen, Screen::Playlist(_)) {
+            super::downloads::draw_playlist_progress(ui, app);
+        }
         ui.space(spacing::XL);
         let about = match &app.screen {
             Screen::Playlist(_) => app.detail_playlist.as_ref(),
@@ -304,8 +307,20 @@ impl GlassApp {
             ui.painter().text(vec2(x, top + offset), &layout, color);
         }
 
-        // Play and shuffle.
-        let row_width = (150.0 + 130.0 + spacing::MD).min(width);
+        // Play, shuffle and, for playlists, a complete offline download.
+        let playlist_id = match &app.screen {
+            // Local db: playlists are not Apple Music downloads. Keep their
+            // playback actions without showing an action that always fails.
+            Screen::Playlist(id) if !id.starts_with("db:") => Some(id.clone()),
+            _ => None,
+        };
+        let download_width = if playlist_id.is_some() {
+            if width >= 520.0 { 110.0 } else { 44.0 }
+        } else {
+            0.0
+        };
+        let gaps = if playlist_id.is_some() { 2.0 } else { 1.0 };
+        let row_width = (150.0 + 130.0 + download_width + spacing::MD * gaps).min(width);
         let row_left = if side {
             text_left
         } else {
@@ -345,6 +360,40 @@ impl GlassApp {
                     self.send(Message::PlayShuffled(tracks.to_vec()));
                 }
             });
+            if let Some(id) = playlist_id {
+                if app.playlist_download().is_some() {
+                    ui.add_enabled(false, |ui| {
+                        if width >= 520.0 {
+                            ui.add(
+                                Button::new("Download…")
+                                    .icon(Icon::Download)
+                                    .width(110.0)
+                                    .clear(),
+                            );
+                        } else {
+                            ui.add(Button::icon_only(Icon::Download).clear().width(44.0));
+                        }
+                    });
+                } else if width >= 520.0 {
+                    if ui
+                        .add(
+                            Button::new("Scarica")
+                                .icon(Icon::Download)
+                                .width(110.0)
+                                .clear(),
+                        )
+                        .clicked()
+                    {
+                        self.send(Message::DownloadPlaylist(id));
+                    }
+                } else {
+                    let response = ui.add(Button::icon_only(Icon::Download).clear().width(44.0));
+                    ui.ctx.access_label(response.id, "Scarica playlist");
+                    if response.clicked() {
+                        self.send(Message::DownloadPlaylist(id));
+                    }
+                }
+            }
         });
     }
 }

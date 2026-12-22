@@ -40,7 +40,7 @@ fn metadata_key(id: &str) -> String {
     format!("track_meta:{id}")
 }
 
-async fn remember(db: &Db, track: &Track) -> Result<(), String> {
+pub(crate) async fn remember(db: &Db, track: &Track) -> Result<(), String> {
     let json = serde_json::to_string(track).map_err(|e| e.to_string())?;
     db.set_kv(&metadata_key(&track.id.0), &json)
         .await
@@ -48,7 +48,7 @@ async fn remember(db: &Db, track: &Track) -> Result<(), String> {
 }
 
 /// Tracks for `ids`, in order; ids without stored metadata are left out.
-async fn resolve(db: &Db, ids: impl IntoIterator<Item = String>) -> Result<Vec<Track>, String> {
+pub(crate) async fn resolve(db: &Db, ids: impl IntoIterator<Item = String>) -> Result<Vec<Track>, String> {
     let mut tracks = Vec::new();
     for id in ids {
         let stored = db
@@ -86,16 +86,76 @@ async fn load(db: Db) -> Result<Box<Collections>, String> {
     }))
 }
 
+fn radio_activity_container(
+    station: Option<&crate::StationPlayback>,
+) -> Option<am_applemusic::activity::ActivityContainer> {
+    station.and_then(|station| {
+        if matches!(&station.source, crate::ContinuationSource::Station) {
+            Some(am_applemusic::activity::ActivityContainer::Radio {
+                id: station.id.clone(),
+                hash: station.hash.clone(),
+            })
+        } else {
+            None
+        }
+    })
+}
+
 impl App {
     fn db(&self) -> Db {
         self.services.catalog.db().clone()
     }
 
-    /// Adds a started track to the history.
-    pub(crate) fn record_play(&self, track: &Track) -> Task<Message> {
+    /// Reconciles a linked local playlist after its SQLite mutation has
+    /// completed. Local-only playlists do not start a network task.
+    pub(crate) fn sync_local_playlist(
+        &self,
+        playlist: i64,
+        upload_id: Option<String>,
+    ) -> Task<Message> {
+        let catalog = self.services.catalog.clone_refs();
+        let data_dir = self.services.paths.data_dir.clone();
+        Task::perform(
+            async move {
+                let upload_directory = upload_id.as_deref().map(|_| data_dir.as_path());
+                catalog
+                    .sync_local_playlist_to_apple(
+                        playlist,
+                        upload_id.as_deref(),
+                        upload_directory,
+                    )
+                    .await
+                    .map_err(|error| error.to_string())
+            },
+            move |result| Message::LocalPlaylistSynced { playlist, result },
+        )
+    }
+
+    /// Adds a started track to the local history and, for Apple catalog
+    /// tracks, publishes the same start event to MusicKit. The two tasks are
+    /// independent: a telemetry failure must not hide the local history.
+    pub(crate) fn record_play(&mut self, track: &Track) -> Task<Message> {
         let db = self.db();
         let track = track.clone();
-        Task::perform(
+        let activity_track = track.clone();
+        let radio_container = radio_activity_container(self.station.as_ref());
+        let activity_container = radio_container.or_else(|| match &self.screen {
+            Screen::Album(id) => Some(am_applemusic::activity::ActivityContainer::Album(
+                id.clone(),
+            )),
+            _ => track.album_id.as_ref().map(|id| {
+                am_applemusic::activity::ActivityContainer::Album(id.0.clone())
+            }),
+        });
+        let started_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis()
+            .min(u64::MAX as u128) as u64;
+        self.activity_started_at_ms = Some(started_at_ms);
+        self.activity_container = activity_container.clone();
+        let catalog = self.services.catalog.clone_refs();
+        let local = Task::perform(
             async move {
                 remember(&db, &track).await?;
                 db.record_play(KIND, &track.id.0, 0, false)
@@ -104,6 +164,52 @@ impl App {
                 load(db).await
             },
             Message::CollectionsLoaded,
+        );
+        let remote = Task::perform(
+            async move {
+                catalog
+                    .apple_track_started(&activity_track, activity_container)
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            },
+            Message::PlayActivitySent,
+        );
+        Task::batch([local, remote])
+    }
+
+    /// Ends the current remote activity before a track transition. The local
+    /// history is intentionally not changed here; only telemetry is best-effort.
+    pub(crate) fn finish_activity(&mut self, end_reason_type: u8) -> Task<Message> {
+        let Some(started_at_ms) = self.activity_started_at_ms.take() else {
+            return Task::none();
+        };
+        let container = self.activity_container.take();
+        let Some(track) = self.now.clone() else {
+            return Task::none();
+        };
+        let position_ms = if end_reason_type == 7 {
+            self.duration_ms.unwrap_or(self.position_ms)
+        } else {
+            self.position_ms
+        };
+        let catalog = self.services.catalog.clone_refs();
+        Task::perform(
+            async move {
+                catalog
+                    .apple_track_ended(
+                        &track,
+                        container,
+                        0,
+                        position_ms,
+                        started_at_ms,
+                        end_reason_type,
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            },
+            Message::PlayActivitySent,
         )
     }
 
@@ -156,6 +262,56 @@ impl App {
             Message::LoadCollections => {
                 return Task::perform(load(self.db()), Message::CollectionsLoaded);
             }
+            Message::LocalPlaylistChanged {
+                playlist,
+                collections,
+                upload_id,
+            } => {
+                let should_sync = collections.is_ok();
+                let task = self.update_collections(Message::CollectionsLoaded(collections));
+                return if should_sync {
+                    Task::batch([
+                        task,
+                        Task::done(Message::SyncLocalPlaylist {
+                            playlist,
+                            upload_id,
+                        }),
+                    ])
+                } else {
+                    task
+                };
+            }
+            Message::SyncLocalPlaylist {
+                playlist,
+                upload_id,
+            } => return self.sync_local_playlist(playlist, upload_id),
+            Message::LocalPlaylistSynced { playlist, result } => match result {
+                Ok(true) => {
+                    let name = self
+                        .local_playlists
+                        .iter()
+                        .find(|row| row.id == playlist)
+                        .map(|row| row.name.clone())
+                        .unwrap_or_else(|| "Playlist".to_string());
+                    let status = format!("Playlist «{name}» sincronizzata con il cloud");
+                    self.status = Some(status.clone());
+                    self.notify(Icon::Check, status);
+                    return Task::done(Message::LoadPlaylists);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    self.status = None;
+                    self.error = Some(format!(
+                        "Playlist locale salvata, ma sincronizzazione cloud non riuscita: {error}"
+                    ));
+                }
+            },
+            Message::PlayActivitySent(result) => {
+                if let Err(error) = result {
+                    tracing::warn!(%error, "MusicKit play-activity write failed");
+                }
+                return Task::none();
+            }
             Message::CollectionsLoaded(Ok(collections)) => {
                 let collections = *collections;
                 self.local_favourites = collections.favourites;
@@ -186,8 +342,7 @@ impl App {
                 let db = self.db();
                 let catalog = self.services.catalog.clone_refs();
                 let favourite = !self.favourite_ids.contains(&track.id.0);
-                let apple_rating =
-                    !am_catalog::is_local(&track.id.0) && !track.id.0.starts_with("i.");
+                let apple_rating = !am_catalog::is_local(&track.id.0);
                 let status = if favourite {
                     format!("Aggiunto ai preferiti: {}", track.title)
                 } else {
@@ -203,9 +358,9 @@ impl App {
                 }
                 return Task::perform(
                     async move {
-                        // Catalog songs use Apple's rating endpoint as well as
-                        // the local metadata cache. Library-only custom songs
-                        // have no catalog id and remain device-local favourites.
+                        // Catalog and library songs use Apple's kind-aware
+                        // rating endpoint as well as the local metadata cache.
+                        // Files that exist only on this computer stay local.
                         if apple_rating {
                             catalog
                                 .set_apple_favourite(&track.id.0, favourite)
@@ -308,6 +463,8 @@ impl App {
                 let status = format!("Aggiunto alla playlist: {}", track.title);
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
+                let upload_id = am_catalog::local_row(&track.id.0)
+                    .map(|_| track.id.0.clone());
                 return Task::perform(
                     async move {
                         remember(&db, &track).await?;
@@ -322,7 +479,11 @@ impl App {
                         }
                         load(db).await
                     },
-                    Message::CollectionsLoaded,
+                    move |collections| Message::LocalPlaylistChanged {
+                        playlist,
+                        collections,
+                        upload_id,
+                    },
                 );
             }
             Message::AddToPlaylistRandom { playlist, track } => {
@@ -330,6 +491,8 @@ impl App {
                 let status = format!("Aggiunto alla playlist: {}", track.title);
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
+                let upload_id = am_catalog::local_row(&track.id.0)
+                    .map(|_| track.id.0.clone());
                 return Task::perform(
                     async move {
                         remember(&db, &track).await?;
@@ -353,7 +516,11 @@ impl App {
                         }
                         load(db).await
                     },
-                    Message::CollectionsLoaded,
+                    move |collections| Message::LocalPlaylistChanged {
+                        playlist,
+                        collections,
+                        upload_id,
+                    },
                 );
             }
             _ => {}
@@ -383,6 +550,30 @@ mod tests {
             is_favourite: false,
             info: Default::default(),
         }
+    }
+
+    #[test]
+    fn active_musickit_station_supplies_the_radio_activity_container() {
+        let station = crate::StationPlayback {
+            id: "ra.6835545002".into(),
+            hash: Some("station-hash".into()),
+            next: None,
+            generation: 1,
+            loading: false,
+            ready: true,
+            play_when_loaded: false,
+            source: crate::ContinuationSource::Station,
+            last_page_ids: None,
+        };
+        let container = radio_activity_container(Some(&station)).expect("radio container");
+        assert_eq!(
+            container,
+            am_applemusic::activity::ActivityContainer::Radio {
+                id: "ra.6835545002".into(),
+                hash: Some("station-hash".into()),
+            }
+        );
+        assert!(radio_activity_container(None).is_none());
     }
 
     #[tokio::test]

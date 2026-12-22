@@ -631,15 +631,21 @@ async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSyncError> {
 /// POST plist gzip â†’ risposta plist.
 
 async fn post_gzip(
-
     context: &SgContext,
-
     url: &str,
-
     body: &Value,
-
     sign: bool,
+) -> Result<Value, CloudSyncError> {
+    post_gzip_with_headers(context, url, body, sign, &[], false).await
+}
 
+async fn post_gzip_with_headers(
+    context: &SgContext,
+    url: &str,
+    body: &Value,
+    sign: bool,
+    extra_headers: &[(String, String)],
+    allow_empty: bool,
 ) -> Result<Value, CloudSyncError> {
 
     // AM_BODY_FILE: sostituisce il body con il contenuto di un file (test A/B
@@ -659,6 +665,7 @@ async fn post_gzip(
     let gzipped = gzip(&xml)?;
 
     let mut headers = context.headers(true);
+        headers.extend(extra_headers.iter().cloned());
 
     if sign {
 
@@ -786,6 +793,9 @@ async fn post_gzip(
 
     };
 
+    if allow_empty && text.is_empty() {
+        return Ok(Value::Dictionary(plist::Dictionary::new()));
+    }
     Value::from_reader(std::io::Cursor::new(text))
 
         .map_err(|e| CloudSyncError::Plist(format!("risposta non parsabile: {e}")))
@@ -1725,182 +1735,218 @@ async fn run_work_loop(
 
 
 
-/// Esegue il PUT presigned descritto dall'azione (upload-fingerprint /
+/// Una operazione presigned letta dal descriptor del server.
+#[derive(Debug, Clone)]
+struct PresignedOperation {
+    method: reqwest::Method,
+    endpoint: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
 
-/// upload-track) e restituisce il codice HTTP.
+fn set_presigned_header(headers: &mut Vec<(String, String)>, key: String, value: String) {
+    if let Some((_, current)) = headers
+        .iter_mut()
+        .find(|(current, _)| current.eq_ignore_ascii_case(&key))
+    {
+        *current = value;
+    } else {
+        headers.push((key, value));
+    }
+}
 
-async fn execute_presigned(
-
-    context: &SgContext,
-
-    action: &Value,
-
-    payload: &[u8],
-
-    progress: &(dyn Fn(UploadStage) + Send + Sync),
-
-) -> Result<i64, CloudSyncError> {
-
-    let upload_info = vget(action, "upload-info")
-
-        .cloned()
-
-        .or_else(|| {
-
-            vget(action, "assets").and_then(|assets| {
-
-                assets.as_dictionary().and_then(|dict| {
-
-                    dict.values().find_map(|v| vget(v, "upload-info").cloned())
-
-                })
-
+/// Legge il body di una operazione `content`: i descriptor nativi usano
+/// `byterange` per una slice del payload oppure `verbatim` per dati inline.
+fn presigned_body(operation: &Value, payload: &[u8]) -> Result<Vec<u8>, CloudSyncError> {
+    let Some(content) = vget(operation, "content") else {
+        // Alcuni vecchi actions non hanno content: manteniamo il payload
+        // intero, come faceva il client Rust prima di questo parser.
+        return Ok(payload.to_vec());
+    };
+    let kind = vstr(content, "type")
+        .ok_or_else(|| CloudSyncError::Bag("content senza type".into()))?;
+    match kind.as_str() {
+        "verbatim" => vget(content, "content")
+            .and_then(Value::as_data)
+            .map(|bytes| bytes.to_vec())
+            .ok_or_else(|| {
+                CloudSyncError::Bag(
+                    "content verbatim senza dati inline validi".into(),
+                )
+            }),
+        // Il parser nativo trata ogni tipo diverso da `verbatim` come
+        // byterange; `byterange` è la forma catturata canonica.
+        _ => {
+            let offset = vint(content, "offset")
+                .ok_or_else(|| CloudSyncError::Bag("byterange senza offset".into()))?;
+            let length = vint(content, "length")
+                .ok_or_else(|| CloudSyncError::Bag("byterange senza length".into()))?;
+            if offset < 0 || length <= 0 {
+                return Err(CloudSyncError::Bag(
+                    "byterange con offset o length non validi".into(),
+                ));
+            }
+            let start = offset as usize;
+            let length = length as usize;
+            let end = start.checked_add(length).ok_or_else(|| {
+                CloudSyncError::Bag("byterange con length overflow".into())
+            })?;
+            payload.get(start..end).map(|bytes| bytes.to_vec()).ok_or_else(|| {
+                CloudSyncError::Bag("byterange oltre la fine del payload".into())
             })
+        }
+    }
+}
 
+fn presigned_content_is_verbatim(operation: &Value) -> bool {
+    vget(operation, "content")
+        .and_then(|content| vstr(content, "type"))
+        .as_deref()
+        == Some("verbatim")
+}
+
+fn presigned_header_value(
+    header: &Value,
+    body_len: usize,
+    payload_md5: &str,
+    now: std::time::SystemTime,
+) -> Result<(String, String), CloudSyncError> {
+    let key = vstr(header, "key")
+        .ok_or_else(|| CloudSyncError::Bag("header senza key".into()))?;
+    let supplied = vstr(header, "value");
+    let generated = vget(header, "clientGenerated")
+        .and_then(Value::as_boolean)
+        .unwrap_or(false);
+    let lower = key.to_ascii_lowercase();
+    let value = match supplied {
+        Some(value) => value,
+        None if lower == "content-type" => "application/octet-stream".into(),
+        None if lower == "content-length" => body_len.to_string(),
+        None if lower == "content-md5" => payload_md5.to_string(),
+        None if lower == "date" && generated => http_date(now)?,
+        None if lower == "user-agent" => AGENT_USER_AGENT.to_string(),
+        None => {
+            return Err(CloudSyncError::Bag(format!(
+                "header {key} senza value e senza clientGenerated"
+            )))
+        }
+    };
+    // Content-Length deve sempre descrivere il body effettivamente inviato,
+    // anche se il descriptor contiene un valore precedente.
+    let value = if lower == "content-length" {
+        body_len.to_string()
+    } else {
+        value
+    };
+    Ok((key, value))
+}
+
+fn build_presigned_operation(
+    operation: &Value,
+    payload: &[u8],
+    now: std::time::SystemTime,
+) -> Result<PresignedOperation, CloudSyncError> {
+    let method = vstr(operation, "method")
+        .ok_or_else(|| CloudSyncError::Bag("operazione senza method".into()))?;
+    let method = reqwest::Method::from_bytes(method.as_bytes())
+        .map_err(|error| CloudSyncError::Bag(format!("method HTTP non valido: {error}")))?;
+    let endpoint = vstr(operation, "endpoint")
+        .ok_or_else(|| CloudSyncError::Bag("operazione senza endpoint".into()))?
+        .replace("&amp;", "&");
+    let body = presigned_body(operation, payload)?;
+    let payload_md5 = base64_md5(&body);
+    let mut headers = vec![
+        ("User-Agent".to_string(), AGENT_USER_AGENT.to_string()),
+        ("Accept-Encoding".to_string(), "gzip".to_string()),
+        ("Cache-Control".to_string(), "no-cache".to_string()),
+    ];
+    for field in ["requiredHeaders", "optionalHeaders"] {
+        if let Some(entries) = vget(operation, field).and_then(Value::as_array) {
+            for header in entries {
+                let (key, value) =
+                    presigned_header_value(header, body.len(), &payload_md5, now)?;
+                set_presigned_header(&mut headers, key, value);
+            }
+        }
+    }
+    // Nel path nativo i byterange ottengono Content-Length dal body;
+    // per `verbatim` non viene sintetizzato alcun header.
+    if vget(operation, "content").is_some() && !presigned_content_is_verbatim(operation) {
+        set_presigned_header(
+            &mut headers,
+            "Content-Length".to_string(),
+            body.len().to_string(),
+        );
+    }
+    Ok(PresignedOperation {
+        method,
+        endpoint,
+        headers,
+        body,
+    })
+}
+
+/// Esegue il PUT presigned descritto dall'azione (upload-fingerprint /
+/// upload-track) e restituisce il codice HTTP.
+async fn execute_presigned(
+    context: &SgContext,
+    action: &Value,
+    payload: &[u8],
+    progress: &(dyn Fn(UploadStage) + Send + Sync),
+) -> Result<i64, CloudSyncError> {
+    let upload_info = vget(action, "upload-info")
+        .cloned()
+        .or_else(|| {
+            vget(action, "assets").and_then(|assets| {
+                assets.as_dictionary().and_then(|dict| {
+                    dict.values().find_map(|v| vget(v, "upload-info").cloned())
+                })
+            })
         })
-
         .ok_or_else(|| CloudSyncError::Bag("azione di upload senza upload-info".into()))?;
 
     let operations = vget(&upload_info, "operations")
-
         .and_then(Value::as_array)
-
         .ok_or_else(|| CloudSyncError::Bag("upload-info senza operations".into()))?;
-
     let operation = operations
-
         .first()
-
         .ok_or_else(|| CloudSyncError::Bag("operations vuoto".into()))?;
+    let operation = build_presigned_operation(operation, payload, std::time::SystemTime::now())?;
 
-    let endpoint = vstr(operation, "endpoint")
-
-        .ok_or_else(|| CloudSyncError::Bag("operazione senza endpoint".into()))?;
-
-    // Gli endpoint arrivano con &amp; XML-escapati: la lettura plist li
-
-    // decodifica giÃ , ma per sicurezza normalizziamo.
-
-    let endpoint = endpoint.replace("&amp;", "&");
-    let payload_md5 = base64_md5(payload);
-
-
-
-    let mut request = context.http.put(&endpoint).body(payload.to_vec());
-
-    request = request.header("User-Agent", AGENT_USER_AGENT);
-
-    request = request.header("Accept-Encoding", "gzip");
-
-    request = request.header("Cache-Control", "no-cache");
-
-    if let Some(headers) = vget(operation, "requiredHeaders").and_then(Value::as_array) {
-
-        for header in headers {
-
-            let key = vstr(header, "key").unwrap_or_default();
-
-            let value = vstr(header, "value");
-
-            let generated = vget(header, "clientGenerated")
-
-                .and_then(Value::as_boolean)
-
-                .unwrap_or(false);
-
-            match key.as_str() {
-
-                "Content-Type" => {
-
-                    let ct = value.unwrap_or_else(|| "application/octet-stream".into());
-
-                    request = request.header("Content-Type", ct);
-
-                }
-
-                "Content-Length" => {
-
-                    request = request.header("Content-Length", payload.len().to_string());
-
-                }
-
-                "Content-MD5" => {
-
-                    request = request.header("Content-MD5", payload_md5.clone());
-
-                }
-
-                "Date" if generated => {
-
-                    if let Ok(date) = http_date(std::time::SystemTime::now()) {
-
-                        request = request.header("Date", date);
-
-                    }
-
-                }
-
-                other => {
-
-                    if let Some(value) = value {
-
-                        request = request.header(other, value);
-
-                    }
-
-                }
-
-            }
-
-        }
-
+    let mut request = context
+        .http
+        .request(operation.method, &operation.endpoint)
+        .body(operation.body.clone());
+    for (name, value) in operation.headers {
+        request = request.header(name, value);
     }
 
     progress(UploadStage::Uploading {
-
         sent: 0,
-
-        total: payload.len() as u64,
-
+        total: operation.body.len() as u64,
     });
 
     let response = request
-
         .send()
-
         .await
-
         .map_err(|e| CloudSyncError::transport(&e))?;
-
     let status = response.status().as_u16();
 
     if !(200..300).contains(&status) {
-
         let body = response.text().await.unwrap_or_default();
-
         tracing::warn!(
             status,
-            %endpoint,
-            payload_len = payload.len(),
-            content_md5 = %payload_md5,
+            payload_len = operation.body.len(),
             "PUT presigned rifiutato"
         );
-
         return Err(CloudSyncError::Unexpected {
-
             status,
-
             body: body.chars().take(300).collect(),
-
         });
-
     }
 
     Ok(status as i64)
-
 }
-
-
 
 async fn execute_presigned_asset(
     context: &SgContext,
@@ -2744,6 +2790,123 @@ mod tests {
         assert!(next_work_in_progress("prepare-track", false));
         assert!(!next_work_in_progress("upload-fingerprint", true));
         assert!(!next_work_in_progress("upload-track", true));
+    }
+
+    fn presigned_test_operation(content: Value) -> Value {
+        let mut md5 = plist::Dictionary::new();
+        md5.insert("key".into(), Value::String("Content-MD5".into()));
+        md5.insert("value".into(), Value::String("server-md5".into()));
+        let mut length = plist::Dictionary::new();
+        length.insert("key".into(), Value::String("Content-Length".into()));
+        length.insert("value".into(), Value::String("999".into()));
+        let mut user_agent = plist::Dictionary::new();
+        user_agent.insert("key".into(), Value::String("User-Agent".into()));
+        user_agent.insert("clientGenerated".into(), Value::Boolean(true));
+        let mut operation = plist::Dictionary::new();
+        operation.insert("method".into(), Value::String("POST".into()));
+        operation.insert(
+            "endpoint".into(),
+            Value::String("https://example.invalid/upload?a=1&amp;b=2".into()),
+        );
+        operation.insert("content".into(), content);
+        operation.insert(
+            "requiredHeaders".into(),
+            Value::Array(vec![
+                Value::Dictionary(md5),
+                Value::Dictionary(length),
+            ]),
+        );
+        operation.insert(
+            "optionalHeaders".into(),
+            Value::Array(vec![Value::Dictionary(user_agent)]),
+        );
+        Value::Dictionary(operation)
+    }
+
+    #[test]
+    fn presigned_byterange_and_optional_headers_match_descriptor() {
+        let mut content = plist::Dictionary::new();
+        content.insert("type".into(), Value::String("byterange".into()));
+        content.insert("offset".into(), Value::Integer(1.into()));
+        content.insert("length".into(), Value::Integer(3.into()));
+        let operation = presigned_test_operation(Value::Dictionary(content));
+        let built = build_presigned_operation(
+            &operation,
+            &[0, 1, 2, 3, 4, 5],
+            std::time::SystemTime::UNIX_EPOCH,
+        )
+        .expect("operation");
+        assert_eq!(built.method, reqwest::Method::POST);
+        assert_eq!(built.endpoint, "https://example.invalid/upload?a=1&b=2");
+        assert_eq!(built.body, vec![1, 2, 3]);
+        let header = |name: &str| {
+            built
+                .headers
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(header("Content-MD5"), Some("server-md5"));
+        assert_eq!(header("Content-Length"), Some("3"));
+        assert_eq!(header("User-Agent"), Some(AGENT_USER_AGENT));
+    }
+
+    #[test]
+    fn presigned_non_verbatim_type_uses_byterange_path() {
+        let mut content = plist::Dictionary::new();
+        content.insert("type".into(), Value::String("future-range-form".into()));
+        content.insert("offset".into(), Value::Integer(1.into()));
+        content.insert("length".into(), Value::Integer(2.into()));
+        let operation = presigned_test_operation(Value::Dictionary(content));
+        let built = build_presigned_operation(
+            &operation,
+            &[0, 1, 2, 3],
+            std::time::SystemTime::UNIX_EPOCH,
+        )
+        .expect("unknown content type follows native byterange path");
+        assert_eq!(built.body, vec![1, 2]);
+        assert!(built
+            .headers
+            .iter()
+            .any(|(key, value)| key.eq_ignore_ascii_case("Content-Length") && value == "2"));
+    }
+
+    #[test]
+    fn presigned_verbatim_uses_inline_data() {
+        let mut content = plist::Dictionary::new();
+        content.insert("type".into(), Value::String("verbatim".into()));
+        content.insert("content".into(), Value::Data(vec![9, 8, 7]));
+        let mut operation = presigned_test_operation(Value::Dictionary(content));
+        operation
+            .as_dictionary_mut()
+            .expect("operation dictionary")
+            .insert("requiredHeaders".into(), Value::Array(Vec::new()));
+        let built = build_presigned_operation(
+            &operation,
+            &[1, 2, 3],
+            std::time::SystemTime::UNIX_EPOCH,
+        )
+        .expect("operation");
+        assert_eq!(built.body, vec![9, 8, 7]);
+        assert!(!built
+            .headers
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("Content-Length")));
+    }
+
+    #[test]
+    fn presigned_rejects_out_of_bounds_byterange() {
+        let mut content = plist::Dictionary::new();
+        content.insert("type".into(), Value::String("byterange".into()));
+        content.insert("offset".into(), Value::Integer(4.into()));
+        content.insert("length".into(), Value::Integer(3.into()));
+        let operation = presigned_test_operation(Value::Dictionary(content));
+        assert!(build_presigned_operation(
+            &operation,
+            &[0, 1, 2, 3, 4],
+            std::time::SystemTime::UNIX_EPOCH,
+        )
+        .is_err());
     }
 
     #[test]

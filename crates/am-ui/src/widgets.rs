@@ -157,6 +157,8 @@ pub struct TrackRow<'a> {
     pub audio: Option<am_core::AudioBadge>,
     /// Upload state of a local track on its way to the cloud library.
     pub upload: Option<UploadBadge>,
+    /// A complete offline copy is registered for this Apple track.
+    pub downloaded: bool,
     /// Whether this is the current track and it is actually playing.
     pub playing: bool,
 }
@@ -259,7 +261,9 @@ pub fn track_row(
 
     let left = response.rect.min.x + 56.0;
     let text_width = (right - left - 12.0).max(40.0);
-    let badge = if row.info.explicit { 17.0 } else { 0.0 };
+    let explicit_badge = if row.info.explicit { 17.0 } else { 0.0 };
+    let download_badge = if row.downloaded { 17.0 } else { 0.0 };
+    let badge = explicit_badge + download_badge;
     let title = fitted(row.title, text_width - badge, 15.0);
     let layout = ui.layout_text(&title, &TextStyle::new(15.0).weight(Weight::Semibold));
     ui.painter().text(
@@ -270,6 +274,10 @@ pub fn track_row(
     if row.info.explicit {
         let at = vec2(left + layout.size.x + 6.0, top + 10.0);
         crate::glyphs::EXPLICIT.draw(ui, at, 11.0, secondary);
+    }
+    if row.downloaded {
+        let at = vec2(left + layout.size.x + explicit_badge + 6.0, top + 10.0);
+        ui.painter().icon(at, 11.0, Icon::Download, secondary);
     }
 
     let mut artist_clicked = false;
