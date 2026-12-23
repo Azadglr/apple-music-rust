@@ -28,6 +28,17 @@ pub fn set(color: Color, strength: f32, dark: bool) {
     });
 }
 
+/// Changes the surface the colors are read on, until the next frame.
+pub fn set_dark(dark: bool) {
+    TONE.set(Tone { dark, ..TONE.get() });
+}
+
+/// The color of the song, or `default` while there is none.
+pub fn song(default: Color) -> Color {
+    let tone = TONE.get();
+    mix(default, tone.color, tone.strength)
+}
+
 /// How far the interface has moved from its default colors.
 pub fn strength() -> f32 {
     TONE.get().strength

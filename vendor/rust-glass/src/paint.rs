@@ -26,6 +26,8 @@ pub(crate) struct ShapeInst {
     pub mask: u32,
     pub power: f32,
     pub pad: f32,
+    /// See [`Tilt`], in pixels. All zero for a shape that faces the window.
+    pub tilt: [f32; 4],
 }
 
 #[repr(C)]
@@ -246,6 +248,52 @@ pub struct Painter<'a> {
     pub opacity: f32,
     /// Inside [`Context::hidden`](crate::Context::hidden): nothing is painted.
     pub(crate) hidden: bool,
+    /// Turns everything painted, except glass, around a vertical axis. The
+    /// clip and the masks turn with it.
+    pub tilt: Option<Tilt>,
+}
+
+/// A plane turned around a vertical axis and seen in perspective.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tilt {
+    /// The point that stays in place: the axis is at its `x`, and lines at
+    /// its `y` stay level.
+    pub axis: Vec2,
+    /// How much smaller things get with each point to the right of the axis.
+    pub depth: f32,
+    /// Width of things at the axis, 1 for a plane that is not turned.
+    pub squeeze: f32,
+}
+
+impl Tilt {
+    /// Where a point of the plane shows in the window.
+    pub fn project(&self, point: Vec2) -> Vec2 {
+        let [x, y] =
+            tilt_px([self.axis.x, self.axis.y, self.depth, self.squeeze], [point.x, point.y]);
+        vec2(x, y)
+    }
+
+    /// The upright rectangle around a tilted one, to react to the pointer.
+    pub fn bounds(&self, rect: Rect) -> Rect {
+        let corners = [
+            rect.min,
+            rect.max,
+            vec2(rect.min.x, rect.max.y),
+            vec2(rect.max.x, rect.min.y),
+        ]
+        .map(|p| self.project(p));
+        Rect {
+            min: corners.iter().copied().reduce(Vec2::min).unwrap_or(rect.min),
+            max: corners.iter().copied().reduce(Vec2::max).unwrap_or(rect.max),
+        }
+    }
+}
+
+/// The same arithmetic as the shader.
+pub(crate) fn tilt_px(tilt: [f32; 4], point: [f32; 2]) -> [f32; 2] {
+    let (dx, dy) = (point[0] - tilt[0], point[1] - tilt[1]);
+    let w = (1.0 + tilt[2] * dx).max(0.05);
+    [tilt[0] + dx * tilt[3] / w, tilt[1] + dy / w]
 }
 
 /// How far the edges of a mask fade out, in points. 0 is a hard edge.
@@ -281,6 +329,10 @@ impl Painter<'_> {
             mask: self.mask,
             power: 2.0,
             pad: 0.0,
+            tilt: self.tilt.map_or([0.0; 4], |t| {
+                let s = self.paint.ppp;
+                [t.axis.x * s, t.axis.y * s, t.depth / s, t.squeeze]
+            }),
         }
     }
 
@@ -440,7 +492,11 @@ impl Painter<'_> {
         let moving = (scale - 1.0).abs() > 1e-3;
         let want = l.font_size * ppp * scale;
         let px = if moving { (want * 2.0).round().max(2.0) * 0.5 } else { l.font_size * ppp };
-        let residual = if moving { want / px } else { 1.0 };
+        // Turned text never lands on whole pixels: it is rasterized larger, and
+        // the shader averages it down.
+        let turned = self.tilt.is_some();
+        let px = if turned { px * 2.0 } else { px };
+        let residual = if moving || turned { want / px } else { 1.0 };
         let about_px = about * ppp;
         // Text wholly outside the clip is not rasterized at all, and glyphs
         // outside it are skipped before they reach the atlas.
@@ -462,10 +518,12 @@ impl Painter<'_> {
             // exactly where it rests and never hops by a fraction of a pixel
             // when the scale reaches 1.
             let mut rest = (pos + g.pos) * ppp;
-            rest.y = rest.y.round();
+            if !turned {
+                rest.y = rest.y.round();
+            }
             let at = if moving { about_px + (rest - about_px) * scale } else { rest };
             let Some((e, o)) = self.text.glyph(g, px, at) else { continue };
-            let min = if moving { at + (o - at + e.offset) * residual } else { o + e.offset };
+            let min = if moving || turned { at + (o - at + e.offset) * residual } else { o + e.offset };
             let max = min + e.size * residual;
             let mut s = self.base(Rect::default(), c);
             s.rect = [min.x, min.y, max.x, max.y];
@@ -634,5 +692,21 @@ impl Painter<'_> {
         let l = &mut self.paint.layers[self.layer];
         l.order.push((true, l.glasses.len() as u32, ImageId(0)));
         l.glasses.push((inst, g.stat_key));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tilted_plane_narrows_towards_its_horizon() {
+        let tilt = Tilt { axis: vec2(10.0, 100.0), depth: 0.001, squeeze: 0.7 };
+        assert_eq!(tilt.project(vec2(10.0, 40.0)), vec2(10.0, 40.0));
+        let (above, below) = (tilt.project(vec2(260.0, 0.0)), tilt.project(vec2(260.0, 200.0)));
+        assert!(above.y > 0.0 && below.y < 200.0);
+        assert!((above.x - 150.0).abs() < 0.01);
+        let bounds = tilt.bounds(Rect { min: vec2(10.0, 0.0), max: vec2(260.0, 200.0) });
+        assert_eq!((bounds.min.y, bounds.max.y), (0.0, 200.0));
     }
 }

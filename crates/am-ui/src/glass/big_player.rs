@@ -1,9 +1,11 @@
 //! The large player that slides in from the right, opened by the arrow over the
 //! cover of the mini player.
 
+use am_config::PlayerStyle;
 use am_core::QualityTier;
 use rust_glass::prelude::*;
 
+use super::immersive::Immersive;
 use super::marquee;
 use super::motion::MotionPlayer;
 use super::GlassApp;
@@ -18,8 +20,15 @@ const CONTROLS: f32 = 32.0;
 
 #[derive(Default)]
 pub(super) struct BigPlayer {
-    open: bool,
-    motion: Motion,
+    pub(super) open: bool,
+    /// The immersive player hides everything else: the page is not drawn.
+    pub(super) covers: bool,
+    /// Some of the immersive player is on screen.
+    pub(super) risen: bool,
+    /// The window fills the monitor, as it does for the immersive player.
+    pub(super) fullscreen: bool,
+    pub(super) motion: Motion,
+    pub(super) immersive: Immersive,
     badge: Badge,
     /// The page behind the panel in the last frame.
     page: Option<Screen>,
@@ -27,13 +36,20 @@ pub(super) struct BigPlayer {
 
 /// The animated cover of one song.
 #[derive(Default)]
-struct Motion {
-    song: String,
+pub(super) struct Motion {
+    pub(super) song: String,
+    /// Whether the music video was asked for, rather than the cover.
+    clip: bool,
     /// Filled once the download ends; empty when Apple has no video.
     slot: MotionSlot,
     video: Option<Vec<u8>>,
     player: Option<MotionPlayer>,
-    image: Option<ImageId>,
+    pub(super) image: Option<ImageId>,
+    /// Width and height of the picture.
+    pub(super) size: Vec2,
+    /// Height of the black band above and below a film, as a share of the
+    /// picture: the smallest one seen, since a dark scene looks like a band.
+    pub(super) bands: Option<f32>,
 }
 
 impl Drop for Motion {
@@ -122,20 +138,37 @@ impl GlassApp {
         let width = (screen.width() * 0.36)
             .clamp(360.0, 460.0)
             .min(screen.width());
-        // A name opened its page: get out of the way if the panel would hide it.
+        let immersive = app.services.config.lock().ui.player_style == PlayerStyle::Immersive;
+        // A name opened its page: get out of the way if the player would hide it.
         if self.big_player.page.as_ref() != Some(&app.screen) {
-            if self.big_player.page.is_some() && screen.width() - width < 360.0 {
+            let hidden = immersive || screen.width() - width < 360.0;
+            if self.big_player.page.is_some() && hidden {
                 self.big_player.open = false;
             }
             self.big_player.page = Some(app.screen.clone());
         }
         let open = self.big_player.open;
-        let shown = ctx.animate_bool(Id::new("big-player"), open, Tuning::SMOOTH);
-        if !open && shown < 0.005 {
+        let shown = ctx.animate_bool(Id::new("big-player"), open && !immersive, Tuning::SMOOTH);
+        let risen = ctx
+            .animate_bool(
+                Id::new("immersive-player-open"),
+                open && immersive,
+                Tuning::new(0.5, 1.0),
+            )
+            .clamp(0.0, 1.0);
+        self.big_player.covers = open && immersive && risen > 0.998;
+        self.big_player.risen = risen > 0.005;
+        if !open && shown < 0.005 && risen < 0.005 {
             self.stop_motion(ctx);
             return;
         }
-        self.follow_motion(ctx, app);
+        self.follow_motion(ctx, app, immersive);
+        if risen > 0.005 {
+            self.draw_immersive(ctx, app, risen);
+        }
+        if shown < 0.005 {
+            return;
+        }
         let measured = app.path.source.as_ref();
         self.big_player.badge.follow(
             measured.map(|s| QualityTier::from_source(Some(s))),
@@ -200,6 +233,28 @@ impl GlassApp {
             self.big_player.open = false;
         }
 
+        let switch = rect(
+            area.max.x - 16.0 - CONTROLS,
+            close.min.y,
+            CONTROLS,
+            CONTROLS,
+        );
+        let name = "Passa al player immersivo";
+        let response = ui.interact(ui.make_id("big-player-style"), switch, Sense::Click);
+        ui.ctx.focusable(response.id);
+        ui.ctx.access_label(response.id, name);
+        if response.hovered {
+            tooltip(ui.ctx, response.id, switch, name);
+            ui.painter()
+                .fill(switch, Corner::Capsule, Color::WHITE.fade(0.14));
+        }
+        ui.painter()
+            .icon(switch.center(), 17.0, Icon::Window, Color::WHITE);
+        ui.focus_ring(response.id, switch, Corner::Capsule);
+        if response.clicked {
+            self.send(Message::SetPlayerStyle(PlayerStyle::Immersive));
+        }
+
         // The cover takes what the titles and the controls below leave.
         let inner = area.width() - 56.0;
         let side = inner
@@ -253,6 +308,35 @@ impl GlassApp {
         ui.ctx.theme.control_height = control_height;
     }
 
+    /// Fills the monitor while the immersive player is open, unless it was put
+    /// back in its window by hand.
+    pub(super) fn follow_fullscreen(&mut self, ctx: &mut Context, allowed: bool) {
+        let player = &mut self.big_player;
+        let immersive = allowed && player.open && player.risen;
+        if !immersive {
+            player.immersive.windowed = false;
+        }
+        let wanted = immersive && !player.immersive.windowed;
+        if player.fullscreen != wanted {
+            player.fullscreen = wanted;
+            if let Some(window) = self.window {
+                window.set_fullscreen(wanted);
+            }
+            ctx.fullscreen_window(wanted);
+        }
+        // Seen from further away than a window: a large monitor shows about
+        // as many points as a large window.
+        let zoom = if wanted {
+            (ctx.screen.height() * ctx.zoom / 960.0).clamp(1.0, 1.8)
+        } else {
+            1.0
+        };
+        if (ctx.zoom - zoom).abs() > 0.01 {
+            ctx.zoom = zoom;
+            ctx.request_repaint();
+        }
+    }
+
     /// LOSSLESS or HI-RES, popping in with a white glow when it has just changed.
     fn quality_badge(&mut self, ui: &mut Ui, centre: Vec2) {
         let Some(label) = self.big_player.badge.label() else {
@@ -285,23 +369,30 @@ impl GlassApp {
             .text_scaled(position, &layout, Color::WHITE, pop, centre);
     }
 
-    /// Downloads and plays the animated cover of the current song.
-    fn follow_motion(&mut self, ctx: &mut Context, app: &App) {
+    /// Downloads and plays the animated cover of the current song, or its music
+    /// video with `clip`.
+    fn follow_motion(&mut self, ctx: &mut Context, app: &App, clip: bool) {
         let song = app
             .now
             .as_ref()
             .map(|track| track.id.0.as_str())
             .filter(|id| !am_catalog::is_local(id))
             .unwrap_or_default();
-        if self.big_player.motion.song != song {
+        if self.big_player.motion.song != song || self.big_player.motion.clip != clip {
             self.stop_motion(ctx);
             let motion = &mut self.big_player.motion;
             motion.song = song.to_string();
+            motion.clip = clip;
+            motion.bands = None;
             motion.video = None;
             motion.slot = MotionSlot::default();
             if !song.is_empty() {
                 let slot = motion.slot.clone();
-                self.send(Message::LoadMotion(song.to_string(), slot));
+                self.send(if clip {
+                    Message::LoadClip(song.to_string(), slot)
+                } else {
+                    Message::LoadMotion(song.to_string(), slot)
+                });
             }
         }
         let motion = &mut self.big_player.motion;
@@ -316,10 +407,21 @@ impl GlassApp {
                 motion.player = Some(MotionPlayer::start(video.clone(), ctx.waker()));
             }
         }
+        // The video stands still with the music, once there is a picture.
+        if let Some(player) = &motion.player {
+            let playing = app.transport == am_audio::Transport::Playing;
+            player.set_paused(clip && !playing && motion.image.is_some());
+        }
         if let Some(frame) = motion.player.as_ref().and_then(MotionPlayer::take_frame) {
             if let Some(old) = motion.image.take() {
                 ctx.remove_image(old);
             }
+            if clip {
+                if let Some(band) = black_band(frame.width, frame.height, &frame.rgba) {
+                    motion.bands = Some(motion.bands.map_or(band, |old| old.min(band)));
+                }
+            }
+            motion.size = vec2(frame.width as f32, frame.height as f32);
             motion.image = Some(ctx.add_image(frame.width, frame.height, frame.rgba));
         }
     }
@@ -338,9 +440,47 @@ impl GlassApp {
     }
 }
 
+/// The share of the picture that is black both above and below it, or `None`
+/// for a frame too dark to tell.
+pub(super) fn black_band(width: u32, height: u32, rgba: &[u8]) -> Option<f32> {
+    const DARK: u8 = 26;
+    let row = width as usize * 4;
+    let rows = height as usize;
+    let black = |y: usize| {
+        rgba[y * row..(y + 1) * row]
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .all(|pixel| pixel[..3].iter().all(|channel| *channel < DARK))
+    };
+    let limit = rows / 4;
+    let above = (0..limit).find(|y| !black(*y))?;
+    let below = (0..limit).find(|y| !black(rows - 1 - y))?;
+    let band = above.min(below);
+    // One more line hides the soft edge that compression leaves.
+    let band = if band == 0 { 0 } else { band + 2 };
+    Some(band as f32 / rows as f32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_the_black_bands_of_a_film() {
+        let (width, height) = (16_u32, 100_u32);
+        let picture = |band: usize| -> Vec<u8> {
+            (0..100)
+                .flat_map(|y| {
+                    let light = if y < band || y >= 100 - band { 0 } else { 200 };
+                    [light; 16 * 4]
+                })
+                .collect()
+        };
+        assert_eq!(black_band(width, height, &picture(10)), Some(0.12));
+        assert_eq!(black_band(width, height, &picture(0)), Some(0.0));
+        assert_eq!(black_band(width, height, &picture(50)), None);
+    }
 
     #[test]
     fn the_badge_animates_only_when_the_quality_changes() {

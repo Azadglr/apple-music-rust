@@ -491,6 +491,7 @@ dependencies = [
  "am-local",
  "am-output",
  "am-platform",
+ "chrono",
  "futures-util",
  "image",
  "parking_lot",

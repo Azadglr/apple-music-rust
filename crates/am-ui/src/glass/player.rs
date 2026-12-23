@@ -96,7 +96,7 @@ impl GlassApp {
     }
 
     /// The inset panel with the cover, the titles and the timeline.
-    fn now_playing(&mut self, ui: &mut Ui, app: &App, well: Rect) {
+    pub(super) fn now_playing(&mut self, ui: &mut Ui, app: &App, well: Rect) {
         let fill = ui.surface.fill_color();
         ui.painter().fill(well, Corner::Radius(10.0), fill);
 
@@ -397,7 +397,7 @@ impl GlassApp {
         }
     }
 
-    fn volume_bar(&mut self, ui: &mut Ui, app: &App, width: f32) {
+    pub(super) fn volume_bar(&mut self, ui: &mut Ui, app: &App, width: f32) {
         let icon = ui.allocate(vec2(20.0, CONTROL));
         let color = ui.surface.secondary_color();
         ui.painter().icon(icon.center(), 16.0, Icon::Volume, color);

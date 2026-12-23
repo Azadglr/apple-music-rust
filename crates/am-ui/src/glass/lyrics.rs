@@ -20,7 +20,7 @@ use crate::widgets;
 use crate::{App, Message};
 
 /// Silences at least this long are shown as three dots.
-const INTERLUDE: f64 = 5.0;
+pub(super) const INTERLUDE: f64 = 5.0;
 /// How long a manual scroll holds before the page follows the song again.
 const MANUAL_HOLD: f64 = 3.5;
 
@@ -403,7 +403,7 @@ impl GlassApp {
     }
 
     /// The song position, carried forward between the engine's reports.
-    fn lyrics_position(&mut self, app: &App) -> f64 {
+    pub(super) fn lyrics_position(&mut self, app: &App) -> f64 {
         let reported = app.position_ms();
         let playing = app.transport == am_audio::Transport::Playing;
         let seen = match self.lyrics_view.clock {

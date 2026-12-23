@@ -73,12 +73,24 @@ pub struct TextStyle {
     pub wrap: Option<f32>,
     /// Alignment of wrapped lines.
     pub align: TextAlign,
+    /// Font family by name, in place of the interface font.
+    pub family: Option<&'static str>,
+    /// Use the italic cut of the family.
+    pub italic: bool,
 }
 
 impl TextStyle {
     /// Creates a regular, unwrapped style of `size` points.
     pub fn new(size: f32) -> Self {
-        Self { size, weight: Weight::Regular, mono: false, wrap: None, align: TextAlign::Left }
+        Self {
+            size,
+            weight: Weight::Regular,
+            mono: false,
+            wrap: None,
+            align: TextAlign::Left,
+            family: None,
+            italic: false,
+        }
     }
     /// Sets the weight.
     pub fn weight(mut self, weight: Weight) -> Self {
@@ -88,6 +100,16 @@ impl TextStyle {
     /// Uses the monospace font.
     pub fn mono(mut self) -> Self {
         self.mono = true;
+        self
+    }
+    /// Uses the font `family`, if it is installed.
+    pub fn family(mut self, family: &'static str) -> Self {
+        self.family = Some(family);
+        self
+    }
+    /// Uses the italic cut.
+    pub fn italic(mut self) -> Self {
+        self.italic = true;
         self
     }
     /// Wraps lines at `width` points.
@@ -422,6 +444,8 @@ impl TextEngine {
         st.mono.hash(&mut h);
         st.wrap.map(f32::to_bits).hash(&mut h);
         st.align.hash(&mut h);
+        st.family.hash(&mut h);
+        st.italic.hash(&mut h);
         let key = h.finish();
         if let Some((l, used, at)) = self.layouts.get_mut(&key) {
             (*used, *at) = (self.frame, self.time);
@@ -436,13 +460,16 @@ impl TextEngine {
         let ppp = self.ppp;
         let px = st.size * ppp;
         let line_h = (px * 1.28).round();
+        let named = st.family.filter(|name| self.has_family(name));
         let family = match &self.display {
+            _ if named.is_some() => named.unwrap_or_default().to_string(),
             _ if st.mono => self.mono.clone(),
             // Apple switches to the display cut from 20 points up.
             Some(display) if st.size >= 20.0 => display.clone(),
             _ => self.sans.clone(),
         };
         let attrs = Attrs::new().family(Family::Name(&family)).weight(CtWeight(st.weight.value()));
+        let attrs = if st.italic { attrs.style(cosmic_text::Style::Italic) } else { attrs };
         let align = match st.align {
             TextAlign::Left => None,
             TextAlign::Center => Some(CtAlign::Center),

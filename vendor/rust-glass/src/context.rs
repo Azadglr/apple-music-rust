@@ -220,6 +220,8 @@ pub enum HostCommand {
     Minimize,
     /// Toggle between maximized and restored.
     ToggleMaximize,
+    /// Fill the monitor the window is on, or go back to the window.
+    Fullscreen(bool),
     /// Start an interactive window move.
     Drag,
     /// Start an interactive window resize.
@@ -278,6 +280,9 @@ pub struct Context {
     pub screen: Rect,
     /// Physical pixels per point, from the display scale.
     pub pixels_per_point: f32,
+    /// Makes everything in the window larger, on top of the scale of the
+    /// system. Takes effect on the next frame.
+    pub zoom: f32,
     /// Color behind everything.
     pub clear_color: Color,
     /// How far glass may be simplified to keep up with the display. Windows
@@ -372,6 +377,7 @@ impl Context {
             frame: 0,
             screen: Rect::default(),
             pixels_per_point: 1.0,
+            zoom: 1.0,
             clear_color: Color::gray(0.85),
             quality: crate::Quality::Auto,
             cursor: Cursor::Default,
@@ -806,6 +812,7 @@ impl Context {
             mask: 0,
             opacity: 1.0,
             hidden: self.hidden > 0,
+            tilt: None,
         }
     }
 
@@ -1296,6 +1303,12 @@ impl Context {
     /// Toggles between maximized and restored.
     pub fn toggle_maximize_window(&mut self) {
         self.host_commands.push(HostCommand::ToggleMaximize);
+    }
+
+    /// Fills the monitor the window is on, without borders, or goes back to
+    /// the size and place it had.
+    pub fn fullscreen_window(&mut self, on: bool) {
+        self.host_commands.push(HostCommand::Fullscreen(on));
     }
 
     /// Starts an interactive move of the window.

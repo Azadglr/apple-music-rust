@@ -21,6 +21,7 @@ am-cloudsync.workspace = true
 am-auth.workspace = true
 am-platform.workspace = true
 am-output.workspace = true
+chrono.workspace = true
 image.workspace = true
 rand.workspace = true
 futures-util.workspace = true

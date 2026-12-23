@@ -205,6 +205,23 @@ impl Default for LibraryConfig {
     }
 }
 
+/// Look of the large player opened from the cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlayerStyle {
+    /// A panel on the right with the cover, the titles and the controls.
+    #[default]
+    Classic,
+    /// The whole window: moving backdrop, clock, queue and large lyrics.
+    Immersive,
+}
+
+impl PlayerStyle {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Interface section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -218,6 +235,10 @@ pub struct UiConfig {
     pub row_height: f32,
     /// Order chosen for each playlist, by playlist id, as `key:direction`.
     pub playlist_sort: std::collections::BTreeMap<String, String>,
+    /// Look of the large player. Written only when it is not the default, so
+    /// that versions without this setting can still read the file.
+    #[serde(skip_serializing_if = "PlayerStyle::is_default")]
+    pub player_style: PlayerStyle,
 }
 
 impl Default for UiConfig {
@@ -229,6 +250,7 @@ impl Default for UiConfig {
             debug: false,
             row_height: 36.0,
             playlist_sort: Default::default(),
+            player_style: PlayerStyle::default(),
         }
     }
 }
@@ -534,5 +556,17 @@ mod tests {
     fn storefront_validation() {
         assert!(validate_storefront("it").is_ok());
         assert!(validate_storefront("ita").is_err());
+    }
+
+    #[test]
+    fn the_player_style_is_written_only_when_chosen() {
+        let mut config = Config::default();
+        let text = toml::to_string(&config).unwrap();
+        assert!(!text.contains("player_style"));
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
+        config.ui.player_style = PlayerStyle::Immersive;
+        let text = toml::to_string(&config).unwrap();
+        assert!(text.contains("player_style = \"immersive\""));
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
     }
 }

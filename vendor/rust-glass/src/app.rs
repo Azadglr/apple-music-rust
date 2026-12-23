@@ -477,7 +477,7 @@ impl<A: App> Host<A> {
 
         let stats = live.renderer.poll_stats();
         self.ctx.apply_stats(stats);
-        let ppp = live.window.scale_factor() as f32;
+        let ppp = live.window.scale_factor() as f32 * self.ctx.zoom;
         let size = vec2(width as f32, height as f32) / ppp;
         let events = std::mem::take(&mut self.events);
         let time = (now - self.start).as_secs_f64();
@@ -633,6 +633,13 @@ impl<A: App> Host<A> {
                     }
                     self.redraw = true;
                 }
+                HostCommand::Fullscreen(on) => {
+                    if let Some(l) = &self.live {
+                        let whole = winit::window::Fullscreen::Borderless(None);
+                        l.window.set_fullscreen(on.then_some(whole));
+                    }
+                    self.redraw = true;
+                }
                 HostCommand::Drag => {
                     if let Some(l) = &self.live {
                         let _ = l.window.drag_window();
@@ -749,7 +756,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         if let Some(l) = &mut self.live {
             l.access.process_event(&l.window, &ev);
         }
-        let ppp = self.live.as_ref().map_or(1.0, |l| l.window.scale_factor());
+        let ppp = self.live.as_ref().map_or(1.0, |l| l.window.scale_factor()) * self.ctx.zoom as f64;
         let mut dirty = true;
         let label = match &ev {
             WindowEvent::MouseInput { state: ElementState::Pressed, .. } => "press",

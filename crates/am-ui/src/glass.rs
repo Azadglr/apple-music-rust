@@ -103,11 +103,13 @@ mod artist;
 mod artwork;
 mod big_player;
 mod card_motion;
+mod clock;
 mod collections;
 mod downloads;
 mod glow;
 mod home;
 mod icons;
+mod immersive;
 mod local_editor;
 mod logo;
 mod lyrics;
@@ -382,6 +384,8 @@ impl GlassApp {
             && size.0 > 0.0
             && size.1 > 0.0
             && self.last_window_size != Some(size)
+            // The size to come back to is the one before filling the monitor.
+            && !self.big_player.fullscreen
         {
             self.last_window_size = Some(size);
             self.send(Message::WindowResized(size.0, size.1));
@@ -773,6 +777,20 @@ impl GlassApp {
             if ui.toggle(&mut dark, "Aspetto scuro").changed() {
                 self.send(Message::ToggleTheme);
             }
+            ui.strong("Player grande");
+            ui.horizontal(|ui| {
+                use am_config::PlayerStyle;
+                for (style, label) in [
+                    (PlayerStyle::Classic, "Classico"),
+                    (PlayerStyle::Immersive, "Immersivo"),
+                ] {
+                    let chosen = config.ui.player_style == style;
+                    if ui.add(Button::new(label).selected(chosen)).clicked() {
+                        self.send(Message::SetPlayerStyle(style));
+                    }
+                }
+            });
+            ui.secondary("Si apre dalla copertina nella barra di riproduzione.");
             let mut shuffle = app.shuffle;
             if ui.toggle(&mut shuffle, "Riproduzione casuale").changed() {
                 self.send(Message::ToggleShuffle);
@@ -1653,7 +1671,7 @@ impl AppTrait for GlassApp {
         let width = ctx.screen.width();
         let height = ctx.screen.height();
         let window_size = (width, height);
-        if self.last_window_size != Some(window_size) {
+        if self.last_window_size != Some(window_size) && !self.big_player.fullscreen {
             self.last_window_size = Some(window_size);
             self.send(Message::WindowResized(width, height));
         }
@@ -1677,7 +1695,10 @@ impl AppTrait for GlassApp {
         ctx.clear_color = colors::canvas(app.dark);
 
         let full_player = matches!(app.screen, Screen::FullPlayer);
-        if matches!(app.screen, Screen::Lyrics) {
+        // Nothing of the page shows below the immersive player.
+        let covered = self.big_player.covers && !full_player;
+        if covered {
+        } else if matches!(app.screen, Screen::Lyrics) {
             self.draw_lyrics(ctx, &app, metrics);
         } else {
             region(
@@ -1711,19 +1732,23 @@ impl AppTrait for GlassApp {
             );
         }
 
-        if metrics.sidebar {
+        if covered {
+        } else if metrics.sidebar {
             self.draw_sidebar(ctx, &app, height);
         } else if !full_player {
             self.draw_compact_tabs(ctx, metrics);
         }
         if !full_player {
             // The sidebar already has an account entry.
-            if !metrics.sidebar {
+            if !metrics.sidebar && !covered {
                 self.draw_account_fab(ctx, &app);
             }
-            self.draw_player(ctx, &app, metrics);
+            if !covered {
+                self.draw_player(ctx, &app, metrics);
+            }
             self.draw_big_player(ctx, &app);
         }
+        self.follow_fullscreen(ctx, !full_player);
         #[cfg(target_os = "linux")]
         self.handle_window_input(ctx, metrics);
         self.draw_window_buttons(ctx);
@@ -2320,6 +2345,172 @@ mod preview_tests {
         services.engine.shutdown();
     }
 
+    /// The immersive player in its moments and sizes. `AM_FRAME` may name a
+    /// picture to stand in for the music video.
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn render_immersive_previews() {
+        let services = services().await;
+        services.config.lock().ui.player_style = am_config::PlayerStyle::Immersive;
+        let mut app = preview_app(services.clone());
+        {
+            let mut state = app.app.lock();
+            state.queue = [
+                "Harbour Lights",
+                "Lavender Hour",
+                "Glasshouse",
+                "The Colour Blue",
+                "Say Less",
+                "Ember",
+                "In For It (feat. Nora Vale)",
+                "Paper Lanterns",
+                "The Long Way Home (feat. Studio Aurora)",
+                "Undertow",
+                "Slow Tide",
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, title)| am_core::Track {
+                title: title.into(),
+                id: am_core::Id::new(format!("queue-{index}")),
+                artwork: (index % 4 != 1)
+                    .then(|| am_core::Artwork {
+                        url_template: format!("preview://queue{}/{{w}}/{{h}}", index % 4),
+                        ..artwork()
+                    })
+                    .or_else(|| Some(artwork())),
+                ..track(0)
+            })
+            .collect();
+            state.queue_index = 1;
+            state.now = state.queue.get(1).cloned();
+            state.lyrics = am_applemusic::lyrics::parse_ttml(&preview_lyrics());
+        }
+        for (name, position, size, dark, playing) in [
+            ("covers", 82_000, (1440, 900), false, false),
+            ("words", 68_000, (1440, 900), true, true),
+            ("cards", 63_900, (1280, 800), false, true),
+            ("shout", 72_500, (900, 600), false, true),
+            ("compact", 68_000, (430, 860), true, true),
+            ("monitor", 68_000, (2560, 1440), true, true),
+            ("monitor-covers", 82_000, (2560, 1440), true, false),
+            ("long", 5_000, (1440, 900), false, true),
+            ("long-compact", 5_000, (430, 860), false, true),
+        ] {
+            {
+                let mut state = app.app.lock();
+                if name.starts_with("long") {
+                    // The fourth line is in capital letters.
+                    state.lyrics = (1..=4)
+                        .map(|begin| am_applemusic::lyrics::LyricLine {
+                            begin: f64::from(begin),
+                            text: "Extraordinarily yours".into(),
+                            ..Default::default()
+                        })
+                        .collect();
+                }
+                state.position_ms = position;
+                state.dark = dark;
+                state.transport = if playing {
+                    am_audio::Transport::Playing
+                } else {
+                    am_audio::Transport::Paused
+                };
+            }
+            app.big_player = Default::default();
+            app.big_player.open = true;
+            let (width, height) = size;
+            // The zoom of a full screen this large.
+            let zoom = (height as f32 / 960.0).max(1.0);
+            let mut headless =
+                Headless::new(width, height, zoom).expect("GPU headless renderer");
+            app.setup(&mut headless.ctx);
+            app.covers = Default::default();
+            let cover = headless.ctx.add_image(256, 256, cover_pixels());
+            let soft = lyrics::backdrop(&image::DynamicImage::ImageRgba8(
+                image::RgbaImage::from_raw(256, 256, cover_pixels()).expect("cover"),
+            ));
+            let color = crate::song_tone::dominant(&soft);
+            let soft = headless.ctx.add_image(64, 64, soft.into_raw());
+            app.covers
+                .insert("preview://cover/800/800".into(), cover, Some(soft));
+            app.covers.set_color("preview://cover/800/800", color);
+            for (number, [r, g, b]) in [(0, [214, 206, 188]), (2, [58, 74, 120]), (3, [150, 70, 40])]
+            {
+                let shade = image::RgbaImage::from_fn(64, 64, |x, y| {
+                    let k = 0.45 + 0.55 * ((x + y) as f32 / 126.0);
+                    image::Rgba([r, g, b, 255].map(|c: u8| (f32::from(c) * k) as u8))
+                });
+                let shade = headless.ctx.add_image(64, 64, shade.into_raw());
+                app.covers
+                    .insert(format!("preview://queue{number}/800/800"), shade, None);
+            }
+            // Past the moment in which the covers follow a new song.
+            for _ in 0..300 {
+                headless.step(&mut app, 1.0 / 60.0, &[]);
+                if let Ok(path) = std::env::var("AM_FRAME") {
+                    if app.big_player.motion.image.is_none() && playing {
+                        let frame = image::open(path).expect("AM_FRAME").to_rgba8();
+                        let (w, h) = frame.dimensions();
+                        app.big_player.motion.size = vec2(w as f32, h as f32);
+                        app.big_player.motion.bands = big_player::black_band(w, h, frame.as_raw());
+                        app.big_player.motion.image =
+                            Some(headless.ctx.add_image(w, h, frame.into_raw()));
+                    }
+                }
+            }
+            assert!(app.big_player.covers, "the page below is still drawn");
+            assert!(app.big_player.fullscreen, "it fills the monitor");
+            if !playing {
+                // Only the clock and the wait for the video may ask for frames.
+                assert!(
+                    !headless.ctx.wants_repaint(),
+                    "paused, yet it keeps drawing"
+                );
+                let next = headless.ctx.repaint_deadline().unwrap_or(f64::INFINITY);
+                assert!(next - headless.ctx.time > 0.15, "paused, yet it hurries");
+            }
+            save_preview(&headless, width, height, &format!("immersive-{name}"));
+            use rust_glass::input::Event;
+            if name == "words" {
+                // The second row below the card, where the tilt shows it.
+                let (input, mut sent) = tokio::sync::mpsc::unbounded_channel();
+                app.input = input;
+                for event in [
+                    Event::PointerMoved(vec2(170.0, 372.0)),
+                    Event::PointerDown,
+                    Event::PointerUp,
+                ] {
+                    headless.step(&mut app, 1.0 / 60.0, &[event]);
+                }
+                let played = std::iter::from_fn(|| sent.try_recv().ok())
+                    .any(|message| matches!(message, Message::PlayQueued(3)));
+                assert!(played, "a row of the queue plays its song");
+            }
+            // The arrow over the bar closes it, and the page comes back.
+            let (wide, tall) = (width as f32 / zoom, height as f32 / zoom);
+            let bar = (wide - 32.0).min((wide * 0.46).max(900.0));
+            let arrow = vec2((wide + bar) * 0.5 - 20.0, tall - 72.0 - 34.0 - 26.0);
+            for event in [
+                Event::PointerMoved(arrow),
+                Event::PointerDown,
+                Event::PointerUp,
+            ] {
+                headless.step(&mut app, 1.0 / 60.0, &[event]);
+            }
+            assert!(!app.big_player.open, "the arrow closes the player");
+            for frame in 0..120 {
+                headless.step(&mut app, 1.0 / 60.0, &[]);
+                if frame == 10 && name == "words" {
+                    save_preview(&headless, width, height, "immersive-closing");
+                }
+            }
+            assert!(!app.big_player.covers && app.big_player.motion.image.is_none());
+            assert!(!app.big_player.fullscreen, "the window comes back");
+        }
+        services.engine.shutdown();
+    }
+
     /// The Home of the account saved on this computer, for a look at real shelves.
     #[tokio::test]
     #[ignore = "needs a GPU, a signed-in account in AM_SESSION and the network"]
@@ -2603,12 +2794,12 @@ mod preview_tests {
                     },
                 )),
             };
-            let _ = app
-                .app
-                .lock()
-                .dispatch(Message::TrackMenu(TrackMenuMessage::PropertiesLoaded(
-                    Box::new(data),
-                )));
+            let _ =
+                app.app
+                    .lock()
+                    .dispatch(Message::TrackMenu(TrackMenuMessage::PropertiesLoaded(
+                        Box::new(data),
+                    )));
             let mut window = properties::PropertiesWindow::new(song.clone());
             window.tab = tab;
             app.properties = Some(window);

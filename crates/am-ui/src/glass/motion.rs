@@ -17,6 +17,7 @@ pub(super) struct Frame {
 pub(super) struct MotionPlayer {
     frame: Arc<Mutex<Option<Frame>>>,
     stop: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -24,7 +25,8 @@ impl MotionPlayer {
     pub fn start(video: Vec<u8>, waker: Option<Waker>) -> Self {
         let frame = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
-        let (out, stopped) = (frame.clone(), stop.clone());
+        let pause = Arc::new(AtomicBool::new(false));
+        let (out, stopped, paused) = (frame.clone(), stop.clone(), pause.clone());
         let thread = std::thread::spawn(move || {
             let publish = |next: Frame| {
                 *out.lock() = Some(next);
@@ -32,15 +34,21 @@ impl MotionPlayer {
                     waker.wake();
                 }
             };
-            if let Err(error) = platform::play(&video, &stopped, publish) {
+            if let Err(error) = platform::play(&video, &stopped, &paused, publish) {
                 tracing::warn!(%error, "animated cover not played");
             }
         });
         Self {
             frame,
             stop,
+            pause,
             thread: Some(thread),
         }
+    }
+
+    /// Holds the picture still: nothing is decoded until it is let go.
+    pub fn set_paused(&self, paused: bool) {
+        self.pause.store(paused, Ordering::Release);
     }
 
     /// The frame decoded since the last call, if any.
@@ -86,6 +94,7 @@ mod platform {
     pub(super) fn play(
         video: &[u8],
         stop: &AtomicBool,
+        pause: &AtomicBool,
         publish: impl Fn(Frame),
     ) -> std::result::Result<(), String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -105,7 +114,7 @@ mod platform {
                 CoUninitialize();
                 return Err(error.to_string());
             }
-            let result = decode(&file.0, stop, publish).map_err(|e| e.to_string());
+            let result = decode(&file.0, stop, pause, publish).map_err(|e| e.to_string());
             let _ = MFShutdown();
             CoUninitialize();
             result
@@ -131,12 +140,19 @@ mod platform {
     unsafe fn decode(
         path: &std::path::Path,
         stop: &AtomicBool,
+        pause: &AtomicBool,
         publish: impl Fn(Frame),
     ) -> Result<()> {
         let (reader, width, height) = open(path)?;
         let mut start = Instant::now();
         let mut decoded = false;
         while !stop.load(Ordering::Acquire) {
+            if pause.load(Ordering::Acquire) {
+                let since = Instant::now();
+                std::thread::sleep(Duration::from_millis(50));
+                start += since.elapsed();
+                continue;
+            }
             let (mut flags, mut time, mut sample) = (0u32, 0i64, None);
             reader.ReadSample(
                 VIDEO,
@@ -237,7 +253,7 @@ mod platform {
             let video = std::fs::read(path).expect("video");
             let stop = AtomicBool::new(false);
             let frames = std::cell::RefCell::new(Vec::new());
-            play(&video, &stop, |frame| {
+            play(&video, &stop, &AtomicBool::new(false), |frame| {
                 let mut frames = frames.borrow_mut();
                 frames.push((frame.width, frame.height));
                 if frames.len() == 30 {
@@ -258,7 +274,12 @@ mod platform {
 
     use super::Frame;
 
-    pub(super) fn play(_: &[u8], _: &AtomicBool, _: impl Fn(Frame)) -> Result<(), String> {
+    pub(super) fn play(
+        _: &[u8],
+        _: &AtomicBool,
+        _: &AtomicBool,
+        _: impl Fn(Frame),
+    ) -> Result<(), String> {
         Err("animated covers need Media Foundation".into())
     }
 }

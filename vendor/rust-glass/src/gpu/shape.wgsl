@@ -13,6 +13,7 @@ struct Shape {
     mask: u32,
     power: f32,
     pad: f32,
+    tilt: vec4f,        // axis x, horizon y, depth, squeeze (0: flat)
 };
 
 @group(0) @binding(3) var<storage, read> shapes: array<Shape>;
@@ -55,6 +56,14 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
     o.p = mix(lo, hi, c);
     o.t = mix(s.uv.xy, s.uv.zw, c);
     o.pos = to_ndc(o.p);
+    if (s.tilt.w > 0.0) {
+        // Turned around a vertical axis. The fragment shader goes on in flat
+        // coordinates: a w other than 1 interpolates them in perspective.
+        let d = o.p - s.tilt.xy;
+        let w = max(1.0 + s.tilt.z * d.x, 0.05);
+        let q = to_ndc(s.tilt.xy + vec2f(d.x * s.tilt.w, d.y) / w);
+        o.pos = vec4f(q.xy * w, 0.0, w);
+    }
     o.i = ii;
     return o;
 }
@@ -63,6 +72,9 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
 fn fs(in: VOut) -> @location(0) vec4f {
     let s = shapes[in.i];
     let p = in.p;
+    // How far the texture moves from one pixel to the next.
+    let tx = dpdx(in.t);
+    let ty = dpdy(in.t);
     var cov = 1.0;
     var color = s.color;
     let center = (s.rect.xy + s.rect.zw) * 0.5;
@@ -73,7 +85,20 @@ fn fs(in: VOut) -> @location(0) vec4f {
         return t * clip_coverage(s.clip, p) * mask_coverage(s.mask, p);
     }
     if (s.kind == GLYPH) {
-        cov = textureSampleLevel(glyphs, samp, in.t, 0.0).r;
+        if (s.tilt.w > 0.0) {
+            // The average over the pixel, since the letters are drawn smaller
+            // than they were rasterized.
+            cov = 0.0;
+            for (var i = 0; i < 4; i++) {
+                for (var j = 0; j < 4; j++) {
+                    let o = (vec2f(f32(i), f32(j)) - 1.5) * 0.25;
+                    cov += textureSampleLevel(glyphs, samp, in.t + tx * o.x + ty * o.y, 0.0).r;
+                }
+            }
+            cov /= 16.0;
+        } else {
+            cov = textureSampleLevel(glyphs, samp, in.t, 0.0).r;
+        }
     } else if (s.kind == SPRITE) {
         let t = textureSampleLevel(sprites, samp, in.t, 0.0);
         color = vec4f(t.rgb / max(t.a, 1e-4), t.a * s.color.a);
@@ -116,7 +141,10 @@ fn fs(in: VOut) -> @location(0) vec4f {
         }
         if (s.kind == IMAGE) {
             let texels = abs(s.uv.zw - s.uv.xy) * vec2f(textureDimensions(image));
-            let ratio = texels / max(half * 2.0, vec2f(1.0));
+            var ratio = texels / max(half * 2.0, vec2f(1.0));
+            if (s.tilt.w > 0.0) {
+                ratio = max(abs(tx), abs(ty)) * vec2f(textureDimensions(image));
+            }
             let lod = max(log2(max(max(ratio.x, ratio.y), 0.001)), 0.0);
             let t = textureSampleLevel(image, samp, in.t, lod);
             color = vec4f(t.rgb * s.color.rgb, t.a * s.color.a);

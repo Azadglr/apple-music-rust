@@ -48,8 +48,10 @@ impl GlassApp {
         );
         song_tone::set(color, strength, app.dark);
 
-        // The lyrics page covers the window with its own backdrop.
-        if strength <= 0.01 || matches!(app.screen, Screen::Lyrics) {
+        // The lyrics page and the immersive player cover the window with their
+        // own backdrop.
+        let covered = matches!(app.screen, Screen::Lyrics) || self.big_player.covers;
+        if strength <= 0.01 || covered {
             return;
         }
         let fade = ctx.animate(Id::new(("song-glow", self.glow.change)), 1.0, tuning);

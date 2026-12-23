@@ -16,7 +16,7 @@ const RESIZE_BORDER: f32 = 6.0;
 
 #[cfg(windows)]
 mod native {
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use rust_glass::winit::window::Window;
@@ -37,6 +37,8 @@ mod native {
     /// on the right.
     static CLIENT_LEFT: AtomicU32 = AtomicU32::new(84);
     static CLIENT_RIGHT: AtomicU32 = AtomicU32::new(0);
+    /// The window fills the monitor: square, and not to be moved or resized.
+    static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 
     #[derive(Clone, Copy)]
     pub struct WindowHandle(isize);
@@ -64,6 +66,12 @@ mod native {
             if installed == 0 {
                 tracing::warn!("impossibile agganciare la finestra: angoli non aggiornati");
             }
+            apply_region(self.raw());
+        }
+
+        /// Call it before the window changes size, in either direction.
+        pub fn set_fullscreen(self, on: bool) {
+            FULLSCREEN.store(on, Ordering::Relaxed);
             apply_region(self.raw());
         }
 
@@ -129,7 +137,7 @@ mod native {
         // SAFETY: the region is handed to the system on success and deleted
         // otherwise; a null region restores the rectangular window.
         unsafe {
-            if IsZoomed(hwnd) != 0 {
+            if IsZoomed(hwnd) != 0 || FULLSCREEN.load(Ordering::Relaxed) {
                 SetWindowRgn(hwnd, std::ptr::null_mut(), 1);
                 return;
             }
@@ -148,6 +156,9 @@ mod native {
     }
 
     fn hit_test(hwnd: HWND, lparam: LPARAM) -> Option<u32> {
+        if FULLSCREEN.load(Ordering::Relaxed) {
+            return Some(HTCLIENT);
+        }
         let rect = window_rect(hwnd)?;
         // Screen coordinates are signed: monitors can sit left of the primary.
         let x = i32::from((lparam & 0xFFFF) as u16 as i16);
@@ -224,6 +235,7 @@ mod native {
             None
         }
         pub fn install(self, _window: &Window) {}
+        pub fn set_fullscreen(self, _on: bool) {}
         pub fn minimize(self) {}
         pub fn is_maximized(self) -> bool {
             false

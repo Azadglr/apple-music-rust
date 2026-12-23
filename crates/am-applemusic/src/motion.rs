@@ -13,6 +13,9 @@ use crate::error::Result;
 /// Width of the cover video: the player draws it at about this size.
 const WIDTH: u32 = 480;
 
+/// Larger previews of a music video are not downloaded.
+const MAX_PREVIEW: u64 = 40 * 1024 * 1024;
+
 /// Square renditions first: the player draws the cover in a square.
 const SQUARE_KEYS: [&str; 2] = ["motionDetailSquare", "motionSquareVideo1x1"];
 
@@ -46,6 +49,32 @@ impl AppleClient {
             Some(master) => self.motion_file(&master, width).await,
             None => Ok(None),
         }
+    }
+
+    /// The half minute preview of the music video of the song, as one MP4 file.
+    /// Many songs have no video, and some previews are too large to be kept.
+    pub async fn video_preview(&self, song_id: &str) -> Result<Option<Vec<u8>>> {
+        let storefront = self.config().storefront.0.clone();
+        let song: Value = self
+            .request(
+                Method::GET,
+                &format!("/v1/catalog/{storefront}/songs/{song_id}"),
+                &[("include", "music-videos".to_string())],
+                false,
+                None,
+            )
+            .await?;
+        let Some(url) = preview_of(&song) else {
+            return Ok(None);
+        };
+        let response = self.public(&url).await?;
+        if response
+            .content_length()
+            .is_some_and(|size| size > MAX_PREVIEW)
+        {
+            return Ok(None);
+        }
+        Ok(Some(response.bytes().await?.to_vec()))
     }
 
     async fn motion_file(&self, master: &str, width: u32) -> Result<Option<Vec<u8>>> {
@@ -152,6 +181,16 @@ fn single_file(playlist: &str, base: &str) -> Option<String> {
     absolute(base, file)
 }
 
+/// The preview file of the first music video of a song.
+fn preview_of(song: &Value) -> Option<String> {
+    song.pointer("/data/0/relationships/music-videos/data")?
+        .as_array()?
+        .iter()
+        .filter_map(|video| video.pointer("/attributes/previews/0/url")?.as_str())
+        .find(|url| url.starts_with("https://") && !url.contains(".m3u8"))
+        .map(str::to_string)
+}
+
 fn square_video(collection: &Value) -> Option<String> {
     square_of(collection.pointer("/data/0/attributes/editorialVideo")?)
 }
@@ -197,6 +236,50 @@ mod tests {
             single_file("#EXT-X-MAP:URI=\"v.mp4\"\nother.mp4\n", "https://h/"),
             None
         );
+    }
+
+    #[test]
+    fn reads_the_preview_of_a_music_video() {
+        let song = serde_json::json!({"data": [{"relationships": {"music-videos": {"data": [
+            {"attributes": {"previews": []}},
+            {"attributes": {"previews": [{"url": "https://host/clip.m4v"}]}}
+        ]}}}]});
+        assert_eq!(preview_of(&song).as_deref(), Some("https://host/clip.m4v"));
+        assert_eq!(preview_of(&serde_json::json!({"data": [{}]})), None);
+    }
+
+    /// Needs AM_SESSION; AM_TERM is a song to search and AM_CLIP a file to write.
+    #[tokio::test]
+    #[ignore = "needs a signed-in account and the network"]
+    async fn downloads_a_live_preview() {
+        let path = std::env::var("AM_SESSION").expect("AM_SESSION");
+        let session = crate::SessionStore::new(path).load().expect("session");
+        let client = AppleClient::new(crate::ClientConfig {
+            storefront: am_core::Storefront::new(session.storefront.clone().expect("storefront")),
+            ..Default::default()
+        })
+        .expect("client");
+        client.set_credentials(session.credentials());
+        client
+            .ensure_token(std::time::Duration::from_secs(600))
+            .await
+            .expect("token");
+        let term = std::env::var("AM_TERM").unwrap_or_else(|_| "blinding lights".into());
+        let sections = client.search_page(&term).await.expect("search");
+        let songs: Vec<_> = sections
+            .iter()
+            .flat_map(|section| &section.items)
+            .filter(|item| item.track.is_some())
+            .take(4)
+            .collect();
+        for song in songs {
+            let clip = client.video_preview(&song.id).await.expect("request");
+            println!("{} {:?} bytes", song.title, clip.as_ref().map(Vec::len));
+            if let (Some(clip), Ok(path)) = (clip, std::env::var("AM_CLIP")) {
+                std::fs::write(path, clip).expect("write");
+                break;
+            }
+        }
     }
 
     #[test]

@@ -474,7 +474,16 @@ impl GlassApp {
         }
         let maximized = self.window_maximized;
         let mut toggle_maximize = false;
-        region(ctx, "window-buttons", rect(12.0, 10.0, 70.0, 20.0), |ui| {
+        // Above the immersive player, which covers the whole window.
+        let order = if self.big_player.risen {
+            Order::Modal
+        } else {
+            Order::Content
+        };
+        let layer = ctx.layer(Id::new("window-buttons"), order);
+        let place = rect(12.0, 10.0, 70.0, 20.0);
+        let mut ui = Ui::new(ctx, layer, Id::new("window-buttons"), place);
+        ui.scope(|ui| {
             let buttons = [
                 ("Chiudi", Color::hex(0xFF5F57), Icon::Close),
                 ("Riduci a icona", Color::hex(0xFEBC2E), Icon::Minus),
@@ -522,6 +531,10 @@ impl GlassApp {
                     match index {
                         0 => ui.ctx.close_window(),
                         1 => ui.ctx.minimize_window(),
+                        _ if self.big_player.fullscreen => {
+                            self.big_player.immersive.windowed = true;
+                            ui.ctx.request_repaint();
+                        }
                         _ => {
                             toggle_maximize = true;
                             ui.ctx.toggle_maximize_window();

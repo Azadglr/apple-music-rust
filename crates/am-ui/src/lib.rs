@@ -29,8 +29,8 @@ mod playlist_view;
 mod queue;
 mod search;
 mod session;
-mod stations;
 mod song_tone;
+mod stations;
 mod task;
 mod taskbar;
 mod theme;
@@ -507,6 +507,8 @@ pub enum Message {
     ArtworksEvicted(Vec<String>),
     /// Downloads the animated cover of a song into the slot.
     LoadMotion(String, MotionSlot),
+    /// The music video of a song, or its animated cover when it has none.
+    LoadClip(String, MotionSlot),
     /// The animated cover of a card: its key and the width wanted.
     LoadCardMotion(String, u32, MotionSlot),
     /// The large version of one cover.
@@ -536,6 +538,9 @@ pub enum Message {
     },
     PlaylistNameChanged(String),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
+    SetPlayerStyle(am_config::PlayerStyle),
+    /// Jumps to a place of the queue, which stays as it is.
+    PlayQueued(usize),
     CreatePlaylist,
     /// A playlist was created locally: `(row id, name, result of the creation
     /// on Apple's servers)`. The cloud result is the new playlist id or the
@@ -927,10 +932,7 @@ impl App {
             Ok(stations) => (stations, None),
             Err(error) => {
                 tracing::warn!(%error, "stazioni non leggibili");
-                (
-                    Vec::new(),
-                    Some(format!("Stazioni non lette: {error}")),
-                )
+                (Vec::new(), Some(format!("Stazioni non lette: {error}")))
             }
         };
         let resume = config.audio.resume_last_queue;
@@ -965,9 +967,10 @@ impl App {
                     // link can be identical for every batch.
                     station.next = Some(format!("/v1/me/stations/next-tracks/{}", station.id));
                 } else if matches!(&station.source, ContinuationSource::Local) {
-                    if !stations.iter().any(|definition| {
-                        definition.id.as_str() == station.id.as_str()
-                    }) {
+                    if !stations
+                        .iter()
+                        .any(|definition| definition.id.as_str() == station.id.as_str())
+                    {
                         return None;
                     }
                     if station.next.is_none() {
@@ -1579,8 +1582,7 @@ impl App {
         };
         let song_pins_changed = match &snapshot.song_pins {
             Some(Ok(pins)) => {
-                let remote: std::collections::HashSet<String> =
-                    pins.iter().cloned().collect();
+                let remote: std::collections::HashSet<String> = pins.iter().cloned().collect();
                 self.song_pin_pending.is_empty() && self.pinned_songs != remote
             }
             _ => false,
@@ -2704,6 +2706,21 @@ impl App {
                 return Task::done(Message::LoadDevices);
             }
             Message::SetPlaylistSort(id, sort) => self.set_playlist_sort(id, sort),
+            Message::PlayQueued(index) => {
+                let Some(track) = self.queue.get(index).cloned() else {
+                    return Task::none();
+                };
+                self.cancel_restore();
+                self.skipped = 0;
+                self.queue_index = index;
+                if let Some(station) = self.station.as_mut() {
+                    station.play_when_loaded = false;
+                }
+                return self.play(track);
+            }
+            Message::SetPlayerStyle(style) => {
+                self.services.config.lock().ui.player_style = style;
+            }
             Message::ToggleTheme => {
                 self.dark = !self.dark;
                 self.services.config.lock().ui.dark = self.dark;
@@ -2911,7 +2928,12 @@ impl App {
                     }
                 }
             }
-            Message::LoadMotion(song, slot) => {
+            message @ (Message::LoadMotion(..) | Message::LoadClip(..)) => {
+                let (song, slot, clip) = match message {
+                    Message::LoadMotion(song, slot) => (song, slot, false),
+                    Message::LoadClip(song, slot) => (song, slot, true),
+                    _ => return Task::none(),
+                };
                 let Some(client) = self.services.apple.read().clone() else {
                     if !slot.is_cancelled() {
                         *slot.lock() = Some(Vec::new());
@@ -2919,6 +2941,13 @@ impl App {
                     return Task::none();
                 };
                 let download = async move {
+                    if clip {
+                        match client.video_preview(&song).await {
+                            Ok(Some(video)) => return Some(video),
+                            Ok(None) => {}
+                            Err(error) => tracing::warn!(%error, %song, "no music video"),
+                        }
+                    }
                     client.motion_video(&song).await.unwrap_or_else(|error| {
                         tracing::warn!(%error, %song, "no animated cover");
                         None
@@ -3925,9 +3954,10 @@ impl App {
 
     pub(crate) fn download_pending(&self, id: &str) -> bool {
         self.download_pending.contains(id)
-            || self.playlist_download.as_ref().is_some_and(|state| {
-                state.current.as_deref() == Some(id)
-            })
+            || self
+                .playlist_download
+                .as_ref()
+                .is_some_and(|state| state.current.as_deref() == Some(id))
     }
 
     /// Whether a pin operation is still running for this playlist.

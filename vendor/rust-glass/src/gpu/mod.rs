@@ -345,12 +345,23 @@ fn glass_body(data: &DrawData, g: &GlassInst) -> Px {
 /// Where a shape can draw, before its clip.
 fn shape_extent(s: &ShapeInst) -> Px {
     let e = s.soft * 2.5 + s.stroke + 1.0;
-    Px {
+    let flat = Px {
         x0: s.rect[0].min(s.rect[2]) - e,
         y0: s.rect[1].min(s.rect[3]) - e,
         x1: s.rect[0].max(s.rect[2]) + e,
         y1: s.rect[1].max(s.rect[3]) + e,
+    };
+    if s.tilt[3] <= 0.0 {
+        return flat;
     }
+    let mut out = Px::NONE;
+    for x in [flat.x0, flat.x1] {
+        for y in [flat.y0, flat.y1] {
+            let [x, y] = crate::paint::tilt_px(s.tilt, [x, y]);
+            out = out.union(&Px { x0: x - 1.0, y0: y - 1.0, x1: x + 1.0, y1: y + 1.0 });
+        }
+    }
+    out
 }
 
 /// FNV-1a over 32 bit words.
@@ -1619,6 +1630,7 @@ impl Renderer {
                 mask: 0,
                 power: 2.0,
                 pad: 0.0,
+                tilt: [0.0; 4],
             });
             plan.shapes.len() as u32 - 1
         });
@@ -1662,6 +1674,7 @@ impl Renderer {
                     mask: g.mask,
                     power: 2.0,
                     pad: 0.0,
+                    tilt: [0.0; 4],
                 });
             }
         }
