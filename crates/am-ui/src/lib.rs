@@ -36,6 +36,7 @@ mod taskbar;
 mod theme;
 mod track_drag;
 mod track_menu;
+mod track_sync;
 mod widgets;
 
 pub(crate) use collections::{local_playlist_id, Collections};

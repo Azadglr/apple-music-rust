@@ -8,6 +8,7 @@
 use crate::anisette::{self, Family};
 use crate::error::CloudSyncError;
 use crate::sgcourier::AGENT_USER_AGENT;
+use crate::track_tags::TrackTags;
 use crate::upload::{self, CloudConnection};
 use std::path::Path;
 use url::form_urlencoded;
@@ -642,6 +643,47 @@ impl DaapClient {
     /// È una richiesta di sola lettura: i seed Genius usano il `miid` numerico,
     /// non l'ID catalog (`i.*`) esposto da MusicKit.
     pub async fn library_tracks(&self) -> Result<Vec<DaapTrackRef>, CloudSyncError> {
+        let root = one_root(self.library_items_raw().await?, "adbs")?;
+        parse_library_tracks(&root)
+    }
+
+    /// I tag modificabili di un brano della libreria, cercato con l'ID di
+    /// libreria (`i.*`) o con quello del catalogo. `None` se non c'è. Sola
+    /// lettura.
+    pub async fn track_tags(&self, id: &str) -> Result<Option<TrackTags>, CloudSyncError> {
+        let catalog: Option<u64> = id.parse().ok();
+        self.find_track_tags(|item| match catalog {
+            Some(number) => ["ajra", "ajsa", "ajaa"]
+                .iter()
+                .any(|tag| item.child(tag).and_then(DmapNode::u64) == Some(number)),
+            None => item.child("ulid").is_some_and(|node| node.text() == id),
+        })
+        .await
+    }
+
+    /// Come [`Self::track_tags`], con l'ID cloud numerico (`miid`).
+    pub async fn track_tags_by_cloud_id(
+        &self,
+        cloud_id: u32,
+    ) -> Result<Option<TrackTags>, CloudSyncError> {
+        self.find_track_tags(|item| item.child("miid").and_then(DmapNode::u32) == Some(cloud_id))
+            .await
+    }
+
+    async fn find_track_tags(
+        &self,
+        wanted: impl Fn(&DmapNode) -> bool,
+    ) -> Result<Option<TrackTags>, CloudSyncError> {
+        let root = one_root(self.library_items_raw().await?, "adbs")?;
+        Ok(list_items(&root)?
+            .into_iter()
+            .find(|item| wanted(item))
+            .and_then(TrackTags::from_item))
+    }
+
+    /// Tutti i brani della libreria con ogni tag che il server conosce, come
+    /// nodi DMAP grezzi. Sola lettura.
+    pub async fn library_items_raw(&self) -> Result<Vec<DmapNode>, CloudSyncError> {
         let bytes = self
             .post_form(
                 "/databases/1/items",
@@ -654,8 +696,7 @@ impl DaapClient {
                 ],
             )
             .await?;
-        let root = one_root(parse_dmap(&bytes)?, "adbs")?;
-        parse_library_tracks(&root)
+        parse_dmap(&bytes)
     }
 
     /// ID cloud di tutti i brani di una playlist/stazione DAAP.
@@ -832,7 +873,11 @@ impl DaapClient {
         database: u32,
         edit: &ChangeTracksEdit,
     ) -> Result<DmapNode, CloudSyncError> {
-        let body = build_change_tracks_edit_body(edit)?;
+        let mut edit = edit.clone();
+        if edit.timestamp.is_none() {
+            edit.timestamp = Some(upload::now_seconds() as u32);
+        }
+        let body = build_change_tracks_edit_body(&edit)?;
         let response = self
             .post(
                 &format!("/databases/{database}/edit"),
@@ -913,6 +958,35 @@ impl DaapClient {
             });
         }
         Ok(root)
+    }
+
+    /// Toglie il testo o la copertina personalizzati di un brano. Il testo
+    /// torna quello di Apple Music; la copertina invece resta vuota. Modifica
+    /// l'account.
+    pub async fn remove_track_asset(
+        &self,
+        cloud_id: u32,
+        kind: TrackAssetKind,
+    ) -> Result<(), CloudSyncError> {
+        let revision = self.current_revision().await?;
+        let body =
+            build_remove_asset_body(cloud_id, kind, revision, upload::now_seconds() as u32);
+        let response = self
+            .post("/databases/1/edit", body, "application/x-dmap-tagged")
+            .await?;
+        let nodes = parse_dmap(&response)?;
+        let status = nodes
+            .iter()
+            .find_map(|node| node.find("mstt"))
+            .and_then(DmapNode::u32)
+            .unwrap_or(0);
+        if status != 200 {
+            return Err(CloudSyncError::Unexpected {
+                status: 200,
+                body: format_dmap(&response),
+            });
+        }
+        Ok(())
     }
 
     /// Scrive una sequenza di edit pin e rilegge lo snapshot.
@@ -1063,6 +1137,33 @@ fn dmap_byte(tag: &[u8; 4], value: u8) -> Vec<u8> {
 
 fn dmap_text(tag: &[u8; 4], value: &str) -> Vec<u8> {
     dmap_element(tag, value.as_bytes().to_vec())
+}
+
+/// File personalizzato di un brano, con il valore di `ajat` che lo indica.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrackAssetKind {
+    Artwork = 1,
+    Lyrics = 2,
+}
+
+/// Serializza l'edit nativo `RemoveLyricAssets`/`RemoveArtworkAssets`.
+fn build_remove_asset_body(
+    cloud_id: u32,
+    kind: TrackAssetKind,
+    revision: u32,
+    timestamp: u32,
+) -> Vec<u8> {
+    let item = dmap_container(b"mlit", vec![dmap_u32(b"miid", cloud_id)]);
+    dmap_container(
+        b"ajRA",
+        vec![
+            dmap_u32(b"mstc", timestamp),
+            dmap_u32(b"mlid", 0),
+            dmap_u32(b"musr", revision),
+            dmap_byte(b"ajat", kind as u8),
+            dmap_container(b"mlcl", vec![item]),
+        ],
+    )
 }
 
 fn normalized_uuid(value: &str) -> Result<String, CloudSyncError> {
@@ -1394,6 +1495,18 @@ pub struct TrackMetadataEdit {
     pub sort_album: Option<String>,
     pub sort_composer: Option<String>,
     pub sort_series_name: Option<String>,
+    pub compilation: Option<bool>,
+    /// Inizio e fine della riproduzione, in millisecondi; 0 = non impostati.
+    pub start_ms: Option<u32>,
+    pub stop_ms: Option<u32>,
+    /// Da -100 a 100.
+    pub volume_adjust: Option<i8>,
+    /// Vedi [`crate::track_tags::equalizer_tag`].
+    pub equalizer: Option<String>,
+    pub skip_when_shuffling: Option<bool>,
+    pub remember_position: Option<bool>,
+    pub use_work_name: Option<bool>,
+    pub show_composer: Option<bool>,
 }
 
 impl TrackMetadataEdit {
@@ -1402,6 +1515,11 @@ impl TrackMetadataEdit {
             cloud_id,
             ..Self::default()
         }
+    }
+
+    /// Vero se non c'è alcun campo da scrivere.
+    pub fn is_empty(&self) -> bool {
+        self.dmap_fields().is_empty()
     }
 
     fn dmap_fields(&self) -> Vec<Vec<u8>> {
@@ -1421,14 +1539,36 @@ impl TrackMetadataEdit {
             };
         }
 
+        macro_rules! flag {
+            ($field:ident, $tag:expr) => {
+                if let Some(value) = self.$field {
+                    fields.push(dmap_byte($tag, u8::from(value)));
+                }
+            };
+        }
+        macro_rules! u32_field {
+            ($field:ident, $tag:expr) => {
+                if let Some(value) = self.$field {
+                    fields.push(dmap_u32($tag, value));
+                }
+            };
+        }
+
         // Table 0, nell'ordine dei record binari.
         text!(album, b"asal");
         text!(artist, b"asar");
         text!(comment, b"ascm");
+        flag!(compilation, b"asco");
         text!(composer, b"ascp");
         u16_field!(disc_count, b"asdc");
         u16_field!(disc_number, b"asdn");
+        text!(equalizer, b"aseq");
         text!(genre, b"asgn");
+        if let Some(value) = self.volume_adjust {
+            fields.push(dmap_element(b"asrv", value.to_be_bytes().to_vec()));
+        }
+        u32_field!(start_ms, b"asst");
+        u32_field!(stop_ms, b"assp");
         u16_field!(track_count, b"astc");
         if let Some(value) = self.track_number {
             fields.push(dmap_u16(
@@ -1456,9 +1596,13 @@ impl TrackMetadataEdit {
         text!(sort_album, b"assu");
         text!(sort_composer, b"assc");
         text!(sort_series_name, b"asss");
-        if let Some(value) = self.play_count {
-            fields.push(dmap_u32(b"aspc", value));
-        }
+        flag!(remember_position, b"asbk");
+        u32_field!(play_count, b"aspc");
+
+        // Table 2.
+        flag!(skip_when_shuffling, b"ases");
+        flag!(show_composer, b"ajcA");
+        flag!(use_work_name, b"ajuw");
         fields
     }
 }

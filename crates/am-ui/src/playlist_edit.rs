@@ -133,12 +133,10 @@ impl App {
                                 .add_track_to_apple_playlist_front(&playlist, &track)
                                 .await
                         } else {
-                            catalog
-                                .add_track_to_apple_playlist(&playlist, &track)
-                                .await
+                            catalog.add_track_to_apple_playlist(&playlist, &track).await
                         }
                         .map(|()| format!("Aggiunto alla playlist: {}", track.title))
-                            .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string())
                     },
                     |result| Message::PlaylistEdit(PlaylistEdit::Added(result)),
                 );
@@ -307,15 +305,11 @@ impl App {
                             .await
                             .map_err(|e| e.to_string())?
                         {
-                            db.delete_playlist(row)
-                                .await
-                                .map_err(|e| e.to_string())?;
+                            db.delete_playlist(row).await.map_err(|e| e.to_string())?;
                         }
                         Ok(())
                     },
-                    move |result| {
-                        Message::PlaylistEdit(PlaylistEdit::Deleted { playlist, result })
-                    },
+                    move |result| Message::PlaylistEdit(PlaylistEdit::Deleted { playlist, result }),
                 );
             }
             PlaylistEdit::DeleteLocalPlaylist { playlist } => {
@@ -334,7 +328,8 @@ impl App {
                 let name = playlist.clone();
                 return Task::perform(
                     async move {
-                        let cloud_id = db.playlist_apple_id(row).await.map_err(|e| e.to_string())?;
+                        let cloud_id =
+                            db.playlist_apple_id(row).await.map_err(|e| e.to_string())?;
                         db.delete_playlist(row).await.map_err(|e| e.to_string())?;
                         // The linked cloud playlist goes with the local one, so
                         // it disappears from the other devices as well.
@@ -400,9 +395,8 @@ impl App {
                     }
                     match cloud_result {
                         Some(Err(error)) => {
-                            self.error = Some(format!(
-                                "Eliminata in locale, ma sul cloud: {error}"
-                            ));
+                            self.error =
+                                Some(format!("Eliminata in locale, ma sul cloud: {error}"));
                         }
                         _ => {
                             let status = format!("Playlist eliminata: {}", playlist);
@@ -529,10 +523,7 @@ impl App {
                 Ok(pins) => {
                     self.pin_pending.remove(&playlist);
                     self.pinned_playlists = pins;
-                    let status = format!(
-                        "Ordine dei pin aggiornato: {} ({})",
-                        playlist, after
-                    );
+                    let status = format!("Ordine dei pin aggiornato: {} ({})", playlist, after);
                     self.status = Some(status.clone());
                     self.notify(Icon::Check, status);
                 }

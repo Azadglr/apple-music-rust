@@ -174,17 +174,16 @@ impl Engine {
         position: Duration,
         transport: Transport,
     ) {
-        let _ = self.tx.send(Command::ResumeFile(path.into(), position, transport));
+        let _ = self
+            .tx
+            .send(Command::ResumeFile(path.into(), position, transport));
     }
 
     /// Streaming equivalent of [`Engine::resume_file`].
-    pub fn resume(
-        &self,
-        source: Box<dyn TrackSource>,
-        position: Duration,
-        transport: Transport,
-    ) {
-        let _ = self.tx.send(Command::ResumeSource(source, position, transport));
+    pub fn resume(&self, source: Box<dyn TrackSource>, position: Duration, transport: Transport) {
+        let _ = self
+            .tx
+            .send(Command::ResumeSource(source, position, transport));
     }
 
     pub fn play(&self) {
@@ -883,15 +882,13 @@ fn control_loop(
                     }
                 }
             }
-            Ok(Command::ResumeSource(source, position, transport)) => {
-                load_deck(
-                    source,
-                    &mut ctl,
-                    &events,
-                    false,
-                    Some((position, transport)),
-                )
-            }
+            Ok(Command::ResumeSource(source, position, transport)) => load_deck(
+                source,
+                &mut ctl,
+                &events,
+                false,
+                Some((position, transport)),
+            ),
             Ok(Command::Seek(to)) => {
                 let target_frames = {
                     let m = ctl.mixer.lock();

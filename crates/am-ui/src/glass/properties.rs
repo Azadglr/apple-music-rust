@@ -1,9 +1,10 @@
 //! The Properties window of a track: six sections in a rounded glass panel.
 //!
-//! The tags of a song of Apple Music cannot be changed (Apple has no call for
-//! it), and those of a file of this computer are changed with the form of the
-//! library. Details are editable here as explicit local overrides in
-//! `TrackProps`; they do not rewrite either kind of audio tag.
+//! The details, options and sort names of a song of the account's library are
+//! its tags on Apple's server: they are read when the window opens and written
+//! back by Salva, so every device sees them (see `track_sync`). Lyrics and artwork
+//! follow, as files. The media kind stays on this computer, like all the values
+//! of a local file.
 
 use am_core::Track;
 use rust_glass::prelude::*;
@@ -12,6 +13,7 @@ use rust_glass::widgets::dialog::modal;
 use super::GlassApp;
 use crate::theme::spacing;
 use crate::track_menu::{PropertiesData, TrackMenuMessage, TrackProps};
+use crate::track_sync::{self, CloudState, EQUALIZERS};
 use crate::{App, Message};
 
 const TABS: [&str; 6] = [
@@ -23,23 +25,6 @@ const TABS: [&str; 6] = [
     "File",
 ];
 const KINDS: [&str; 3] = ["Musica", "Podcast", "Audiolibro"];
-pub(super) const EQUALIZERS: [&str; 15] = [
-    "Nessuno",
-    "Acustico",
-    "Aumenta bassi",
-    "Riduci bassi",
-    "Classica",
-    "Dance",
-    "Elettronica",
-    "Hip-hop",
-    "Jazz",
-    "Latina",
-    "Lounge",
-    "Pianoforte",
-    "Pop",
-    "R&B",
-    "Rock",
-];
 /// Height of the scrolling body, so the window fits small screens.
 const BODY_HEIGHT: f32 = 400.0;
 
@@ -47,8 +32,10 @@ pub(super) struct PropertiesWindow {
     pub track: Track,
     data: Option<PropertiesData>,
     props: TrackProps,
-    tab: usize,
+    pub tab: usize,
     open: bool,
+    /// Why the last press of Salva was refused.
+    error: Option<String>,
 }
 
 impl PropertiesWindow {
@@ -59,6 +46,7 @@ impl PropertiesWindow {
             props: TrackProps::default(),
             tab: 0,
             open: true,
+            error: None,
         }
     }
 }
@@ -78,8 +66,7 @@ impl GlassApp {
                     .as_ref()
                     .filter(|data| data.track.id == window.track.id)
                 {
-                    let mut data = data.clone();
-                    data.props.ensure_details(&data.track, data.local.as_ref());
+                    let data = data.clone();
                     window.props = data.props.clone();
                     window.data = Some(data);
                     self.send(Message::PropertiesTaken);
@@ -100,7 +87,7 @@ impl GlassApp {
             ui.segmented(&mut window.tab, &TABS);
             ui.space(spacing::SM);
             let Some(data) = window.data.clone() else {
-                ui.secondary("Carico le proprietà…");
+                ui.secondary("Leggo le proprietà dalla tua libreria Apple…");
                 return;
             };
             ScrollArea::new()
@@ -115,24 +102,36 @@ impl GlassApp {
                     _ => file_info(ui, &data),
                 });
             ui.space(spacing::SM);
-            ui.secondary("Le modifiche restano su questo computer: Apple non ha un campo per queste proprietà.");
+            match &window.error {
+                Some(error) => ui.label(error),
+                None => ui.secondary(&sync_note(&data.cloud)),
+            };
             ui.space(spacing::SM);
             ui.horizontal(|ui| {
                 if ui.button("Annulla").clicked() {
                     window.open = false;
                 }
                 if ui.add(Button::new("Salva").icon(Icon::Check)).clicked() {
-                    save = true;
-                    window.open = false;
+                    // A refused value keeps the form open, so nothing typed
+                    // is lost.
+                    match track_sync::check(&window.props, &data.cloud) {
+                        Ok(()) => {
+                            save = true;
+                            window.open = false;
+                        }
+                        Err(error) => window.error = Some(error),
+                    }
                 }
             });
         });
         self.text_editing |= editing;
         drop(app);
-        if save {
+        // Without data there is nothing to save: the button is not drawn.
+        if let Some(data) = window.data.as_ref().filter(|_| save) {
             self.send(Message::TrackMenu(TrackMenuMessage::SaveProperties {
                 track_id: window.track.id.0.clone(),
                 props: Box::new(window.props.clone()),
+                cloud: data.cloud.clone(),
             }));
         }
         // The panel closes with its animation: it is kept until it is gone.
@@ -145,6 +144,24 @@ impl GlassApp {
 }
 
 use crate::widgets;
+
+/// Where the values go when they are saved.
+fn sync_note(cloud: &CloudState) -> String {
+    match cloud {
+        CloudState::Ready(_) => {
+            "Le modifiche vengono sincronizzate con la tua libreria Apple su tutti i dispositivi."
+                .into()
+        }
+        CloudState::ThisComputer => "File locale: le modifiche restano su questo computer.".into(),
+        CloudState::NotInLibrary => {
+            "Il brano non è nella tua libreria Apple: aggiungilo per sincronizzare le modifiche."
+                .into()
+        }
+        CloudState::Unavailable(error) => {
+            format!("Libreria Apple non raggiungibile, le modifiche restano qui: {error}")
+        }
+    }
+}
 
 fn field(ui: &mut Ui, label: &str, value: &mut String) -> bool {
     ui.secondary(label);
@@ -176,13 +193,18 @@ fn info(ui: &mut Ui, label: &str, value: &str) {
 fn details(ui: &mut Ui, data: &PropertiesData, props: &mut TrackProps, _dark: bool) -> bool {
     let track = &data.track;
     let local = data.local.as_ref();
-    props.ensure_details(track, local);
+    let cloud = match &data.cloud {
+        CloudState::Ready(tags) => Some(tags.as_ref()),
+        _ => None,
+    };
 
-    let original_album_artist = local
-        .and_then(|facts| facts.album_artist.as_deref())
+    let original_album_artist = cloud
+        .map(|tags| tags.album_artist.as_str())
+        .or_else(|| local.and_then(|facts| facts.album_artist.as_deref()))
         .unwrap_or("");
-    let original_composer = local
-        .and_then(|facts| facts.composer.as_deref())
+    let original_composer = cloud
+        .map(|tags| tags.composer.as_str())
+        .or_else(|| local.and_then(|facts| facts.composer.as_deref()))
         .unwrap_or("");
     let original_genre = local
         .and_then(|facts| facts.genre.as_deref())
@@ -243,6 +265,13 @@ fn details(ui: &mut Ui, data: &PropertiesData, props: &mut TrackProps, _dark: bo
         props.rating = stars as u8;
     }
     focused |= field(ui, "BPM", &mut props.bpm);
+    if let Some(tags) = cloud {
+        info(
+            ui,
+            "Riproduzioni su tutti i dispositivi",
+            &tags.play_count.to_string(),
+        );
+    }
     let last = data
         .last_play
         .as_deref()
@@ -254,9 +283,6 @@ fn details(ui: &mut Ui, data: &PropertiesData, props: &mut TrackProps, _dark: bo
         &format!("{}{last} (cronologia di questo computer)", data.plays),
     );
     focused |= detail_field(ui, "Commento", &mut props.comment, original_comment);
-    ui.secondary(
-        "I dettagli modificati sono override locali: non cambiano i tag del file né Apple Music.",
-    );
     focused
 }
 
@@ -267,7 +293,6 @@ fn artwork(
     app: &App,
     glass: &GlassApp,
 ) -> bool {
-    props.ensure_details(&data.track, data.local.as_ref());
     let original_path = data
         .local
         .as_ref()
@@ -301,15 +326,26 @@ fn artwork(
         &mut props.artwork_path,
         &original_path,
     );
-    if !custom_path.is_empty() && ui.button("Ripristina copertina originale").clicked() {
-        props.artwork_path.clear();
+    let cloud = match &data.cloud {
+        CloudState::Ready(tags) => Some(tags.as_ref()),
+        _ => None,
+    };
+    if !custom_path.is_empty() {
+        props.artwork_reset = false;
+        if ui.button("Annulla immagine scelta").clicked() {
+            props.artwork_path.clear();
+        }
+    } else if cloud.is_some_and(|tags| tags.has_custom_artwork() && tags.catalog_id.is_some()) {
+        ui.checkbox(
+            &mut props.artwork_reset,
+            "Rimetti la copertina originale di Apple Music",
+        );
     }
-    let source = if custom_path.is_empty() && data.local.is_none() {
-        "La copertina Apple Music viene dal catalogo: Apple non offre una chiamata per cambiarla."
-    } else if custom_path.is_empty() {
-        "Nessun override locale: uso la copertina del file o del catalogo."
-    } else {
-        "Override locale salvato in TrackProps: il file audio e Apple Music non vengono modificati."
+    let source = match (cloud.is_some(), custom_path.is_empty()) {
+        (true, true) => "Scrivi il percorso di un'immagine JPEG o PNG per cambiare la copertina.",
+        (true, false) => "Premi Salva per caricare l'immagine nella tua libreria Apple.",
+        (false, true) => "Uso la copertina del file o del catalogo.",
+        (false, false) => "Immagine usata solo su questo computer: il file audio non cambia.",
     };
     ui.label(source);
     focused
@@ -338,11 +374,11 @@ fn lyrics(ui: &mut Ui, props: &mut TrackProps, app: &App, track: &Track) -> bool
     let is_current = app.now_playing().is_some_and(|now| now.id == track.id);
     let has_own = !props.lyrics.trim().is_empty();
     let source = if has_own {
-        "Testo locale salvato: sostituisce quello di Apple solo su questo computer."
+        "Testo personalizzato: sostituisce quello di Apple Music."
     } else if is_current && !app.lyrics().is_empty() {
-        "Testi di Apple Music: nessun override locale."
+        "Il brano usa il testo di Apple Music."
     } else {
-        "Nessun testo locale; puoi scriverne uno qui."
+        "Nessun testo personalizzato: puoi scriverne uno qui."
     };
     ui.secondary(source);
     if !has_own && is_current && !app.lyrics().is_empty() {
@@ -363,11 +399,11 @@ fn lyrics(ui: &mut Ui, props: &mut TrackProps, app: &App, track: &Track) -> bool
             .width(540.0),
     );
     let focused = response.focused;
-    if has_own && ui.button("Elimina testo locale").clicked() {
+    if has_own && ui.button("Elimina testo personalizzato").clicked() {
         props.lyrics.clear();
     }
     ui.secondary(
-        "Senza timing Apple, le righe locali sono distribuite approssimativamente sul brano.",
+        "Il testo personalizzato non ha i tempi: le righe scorrono in modo approssimativo.",
     );
     focused
 }
@@ -375,6 +411,7 @@ fn lyrics(ui: &mut Ui, props: &mut TrackProps, app: &App, track: &Track) -> bool
 fn options(ui: &mut Ui, props: &mut TrackProps) -> bool {
     ui.secondary("Tipo di contenuto");
     ui.segmented(&mut props.media_kind, &KINDS);
+    ui.secondary("Il tipo di contenuto resta su questo computer.");
     ui.space(spacing::SM);
     let mut focused = false;
     ui.checkbox(&mut props.start_on, "Inizio");
@@ -407,7 +444,7 @@ fn options(ui: &mut Ui, props: &mut TrackProps) -> bool {
     ui.add(Slider::new(&mut props.volume_adjust, -100.0..=100.0).step(1.0));
     ui.space(spacing::SM);
     ui.secondary("Equalizzatore");
-    for (index, name) in EQUALIZERS.iter().enumerate() {
+    for (index, (name, _)) in EQUALIZERS.iter().enumerate() {
         ui.radio(&mut props.equalizer, index, name);
     }
     ui.space(spacing::SM);
@@ -457,7 +494,6 @@ fn sorting(ui: &mut Ui, data: &PropertiesData, props: &mut TrackProps) -> bool {
         props.sort_album_artist.clear();
         props.sort_composer.clear();
     }
-    ui.secondary("Gli ordinamenti personalizzati sono salvati solo in questo computer.");
     focused
 }
 

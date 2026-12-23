@@ -22,6 +22,9 @@ use am_applemusic::search::{Item, Kind, Section, Suggestions};
 use am_applemusic::AppleClient;
 use am_core::{Album, Id, QualityTier, Track};
 use am_db::{Db, DbError, LocalTrack};
+use am_cloudsync::daap::TrackMetadataEdit;
+use am_cloudsync::track_assets;
+use am_cloudsync::track_tags::TrackTags;
 use parking_lot::{Mutex, RwLock};
 use thiserror::Error;
 
@@ -37,6 +40,9 @@ pub enum CatalogError {
     NotFound(String),
     #[error("apple music is not connected")]
     NotConnected,
+    /// The server took the edit but does not report these values back.
+    #[error("il server Apple non ha applicato: {0}")]
+    NotSynced(String),
 }
 
 /// Where a track comes from.
@@ -1060,19 +1066,14 @@ impl Catalog {
         track: &Track,
     ) -> Result<am_cloudsync::daap::PlaylistRef, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
-        let library_id = if track.id.0.starts_with("i.") {
-            track.id.0.clone()
-        } else {
-            apple
-                .library_id_for_catalog(track.id.as_str())
-                .await
-                .ok_or_else(|| {
-                    CatalogError::NotFound(format!(
-                        "brano non presente nella libreria Apple: {}",
-                        track.id
-                    ))
-                })?
-        };
+        let library_id = library_song_id(&apple, track.id.as_str())
+            .await
+            .ok_or_else(|| {
+                CatalogError::NotFound(format!(
+                    "brano non presente nella libreria Apple: {}",
+                    track.id
+                ))
+            })?;
         let client = am_cloudsync::daap::DaapClient::connect(data_dir).await?;
         let before = client.snapshot().await?;
         let tracks = client.library_tracks().await?;
@@ -1121,6 +1122,132 @@ impl Catalog {
                     "la stazione DAAP non è visibile dopo AddPlaylists".to_string(),
                 )
             })
+    }
+
+    /// Tag del brano sul server Apple, gli stessi che leggono gli altri
+    /// dispositivi. `None` se il brano non è nella libreria dell'account.
+    pub async fn cloud_track_tags(
+        &self,
+        data_dir: &std::path::Path,
+        track_id: &str,
+    ) -> Result<Option<TrackTags>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let client = am_cloudsync::daap::DaapClient::connect(data_dir).await?;
+        let mut found = client.track_tags(track_id).await?;
+        if found.is_none() {
+            // Un'altra edizione dello stesso brano ha un ID di catalogo diverso.
+            let library_id = library_song_id(&apple, track_id).await;
+            if let Some(library_id) = library_id.filter(|id| id != track_id) {
+                found = client.track_tags(&library_id).await?;
+            }
+        }
+        if let Some(tags) = &mut found {
+            if !tags.lyrics_token.is_empty() {
+                tags.lyrics = track_assets::read_lyrics(&client, tags.cloud_id).await?;
+            }
+        }
+        Ok(found)
+    }
+
+    /// Scrive sul server Apple i tag di `edit` e li rilegge: riesce solo se
+    /// il server riporta davvero ogni valore inviato.
+    pub async fn write_cloud_track_tags(
+        &self,
+        data_dir: &std::path::Path,
+        edit: TrackMetadataEdit,
+    ) -> Result<TrackTags, CatalogError> {
+        let client = am_cloudsync::daap::DaapClient::connect(data_dir).await?;
+        let request = am_cloudsync::daap::ChangeTracksEdit {
+            revision: client.current_revision().await?,
+            session_id: 0,
+            timestamp: None,
+            aj_fa: None,
+            aj_fl: None,
+            tracks: vec![edit.clone()],
+        };
+        client.write_change_tracks_edit(1, &request).await?;
+        // Le stazioni leggono titolo e artista da questa copia.
+        *self.daap_library_cache.lock() = None;
+
+        // Il server può pubblicare la nuova revisione con un piccolo ritardo.
+        let mut missing = Vec::new();
+        for wait in [0, 2, 4] {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            let tags = client
+                .track_tags_by_cloud_id(edit.cloud_id)
+                .await?
+                .ok_or_else(|| {
+                    CatalogError::NotFound("il brano non è più nella libreria Apple".to_string())
+                })?;
+            missing = tags.missing_from(&edit);
+            if missing.is_empty() {
+                return Ok(tags);
+            }
+        }
+        Err(CatalogError::NotSynced(missing.join(", ")))
+    }
+
+    /// Carica testo e copertina personalizzati di un brano (`miid`) e
+    /// controlla che il server li abbia registrati.
+    pub async fn upload_cloud_track_assets(
+        &self,
+        data_dir: &std::path::Path,
+        cloud_id: u32,
+        assets: track_assets::TrackAssets,
+    ) -> Result<(), CatalogError> {
+        let lyrics = assets
+            .lyrics
+            .as_ref()
+            .map(|text| track_assets::token(text.as_bytes()));
+        let artwork = assets
+            .artwork
+            .as_ref()
+            .map(|bytes| track_assets::token(bytes));
+        track_assets::upload(data_dir, cloud_id, assets).await?;
+        let client = am_cloudsync::daap::DaapClient::connect(data_dir).await?;
+        let tags = client
+            .track_tags_by_cloud_id(cloud_id)
+            .await?
+            .unwrap_or_default();
+        let mut missing = Vec::new();
+        if lyrics.is_some_and(|token| !token.eq_ignore_ascii_case(&tags.lyrics_token)) {
+            missing.push("testo");
+        }
+        if artwork.is_some_and(|token| !token.eq_ignore_ascii_case(&tags.artwork_token)) {
+            missing.push("copertina");
+        }
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(CatalogError::NotSynced(missing.join(", ")))
+        }
+    }
+
+    /// Toglie il testo personalizzato: torna quello di Apple Music.
+    pub async fn remove_cloud_track_lyrics(
+        &self,
+        data_dir: &std::path::Path,
+        cloud_id: u32,
+    ) -> Result<(), CatalogError> {
+        let client = am_cloudsync::daap::DaapClient::connect(data_dir).await?;
+        client
+            .remove_track_asset(cloud_id, am_cloudsync::daap::TrackAssetKind::Lyrics)
+            .await?;
+        Ok(())
+    }
+
+    /// Scarica la copertina originale di un brano dal catalogo Apple Music.
+    pub async fn catalog_artwork(&self, catalog_id: u64) -> Result<Vec<u8>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let song = apple.song(&catalog_id.to_string()).await?;
+        let missing = || CatalogError::NotFound("copertina del catalogo".to_string());
+        let artwork = song.attributes.artwork.ok_or_else(missing)?;
+        let size = artwork.width.unwrap_or(1200).clamp(600, 3000);
+        let url = artwork
+            .url
+            .replace("{w}", &size.to_string())
+            .replace("{h}", &size.to_string());
+        Ok(track_assets::fetch(&url).await?)
     }
 
     /// Stazioni Genius lette dal client DAAP nativo. La lista è in sola
@@ -1511,6 +1638,14 @@ fn daap_track_to_track(track: &am_cloudsync::daap::DaapTrackRef) -> Track {
         is_favourite: false,
         info: Default::default(),
     }
+}
+
+/// The `i.*` id of a song in the account's library, `None` if it is not there.
+async fn library_song_id(apple: &AppleClient, track_id: &str) -> Option<String> {
+    if track_id.starts_with("i.") {
+        return Some(track_id.to_string());
+    }
+    apple.library_id_for_catalog(track_id).await
 }
 
 async fn native_snapshot(

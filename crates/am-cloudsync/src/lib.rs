@@ -20,8 +20,10 @@ pub mod daap;
 pub mod error;
 pub mod genius;
 pub mod sap;
-pub mod sgcourier;
 pub mod session;
+pub mod sgcourier;
+pub mod track_assets;
+pub mod track_tags;
 pub mod upload;
 pub use session::refresh_saved_session;
 
@@ -78,7 +80,10 @@ mod tests {
                 let response = format!(
                     "HTTP/1.1 200 OK\r\n{set_cookie}Content-Length: 0\r\nConnection: close\r\n\r\n"
                 );
-                socket.write_all(response.as_bytes()).await.expect("response");
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("response");
             }
             requests
         });
@@ -91,9 +96,17 @@ mod tests {
         client.get(url).send().await.expect("second request");
 
         let requests = server.await.expect("server task");
-        assert!(requests[0].to_ascii_lowercase().contains("cookie: saved=present"));
+        assert!(requests[0]
+            .to_ascii_lowercase()
+            .contains("cookie: saved=present"));
         let second = requests[1].to_ascii_lowercase();
-        assert!(second.contains("saved=present"), "saved cookie missing: {second}");
-        assert!(second.contains("dcloc=response"), "response cookie missing: {second}");
+        assert!(
+            second.contains("saved=present"),
+            "saved cookie missing: {second}"
+        );
+        assert!(
+            second.contains("dcloc=response"),
+            "response cookie missing: {second}"
+        );
     }
 }

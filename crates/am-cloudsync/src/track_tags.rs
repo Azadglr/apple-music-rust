@@ -1,0 +1,302 @@
+//! I tag di un brano della libreria cloud, letti da `/databases/1/items` e
+//! modificati con l'edit DAAP `ChangeTracks`.
+//!
+//! Nomi, tipi e scale vengono dalla tabella dei descriptor di AMPLibraryAgent
+//! e dai valori che il server restituisce per i brani già modificati con i
+//! client ufficiali. Un tag assente equivale al valore vuoto.
+
+use crate::daap::{DmapNode, TrackMetadataEdit};
+
+/// Preset dell'equalizzatore nell'ordine della tabella nativa: il preset in
+/// posizione `n` viene salvato in `aseq` come `#!#<100 + n>#!#`.
+pub const EQUALIZER_PRESETS: [&str; 22] = [
+    "Acoustic",
+    "Bass Booster",
+    "Bass Reducer",
+    "Classical",
+    "Dance",
+    "Deep",
+    "Electronic",
+    "Flat",
+    "Hip-Hop",
+    "Jazz",
+    "Latin",
+    "Loudness",
+    "Lounge",
+    "Piano",
+    "Pop",
+    "R&B",
+    "Rock",
+    "Small Speakers",
+    "Spoken Word",
+    "Treble Booster",
+    "Treble Reducer",
+    "Vocal Booster",
+];
+
+/// Valore di `aseq` per un preset; vuoto se il nome non è fra quelli nativi.
+pub fn equalizer_tag(preset: &str) -> String {
+    EQUALIZER_PRESETS
+        .iter()
+        .position(|name| *name == preset)
+        .map(|index| format!("#!#{}#!#", 100 + index))
+        .unwrap_or_default()
+}
+
+/// Preset nativo di un valore `aseq`; `None` per nessun preset o per uno
+/// creato dall'utente.
+pub fn equalizer_preset(tag: &str) -> Option<&'static str> {
+    let number: usize = tag.strip_prefix("#!#")?.strip_suffix("#!#")?.parse().ok()?;
+    EQUALIZER_PRESETS.get(number.checked_sub(100)?).copied()
+}
+
+/// Valori dei tag modificabili di un brano, come li conosce il server.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrackTags {
+    /// ID numerico cloud (`miid`), usato negli edit.
+    pub cloud_id: u32,
+    pub title: String,
+    pub album: String,
+    pub artist: String,
+    pub album_artist: String,
+    pub composer: String,
+    pub grouping: String,
+    pub genre: String,
+    pub comment: String,
+    pub year: u16,
+    pub track_number: u16,
+    pub track_count: u16,
+    pub disc_number: u16,
+    pub disc_count: u16,
+    pub bpm: u16,
+    /// 0-100, venti punti per stella.
+    pub rating: u8,
+    pub compilation: bool,
+    pub start_ms: u32,
+    pub stop_ms: u32,
+    /// Regolazione volume, da -100 a 100.
+    pub volume_adjust: i8,
+    /// Valore grezzo di `aseq`: vedi [`equalizer_preset`].
+    pub equalizer: String,
+    pub skip_when_shuffling: bool,
+    pub remember_position: bool,
+    pub use_work_name: bool,
+    pub show_composer: bool,
+    pub sort_title: String,
+    pub sort_album: String,
+    pub sort_artist: String,
+    pub sort_album_artist: String,
+    pub sort_composer: String,
+    /// Sola lettura: riproduzioni su tutti i dispositivi.
+    pub play_count: u32,
+    /// Sola lettura: ultimo ascolto, in secondi Unix.
+    pub last_played: Option<u32>,
+    /// Sola lettura: il brano corrispondente nel catalogo Apple Music.
+    pub catalog_id: Option<u64>,
+    /// Sola lettura: impronta del testo personalizzato; vuota se non c'è.
+    pub lyrics_token: String,
+    /// Sola lettura: vedi [`Self::has_custom_artwork`].
+    pub artwork_token: String,
+    /// Testo personalizzato. Non è un tag: lo riempie chi lo ha scaricato con
+    /// [`crate::track_assets::read_lyrics`].
+    pub lyrics: String,
+}
+
+impl TrackTags {
+    /// Legge un elemento `mlit` di `/databases/1/items`.
+    pub fn from_item(item: &DmapNode) -> Option<Self> {
+        let cloud_id = item.child("miid").and_then(DmapNode::u32)?;
+        let text = |tag: &str| item.child(tag).map(DmapNode::text).unwrap_or_default();
+        let number = |tag: &str| {
+            item.child(tag)
+                .filter(|node| node.payload.len() <= 4)
+                .map(|node| {
+                    node.payload
+                        .iter()
+                        .fold(0u32, |value, byte| (value << 8) | u32::from(*byte))
+                })
+                .unwrap_or(0)
+        };
+        let small = |tag: &str| u16::try_from(number(tag)).unwrap_or(u16::MAX);
+        let flag = |tag: &str| number(tag) != 0;
+        Some(Self {
+            cloud_id,
+            title: text("minm"),
+            album: text("asal"),
+            artist: text("asar"),
+            album_artist: text("asaa"),
+            composer: text("ascp"),
+            grouping: text("agrp"),
+            genre: text("asgn"),
+            comment: text("ascm"),
+            year: small("asyr"),
+            track_number: small("astn"),
+            track_count: small("astc"),
+            disc_number: small("asdn"),
+            disc_count: small("asdc"),
+            bpm: small("asbt"),
+            rating: u8::try_from(number("asur")).unwrap_or(u8::MAX),
+            compilation: flag("asco"),
+            start_ms: number("asst"),
+            stop_ms: number("assp"),
+            volume_adjust: item
+                .child("asrv")
+                .and_then(|node| node.payload.first())
+                .map_or(0, |byte| i8::from_be_bytes([*byte])),
+            equalizer: text("aseq"),
+            skip_when_shuffling: flag("ases"),
+            remember_position: flag("asbk"),
+            use_work_name: flag("ajuw"),
+            show_composer: flag("ajcA"),
+            sort_title: text("assn"),
+            sort_album: text("assu"),
+            sort_artist: text("assa"),
+            sort_album_artist: text("assl"),
+            sort_composer: text("assc"),
+            play_count: number("aspc"),
+            last_played: Some(number("aspl")).filter(|time| *time != 0),
+            catalog_id: item
+                .child("ajra")
+                .and_then(DmapNode::u64)
+                .filter(|id| *id != 0),
+            lyrics_token: text("aeCt"),
+            artwork_token: text("aeCT"),
+            lyrics: String::new(),
+        })
+    }
+
+    /// Vero se la copertina è un'immagine caricata: il suo token è l'impronta
+    /// SHA-256 del file, quello di Apple Music un percorso. È vero anche se la
+    /// copertina è stata tolta, perché il server non rimette quella originale.
+    pub fn has_custom_artwork(&self) -> bool {
+        !self.artwork_token.contains('/')
+    }
+
+    /// Tag dell'edit che il server non riporta ancora con il valore inviato.
+    /// Vuoto quando la modifica è arrivata per intero.
+    pub fn missing_from(&self, edit: &TrackMetadataEdit) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        macro_rules! check {
+            ($($field:ident => $name:literal),+ $(,)?) => {
+                $(if edit.$field.as_ref().is_some_and(|sent| *sent != self.$field) {
+                    missing.push($name);
+                })+
+            };
+        }
+        check!(
+            title => "titolo",
+            album => "album",
+            artist => "artista",
+            album_artist => "artista dell'album",
+            composer => "compositore",
+            grouping => "raggruppamento",
+            genre => "genere",
+            comment => "commento",
+            year => "anno",
+            track_count => "totale tracce",
+            disc_number => "numero disco",
+            disc_count => "totale dischi",
+            bpm => "BPM",
+            compilation => "compilation",
+            start_ms => "inizio",
+            stop_ms => "fine",
+            volume_adjust => "volume",
+            equalizer => "equalizzatore",
+            skip_when_shuffling => "salta in casuale",
+            remember_position => "ricorda la posizione",
+            use_work_name => "opera e movimento",
+            show_composer => "mostra il compositore",
+            sort_title => "ordina titolo",
+            sort_album => "ordina album",
+            sort_artist => "ordina artista",
+            sort_album_artist => "ordina artista dell'album",
+            sort_composer => "ordina compositore",
+        );
+        if edit
+            .track_number
+            .is_some_and(|sent| sent != u32::from(self.track_number))
+        {
+            missing.push("numero traccia");
+        }
+        if edit
+            .rating
+            .is_some_and(|sent| sent != u16::from(self.rating))
+        {
+            missing.push("stelle");
+        }
+        missing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::daap::{build_change_tracks_edit_body, parse_dmap, ChangeTracksEdit};
+
+    /// Ciò che viene scritto deve rileggersi identico con gli stessi tag.
+    #[test]
+    fn an_edit_reads_back_as_the_same_values() {
+        let edit = TrackMetadataEdit {
+            title: Some("Caffè".into()),
+            comment: Some(String::new()),
+            bpm: Some(128),
+            rating: Some(80),
+            track_number: Some(4),
+            compilation: Some(true),
+            start_ms: Some(1_500),
+            stop_ms: Some(61_000),
+            volume_adjust: Some(-40),
+            equalizer: Some(equalizer_tag("Jazz")),
+            skip_when_shuffling: Some(true),
+            remember_position: Some(false),
+            use_work_name: Some(true),
+            show_composer: Some(true),
+            sort_title: Some("Caffe".into()),
+            ..TrackMetadataEdit::new(7)
+        };
+        let body = build_change_tracks_edit_body(&ChangeTracksEdit {
+            revision: 1,
+            session_id: 0,
+            timestamp: None,
+            aj_fa: None,
+            aj_fl: None,
+            tracks: vec![edit.clone()],
+        })
+        .expect("body");
+        let roots = parse_dmap(&body).expect("DMAP");
+        let item = &roots[0].child("mlcl").expect("mlcl").children[0];
+        let tags = TrackTags::from_item(item).expect("tag");
+        assert_eq!(tags.cloud_id, 7);
+        assert_eq!(tags.volume_adjust, -40);
+        assert_eq!(tags.start_ms, 1_500);
+        assert_eq!(tags.equalizer, "#!#109#!#");
+        assert!(tags.missing_from(&edit).is_empty());
+    }
+
+    #[test]
+    fn values_the_server_did_not_take_are_named() {
+        let edit = TrackMetadataEdit {
+            bpm: Some(120),
+            rating: Some(20),
+            comment: Some("prova".into()),
+            ..TrackMetadataEdit::new(7)
+        };
+        let tags = TrackTags {
+            cloud_id: 7,
+            bpm: 120,
+            ..Default::default()
+        };
+        assert_eq!(tags.missing_from(&edit), vec!["commento", "stelle"]);
+    }
+
+    #[test]
+    fn equalizer_presets_follow_the_native_numbers() {
+        assert_eq!(equalizer_tag("Acoustic"), "#!#100#!#");
+        assert_eq!(equalizer_tag("Vocal Booster"), "#!#121#!#");
+        assert_eq!(equalizer_tag("Il mio preset"), "");
+        assert_eq!(equalizer_preset("#!#116#!#"), Some("Rock"));
+        assert_eq!(equalizer_preset("#!#99#!#"), None);
+        assert_eq!(equalizer_preset("Il mio preset"), None);
+        assert_eq!(equalizer_preset(""), None);
+    }
+}

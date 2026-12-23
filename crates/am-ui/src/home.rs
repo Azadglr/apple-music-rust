@@ -180,14 +180,14 @@ impl App {
         let mut updated: Vec<_> = self
             .stations
             .iter()
-            .filter(|station| {
-                station.apple_id.as_deref() != definition.apple_id.as_deref()
-            })
+            .filter(|station| station.apple_id.as_deref() != definition.apple_id.as_deref())
             .cloned()
             .collect();
         updated.push(definition.clone());
         if let Err(error) = stations::save(&self.services.paths.data_dir, &updated) {
-            self.error = Some(format!("Stazione creata, ma non salvata localmente: {error}"));
+            self.error = Some(format!(
+                "Stazione creata, ma non salvata localmente: {error}"
+            ));
             return Task::none();
         }
         self.stations = updated;
@@ -280,7 +280,12 @@ impl App {
     }
 
     pub(crate) fn delete_station(&mut self, id: String) -> Task<Message> {
-        let Some(definition) = self.stations.iter().find(|station| station.id == id).cloned() else {
+        let Some(definition) = self
+            .stations
+            .iter()
+            .find(|station| station.id == id)
+            .cloned()
+        else {
             self.error = Some("Stazione non trovata.".to_string());
             return Task::none();
         };
@@ -336,7 +341,9 @@ impl App {
                     .cloned()
                     .collect();
                 if let Err(error) = stations::save(&self.services.paths.data_dir, &updated) {
-                    self.error = Some(format!("Stazione eliminata sul server, ma non salvata localmente: {error}"));
+                    self.error = Some(format!(
+                        "Stazione eliminata sul server, ma non salvata localmente: {error}"
+                    ));
                     return;
                 }
                 self.stations = updated;
@@ -404,9 +411,7 @@ impl App {
     /// behaviour.
     pub(crate) fn playlist_continuation(&self) -> Option<PlaylistContinuation> {
         let id = match &self.screen {
-            crate::Screen::Playlist(id)
-                if self.detail_owner.as_deref() == Some(id.as_str()) =>
-            {
+            crate::Screen::Playlist(id) if self.detail_owner.as_deref() == Some(id.as_str()) => {
                 id.clone()
             }
             _ => return None,
@@ -417,9 +422,7 @@ impl App {
         }
         let next = match self.detail_next.clone() {
             Some(next) => next,
-            None if generated_station => {
-                self.playlist_offset_url(&id, self.detail_tracks.len())
-            }
+            None if generated_station => self.playlist_offset_url(&id, self.detail_tracks.len()),
             None => return None,
         };
         Some(PlaylistContinuation {
@@ -456,12 +459,8 @@ impl App {
     /// Finds a station-owned track in the current queue. This is used by
     /// “Riproduci ora” without losing the open-ended station source.
     pub(crate) fn station_queue_track(&self, track: &Track) -> Option<usize> {
-        self.station
-            .as_ref()
-            .filter(|station| station.ready)?;
-        self.queue
-            .iter()
-            .position(|queued| queued.id == track.id)
+        self.station.as_ref().filter(|station| station.ready)?;
+        self.queue.iter().position(|queued| queued.id == track.id)
     }
 
     /// Attaches a playlist continuation after `play_tracks` has replaced the
@@ -501,9 +500,10 @@ impl App {
     /// instead of wrapping a Repeat::All queue back to its first track.
     pub(crate) fn should_refill_station(&self) -> bool {
         self.queue_index + 1 >= self.queue.len()
-            && self.station.as_ref().is_some_and(|station| {
-                station.ready && (station.loading || station.next.is_some())
-            })
+            && self
+                .station
+                .as_ref()
+                .is_some_and(|station| station.ready && (station.loading || station.next.is_some()))
     }
 
     /// Requests the next page only when the queue has no following track. A
@@ -564,16 +564,17 @@ impl App {
                     .await
                     .map_err(|e| e.to_string()),
                 ContinuationSource::Daap => {
-                    let cloud_id = request_id.parse::<u32>().map_err(|_| {
-                        "ID cloud DAAP non numerico nella stazione".to_string()
-                    })?;
-                    let offset = if next.is_empty() {
-                        None
-                    } else {
-                        Some(next.parse::<u32>().map_err(|_| {
-                            "offset DAAP non numerico nella stazione".to_string()
-                        })?)
-                    };
+                    let cloud_id = request_id
+                        .parse::<u32>()
+                        .map_err(|_| "ID cloud DAAP non numerico nella stazione".to_string())?;
+                    let offset =
+                        if next.is_empty() {
+                            None
+                        } else {
+                            Some(next.parse::<u32>().map_err(|_| {
+                                "offset DAAP non numerico nella stazione".to_string()
+                            })?)
+                        };
                     catalog
                         .apple_daap_station_page(&data_dir, cloud_id, offset)
                         .await
@@ -624,10 +625,7 @@ impl App {
                 station.ready = true;
                 let StationPage { tracks, next } = page;
                 let received = tracks.len();
-                let page_ids: Vec<String> = tracks
-                    .iter()
-                    .map(|track| track.id.0.clone())
-                    .collect();
+                let page_ids: Vec<String> = tracks.iter().map(|track| track.id.0.clone()).collect();
                 let playlist_source =
                     matches!(&station.source, ContinuationSource::Playlist { .. });
                 // A repeated playlist URL is harmless only when it returned new
@@ -660,10 +658,8 @@ impl App {
                         // The local provider returns a cursor for the next
                         // batch. Never turn the end of a local page into the
                         // end of the station.
-                        station.next = (!tracks.is_empty()).then(|| {
-                            next.clone()
-                                .unwrap_or_else(stations::initial_local_cursor)
-                        });
+                        station.next = (!tracks.is_empty())
+                            .then(|| next.clone().unwrap_or_else(stations::initial_local_cursor));
                     }
                     ContinuationSource::Playlist { .. } => {
                         station.next = if repeated_page { None } else { next.clone() };

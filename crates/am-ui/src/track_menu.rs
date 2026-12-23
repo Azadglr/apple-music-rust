@@ -5,12 +5,13 @@ use am_core::Track;
 use rust_glass::icon::Icon;
 use serde::{Deserialize, Serialize};
 
+use crate::track_sync::{self, CloudState};
 use crate::{App, Message, Task};
 
-/// The values the Properties window keeps for a track. Details are explicit
-/// local overrides; the other values are local preferences. They are saved on
-/// this computer only: Apple offers no field for them, so no other device sees
-/// them and the audio tags are not rewritten.
+/// The values the Properties window keeps for a track. For a song of the
+/// account's library most of them are tags of the Apple library, read and
+/// written by `track_sync`, with the lyrics and the artwork; the media kind
+/// stays on this computer, like everything about a local file.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TrackProps {
@@ -58,8 +59,12 @@ pub struct TrackProps {
     )]
     pub disc_total: String,
     pub comment: String,
-    /// Path of a local image. Empty keeps the artwork supplied by the catalog.
+    /// Path of a local image. For a song of the account's library it is the
+    /// image still to upload; for a file it stays. Empty keeps the artwork.
     pub artwork_path: String,
+    /// Asks the next save to put back the artwork of Apple Music.
+    #[serde(skip)]
+    pub artwork_reset: bool,
     /// Internal migration marker; not a user-visible property.
     #[serde(default)]
     pub details_initialized: bool,
@@ -81,8 +86,12 @@ pub struct TrackProps {
     pub sort_artist: String,
     pub sort_album_artist: String,
     pub sort_composer: String,
-    /// Lyrics written by hand: they replace the ones of Apple on this PC.
+    /// Lyrics written by hand: they replace the ones of Apple.
     pub lyrics: String,
+    /// The values of the Apple library these ones started from. A difference
+    /// is an edit the account has not received yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud_base: Option<Box<TrackProps>>,
 }
 
 impl TrackProps {
@@ -175,7 +184,7 @@ impl TrackProps {
     }
 }
 
-fn parse_time(value: &str) -> Result<u64, ()> {
+pub(crate) fn parse_time(value: &str) -> Result<u64, ()> {
     let value = value.trim();
     if value.is_empty() {
         return Err(());
@@ -254,6 +263,8 @@ pub struct PropertiesData {
     pub last_play: Option<String>,
     /// Facts of a file of this computer; `None` for a song of Apple Music.
     pub local: Option<LocalFacts>,
+    /// The tags on the account, when the track is in its library.
+    pub cloud: CloudState,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -299,6 +310,7 @@ pub enum TrackMenuMessage {
     SaveProperties {
         track_id: String,
         props: Box<TrackProps>,
+        cloud: CloudState,
     },
     PropertiesSaved {
         result: Result<String, String>,
@@ -416,10 +428,11 @@ impl App {
                 let db = self.services.catalog.db().clone();
                 let row = am_catalog::local_row(&track.id.0);
                 let catalog = self.services.catalog.clone_refs();
+                let data_dir = self.services.paths.data_dir.clone();
                 return Task::perform(
                     async move {
                         let id = track.id.0.clone();
-                        let props = db
+                        let mut props: TrackProps = db
                             .track_props(&id)
                             .await
                             .ok()
@@ -431,12 +444,15 @@ impl App {
                             Some(row) => local_facts(&catalog, row).await,
                             None => None,
                         };
+                        let cloud = track_sync::read(&catalog, &data_dir, &id).await;
+                        track_sync::adopt(&catalog, &id, &mut props, &cloud).await;
                         Box::new(PropertiesData {
                             track: *track,
                             props,
                             plays,
                             last_play,
                             local,
+                            cloud,
                         })
                     },
                     |data| Message::TrackMenu(TrackMenuMessage::PropertiesLoaded(data)),
@@ -444,11 +460,23 @@ impl App {
             }
             TrackMenuMessage::PropertiesLoaded(data) => {
                 let mut data = *data;
-                data.props.ensure_details(&data.track, data.local.as_ref());
+                if let CloudState::Ready(tags) = &data.cloud {
+                    data.props.merge_tags(tags);
+                } else {
+                    data.props.ensure_details(&data.track, data.local.as_ref());
+                    if data.cloud != CloudState::ThisComputer {
+                        data.props.mark_unsynced();
+                    }
+                }
                 self.properties_loaded = Some(data);
             }
-            TrackMenuMessage::SaveProperties { track_id, props } => {
-                let db = self.services.catalog.db().clone();
+            TrackMenuMessage::SaveProperties {
+                track_id,
+                props,
+                cloud,
+            } => {
+                let catalog = self.services.catalog.clone_refs();
+                let data_dir = self.services.paths.data_dir.clone();
                 let reload_lyrics = self
                     .now
                     .as_ref()
@@ -456,15 +484,10 @@ impl App {
                     .then(|| track_id.clone());
                 let completed_reload = reload_lyrics.clone();
                 // LoadLyrics is deliberately not in this task: it is emitted by
-                // PropertiesSaved only after set_track_props has completed.
+                // PropertiesSaved only after the document has been stored.
                 return Task::perform(
                     async move {
-                        props.validate()?;
-                        let json = serde_json::to_string(&*props).map_err(|e| e.to_string())?;
-                        db.set_track_props(&track_id, &json)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        Ok("Proprietà salvate su questo computer".to_string())
+                        track_sync::save(&catalog, &data_dir, &track_id, *props, &cloud).await
                     },
                     move |result| {
                         Message::TrackMenu(TrackMenuMessage::PropertiesSaved {

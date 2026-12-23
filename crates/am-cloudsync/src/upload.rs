@@ -199,20 +199,21 @@ pub(crate) async fn ensure_enabled(
         goto_headers.extend(signed_headers(connection, &body_bytes, "SP", true));
         response = account::perform_dialog_goto(&connection.http, &goto_url, &goto_headers).await?;
     }
-    CloudAccountInfo::from_response(&response).map(|info| {
-        tracing::info!(
-            cuid_len = info.cuid.len(),
-            troveid_present = info.troveid.is_some(),
-            "cloud-info ottenuto dall'enable"
-        );
-        info
-    })
-    .ok_or_else(|| {
-        let preview = plist_preview(&response);
-        CloudSyncError::Bag(format!(
-            "enable senza cloud-info (sessione store non accettata?): {preview}"
-        ))
-    })
+    CloudAccountInfo::from_response(&response)
+        .map(|info| {
+            tracing::info!(
+                cuid_len = info.cuid.len(),
+                troveid_present = info.troveid.is_some(),
+                "cloud-info ottenuto dall'enable"
+            );
+            info
+        })
+        .ok_or_else(|| {
+            let preview = plist_preview(&response);
+            CloudSyncError::Bag(format!(
+                "enable senza cloud-info (sessione store non accettata?): {preview}"
+            ))
+        })
 }
 
 /// CUID/TID della libreria cloud per il flusso SGCourier: apre la connessione
@@ -237,11 +238,11 @@ async fn request_library_update(
     let url = format!("{url}?{}", identity.request_query());
     let mut override_session = override_session;
     for attempt in 0..MAX_UPDATE_RETRIES {
-        let body = identity.request_library_update_body(override_session, connection.signature_capable);
+        let body =
+            identity.request_library_update_body(override_session, connection.signature_capable);
         let body_bytes = genius::to_xml(&body)?;
         // UCGovernor parla la famiglia MD.
-        let headers =
-            anisette::uc_headers_family(&connection.identity, now_seconds(), Family::Md)?;
+        let headers = anisette::uc_headers_family(&connection.identity, now_seconds(), Family::Md)?;
         let mut signed = headers_with_cuid(headers.clone(), &identity.cuid);
         signed.extend(signed_headers(connection, &body_bytes, "SP", false));
         let response =
@@ -297,10 +298,7 @@ pub fn upload_payload(
         "persistent-library-id".into(),
         Value::String(identity.cuid.clone()),
     );
-    dict.insert(
-        "tracks".into(),
-        Value::Array(vec![track_spec(track)?]),
-    );
+    dict.insert("tracks".into(), Value::Array(vec![track_spec(track)?]));
     Ok(Value::Dictionary(dict))
 }
 
@@ -337,13 +335,20 @@ fn track_spec(track: &TrackUpload) -> Result<Value, CloudSyncError> {
     spec.insert("item-checked".into(), Value::Boolean(true));
     // id numerico del brano nella libreria locale.
     if let Ok(numeric) = track.persistent_id.parse::<i64>() {
-        spec.insert("item-id".into(), Value::Integer(plist::Integer::from(numeric)));
+        spec.insert(
+            "item-id".into(),
+            Value::Integer(plist::Integer::from(numeric)),
+        );
     }
     let path = std::path::Path::new(&track.path);
     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
         spec.insert("filename".into(), Value::String(name.to_string()));
     }
-    if let Some(parent) = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) {
+    if let Some(parent) = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+    {
         spec.insert("parent-dir".into(), Value::String(parent.to_string()));
         if let Some(grand) = path
             .parent()
@@ -399,9 +404,7 @@ fn extract_upload_url(update: &Value) -> Result<String, CloudSyncError> {
                             .then(|| (key.clone(), url.to_string()))
                     })
                 })
-                .find(|(key, _)| {
-                    !key.contains("auth-service") && !key.contains("opt-out")
-                })
+                .find(|(key, _)| !key.contains("auth-service") && !key.contains("opt-out"))
                 .map(|(_, url)| url)
         });
     url.ok_or_else(|| {
@@ -596,7 +599,10 @@ pub async fn flow_probe(
 ) -> Result<String, CloudSyncError> {
     let mut report = String::new();
     let (connection, _store_device) = connect(data_dir).await?;
-    report.push_str(&format!("connessione ok (SAP: {})\n", connection.sap.is_some()));
+    report.push_str(&format!(
+        "connessione ok (SAP: {})\n",
+        connection.sap.is_some()
+    ));
 
     let machine_guid = connection.identity.store.guid.clone();
     let info = ensure_enabled(&connection, &machine_guid).await?;
@@ -619,14 +625,16 @@ pub async fn flow_probe(
         let url = format!("{accepting_url}?{}", identity.request_query());
         let body = identity.request_library_update_body(false, connection.signature_capable);
         let body_bytes = genius::to_xml(&body)?;
-        let headers =
-            anisette::uc_headers_family(&connection.identity, now_seconds(), Family::Md)?;
+        let headers = anisette::uc_headers_family(&connection.identity, now_seconds(), Family::Md)?;
         let mut signed = headers_with_cuid(headers, &identity.cuid);
         signed.extend(signed_headers(&connection, &body_bytes, "SP", false));
-        match genius::post_plist_ct(&connection.http, &url, &signed, &body, Some("text/xml")).await {
+        match genius::post_plist_ct(&connection.http, &url, &signed, &body, Some("text/xml")).await
+        {
             Ok(value) => {
-                report.push_str("=== libraryUpdateAcceptingRequests ===
-");
+                report.push_str(
+                    "=== libraryUpdateAcceptingRequests ===
+",
+                );
                 report.push_str(&dump_plist(&value, 2000));
                 report.push_str("\n");
             }
@@ -690,9 +698,10 @@ pub async fn flow_probe(
         dict.insert("update-id".into(), Value::String(id));
     }
 
-    let check_url = connection.bag.url("library-update-check").map(|url| {
-        format!("{url}?{}", identity.request_query())
-    });
+    let check_url = connection
+        .bag
+        .url("library-update-check")
+        .map(|url| format!("{url}?{}", identity.request_query()));
     report.push_str(&format!(
         "checkUpdateProcessingStatus: {:?} (update-id={update_id:?})\n",
         check_url
@@ -705,12 +714,18 @@ pub async fn flow_probe(
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
 
         // Stato 9: riproposta sull'URL di sessione corrente.
-        let headers =
-            anisette::uc_headers_family(&connection.identity, now_seconds(), Family::Md)?;
+        let headers = anisette::uc_headers_family(&connection.identity, now_seconds(), Family::Md)?;
         let mut signed = headers_with_cuid(headers, &identity.cuid);
         let base_bytes = genius::to_xml(&base)?;
         signed.extend(signed_headers(&connection, &base_bytes, "SP", false));
-        match genius::post_plist_ct(&connection.http, &work_url, &signed, &base, Some("text/xml")).await
+        match genius::post_plist_ct(
+            &connection.http,
+            &work_url,
+            &signed,
+            &base,
+            Some("text/xml"),
+        )
+        .await
         {
             Ok(value) => {
                 let signature = dump_plist(&value, 2500);
@@ -721,7 +736,9 @@ pub async fn flow_probe(
                     ));
                     last_signature = signature;
                 } else {
-                    report.push_str(&format!("round {round}: riproposta status {status} (retry)\n"));
+                    report.push_str(&format!(
+                        "round {round}: riproposta status {status} (retry)\n"
+                    ));
                 }
                 if let Some(dict) = value.as_dictionary() {
                     if dict.contains_key("download-requests-url") {
@@ -744,15 +761,19 @@ pub async fn flow_probe(
         // Stato 0xc: checkUpdateProcessingStatus sul bag (ogni 2 round).
         if let Some(url) = &check_url {
             if round % 2 == 0 {
-                let headers = anisette::uc_headers_family(
-                    &connection.identity,
-                    now_seconds(),
-                    Family::Md,
-                )?;
+                let headers =
+                    anisette::uc_headers_family(&connection.identity, now_seconds(), Family::Md)?;
                 let mut signed = headers_with_cuid(headers, &identity.cuid);
                 signed.extend(signed_headers(&connection, &base_bytes, "SP", false));
-                match genius::post_plist_ct(&connection.http, url, &signed, &check_body, Some("text/xml")).await
-            {
+                match genius::post_plist_ct(
+                    &connection.http,
+                    url,
+                    &signed,
+                    &check_body,
+                    Some("text/xml"),
+                )
+                .await
+                {
                     Ok(value) => {
                         let status = genius::response_status(&value).unwrap_or(0);
                         report.push_str(&format!(
@@ -760,8 +781,7 @@ pub async fn flow_probe(
                             dump_plist(&value, 2500)
                         ));
                     }
-                    Err(e) => report
-                        .push_str(&format!("round {round} check: errore {e}\n")),
+                    Err(e) => report.push_str(&format!("round {round} check: errore {e}\n")),
                 }
             }
         }
@@ -845,8 +865,8 @@ pub async fn diagnostic_probe(
         // più lavori. Qui lo seguiamo per vedere cosa chiede il server.
         for round in 1..=8 {
             tokio::time::sleep(std::time::Duration::from_secs(6)).await;
-            let update = request_library_update(&session.connection, &session.identity, false)
-                .await?;
+            let update =
+                request_library_update(&session.connection, &session.identity, false).await?;
             let status = genius::response_status(&update).unwrap_or(0);
             let mut xml = Vec::new();
             let body = if update.to_writer_xml(&mut xml).is_ok() {
@@ -857,9 +877,7 @@ pub async fn diagnostic_probe(
             } else {
                 format!("{update:?}")
             };
-            report.push_str(&format!(
-                "round {round}: status {status} | {body}\n"
-            ));
+            report.push_str(&format!("round {round}: status {status} | {body}\n"));
             if status != 0 {
                 break;
             }
@@ -900,15 +918,22 @@ pub async fn cuid_check_probe(
         .url("library-update-check")
         .ok_or_else(|| CloudSyncError::Bag("library-update-check mancante nel bag".into()))?;
     let url = format!("{url}?{}", identity.request_query());
-    report.push_str(&format!("check URL: {url}
-"));
+    report.push_str(&format!(
+        "check URL: {url}
+"
+    ));
     for round in 1..=3u32 {
-        let headers =
-            anisette::uc_headers_family(&connection.identity, now_seconds(), Family::Md)?;
+        let headers = anisette::uc_headers_family(&connection.identity, now_seconds(), Family::Md)?;
         let mut signed = headers_with_cuid(headers, &identity.cuid);
         signed.extend(signed_headers(&connection, &body_bytes, "SP", false));
-        match genius::post_plist_ct(&connection.http, &url, &signed, &check_body, Some("text/xml"))
-            .await
+        match genius::post_plist_ct(
+            &connection.http,
+            &url,
+            &signed,
+            &check_body,
+            Some("text/xml"),
+        )
+        .await
         {
             Ok(value) => {
                 let status = genius::response_status(&value).unwrap_or(0);
@@ -931,14 +956,18 @@ pub async fn cuid_check_probe(
                         "all-work-completed",
                     ] {
                         if dict.contains_key(key) {
-                            report.push_str(&format!(">>> PRESENTE [{key}]
-"));
+                            report.push_str(&format!(
+                                ">>> PRESENTE [{key}]
+"
+                            ));
                         }
                     }
                 }
             }
-            Err(e) => report.push_str(&format!("round {round}: errore {e}
-")),
+            Err(e) => report.push_str(&format!(
+                "round {round}: errore {e}
+"
+            )),
         }
         if round < 3 {
             tokio::time::sleep(std::time::Duration::from_secs(4)).await;
@@ -989,7 +1018,11 @@ fn track_spec_vocab(track: &TrackUpload) -> Result<Value, CloudSyncError> {
     if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
         spec.insert("filename".into(), Value::String(name.to_string()));
     }
-    if let Some(parent) = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) {
+    if let Some(parent) = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+    {
         spec.insert("parent-dir".into(), Value::String(parent.to_string()));
         if let Some(grand) = path
             .parent()
@@ -1001,8 +1034,14 @@ fn track_spec_vocab(track: &TrackUpload) -> Result<Value, CloudSyncError> {
         }
     }
     spec.insert("protected".into(), Value::Boolean(false));
-    spec.insert("track-number".into(), Value::Integer(plist::Integer::from(0)));
-    spec.insert("track-count".into(), Value::Integer(plist::Integer::from(0)));
+    spec.insert(
+        "track-number".into(),
+        Value::Integer(plist::Integer::from(0)),
+    );
+    spec.insert(
+        "track-count".into(),
+        Value::Integer(plist::Integer::from(0)),
+    );
     spec.insert("year".into(), Value::Integer(plist::Integer::from(0)));
     spec.insert("composer-name".into(), Value::String(String::new()));
     spec.insert("genre-name".into(), Value::String(String::new()));
@@ -1016,10 +1055,7 @@ fn md5_hex_upper(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
     let out = hasher.finalize();
-    out[..16]
-        .iter()
-        .map(|b| format!("{b:02X}"))
-        .collect()
+    out[..16].iter().map(|b| format!("{b:02X}")).collect()
 }
 
 /// Esito sintetico di una risposta: elenca le chiavi distintive (per capire
@@ -1067,11 +1103,16 @@ fn summarize_response(value: &Value) -> String {
 /// poi alternanza check/re-request). Report per variante.
 pub async fn matrix_probe(data_dir: &Path, track: &TrackUpload) -> Result<String, CloudSyncError> {
     let mut report = String::new();
+    report.push_str(&run_variant(data_dir, track, "A: vocab-only + GUID pid", false, false).await?);
     report.push_str(
-        &run_variant(data_dir, track, "A: vocab-only + GUID pid", false, false).await?,
-    );
-    report.push_str(
-        &run_variant(data_dir, track, "B: A + payload gzip RAW (no wrapper)", true, false).await?,
+        &run_variant(
+            data_dir,
+            track,
+            "B: A + payload gzip RAW (no wrapper)",
+            true,
+            false,
+        )
+        .await?,
     );
     Ok(report)
 }
@@ -1140,7 +1181,9 @@ async fn run_variant(
         for (k, v) in &signed {
             req = req.header(k.as_str(), v.as_str());
         }
-        let resp = req.body(compressed.clone()).send()
+        let resp = req
+            .body(compressed.clone())
+            .send()
             .await
             .map_err(|e| CloudSyncError::Bag(format!("raw gzip: {e}")))?;
         let text = resp.text().await.unwrap_or_default();
@@ -1177,8 +1220,7 @@ async fn run_variant(
         .ok_or_else(|| CloudSyncError::Bag("bag senza library-update-check".into()))?;
     for round in 1..=6u32 {
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-        let headers =
-            anisette::uc_headers_family(&connection.identity, now_seconds(), Family::Md)?;
+        let headers = anisette::uc_headers_family(&connection.identity, now_seconds(), Family::Md)?;
         let mut signed = headers_with_cuid(headers, &identity.cuid);
         let bb = genius::to_xml(&check_body)?;
         signed.extend(signed_headers(&connection, &bb, "SP", false));

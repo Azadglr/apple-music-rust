@@ -2568,6 +2568,55 @@ mod preview_tests {
         services.engine.shutdown();
     }
 
+    /// The Properties window of a song of the account's library, with the tags
+    /// of the server in the form.
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn render_properties_previews() {
+        use crate::track_menu::{PropertiesData, TrackMenuMessage};
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        let song = track(0);
+        for (tab, name) in [
+            (0, "properties-details"),
+            (1, "properties-artwork"),
+            (2, "properties-lyrics"),
+            (3, "properties-options"),
+        ] {
+            let data = PropertiesData {
+                track: song.clone(),
+                props: Default::default(),
+                plays: 3,
+                last_play: None,
+                local: None,
+                cloud: crate::track_sync::CloudState::Ready(Box::new(
+                    am_cloudsync::track_tags::TrackTags {
+                        cloud_id: 1,
+                        title: "Titolo sul server".into(),
+                        artist: "Artista sul server".into(),
+                        rating: 80,
+                        catalog_id: Some(1),
+                        lyrics: "Prima riga\nSeconda riga".into(),
+                        start_ms: 12_000,
+                        equalizer: "#!#109#!#".into(),
+                        ..Default::default()
+                    },
+                )),
+            };
+            let _ = app
+                .app
+                .lock()
+                .dispatch(Message::TrackMenu(TrackMenuMessage::PropertiesLoaded(
+                    Box::new(data),
+                )));
+            let mut window = properties::PropertiesWindow::new(song.clone());
+            window.tab = tab;
+            app.properties = Some(window);
+            render(&mut app, 1280, 800, name);
+        }
+        services.engine.shutdown();
+    }
+
     fn save_preview(headless: &Headless, width: u32, height: u32, name: &str) {
         let directory =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-previews");
