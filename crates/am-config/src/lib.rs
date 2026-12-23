@@ -227,6 +227,11 @@ impl PlayerStyle {
 #[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     pub dark: bool,
+    /// Follow the light or dark setting of the system, with `dark` as the last
+    /// one seen. Written only when on, so that versions without this setting
+    /// can still read the file.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub follow_system_theme: bool,
     pub scale: f32,
     pub show_diagnostics: bool,
     /// Live playback statistics under the player.
@@ -245,6 +250,7 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             dark: false,
+            follow_system_theme: false,
             scale: 1.0,
             show_diagnostics: false,
             debug: false,

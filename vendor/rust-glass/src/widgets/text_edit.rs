@@ -23,6 +23,7 @@ pub struct TextEdit<'a> {
     rows: usize,
     width: Option<f32>,
     clear_button: bool,
+    flat: Option<(Corner, Color)>,
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -139,7 +140,7 @@ fn next_word(s: &str, i: usize) -> usize {
 impl<'a> TextEdit<'a> {
     /// Creates a one line field that edits `text`.
     pub fn new(text: &'a mut String) -> Self {
-        Self { text, hint: "", icon: None, password: false, rows: 1, width: None, clear_button: false }
+        Self { text, hint: "", icon: None, password: false, rows: 1, width: None, clear_button: false, flat: None }
     }
     /// Shows `hint` while the field is empty.
     pub fn hint(mut self, hint: &'a str) -> Self {
@@ -165,6 +166,11 @@ impl<'a> TextEdit<'a> {
     /// Sets the width. The default is the width left in the layout.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
+        self
+    }
+    /// Draws the field as a plain shape of one color instead of glass.
+    pub fn flat(mut self, corner: impl Into<Corner>, fill: Color) -> Self {
+        self.flat = Some((corner.into(), fill));
         self
     }
     /// Magnifier icon and a clear button.
@@ -195,7 +201,11 @@ impl Widget for TextEdit<'_> {
         if r.hovered {
             ui.ctx.cursor = Cursor::Text;
         }
-        let corner = if multi { Corner::Radius(16.0) } else { Corner::Capsule };
+        let corner = match self.flat {
+            Some((corner, _)) => corner,
+            None if multi => Corner::Radius(16.0),
+            None => Corner::Capsule,
+        };
         let mut left = 14.0;
         if self.icon.is_some() {
             left += 22.0;
@@ -396,7 +406,9 @@ impl Widget for TextEdit<'_> {
         let hov = ui.ctx.animate_bool(id.with("h"), r.hovered, Tuning::SNAP);
         let accent = ui.ctx.theme.accent;
         let mut s = ui.surface;
-        if ui.surface.is_glass() {
+        if let Some((_, fill)) = self.flat {
+            ui.painter().fill(r.rect, corner, fill);
+        } else if ui.surface.is_glass() {
             let c = s.fill_color();
             ui.painter().fill(r.rect, corner, c.fade(1.0 + 0.4 * hov));
         } else {

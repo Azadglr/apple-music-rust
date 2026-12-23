@@ -49,6 +49,8 @@ import_sample_kind = "s16"
 
 [ui]
 dark = false
+# Segue il tema chiaro o scuro di Windows
+# follow_system_theme = true
 scale = 1.0
 show_diagnostics = false
 debug = false

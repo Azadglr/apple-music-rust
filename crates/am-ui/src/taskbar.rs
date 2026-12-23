@@ -24,7 +24,6 @@ mod native {
     };
     use windows::Win32::UI::WindowsAndMessaging::HICON;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-    use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
     use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -129,23 +128,7 @@ mod native {
     }
 
     fn light_taskbar() -> bool {
-        let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-        let name = wide("SystemUsesLightTheme");
-        let mut value = 0u32;
-        let mut size = 4u32;
-        // SAFETY: `value` holds the `size` bytes that the call may write.
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                key.as_ptr(),
-                name.as_ptr(),
-                RRF_RT_REG_DWORD,
-                std::ptr::null_mut(),
-                (&raw mut value).cast(),
-                &mut size,
-            )
-        };
-        status == 0 && value != 0
+        crate::system_theme::personalize("SystemUsesLightTheme").is_some_and(|light| light != 0)
     }
 
     /// Draws one shape as a `size` pixel icon with an alpha channel.

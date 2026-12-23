@@ -474,8 +474,8 @@ impl GlassApp {
         }
         let maximized = self.window_maximized;
         let mut toggle_maximize = false;
-        // Above the immersive player, which covers the whole window.
-        let order = if self.big_player.risen {
+        // Above the immersive player and the welcome, which cover the whole window.
+        let order = if self.big_player.risen || self.welcome.shown {
             Order::Modal
         } else {
             Order::Content

@@ -120,6 +120,7 @@ mod playlists;
 mod properties;
 mod search;
 mod shell;
+mod welcome;
 
 type SharedApp = Arc<Mutex<App>>;
 type SharedWaker = Arc<Mutex<Option<Waker>>>;
@@ -224,6 +225,7 @@ fn dispatch_message(
             app.status.clone(),
             app.error.clone(),
             app.notification_count(),
+            app.dark,
         )
     };
     let task = app.lock().update(message);
@@ -241,6 +243,7 @@ fn dispatch_message(
                 app.status.clone(),
                 app.error.clone(),
                 app.notification_count(),
+                app.dark,
             )
             || (is_account_sync && app.account_sync_changed)
     };
@@ -366,6 +369,8 @@ struct GlassApp {
     track_deletion: Option<TrackDeletion>,
     /// The Properties window of a track, while it is open.
     properties: Option<properties::PropertiesWindow>,
+    /// What is shown in place of the app while nobody is signed in.
+    welcome: welcome::Welcome,
 }
 
 impl GlassApp {
@@ -773,10 +778,25 @@ impl GlassApp {
         );
 
         section(ui, "Aspetto e riproduzione", |ui| {
-            let mut dark = app.dark;
-            if ui.toggle(&mut dark, "Aspetto scuro").changed() {
-                self.send(Message::ToggleTheme);
-            }
+            ui.strong("Tema");
+            ui.horizontal(|ui| {
+                use crate::Appearance;
+                let current = app.appearance();
+                for (appearance, label) in [
+                    (Appearance::Light, "Chiaro"),
+                    (Appearance::Dark, "Scuro"),
+                    (Appearance::System, "Automatico"),
+                ] {
+                    // Only Windows tells which one it uses.
+                    if appearance == Appearance::System && !cfg!(windows) {
+                        continue;
+                    }
+                    let button = Button::new(label).selected(current == appearance);
+                    if ui.add(button).clicked() {
+                        self.send(Message::SetAppearance(appearance));
+                    }
+                }
+            });
             ui.strong("Player grande");
             ui.horizontal(|ui| {
                 use am_config::PlayerStyle;
@@ -1010,41 +1030,8 @@ impl GlassApp {
                 }
             });
         } else {
+            // Seen only while the welcome slides over this page or away.
             ui.label("Accedi per cercare e ascoltare il catalogo Apple Music.");
-            ui.space(spacing::LG);
-            ui.card(|ui| {
-                let mut email = app.login_email.clone();
-                let response = ui.text_edit(&mut email, "Email Apple ID");
-                self.text_editing |= response.focused;
-                if response.changed() {
-                    self.send(Message::LoginEmailChanged(email));
-                }
-                let mut password = app.login_password.clone();
-                let response = ui.add(TextEdit::new(&mut password).hint("Password").password());
-                self.text_editing |= response.focused;
-                if response.changed() {
-                    self.send(Message::LoginPasswordChanged(password));
-                }
-                if app.pending_2fa.is_some() {
-                    let mut code = app.login_code.clone();
-                    let response = ui.text_edit(&mut code, "Codice di verifica");
-                    self.text_editing |= response.focused;
-                    if response.changed() {
-                        self.send(Message::LoginCodeChanged(code));
-                    }
-                    if widgets::solid_button(ui, "Verifica codice", Icon::Check, 230.0).clicked() {
-                        self.send(Message::LoginCodeSubmit);
-                    }
-                } else if widgets::solid_button(ui, "Accedi", Icon::User, 230.0).clicked() {
-                    self.send(Message::LoginSubmit);
-                }
-                if app.account_busy {
-                    ui.spinner();
-                }
-                if let Some(note) = app.account_note.as_deref() {
-                    ui.secondary(note);
-                }
-            });
         }
     }
 
@@ -1694,6 +1681,14 @@ impl AppTrait for GlassApp {
         };
         ctx.clear_color = colors::canvas(app.dark);
 
+        if self.draw_welcome(ctx, &app) {
+            #[cfg(target_os = "linux")]
+            self.handle_window_input(ctx, metrics);
+            self.draw_window_buttons(ctx);
+            chrome::set_title_bar_insets(84.0, 0.0);
+            return;
+        }
+
         let full_player = matches!(app.screen, Screen::FullPlayer);
         // Nothing of the page shows below the immersive player.
         let covered = self.big_player.covers && !full_player;
@@ -1858,6 +1853,7 @@ pub fn run(services: Arc<Services>) -> Result<(), String> {
             playlist_deletion: None,
             track_deletion: None,
             properties: None,
+            welcome: Default::default(),
         },
     );
     tracing::info!(?result, "native event loop returned");
@@ -1934,7 +1930,7 @@ mod preview_tests {
         pixels
     }
 
-    async fn services() -> Arc<Services> {
+    pub(super) async fn services() -> Arc<Services> {
         let db = am_db::Db::open_memory().await.expect("preview database");
         let apple = Arc::new(parking_lot::RwLock::new(
             None::<Arc<am_applemusic::AppleClient>>,
@@ -2076,7 +2072,7 @@ mod preview_tests {
         let _ = app.dispatch(Message::Tick);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "not valid toml [");
 
-        let _ = app.dispatch(Message::ToggleTheme);
+        let _ = app.dispatch(Message::SetAppearance(crate::Appearance::Dark));
         let _ = app.dispatch(Message::Tick);
         let saved = am_config::Config::load_strict(&path).expect("saved config");
         assert_eq!(saved.ui.dark, app.dark);
@@ -2085,7 +2081,7 @@ mod preview_tests {
         services.engine.shutdown();
     }
 
-    fn preview_app(services: Arc<Services>) -> GlassApp {
+    pub(super) fn preview_app(services: Arc<Services>) -> GlassApp {
         let (mut app, _) = App::new(services);
         let tracks = (0..4).map(track).collect::<Vec<_>>();
         app.library.tracks = tracks.clone();
@@ -2138,6 +2134,7 @@ mod preview_tests {
             playlist_deletion: None,
             track_deletion: None,
             properties: None,
+            welcome: welcome::Welcome::dismissed(),
         }
     }
 
@@ -2422,8 +2419,7 @@ mod preview_tests {
             let (width, height) = size;
             // The zoom of a full screen this large.
             let zoom = (height as f32 / 960.0).max(1.0);
-            let mut headless =
-                Headless::new(width, height, zoom).expect("GPU headless renderer");
+            let mut headless = Headless::new(width, height, zoom).expect("GPU headless renderer");
             app.setup(&mut headless.ctx);
             app.covers = Default::default();
             let cover = headless.ctx.add_image(256, 256, cover_pixels());
@@ -2435,7 +2431,8 @@ mod preview_tests {
             app.covers
                 .insert("preview://cover/800/800".into(), cover, Some(soft));
             app.covers.set_color("preview://cover/800/800", color);
-            for (number, [r, g, b]) in [(0, [214, 206, 188]), (2, [58, 74, 120]), (3, [150, 70, 40])]
+            for (number, [r, g, b]) in
+                [(0, [214, 206, 188]), (2, [58, 74, 120]), (3, [150, 70, 40])]
             {
                 let shade = image::RgbaImage::from_fn(64, 64, |x, y| {
                     let k = 0.45 + 0.55 * ((x + y) as f32 / 126.0);
@@ -2673,6 +2670,7 @@ mod preview_tests {
             playlist_deletion: None,
             track_deletion: None,
             properties: None,
+            welcome: welcome::Welcome::dismissed(),
         };
         let mut headless = Headless::new(1440, 900, 1.0).expect("GPU headless renderer");
         app.setup(&mut headless.ctx);

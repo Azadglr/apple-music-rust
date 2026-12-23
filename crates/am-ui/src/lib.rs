@@ -31,6 +31,7 @@ mod search;
 mod session;
 mod song_tone;
 mod stations;
+mod system_theme;
 mod task;
 mod taskbar;
 mod theme;
@@ -46,7 +47,7 @@ pub use task::Task;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use am_audio::{Engine, Event, PathReport, Transport};
 use am_automix::Profile;
@@ -221,6 +222,17 @@ pub(crate) fn artwork_cache_key(url: &str) -> String {
 fn is_aws_signature(key: &str) -> bool {
     key.starts_with("X-Amz-") || matches!(key, "AWSAccessKeyId" | "Signature" | "Expires")
 }
+
+/// The light or dark look of the interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Appearance {
+    Light,
+    Dark,
+    /// The one chosen in Windows.
+    System,
+}
+
+const THEME_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -477,7 +489,7 @@ pub enum Message {
     ToggleAutomix,
     SetProfile(Profile),
     ToggleExclusive,
-    ToggleTheme,
+    SetAppearance(Appearance),
     LoadDevices,
     DevicesLoaded(Result<Vec<DeviceInfo>, String>),
     SelectDevice(String),
@@ -520,6 +532,10 @@ pub enum Message {
     LoginSubmit,
     LoginStarted(Result<am_auth::Outcome, String>),
     LoginCodeSubmit,
+    /// Goes back from the verification code to the email and password.
+    LoginCancelled,
+    /// Language asked to the Apple Music catalog.
+    SetCatalogLanguage(String),
     ConnectAccount,
     AccountConnected(Box<ConnectedAccount>),
     DisconnectAccount,
@@ -871,6 +887,8 @@ pub struct App {
     profile: Profile,
     exclusive: bool,
     dark: bool,
+    /// When the theme of the system was last looked up.
+    theme_checked: Instant,
     path: PathReport,
     devices: Vec<DeviceInfo>,
     lyrics: Vec<am_applemusic::lyrics::LyricLine>,
@@ -1091,7 +1109,10 @@ impl App {
             automix: config.automix.enabled,
             profile: profile_from(&config.automix.profile),
             exclusive: config.audio.output_mode == am_config::OutputMode::Exclusive,
-            dark: config.ui.dark,
+            dark: system_theme::prefers_dark()
+                .filter(|_| config.ui.follow_system_theme)
+                .unwrap_or(config.ui.dark),
+            theme_checked: Instant::now(),
             path: PathReport::empty(),
             devices: Vec::new(),
             lyrics: Vec::new(),
@@ -2721,9 +2742,15 @@ impl App {
             Message::SetPlayerStyle(style) => {
                 self.services.config.lock().ui.player_style = style;
             }
-            Message::ToggleTheme => {
-                self.dark = !self.dark;
-                self.services.config.lock().ui.dark = self.dark;
+            Message::SetAppearance(appearance) => {
+                self.dark = match appearance {
+                    Appearance::Light => false,
+                    Appearance::Dark => true,
+                    Appearance::System => system_theme::prefers_dark().unwrap_or(self.dark),
+                };
+                let mut config = self.services.config.lock();
+                config.ui.dark = self.dark;
+                config.ui.follow_system_theme = appearance == Appearance::System;
             }
             Message::LoadDevices => {
                 let mode = if self.exclusive {
@@ -2824,6 +2851,7 @@ impl App {
                 return Task::batch([screen_task, task]);
             }
             Message::Tick => {
+                self.follow_system_theme();
                 self.save_config_if_changed();
                 self.save_session_state_if_changed();
                 let events: Vec<Event> = {
@@ -3021,6 +3049,7 @@ impl App {
             Message::ConnectAccount => {
                 let cookie = self.cookie_input.trim().to_string();
                 if cookie.is_empty() {
+                    self.account_busy = false;
                     self.error = Some("incolla il valore del cookie media-user-token".into());
                     return Task::none();
                 }
@@ -3189,6 +3218,7 @@ impl App {
                     return Task::none();
                 }
                 self.account_busy = true;
+                self.error = None;
                 tracing::info!(email = %email, "tentativo di login in corso");
                 let data_dir = self.services.paths.data_dir.clone();
                 let storefront = self.services.storefront.lock().clone();
@@ -3208,6 +3238,8 @@ impl App {
                 self.account_busy = false;
                 match result {
                     Ok(am_auth::Outcome::Done(signed)) => {
+                        // Still busy until the account is connected, right after.
+                        self.account_busy = true;
                         self.login_password.clear();
                         self.login_code.clear();
                         self.pending_2fa = None;
@@ -3244,6 +3276,14 @@ impl App {
                     }
                 }
             }
+            Message::LoginCancelled => {
+                self.pending_2fa = None;
+                self.login_code.clear();
+            }
+            Message::SetCatalogLanguage(tag) => {
+                // Saved by the next tick; the sign-in builds its client with it.
+                self.services.config.lock().apple_music.language = tag;
+            }
             Message::LoginCodeSubmit => {
                 let Some(pending) = self.pending_2fa.clone() else {
                     return Task::none();
@@ -3255,6 +3295,7 @@ impl App {
                     return Task::none();
                 }
                 self.account_busy = true;
+                self.error = None;
                 let data_dir = self.services.paths.data_dir.clone();
                 let storefront = self.services.storefront.lock().clone();
                 let language = self.config().apple_music.language;
@@ -4061,6 +4102,32 @@ impl App {
 
     pub(crate) fn exclusive(&self) -> bool {
         self.exclusive
+    }
+
+    pub(crate) fn appearance(&self) -> Appearance {
+        if self.services.config.lock().ui.follow_system_theme {
+            Appearance::System
+        } else if self.dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        }
+    }
+
+    /// Picks up a change of the system theme while the app is open.
+    fn follow_system_theme(&mut self) {
+        if self.theme_checked.elapsed() < THEME_CHECK_INTERVAL {
+            return;
+        }
+        self.theme_checked = Instant::now();
+        let mut config = self.services.config.lock();
+        if !config.ui.follow_system_theme {
+            return;
+        }
+        if let Some(dark) = system_theme::prefers_dark() {
+            self.dark = dark;
+            config.ui.dark = dark;
+        }
     }
 
     pub(crate) fn dark(&self) -> bool {
