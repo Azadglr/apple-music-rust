@@ -17,6 +17,7 @@
 //! sample, no threads. The automix crate calls this from a worker thread.
 
 pub mod key;
+pub mod shape;
 
 use std::f32::consts::PI;
 
@@ -24,6 +25,7 @@ use rustfft::{num_complex::Complex32, FftPlanner};
 use serde::{Deserialize, Serialize};
 
 pub use key::Key;
+pub use shape::{shape, Bar, Grid, Pulse, Shape, Small};
 
 /// Analysis window.
 const FRAME: usize = 2048;

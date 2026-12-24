@@ -1,18 +1,27 @@
-//! The page of a catalog artist, laid out like the web player's: the photo with
-//! the name, the latest release beside the top songs, then one row per kind of
-//! release, the similar artists last.
+//! The page of a catalog artist, laid out as Apple Music does on the iPhone:
+//! the portrait melts into a page of its own color under the name, then come
+//! the latest release, the top songs and one row per kind of release, the
+//! similar artists last.
 
+use crate::lang::{fill, tr};
 use am_applemusic::artist::{ArtistCard, ArtistPage, ArtistShelf, CardLink, CardShape, Featured};
 use rust_glass::prelude::*;
 
+use super::album::{line, round, Page, ABOVE, BUTTON};
 use super::GlassApp;
+use crate::collection_menu::CollectionMessage;
 use crate::theme::{colors, rounded, spacing, Metrics};
 use crate::widgets;
 use crate::{App, Message};
 
 /// Top songs stacked in one column.
-const SONG_ROWS: usize = 3;
-const SONG_HEIGHT: f32 = 56.0;
+const SONG_ROWS: usize = 5;
+const SONG_HEIGHT: f32 = 60.0;
+/// Where the titles of the songs start, after the covers.
+const SONG_TITLES: f32 = 62.0;
+/// Share of the portrait above the name, which covers its last part.
+const NAME_AT: f32 = 0.78;
+const PLAY: f32 = 72.0;
 
 fn open(link: &CardLink) -> Message {
     match link {
@@ -22,7 +31,7 @@ fn open(link: &CardLink) -> Message {
             id: id.clone(),
             name: name.clone(),
         },
-        CardLink::Web(url) => Message::OpenWeb(url.clone()),
+        CardLink::Web(url) => Message::OpenLink(url.clone()),
     }
 }
 
@@ -39,33 +48,19 @@ impl GlassApp {
         let Some(page) = app.artists.pages.get(name) else {
             return;
         };
-        self.draw_artist_hero(ui, app, page);
+        let colors = self.draw_artist_head(ui, app, metrics, page);
         if app.artists.info.as_deref() == Some(page.name.as_str()) {
-            ui.space(spacing::LG);
             draw_artist_info(ui, app, page);
+            ui.space(spacing::LG);
         }
-        ui.space(spacing::XL);
-
-        let width = ui.available_width();
-        match &page.featured {
-            Some(featured) if width >= 760.0 => {
-                let side = (width * 0.32).min(360.0);
-                ui.horizontal(|ui| {
-                    ui.spacing = spacing::XL;
-                    ui.vertical(side, |ui| self.draw_featured(ui, app, featured));
-                    ui.vertical(width - side - spacing::XL, |ui| {
-                        self.draw_top_songs(ui, app, name, page)
-                    });
-                });
-            }
-            featured => {
-                if let Some(featured) = featured {
-                    self.draw_featured(ui, app, featured);
-                    ui.space(spacing::XL);
-                }
-                self.draw_top_songs(ui, app, name, page);
-            }
+        if let Some(featured) = &page.featured {
+            ui.space(spacing::SM);
+            // Only with an account is there a library to add to.
+            let account = page.favourite.is_some();
+            self.draw_featured(ui, app, colors, featured, account);
+            ui.space(spacing::LG);
         }
+        self.draw_top_songs(ui, app, colors, name, page);
 
         for (index, shelf) in page.shelves.iter().enumerate() {
             ui.space(spacing::XL);
@@ -74,138 +69,264 @@ impl GlassApp {
         }
     }
 
-    fn draw_artist_hero(&mut self, ui: &mut Ui, app: &App, page: &ArtistPage) {
+    /// The portrait melting into the page, with the name and the buttons.
+    fn draw_artist_head(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        metrics: Metrics,
+        artist: &ArtistPage,
+    ) -> Page {
+        let artwork = artist.portrait.as_ref();
+        let (page, loaded) = self.page_colors(app, artwork);
         let width = ui.available_width();
-        let height = (width * 0.48).clamp(260.0, 460.0);
-        let area = ui.allocate(vec2(width, height));
-        let corner = Corner::Radius(rounded::TILE);
-        match self.large_artwork(page.hero.as_ref()) {
-            Some(image) => {
-                // The photo is 2:1. Heads are near the top, so less is cut there.
-                let target = width / height;
-                let uv = if target > 2.0 {
-                    let visible = 2.0 / target;
-                    rect(0.0, (1.0 - visible) * 0.25, 1.0, visible)
-                } else {
-                    let visible = target / 2.0;
-                    rect((1.0 - visible) * 0.5, 0.0, visible, 1.0)
-                };
-                ui.painter().image(area, corner, image, uv, Color::WHITE);
-            }
-            None => ui.painter().fill(area, corner, Color::BLACK.alpha(0.55)),
-        }
-        let shade = rect(area.min.x, area.center().y, width, height * 0.5);
-        ui.painter().gradient(
-            shade,
-            corner,
-            Color::BLACK.alpha(0.0),
-            Color::BLACK.alpha(0.75),
-            vec2(0.0, 1.0),
+        let origin = ui.next_pos();
+        let middle = origin.x + width * 0.5;
+        let motion = artist.animated.then(|| format!("artists/{}", artist.id));
+        let side = self.album_backdrop(
+            ui,
+            metrics,
+            &artist.id,
+            motion.as_deref(),
+            artwork,
+            loaded,
+            page,
+            middle,
+            false,
         );
+        self.page_back(ui, app, page, origin);
 
-        let size = if width < 560.0 { 32.0 } else { 52.0 };
-        let title = widgets::fitted(&page.name, width - 40.0, size);
-        let layout = ui.layout_text(&title, &TextStyle::new(size).weight(Weight::Bold));
-        ui.painter().text(
-            vec2(area.center().x - layout.size.x * 0.5, area.max.y - 140.0),
-            &layout,
-            Color::WHITE,
-        );
-
-        let row = rect(area.center().x - 60.0, area.max.y - 66.0, 120.0, 52.0);
-        ui.row_in_rect("artist-actions", row, |ui| {
-            ui.spacing = 24.0;
-            // "i": biography, origin and genre.
-            let info = ui.allocate_response(vec2(44.0, 52.0), Sense::Click);
-            ui.ctx.focusable(info.id);
-            ui.ctx.access_label(info.id, "Informazioni");
-            let alpha = if info.hovered { 0.35 } else { 0.22 };
-            let circle = rect(info.rect.min.x, info.rect.min.y + 4.0, 44.0, 44.0);
-            ui.painter()
-                .fill(circle, Corner::Capsule, Color::WHITE.alpha(alpha));
-            let letter = ui.layout_text("i", &TextStyle::new(22.0).weight(Weight::Bold));
-            ui.painter()
-                .text(circle.center() - letter.size * 0.5, &letter, Color::WHITE);
-            if info.clicked() {
-                self.send(Message::ArtistInfo(page.name.clone()));
-            }
-
-            let play = ui.allocate_response(vec2(52.0, 52.0), Sense::Click);
-            ui.ctx.focusable(play.id);
-            ui.ctx.access_label(play.id, "Riproduci");
-            let alpha = if play.hovered { 0.85 } else { 1.0 };
-            ui.painter()
-                .fill(play.rect, Corner::Capsule, Color::WHITE.alpha(alpha));
-            ui.painter()
-                .icon(play.rect.center(), 22.0, Icon::Play, Color::BLACK);
-            if play.clicked() && !page.top.is_empty() {
-                if app.shuffle {
-                    self.send(Message::ToggleShuffle);
+        // In a narrow window the corner belongs to the account.
+        let corner = if metrics.sidebar { 0.0 } else { 56.0 };
+        let wide = 2.0 * BUTTON + spacing::SM;
+        let row = rect(origin.x + width - corner - wide, origin.y, wide, BUTTON);
+        ui.row_in_rect("artist-corner", row, |ui| {
+            ui.spacing = spacing::SM;
+            if let Some(url) = &artist.url {
+                let share = round(ui, page, tr("Condividi"));
+                ui.painter()
+                    .icon(share.rect.center(), 21.0, Icon::Share, page.ink);
+                if share.clicked() {
+                    share_link(ui, url);
                 }
-                self.send(Message::PlayTracks {
-                    tracks: page.top.clone(),
-                    start: 0,
-                });
+            } else {
+                ui.allocate(vec2(BUTTON, BUTTON));
+            }
+            let more = round(ui, page, tr("Altre opzioni"));
+            ui.painter()
+                .icon(more.rect.center(), 22.0, Icon::Ellipsis, page.ink);
+            self.artist_menu(ui, &more, artist);
+        });
+
+        let mut y = origin.y - ABOVE + side * NAME_AT;
+        let size = if width < 560.0 { 36.0 } else { 52.0 };
+        let name = widgets::fitted(&artist.name, width, size);
+        let layout = ui.layout_text(&name, &TextStyle::new(size).weight(Weight::Bold));
+        let at = vec2(middle - layout.size.x * 0.5, y);
+        ui.painter().text(at, &layout, page.ink);
+        y += layout.size.y + spacing::MD;
+
+        self.artist_buttons(ui, app, page, artist, middle, y);
+        y += PLAY;
+        ui.allocate(vec2(width, y - origin.y));
+        ui.space(spacing::LG);
+        page
+    }
+
+    fn artist_buttons(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        page: Page,
+        artist: &ArtistPage,
+        middle: f32,
+        y: f32,
+    ) {
+        const GAP: f32 = 24.0;
+        let small = y + (PLAY - BUTTON) * 0.5;
+        // "Riproduci" stays in the middle, with or without the star.
+        let info = rect(middle - PLAY * 0.5 - GAP - BUTTON, small, BUTTON, BUTTON);
+        let info = ui.row_in_rect("artist-info", info, |ui| {
+            round(ui, page, tr("Informazioni"))
+        });
+        let letter = ui.layout_text("i", &TextStyle::new(23.0).weight(Weight::Bold));
+        ui.painter()
+            .text(info.rect.center() - letter.size * 0.5, &letter, page.ink);
+        if info.clicked() {
+            self.send(Message::ArtistInfo(artist.name.clone()));
+        }
+
+        let play = rect(middle - PLAY * 0.5, y, PLAY, PLAY);
+        ui.row_in_rect("artist-play", play, |ui| {
+            ui.add_enabled(!artist.top.is_empty(), |ui| {
+                let play = ui.allocate_response(vec2(PLAY, PLAY), Sense::Click);
+                ui.ctx.focusable(play.id);
+                ui.ctx.access_label(play.id, tr("Riproduci"));
+                if play.hovered {
+                    ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
+                }
+                let hover = ui
+                    .ctx
+                    .animate_bool(play.id.with("hover"), play.hovered, Tuning::SNAP);
+                let held = ui
+                    .ctx
+                    .animate_bool(play.id.with("held"), play.held, Tuning::PRESS);
+                ui.painter().fill(
+                    play.rect.shrink(held * 3.0),
+                    Corner::Capsule,
+                    page.ink.alpha(1.0 - 0.12 * hover),
+                );
+                ui.painter()
+                    .icon(play.rect.center(), 32.0, Icon::Play, page.paper);
+                ui.focus_ring(play.id, play.rect, Corner::Capsule);
+                if play.clicked() {
+                    if app.shuffle {
+                        self.send(Message::ToggleShuffle);
+                    }
+                    self.send(Message::PlayTracks {
+                        tracks: artist.top.clone(),
+                        start: 0,
+                    });
+                }
+            });
+        });
+
+        if let Some(favourite) = artist.favourite {
+            let star = rect(middle + PLAY * 0.5 + GAP, small, BUTTON, BUTTON);
+            let (name, icon) = favourite_action(favourite);
+            let star = ui.row_in_rect("artist-star", star, |ui| round(ui, page, name));
+            ui.painter().icon(star.rect.center(), 23.0, icon, page.ink);
+            if star.clicked() {
+                self.send(Message::ToggleFavouriteArtist(artist.name.clone()));
+            }
+        }
+    }
+
+    fn artist_menu(&mut self, ui: &mut Ui, target: &Response, artist: &ArtistPage) {
+        let menu = target.id.with("ctx");
+        let mut target = *target;
+        target.secondary_clicked |= target.clicked;
+        context_menu(ui.ctx, &target, 300.0, |ui| {
+            let item = |ui: &mut Ui, label: &str, icon: Icon| {
+                let clicked = ui.add(MenuItem::new(label).icon(icon)).clicked();
+                if clicked {
+                    ui.ctx.set_popup(menu, false);
+                }
+                clicked
+            };
+            ui.add_enabled(!artist.top.is_empty(), |ui| {
+                if item(ui, tr("Riproduci in ordine casuale"), Icon::Play) {
+                    self.send(Message::PlayShuffled(artist.top.clone()));
+                }
+                if item(ui, tr("Riproduci dopo"), Icon::Forward) {
+                    self.send(Message::Collection(CollectionMessage::QueueNext(
+                        artist.top.clone(),
+                    )));
+                }
+                if item(ui, tr("Aggiungi alla coda"), Icon::Layers) {
+                    self.send(Message::QueueAdd(artist.top.clone()));
+                }
+            });
+            if let Some(favourite) = artist.favourite {
+                let (name, icon) = favourite_action(favourite);
+                if item(ui, name, icon) {
+                    self.send(Message::ToggleFavouriteArtist(artist.name.clone()));
+                }
+            }
+            if let Some(url) = &artist.url {
+                if item(ui, tr("Condividi"), Icon::Share) {
+                    share_link(ui, url);
+                }
             }
         });
     }
 
-    fn draw_featured(&mut self, ui: &mut Ui, app: &App, featured: &Featured) {
-        ui.horizontal(|ui| {
-            widgets::section_title(ui, &featured.heading, app.dark);
-            // As tall as the header beside it, which has the two arrows.
-            ui.allocate(vec2(0.0, ui.ctx.theme.control_height));
-        });
+    /// The latest release, on a card of its own.
+    fn draw_featured(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        page: Page,
+        featured: &Featured,
+        account: bool,
+    ) {
+        const INSET: f32 = 14.0;
+        const ART: f32 = 104.0;
         let width = ui.available_width();
-        let response = ui.allocate_response(vec2(width, 144.0), Sense::Click);
+        let response = ui.allocate_response(vec2(width, ART + 2.0 * INSET), Sense::Click);
         ui.ctx.focusable(response.id);
         ui.ctx.access_label(response.id, &featured.card.title);
         if response.hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
         }
-        let art = rect(response.rect.min.x, response.rect.min.y, 144.0, 144.0);
+        let area = response.rect;
+        let corner = Corner::Radius(rounded::TILE);
+        let hover = ui
+            .ctx
+            .animate_bool(response.id.with("hover"), response.hovered, Tuning::SNAP);
+        // A pale rim around the fill, as on the iPhone.
+        ui.painter().fill(area, corner, page.ink.alpha(0.1));
+        ui.painter().fill(
+            area.shrink(1.0),
+            Corner::Radius(rounded::TILE - 1.0),
+            page.paper.alpha(0.6),
+        );
+        ui.painter()
+            .fill(area, corner, page.ink.alpha(0.06 + 0.04 * hover));
+
+        let art = rect(area.min.x + INSET, area.min.y + INSET, ART, ART);
         let image = self.listed_artwork(featured.card.artwork.as_ref());
         widgets::cover(ui, art, image, rounded::COVER, app.dark);
-        self.request_card_artwork(
-            response.rect.intersects(&ui.clip),
-            featured.card.artwork.as_ref(),
-        );
-        let text_width = (width - 160.0).max(40.0);
+        self.request_card_artwork(area.intersects(&ui.clip), featured.card.artwork.as_ref());
+
+        let left = art.max.x + spacing::LG;
+        let mut right = area.max.x - spacing::LG;
+        let mut opened = response.clicked();
+        if let (CardLink::Album(id), true) = (&featured.card.link, account) {
+            let added = app.added_to_library(id);
+            let (name, icon) = if added {
+                (tr("Aggiunto alla libreria"), Icon::Check)
+            } else {
+                (tr("Aggiungi alla libreria"), Icon::Plus)
+            };
+            let at = rect(
+                right - BUTTON,
+                area.center().y - BUTTON * 0.5,
+                BUTTON,
+                BUTTON,
+            );
+            let add = ui.row_in_rect("release-add", at, |ui| round(ui, page, name));
+            ui.painter().icon(add.rect.center(), 21.0, icon, page.ink);
+            if add.clicked() {
+                opened = false;
+                if !added {
+                    self.send(Message::Collection(CollectionMessage::AddToLibrary {
+                        kind: "albums",
+                        id: id.clone(),
+                    }));
+                }
+            }
+            right = at.min.x - spacing::MD;
+        }
+        let room = (right - left - spacing::SM).max(40.0);
         let lines = [
-            (
-                &featured.date,
-                13.0,
-                Weight::Regular,
-                colors::secondary(app.dark),
-                40.0,
-            ),
+            (&featured.date, 14.0, Weight::Regular, page.soft(), -34.0),
             (
                 &featured.card.title,
-                16.0,
+                18.0,
                 Weight::Semibold,
-                colors::label(app.dark),
-                62.0,
+                page.ink,
+                -13.0,
             ),
-            (
-                &featured.tracks,
-                13.0,
-                Weight::Regular,
-                colors::secondary(app.dark),
-                88.0,
-            ),
+            (&featured.tracks, 14.0, Weight::Regular, page.soft(), 15.0),
         ];
         for (value, size, weight, color, top) in lines {
-            widgets::text(
-                ui,
-                response.rect.min + vec2(160.0, top),
-                &widgets::fitted(value, text_width, size),
-                size,
-                weight,
-                color,
-            );
+            let value = widgets::fitted(value, room, size);
+            let at = vec2(left, area.center().y + top);
+            widgets::text(ui, at, &value, size, weight, color);
         }
-        ui.focus_ring(response.id, art, Corner::Radius(rounded::COVER));
-        if response.clicked() {
+        ui.focus_ring(response.id, area, corner);
+        if opened {
             self.send(open(&featured.card.link));
         }
     }
@@ -255,70 +376,104 @@ impl GlassApp {
         first
     }
 
-    fn draw_top_songs(&mut self, ui: &mut Ui, app: &App, artist: &str, page: &ArtistPage) {
+    fn draw_top_songs(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        colors: Page,
+        artist: &str,
+        page: &ArtistPage,
+    ) {
         if page.top.is_empty() {
             return;
         }
-        let columns = if ui.available_width() >= 620.0 { 2 } else { 1 };
+        let columns = if ui.available_width() >= 760.0 { 2 } else { 1 };
         let step = columns * SONG_ROWS;
         let first =
-            self.artist_row_header(ui, app, artist, 0, &page.top_title, page.top.len(), step);
-        ui.grid(columns, spacing::LG, |ui, column| {
+            self.artist_row_header(ui, app, artist, 0, tr("Top brani"), page.top.len(), step);
+        ui.grid(columns, spacing::XL, |ui, column| {
+            let spacing = std::mem::replace(&mut ui.spacing, 0.0);
             let start = first + column * SONG_ROWS;
-            for index in start..(start + SONG_ROWS).min(page.top.len()) {
-                self.draw_top_song(ui, app, page, index);
+            let end = (start + SONG_ROWS).min(page.top.len());
+            for index in start..end {
+                self.draw_top_song(ui, app, colors, page, index);
+                if index + 1 < end {
+                    line(ui, colors, SONG_TITLES);
+                }
             }
+            ui.spacing = spacing;
         });
     }
 
-    fn draw_top_song(&mut self, ui: &mut Ui, app: &App, page: &ArtistPage, index: usize) {
+    fn draw_top_song(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        colors: Page,
+        page: &ArtistPage,
+        index: usize,
+    ) {
         let track = &page.top[index];
         let width = ui.available_width();
-        let response = ui.allocate_response(vec2(width, SONG_HEIGHT), Sense::Click);
-        ui.ctx.focusable(response.id);
-        ui.ctx.access_label(response.id, &track.title);
-        if response.hovered {
+        let mut row = ui.allocate_response(vec2(width, SONG_HEIGHT), Sense::Click);
+        ui.ctx.focusable(row.id);
+        ui.ctx.access_label(row.id, &track.title);
+        let menu_open = ui.ctx.popup_open(row.id.with("ctx"));
+        if row.hovered || menu_open {
             ui.painter().fill(
-                response.rect,
-                Corner::Radius(8.0),
-                colors::label(app.dark).alpha(0.06),
+                row.rect.expand2(vec2(8.0, 0.0)),
+                Corner::Radius(10.0),
+                colors.ink.alpha(0.07),
             );
         }
-        let min = response.rect.min;
-        let art = rect(min.x + 4.0, min.y + 6.0, 44.0, 44.0);
+        ui.focus_ring(row.id, row.rect, Corner::Radius(10.0));
+        let min = row.rect.min;
+        let art = rect(min.x, min.y + 6.0, 48.0, 48.0);
         let image = self.listed_artwork(track.artwork.as_ref());
         widgets::cover(ui, art, image, rounded::SMALL_COVER, app.dark);
-        let visible = response.rect.intersects(&ui.clip);
+        let visible = row.rect.intersects(&ui.clip);
         self.request_visible_artwork(visible, track.artwork.as_ref());
-
-        let active = app
-            .now
-            .as_ref()
-            .is_some_and(|current| current.id == track.id);
-        let color = if active {
-            crate::song_tone::accent(colors::SYSTEM_BLUE)
-        } else {
-            colors::label(app.dark)
-        };
+        let active = app.now.as_ref().is_some_and(|now| now.id == track.id);
         if active {
-            widgets::playing_indicator(
-                ui,
-                response.id.with("playing"),
-                rect(min.x + width - 30.0, min.y + 14.0, 24.0, 20.0),
-                app.transport == am_audio::Transport::Playing,
-                color,
-            );
+            let playing = app.transport == am_audio::Transport::Playing;
+            widgets::playing_cover(ui, art, playing);
         }
-        let secondary = colors::secondary(app.dark);
-        let text_width = (width - 72.0).max(40.0);
-        let badge = if track.info.explicit { 17.0 } else { 0.0 };
-        let title = widgets::fitted(&track.title, text_width - badge, 14.0);
-        let layout = ui.layout_text(&title, &TextStyle::new(14.0).weight(Weight::Medium));
-        let left = min.x + 60.0;
-        ui.painter().text(vec2(left, min.y + 10.0), &layout, color);
+
+        let dots = rect(
+            row.rect.max.x - 36.0,
+            row.rect.center().y - 18.0,
+            36.0,
+            36.0,
+        );
+        let more = ui.interact(row.id.with("more"), dots, Sense::Click);
+        ui.ctx.focusable(more.id);
+        ui.ctx
+            .access_label(more.id, fill("Opzioni di {0}", &[&track.title]));
+        if more.hovered {
+            ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
+            ui.painter()
+                .fill(dots, Corner::Capsule, colors.ink.alpha(0.12));
+        }
+        ui.focus_ring(more.id, dots, Corner::Capsule);
+        ui.painter()
+            .icon(dots.center(), 19.0, Icon::Ellipsis, colors.ink.alpha(0.8));
+
+        let left = min.x + SONG_TITLES;
+        let room = (dots.min.x - 10.0 - left).max(40.0);
+        let badge = if track.info.explicit { 18.0 } else { 0.0 };
+        let title = widgets::fitted(&track.title, room - badge, 16.0);
+        let weight = if active {
+            Weight::Semibold
+        } else {
+            Weight::Regular
+        };
+        let layout = ui.layout_text(&title, &TextStyle::new(16.0).weight(weight));
+        ui.painter()
+            .text(vec2(left, min.y + 10.0), &layout, colors.ink);
         if track.info.explicit {
-            let at = vec2(left + layout.size.x + 6.0, min.y + 13.0);
-            crate::glyphs::EXPLICIT.draw(ui, at, 11.0, secondary);
+            let middle = min.y + 10.0 + layout.size.y * 0.5;
+            let at = vec2(left + layout.size.x + 7.0, middle - 5.5);
+            crate::glyphs::EXPLICIT.draw(ui, at, 11.0, colors.soft());
         }
         let year = page.top_years.get(index).map_or("", String::as_str);
         let subtitle = if year.is_empty() {
@@ -328,21 +483,23 @@ impl GlassApp {
         };
         widgets::text(
             ui,
-            vec2(left, min.y + 31.0),
-            &widgets::fitted(&subtitle, text_width, 12.0),
-            12.0,
+            vec2(left, min.y + 33.0),
+            &widgets::fitted(&subtitle, room, 13.0),
+            13.0,
             Weight::Regular,
-            secondary,
+            colors.soft(),
         );
 
-        if response.clicked() {
+        if row.clicked() {
             self.send(Message::PlayTracks {
                 tracks: page.top.clone(),
                 start: index,
             });
         }
-        if visible || ui.ctx.popup_open(response.id.with("ctx")) {
-            self.track_menu(ui, &response, track, app);
+        // The dots open the same menu as the secondary button.
+        row.secondary_clicked |= more.clicked() || more.secondary_clicked;
+        if visible || menu_open {
+            self.track_menu(ui, &row, track, app);
         }
     }
 
@@ -441,16 +598,30 @@ impl GlassApp {
     }
 }
 
+fn favourite_action(favourite: bool) -> (&'static str, Icon) {
+    if favourite {
+        (tr("Togli dai preferiti"), Icon::Star)
+    } else {
+        (tr("Aggiungi ai preferiti"), Icon::StarOutline)
+    }
+}
+
+fn share_link(ui: &mut Ui, url: &str) {
+    ui.ctx.copy_text(url.to_string());
+    ui.ctx
+        .toast(Some(Icon::Check), tr("Link copiato negli appunti"));
+}
+
 fn draw_artist_info(ui: &mut Ui, app: &App, page: &ArtistPage) {
-    widgets::section_title(ui, &format!("Informazioni su {}", page.name), app.dark);
+    widgets::section_title(ui, &fill("Informazioni su {0}", &[&page.name]), app.dark);
     if let Some(bio) = &page.bio {
         paragraph(ui, bio, 14.0, colors::label(app.dark));
         ui.space(spacing::MD);
     }
     let facts = [
-        ("Origine", &page.origin),
-        ("Data di nascita", &page.born),
-        ("Genere", &page.genre),
+        (tr("Origine"), &page.origin),
+        (tr("Data di nascita"), &page.born),
+        (tr("Genere"), &page.genre),
     ];
     for (label, value) in facts {
         if let Some(value) = value {

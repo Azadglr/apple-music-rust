@@ -70,6 +70,7 @@ pub struct AppleClient {
     http: Client,
     creds: Arc<RwLock<Credentials>>,
     config: ClientConfig,
+    language: RwLock<String>,
 }
 
 impl std::fmt::Debug for AppleClient {
@@ -94,8 +95,19 @@ impl AppleClient {
         Ok(Self {
             http,
             creds: Arc::new(RwLock::new(Credentials::new(""))),
+            language: RwLock::new(config.language.clone()),
             config,
         })
+    }
+
+    /// Tag of the language asked to the catalogue.
+    pub fn language(&self) -> String {
+        self.language.read().clone()
+    }
+
+    /// Later answers come in this language, where the storefront has it.
+    pub fn set_language(&self, tag: &str) {
+        *self.language.write() = tag.into();
     }
 
     pub fn config(&self) -> &ClientConfig {
@@ -294,7 +306,7 @@ impl AppleClient {
                 ("term", term),
                 ("types", kinds),
                 ("limit", &limit.to_string()),
-                ("l", self.config.language.as_str()),
+                ("l", self.language().as_str()),
             ])
             .send()
             .await?;
@@ -303,10 +315,7 @@ impl AppleClient {
 
     /// Storefront and language of the catalog requests.
     pub(crate) fn locale(&self) -> (String, String) {
-        (
-            self.config.storefront.0.clone(),
-            self.config.language.clone(),
-        )
+        (self.config.storefront.0.clone(), self.language())
     }
 
     /// Parses a search body.
@@ -329,7 +338,7 @@ impl AppleClient {
                     ("term", term.to_string()),
                     ("types", kinds.to_string()),
                     ("limit", limit.to_string()),
-                    ("l", self.config.language.clone()),
+                    ("l", self.language()),
                 ],
                 false,
                 None,
@@ -346,7 +355,7 @@ impl AppleClient {
                 &format!("/v1/catalog/{sf}/songs/{id}"),
                 &[
                     ("extend", "extendedAssetUrls".to_string()),
-                    ("l", self.config.language.clone()),
+                    ("l", self.language()),
                 ],
                 false,
                 None,
@@ -358,7 +367,25 @@ impl AppleClient {
     }
 
     /// The artists and the album of a catalog song, by id.
+    ///
+    /// A song that is only in the library of the account has no catalog page:
+    /// just the album is given, since the pages of artists are of the catalog.
     pub async fn song_links(&self, id: &str) -> Result<SongLinks> {
+        if id.starts_with("i.") {
+            let body: serde_json::Value = self
+                .request(
+                    Method::GET,
+                    &format!("/v1/me/library/songs/{id}"),
+                    &[("include", "albums".to_string())],
+                    true,
+                    None,
+                )
+                .await?;
+            return Ok(SongLinks {
+                album: SongLinks::parse(&body).album,
+                ..SongLinks::default()
+            });
+        }
         let sf = self.config.storefront.0.clone();
         let body: serde_json::Value = self
             .request(
@@ -366,7 +393,7 @@ impl AppleClient {
                 &format!("/v1/catalog/{sf}/songs/{id}"),
                 &[
                     ("include", "artists,albums".to_string()),
-                    ("l", self.config.language.clone()),
+                    ("l", self.language()),
                 ],
                 false,
                 None,
@@ -382,7 +409,7 @@ impl AppleClient {
             .request(
                 Method::GET,
                 &format!("/v1/catalog/{sf}/artists/{id}/view/top-songs"),
-                &[("l", self.config.language.clone())],
+                &[("l", self.language())],
                 false,
                 None,
             )
@@ -391,6 +418,38 @@ impl AppleClient {
     }
 
     pub async fn album(&self, id: &str) -> Result<AlbumResource> {
+        if id.starts_with("l.") {
+            return self.library_album(id).await;
+        }
+        self.catalog_album(id).await
+    }
+
+    /// An album of the account's library. The one of the catalog it comes from
+    /// says more about it; an upload has none and is read as it is.
+    async fn library_album(&self, id: &str) -> Result<AlbumResource> {
+        let path = format!("/v1/me/library/albums/{id}");
+        let catalog: Result<crate::model::ResourceList<AlbumResource>> = self
+            .request(Method::GET, &format!("{path}/catalog"), &[], true, None)
+            .await;
+        if let Some(album) = catalog.ok().and_then(|mut list| list.data.pop()) {
+            if let Ok(album) = self.catalog_album(&album.id).await {
+                return Ok(album);
+            }
+        }
+        let query = [("include", "tracks".to_string()), ("l", self.language())];
+        let mut list: crate::model::ResourceList<AlbumResource> =
+            self.request(Method::GET, &path, &query, true, None).await?;
+        let mut resource = list
+            .data
+            .pop()
+            .ok_or_else(|| AppleError::NoRendition(id.to_string()))?;
+        resource.relationships.tracks = self
+            .fetch_track_pages(resource.track_list().clone(), true)
+            .await?;
+        Ok(resource)
+    }
+
+    async fn catalog_album(&self, id: &str) -> Result<AlbumResource> {
         let sf = self.config.storefront.0.clone();
         let mut list: crate::model::ResourceList<AlbumResource> = self
             .request(
@@ -399,7 +458,8 @@ impl AppleClient {
                 &[
                     ("include", "tracks".to_string()),
                     ("limit[tracks]", "100".to_string()),
-                    ("l", self.config.language.clone()),
+                    ("extend", "editorialNotes".to_string()),
+                    ("l", self.language()),
                 ],
                 false,
                 None,
@@ -418,7 +478,7 @@ impl AppleClient {
             .request(
                 Method::GET,
                 &format!("/v1/catalog/{sf}/artists/{id}"),
-                &[("l", self.config.language.clone())],
+                &[("l", self.language())],
                 false,
                 None,
             )
@@ -469,7 +529,7 @@ impl AppleClient {
                     ("include", "tracks".to_string()),
                     ("limit[tracks]", "100".to_string()),
                     ("extend", "trackCount".to_string()),
-                    ("l", self.config.language.clone()),
+                    ("l", self.language()),
                 ],
                 false,
                 None,
@@ -499,7 +559,7 @@ impl AppleClient {
                     ("include[library-songs]", "catalog".to_string()),
                     ("limit[tracks]", "100".to_string()),
                     ("extend", "trackCount".to_string()),
-                    ("l", self.config.language.clone()),
+                    ("l", self.language()),
                 ],
                 true,
                 None,
@@ -729,6 +789,21 @@ impl AppleClient {
         .await
     }
 
+    /// Adds a whole catalog resource to the account's library: `kind` is
+    /// `albums` or `playlists`.
+    pub async fn add_library_collection(&self, kind: &str, id: &str) -> Result<()> {
+        let _: serde_json::Value = self
+            .request(
+                Method::POST,
+                "/v1/me/library",
+                &[(&format!("ids[{kind}]"), id.to_string())],
+                true,
+                None,
+            )
+            .await?;
+        Ok(())
+    }
+
     /// Rimuove un brano dalla libreria dell'account. È il comando usato dal
     /// web player ufficiale: per i brani custom l'id è quello resource `i.…`.
     pub async fn delete_library_song(&self, id: &str) -> Result<()> {
@@ -744,30 +819,36 @@ impl AppleClient {
         Ok(())
     }
 
-    /// Favourite / unfavourite a song.
+    /// Favourite / unfavourite a song. A favourite is a song rated
+    /// [`LOVE`](crate::track_actions::LOVE).
     pub async fn set_favourite(&self, song_id: &str, favourite: bool) -> Result<()> {
+        if favourite {
+            return self.rate_song(song_id, crate::track_actions::LOVE).await;
+        }
         let kind = if song_id.starts_with("i.") {
             "library-songs"
         } else {
             "songs"
         };
         let path = format!("/v1/me/ratings/{kind}/{song_id}");
-        let method = if favourite {
-            Method::PUT
-        } else {
-            Method::DELETE
-        };
-        let _: serde_json::Value = self.request(method, &path, &[], true, None).await?;
+        let removed = self
+            .request::<serde_json::Value>(Method::DELETE, &path, &[], true, None)
+            .await;
+        match removed {
+            // It had no rating: already what was asked for.
+            Err(AppleError::Rejected { status: 404, .. }) => {}
+            other => {
+                other?;
+            }
+        }
         Ok(())
     }
 
     /// Ratings for a batch of song ids. Apple does not expose a separate
     /// favourites listing: a positive rating is the favourite state.
     pub async fn song_ratings(&self, ids: &[String]) -> Result<serde_json::Value> {
-        let (catalog, library): (Vec<String>, Vec<String>) = ids
-            .iter()
-            .cloned()
-            .partition(|id| !id.starts_with("i."));
+        let (catalog, library): (Vec<String>, Vec<String>) =
+            ids.iter().cloned().partition(|id| !id.starts_with("i."));
         let mut data = Vec::new();
         if !catalog.is_empty() {
             let response: serde_json::Value = self
@@ -827,7 +908,7 @@ impl AppleClient {
                 Method::GET,
                 &format!("/v1/catalog/{sf}/songs/{song_id}/{kind}"),
                 // TTML is the default; the endpoint rejects an `ext` parameter.
-                &[("l", self.config.language.clone())],
+                &[("l", self.language())],
                 true,
                 None,
             )
@@ -1160,7 +1241,7 @@ mod tests {
 Content-Length: 0
 Connection: close
 
-"
+",
                 )
                 .await
                 .expect("response");
@@ -1185,9 +1266,15 @@ Connection: close
             .expect("activity");
         let request = server.await.expect("server task");
         assert!(request.starts_with("POST /play "));
-        assert!(request.to_ascii_lowercase().contains("authorization: bearer developer"));
-        assert!(request.to_ascii_lowercase().contains("media-user-token: user"));
-        assert!(request.to_ascii_lowercase().contains("content-type: application/json"));
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("authorization: bearer developer"));
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("media-user-token: user"));
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("content-type: application/json"));
         assert!(request.contains("\"event-type\":1"));
     }
 
@@ -1228,5 +1315,67 @@ Connection: close
 
         let request = server.await.expect("server task");
         assert!(request.starts_with("DELETE /v1/me/library/songs/i.custom "));
+    }
+
+    /// Sets or removes a favourite against a server that answers `status`, and
+    /// returns the request it got.
+    async fn favourite_request(id: &str, favourite: bool, status: &str) -> (String, Result<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server");
+        let address = listener.local_addr().expect("server address");
+        let answer = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("connection");
+            let mut request = String::new();
+            let mut buffer = [0u8; 4096];
+            // The body may come after the headers.
+            loop {
+                let read = socket.read(&mut buffer).await.expect("request");
+                request.push_str(&String::from_utf8_lossy(&buffer[..read]));
+                let whole = request.starts_with("DELETE") || request.ends_with('}');
+                if read == 0 || whole {
+                    break;
+                }
+            }
+            socket.write_all(answer.as_bytes()).await.expect("response");
+            request
+        });
+        let client = AppleClient::new(ClientConfig {
+            host: format!("http://{address}"),
+            timeout: std::time::Duration::from_secs(2),
+            ..ClientConfig::default()
+        })
+        .expect("client");
+        client.set_credentials(Credentials::new("developer"));
+        client.set_user_token("user");
+        let result = client.set_favourite(id, favourite).await;
+        (server.await.expect("server task"), result)
+    }
+
+    #[tokio::test]
+    async fn a_favourite_is_sent_with_its_rating() {
+        for (id, kind) in [("42", "songs"), ("i.own", "library-songs")] {
+            let (request, result) = favourite_request(id, true, "200 OK").await;
+            result.expect("favourite");
+            assert!(request.starts_with(&format!("PUT /v1/me/ratings/{kind}/{id} ")));
+            let body = request.split("\r\n\r\n").nth(1).expect("body");
+            let body: serde_json::Value = serde_json::from_str(body).expect("json");
+            assert_eq!(body["type"], "rating");
+            assert_eq!(body["attributes"]["value"], 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_song_that_was_no_favourite_can_be_removed() {
+        for status in ["204 No Content", "404 Not Found"] {
+            let (request, result) = favourite_request("42", false, status).await;
+            result.expect(status);
+            assert!(request.starts_with("DELETE /v1/me/ratings/songs/42 "));
+        }
+        let (_, refused) = favourite_request("42", false, "403 Forbidden").await;
+        assert!(refused.is_err());
     }
 }

@@ -4,6 +4,7 @@
 //! Apple's server is the reference. A save sends only what the user changed, so
 //! a value the window could not read is never overwritten with an empty one.
 
+use crate::lang::{fill, tr};
 use am_catalog::Catalog;
 use am_cloudsync::daap::TrackMetadataEdit;
 use am_cloudsync::track_assets::TrackAssets;
@@ -121,7 +122,7 @@ fn number(label: &str, value: &str) -> Result<u16, String> {
     }
     value
         .parse()
-        .map_err(|_| format!("{label}: scrivi un numero intero tra 0 e 65535"))
+        .map_err(|_| fill("{0}: scrivi un numero intero tra 0 e 65535", &[&label]))
 }
 
 fn time_ms(label: &str, on: bool, value: &str) -> Result<u32, String> {
@@ -132,12 +133,12 @@ fn time_ms(label: &str, on: bool, value: &str) -> Result<u32, String> {
         .ok()
         .and_then(|seconds| seconds.checked_mul(1000))
         .and_then(|ms| u32::try_from(ms).ok())
-        .ok_or_else(|| format!("{label}: usa il formato m:ss (o i secondi)"))
+        .ok_or_else(|| fill("{0}: usa il formato m:ss (o i secondi)", &[&label]))
 }
 
 impl TrackProps {
     /// The synced values as the window shows them; everything else is default.
-    fn from_tags(tags: &TrackTags) -> Self {
+    pub(crate) fn from_tags(tags: &TrackTags) -> Self {
         let preset = equalizer_preset(&tags.equalizer).unwrap_or("");
         Self {
             title: tags.title.clone(),
@@ -175,6 +176,20 @@ impl TrackProps {
             sort_artist: tags.sort_artist.clone(),
             sort_album_artist: tags.sort_album_artist.clone(),
             sort_composer: tags.sort_composer.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// The values a list shows of a track whose tags are not known.
+    pub(crate) fn of_track(track: &am_core::Track) -> Self {
+        let number = |value: Option<u32>| value.map(|n| n.to_string()).unwrap_or_default();
+        Self {
+            title: track.title.clone(),
+            artist: track.artist.clone(),
+            album: track.album.clone(),
+            genre: track.info.genre.clone().unwrap_or_default(),
+            track_number: number(track.track_number),
+            disc_number: number(track.disc_number),
             ..Self::default()
         }
     }
@@ -259,7 +274,7 @@ impl TrackProps {
             sort_composer => sort_composer,
         );
         macro_rules! numbers {
-            ($($label:literal, $field:ident => $tag:ident),+ $(,)?) => {
+            ($($label:expr, $field:ident => $tag:ident),+ $(,)?) => {
                 $(let value = number($label, &self.$field)?;
                 if value != number($label, &shown.$field)? {
                     edit.$tag = Some(value.into());
@@ -267,22 +282,22 @@ impl TrackProps {
             };
         }
         numbers!(
-            "Anno", year => year,
-            "Numero traccia", track_number => track_number,
-            "Totale tracce", track_total => track_count,
-            "Numero disco", disc_number => disc_number,
-            "Totale dischi", disc_total => disc_count,
+            tr("Anno"), year => year,
+            tr("Numero traccia"), track_number => track_number,
+            tr("Totale tracce"), track_total => track_count,
+            tr("Numero disco"), disc_number => disc_number,
+            tr("Totale dischi"), disc_total => disc_count,
             "BPM", bpm => bpm,
         );
         if self.rating != shown.rating {
             edit.rating = Some(u16::from(self.rating.min(5)) * 20);
         }
-        let start = time_ms("Inizio", self.start_on, &self.start)?;
-        if start != time_ms("Inizio", shown.start_on, &shown.start)? {
+        let start = time_ms(tr("Inizio"), self.start_on, &self.start)?;
+        if start != time_ms(tr("Inizio"), shown.start_on, &shown.start)? {
             edit.start_ms = Some(start);
         }
-        let stop = time_ms("Fine", self.stop_on, &self.stop)?;
-        if stop != time_ms("Fine", shown.stop_on, &shown.stop)? {
+        let stop = time_ms(tr("Fine"), self.stop_on, &self.stop)?;
+        if stop != time_ms(tr("Fine"), shown.stop_on, &shown.stop)? {
             edit.stop_ms = Some(stop);
         }
         let volume = self.volume_adjust.round().clamp(-100.0, 100.0) as i8;
@@ -318,7 +333,7 @@ pub(crate) async fn read(catalog: &Catalog, data_dir: &Path, track_id: &str) -> 
         Ok(Ok(Some(tags))) => CloudState::Ready(Box::new(tags)),
         Ok(Ok(None)) => CloudState::NotInLibrary,
         Ok(Err(error)) => CloudState::Unavailable(error.to_string()),
-        Err(_) => CloudState::Unavailable("il server Apple non risponde".into()),
+        Err(_) => CloudState::Unavailable(tr("il server Apple non risponde").into()),
     }
 }
 
@@ -342,13 +357,13 @@ pub(crate) async fn adopt(
 fn read_image(path: &str) -> Result<Vec<u8>, String> {
     let path = path.trim();
     let path = path.strip_prefix("file:").unwrap_or(path).trim_matches('"');
-    let bytes = std::fs::read(path).map_err(|e| format!("Copertina non leggibile: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| fill("Copertina non leggibile: {0}", &[&e]))?;
     let known = bytes.starts_with(&[0xff, 0xd8, 0xff]) || bytes.starts_with(b"\x89PNG\r\n");
     if !known {
-        return Err("Copertina: scegli un'immagine JPEG o PNG".into());
+        return Err(tr("Copertina: scegli un'immagine JPEG o PNG").into());
     }
     if bytes.len() > MAX_IMAGE_BYTES {
-        return Err("Copertina: l'immagine supera i 10 MB".into());
+        return Err(tr("Copertina: l'immagine supera i 10 MB").into());
     }
     Ok(bytes)
 }
@@ -359,13 +374,32 @@ pub(crate) fn check(props: &TrackProps, cloud: &CloudState) -> Result<(), String
     if let CloudState::Ready(tags) = cloud {
         let edit = props.cloud_edit(tags)?;
         if edit.title.is_some_and(|title| title.trim().is_empty()) {
-            return Err("Titolo: non può essere vuoto".into());
+            return Err(tr("Titolo: non può essere vuoto").into());
         }
         if !props.artwork_path.trim().is_empty() {
             read_image(&props.artwork_path)?;
         }
     }
     Ok(())
+}
+
+/// A save that did not go through, and which parts the account has refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveError {
+    pub reason: String,
+    pub tags: bool,
+    pub artwork: bool,
+}
+
+/// Nothing was saved at all.
+impl From<String> for SaveError {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            tags: true,
+            artwork: true,
+        }
+    }
 }
 
 async fn store(catalog: &Catalog, track_id: &str, props: &TrackProps) -> Result<(), String> {
@@ -377,6 +411,49 @@ async fn store(catalog: &Catalog, track_id: &str, props: &TrackProps) -> Result<
         .map_err(|e| e.to_string())
 }
 
+/// Writes the values of a file of this computer in the library, where the
+/// lists read them. The audio file itself is not touched.
+async fn save_file(
+    catalog: &Catalog,
+    data_dir: &Path,
+    track_id: &str,
+    props: &mut TrackProps,
+) -> Result<(), String> {
+    let row = am_catalog::local_row(track_id).ok_or(tr("brano non trovato"))?;
+    let audio = catalog.local_path(row).await.map_err(|e| e.to_string())?;
+    let key = audio.display().to_string();
+    let db = catalog.db();
+    let info = db.custom_info(&key).await.map_err(|e| e.to_string())?;
+    let current = info.and_then(|info| info.cover).unwrap_or_default();
+    let chosen = props.artwork_path.trim();
+    let chosen = chosen
+        .strip_prefix("file:")
+        .unwrap_or(chosen)
+        .trim_matches('"');
+    let number = |value: &str| value.trim().parse().ok();
+    let form = am_local::CustomTrack {
+        cover: (!chosen.is_empty() && chosen != current).then(|| chosen.into()),
+        title: props.title.clone(),
+        artist: props.artist.clone(),
+        album: props.album.clone(),
+        album_artist: props.album_artist.clone(),
+        composer: props.composer.clone(),
+        genre: props.genre.clone(),
+        comment: props.comment.clone(),
+        year: number(&props.year),
+        track_number: number(&props.track_number),
+        disc_number: number(&props.disc_number),
+        audio,
+    };
+    am_local::save_custom(db, &data_dir.join("covers"), &form)
+        .await
+        .map_err(|e| e.to_string())?;
+    // The library keeps its own copy of the cover.
+    let info = db.custom_info(&key).await.map_err(|e| e.to_string())?;
+    props.artwork_path = info.and_then(|info| info.cover).unwrap_or_default();
+    Ok(())
+}
+
 /// Stores the document here, then sends the edits to the account. An edit the
 /// account did not take stays pending for the next time the window is opened.
 /// The answer is the text to show.
@@ -386,39 +463,56 @@ pub(crate) async fn save(
     track_id: &str,
     mut props: TrackProps,
     cloud: &CloudState,
-) -> Result<String, String> {
+) -> Result<String, SaveError> {
     check(&props, cloud)?;
     let CloudState::Ready(tags) = cloud else {
         store(catalog, track_id, &props).await?;
+        if *cloud == CloudState::ThisComputer {
+            save_file(catalog, data_dir, track_id, &mut props).await?;
+            store(catalog, track_id, &props).await?;
+        }
         return Ok(match cloud {
             CloudState::Unavailable(_) => {
-                "Proprietà salvate solo su questo computer: libreria Apple non raggiungibile"
+                tr("Proprietà salvate solo su questo computer: libreria Apple non raggiungibile")
             }
-            _ => "Proprietà salvate su questo computer",
+            _ => tr("Modifiche salvate su questo computer"),
         }
         .into());
     };
     let edit = props.cloud_edit(tags)?;
-    let new_lyrics = props.lyrics.trim() != tags.lyrics.trim();
+    // An error here only concerns the lyrics: the rest is still sent.
+    let lyrics = if props.lyrics.trim() == tags.lyrics.trim() {
+        Ok(None)
+    } else {
+        apple_has_lyrics(catalog, track_id, tags)
+            .await
+            .map(|apple| lyrics_to_send(&props.lyrics, &tags.lyrics, apple))
+    };
     let new_artwork = !props.artwork_path.trim().is_empty() || props.artwork_reset;
     // Stored first: closing the app during the upload must not lose the form.
     props.cloud_base = Some(Box::new(TrackProps::from_tags(tags)));
     store(catalog, track_id, &props).await?;
-    if edit.is_empty() && !new_lyrics && !new_artwork {
-        return Ok("Proprietà salvate".into());
+    if edit.is_empty() && lyrics == Ok(None) && !new_artwork {
+        return Ok(if props.lyrics.trim() == tags.lyrics.trim() {
+            tr("Proprietà salvate")
+        } else {
+            tr("Testo salvato su questo computer")
+        }
+        .into());
     }
 
     // The parts are independent: what one could not send stays pending without
     // stopping the others.
     let mut now = tags.as_ref().clone();
     let mut errors = Vec::new();
+    let (mut tags_refused, mut artwork_refused) = (false, false);
     if !edit.is_empty() {
         let sent = tokio::time::timeout(
             WRITE_TIMEOUT,
             catalog.write_cloud_track_tags(data_dir, edit),
         )
         .await
-        .map_err(|_| "il server Apple non risponde".to_string())
+        .map_err(|_| tr("il server Apple non risponde").to_string())
         .and_then(|result| result.map_err(|e| e.to_string()));
         match sent {
             Ok(saved) => {
@@ -427,31 +521,69 @@ pub(crate) async fn save(
                     ..saved
                 }
             }
-            Err(error) => errors.push(error),
+            Err(error) => {
+                tags_refused = true;
+                errors.push(error);
+            }
         }
     }
-    if new_lyrics {
-        match send_lyrics(catalog, data_dir, tags.cloud_id, &props.lyrics).await {
-            Ok(()) => now.lyrics = props.lyrics.clone(),
-            Err(error) => errors.push(format!("testo: {error}")),
-        }
+    match lyrics {
+        Ok(None) => {}
+        Ok(Some(text)) => match send_lyrics(catalog, data_dir, tags.cloud_id, &text).await {
+            Ok(()) => now.lyrics = text,
+            Err(error) => errors.push(fill("testo: {0}", &[&error])),
+        },
+        Err(error) => errors.push(fill("testo: {0}", &[&error])),
     }
     if new_artwork {
         match send_artwork(catalog, data_dir, tags, &props).await {
             Ok(()) => props.artwork_path.clear(),
-            Err(error) => errors.push(format!("copertina: {error}")),
+            Err(error) => {
+                artwork_refused = true;
+                errors.push(fill("copertina: {0}", &[&error]));
+            }
         }
     }
     props.cloud_base = Some(Box::new(TrackProps::from_tags(&now)));
     store(catalog, track_id, &props).await?;
     if errors.is_empty() {
-        return Ok("Proprietà sincronizzate con la tua libreria Apple".into());
+        return Ok(tr("Proprietà sincronizzate con la tua libreria Apple").into());
     }
-    Err(format!(
-        "Proprietà non sincronizzate del tutto: {}. Le modifiche sono salvate su questo \
-         computer: riapri la finestra e premi Salva per riprovare.",
-        errors.join("; ")
-    ))
+    Err(SaveError {
+        reason: fill(
+            "Proprietà non sincronizzate del tutto: {0}. Le modifiche sono salvate su questo computer: riapri la finestra e premi Salva per riprovare.", &[
+            &errors.join("; ")
+        ]),
+        tags: tags_refused,
+        artwork: artwork_refused,
+    })
+}
+
+/// Whether Apple Music has its own lyrics for a song of the library.
+async fn apple_has_lyrics(
+    catalog: &Catalog,
+    track_id: &str,
+    tags: &TrackTags,
+) -> Result<bool, String> {
+    let id = tags
+        .catalog_id
+        .map_or_else(|| track_id.to_string(), |id| id.to_string());
+    match tokio::time::timeout(READ_TIMEOUT, catalog.lyrics(&id)).await {
+        Ok(Ok(lines)) => Ok(!lines.is_empty()),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(_) => Err(tr("il server Apple non risponde").into()),
+    }
+}
+
+/// The lyrics the account must have, or `None` when it already has them.
+///
+/// The other devices show the user's lyrics still, even when they carry the
+/// times: over Apple's they would take the animation away. So a correction of
+/// Apple's stays on this computer, where [`TrackProps::merge_tags`] keeps it as
+/// an edit the account does not have.
+fn lyrics_to_send(own: &str, account: &str, apple_has: bool) -> Option<String> {
+    let wanted = if apple_has { "" } else { own };
+    (wanted.trim() != account.trim()).then(|| wanted.to_string())
 }
 
 async fn send_lyrics(
@@ -485,7 +617,7 @@ async fn send_artwork(
     let image = if props.artwork_path.trim().is_empty() {
         let id = tags
             .catalog_id
-            .ok_or("il brano non è nel catalogo Apple Music")?;
+            .ok_or(tr("il brano non è nel catalogo Apple Music"))?;
         catalog
             .catalog_artwork(id)
             .await
@@ -665,6 +797,30 @@ mod tests {
     }
 
     #[test]
+    fn a_correction_of_apples_lyrics_stays_on_this_computer() {
+        // Only the songs without lyrics take the user's to the account.
+        assert_eq!(lyrics_to_send("mio", "", false), Some("mio".into()));
+        assert_eq!(lyrics_to_send("", "mio", false), Some(String::new()));
+        assert_eq!(lyrics_to_send("corretto", "", true), None);
+        // One sent in the past gives way to Apple's.
+        assert_eq!(
+            lyrics_to_send("nuovo", "corretto", true),
+            Some(String::new())
+        );
+        // Kept here, it is still there each time the account is read.
+        let account = TrackTags::default();
+        let mut props = TrackProps {
+            lyrics: "corretto".into(),
+            cloud_base: Some(Box::new(TrackProps::from_tags(&account))),
+            ..Default::default()
+        };
+        for _ in 0..2 {
+            props.merge_tags(&account);
+            assert_eq!(props.lyrics, "corretto");
+        }
+    }
+
+    #[test]
     fn lyrics_follow_the_same_rules_as_the_tags() {
         let written = TrackTags {
             lyrics: "dal telefono".into(),
@@ -713,5 +869,88 @@ mod tests {
         for (label, native) in EQUALIZERS.iter().skip(1) {
             assert!(!equalizer_tag(native).is_empty(), "{label}");
         }
+    }
+
+    /// One second of silence in a WAV file.
+    fn wav() -> Vec<u8> {
+        let data = 8_000_u32 * 2;
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend((36 + data).to_le_bytes());
+        bytes.extend(b"WAVEfmt ");
+        bytes.extend(16_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(8_000_u32.to_le_bytes());
+        bytes.extend(16_000_u32.to_le_bytes());
+        bytes.extend(2_u16.to_le_bytes());
+        bytes.extend(16_u16.to_le_bytes());
+        bytes.extend(b"data");
+        bytes.extend(data.to_le_bytes());
+        bytes.resize(bytes.len() + data as usize, 0);
+        bytes
+    }
+
+    #[tokio::test]
+    async fn the_changes_of_a_file_are_in_the_library_after_a_restart() {
+        let dir = std::env::temp_dir().join(format!("am-ui-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("folder");
+        let audio = dir.join("song.wav");
+        std::fs::write(&audio, wav()).expect("wav");
+        let picture = dir.join("cover.png");
+        image::RgbImage::new(4, 4).save(&picture).expect("cover");
+        let services = crate::glass::preview_tests::services().await;
+        let form = am_local::CustomTrack {
+            audio: audio.clone(),
+            title: "Prima".into(),
+            ..Default::default()
+        };
+        let db = services.catalog.db();
+        let row = am_local::save_custom(db, &dir, &form).await.expect("add");
+        let id = format!("local:{row}");
+        let props = TrackProps {
+            title: "Dopo".into(),
+            artist: "Artista".into(),
+            year: "1999".into(),
+            artwork_path: picture.display().to_string(),
+            ..Default::default()
+        };
+        let cloud = CloudState::ThisComputer;
+        save(&services.catalog, &dir, &id, props, &cloud)
+            .await
+            .expect("save");
+
+        // Read as the lists do, without anything kept by this session.
+        let tracks = services.catalog.local_tracks().await.expect("tracks");
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(
+            (tracks[0].id.0.as_str(), tracks[0].title.as_str()),
+            (id.as_str(), "Dopo")
+        );
+        assert_eq!(tracks[0].artist, "Artista");
+        let shown = tracks[0]
+            .artwork
+            .as_ref()
+            .expect("cover")
+            .url_template
+            .clone();
+        let copy = shown.strip_prefix("file:").expect("a file").to_string();
+        assert_ne!(copy, picture.display().to_string());
+        // Saving again without choosing another cover keeps that one.
+        let json = db.track_props(&id).await.expect("read").expect("stored");
+        let mut props: TrackProps = serde_json::from_str(&json).expect("json");
+        assert_eq!(props.artwork_path, copy);
+        props.title = "Ancora".into();
+        save(&services.catalog, &dir, &id, props, &cloud)
+            .await
+            .expect("save");
+        let tracks = services.catalog.local_tracks().await.expect("tracks");
+        assert_eq!(tracks[0].title, "Ancora");
+        assert_eq!(
+            tracks[0].artwork.as_ref().expect("cover").url_template,
+            shown
+        );
+        assert!(std::path::Path::new(&copy).is_file());
+        services.engine.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

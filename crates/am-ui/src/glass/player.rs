@@ -1,5 +1,7 @@
 //! The Liquid Glass player bar anchored to the bottom of the window.
 
+use crate::lang::tr;
+use rust_glass::geometry::lerp;
 use rust_glass::prelude::*;
 
 use super::{icons, marquee, GlassApp};
@@ -13,6 +15,24 @@ const CONTROL: f32 = 32.0;
 /// Rounding of the bar, a soft rectangle rather than a capsule.
 const BAR_RADIUS: f32 = 16.0;
 
+/// "IN DIRETTA" on a line that has no end, in place of the timeline.
+fn on_air(ui: &mut Ui, area: Rect) {
+    let color = ui.surface.secondary_color();
+    let style = TextStyle::new(10.0).weight(Weight::Semibold);
+    let layout = ui.layout_text(tr("IN DIRETTA"), &style);
+    let middle = area.center();
+    let half = layout.size.x * 0.5 + 8.0;
+    let at = vec2(
+        middle.x - layout.size.x * 0.5,
+        middle.y - layout.size.y * 0.5,
+    );
+    ui.painter().text(at, &layout, color);
+    for (from, to) in [(area.min.x, middle.x - half), (middle.x + half, area.max.x)] {
+        let line = rect(from, middle.y - 1.5, (to - from).max(0.0), 3.0);
+        ui.painter().fill(line, Corner::Capsule, color.alpha(0.25));
+    }
+}
+
 impl GlassApp {
     pub(super) fn draw_player(&mut self, ctx: &mut Context, app: &App, metrics: Metrics) {
         let area = rect(
@@ -21,16 +41,21 @@ impl GlassApp {
             metrics.player_width,
             metrics.player_height,
         );
+        // The lyrics page is dark in either theme and has its own light, which
+        // fades towards the bottom: there the glass only shows what is behind.
+        let on_lyrics = matches!(app.screen, Lyrics);
+        let tuning = Tuning::new(0.5, 1.0);
+        let clear = ctx.animate_bool(Id::new("player-over-lyrics"), on_lyrics, tuning);
         Panel::new("glass-mini-player", area)
             .corner(Corner::Radius(BAR_RADIUS))
-            .material(bar_material(app.dark))
+            .material(bar_material(app.dark, clear))
             .padding(if metrics.compact { 8.0 } else { 10.0 })
             .adaptive()
             .show(ctx, |ui| {
                 let control_height = ui.ctx.theme.control_height;
                 ui.ctx.theme.control_height = CONTROL;
                 ui.spacing = 4.0;
-                self.song_wash(ui, app, area);
+                self.cover_wash(ui, app, area, 1.0 - clear);
                 let inner = ui.available();
                 if inner.width() >= 600.0 {
                     self.player_wide(ui, app, inner);
@@ -41,23 +66,23 @@ impl GlassApp {
             });
     }
 
-    /// The blurred cover of the song across the bar, so that it carries the
-    /// colors of the song as they run over the artwork.
-    fn song_wash(&mut self, ui: &mut Ui, app: &App, area: Rect) {
-        let artwork = app.now.as_ref().and_then(|track| track.artwork.as_ref());
-        let backdrop = artwork.and_then(|artwork| self.cover(artwork)?.backdrop);
-        let Some(backdrop) = backdrop else {
+    /// The blurred cover the window takes its colors from, across the bar, so
+    /// that it carries those colors as they run over the artwork.
+    fn cover_wash(&self, ui: &mut Ui, app: &App, area: Rect, amount: f32) {
+        let opacity = amount * crate::song_tone::strength() * if app.dark { 0.42 } else { 0.28 };
+        if opacity <= 0.003 {
             return;
-        };
-        let opacity = crate::song_tone::strength() * if app.dark { 0.42 } else { 0.28 };
-        // A band across the middle of the cover, as wide as the bar is.
-        ui.painter().image(
-            area,
-            Corner::Radius(BAR_RADIUS),
-            backdrop,
-            rect(0.0, 0.35, 1.0, 0.3),
-            Color::white(opacity),
-        );
+        }
+        for (backdrop, share) in self.leading_backdrops() {
+            // A band across the middle of the cover, as wide as the bar is.
+            ui.painter().image(
+                area,
+                Corner::Radius(BAR_RADIUS),
+                backdrop,
+                rect(0.0, 0.35, 1.0, 0.3),
+                Color::white((opacity * share).clamp(0.0, 1.0)),
+            );
+        }
     }
 
     fn player_wide(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
@@ -88,7 +113,7 @@ impl GlassApp {
             } else {
                 self.volume_button(ui, app);
             }
-            if glyph_button(ui, Icon::Layers, 17.0, "Coda") {
+            if glyph_button(ui, Icon::Layers, 17.0, tr("Coda")) {
                 self.send(Message::Navigate(Screen::Queue));
             }
             self.lyrics_button(ui, app);
@@ -168,14 +193,22 @@ impl GlassApp {
             (inner.width() - 40.0).max(0.0),
             2.0,
         );
+        if app.on_air() {
+            return;
+        }
         let duration = app.duration_ms().unwrap_or(1).max(1) as f32;
         widgets::playback_progress(ui, progress, app.position_ms() as f32 / duration, app.dark);
     }
 
     fn player_art(&mut self, ui: &mut Ui, app: &App, area: Rect) {
         let artwork = app.now.as_ref().and_then(|track| track.artwork.as_ref());
-        let image = self.artwork(artwork);
-        widgets::cover(ui, area, image, 8.0, app.dark);
+        let still = self.artwork(artwork);
+        let moving = app
+            .now
+            .as_ref()
+            .and_then(motion_key)
+            .and_then(|key| self.motion_cover(ui.ctx, &key, area.width()));
+        widgets::cover(ui, area, moving.or(still), 8.0, app.dark);
         self.cover_arrow(ui, app, area);
     }
 
@@ -186,7 +219,14 @@ impl GlassApp {
         self.credits_line(ui, app, "player-compact-credits", credits, 13.0, false);
     }
 
-    fn title_line(&mut self, ui: &mut Ui, app: &App, area: Rect, size: f32, centred: bool) {
+    pub(super) fn title_line(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        area: Rect,
+        size: f32,
+        centred: bool,
+    ) {
         let title = app
             .now
             .as_ref()
@@ -216,25 +256,32 @@ impl GlassApp {
         let style = TextStyle::new(size);
         let color = ui.surface.secondary_color();
         let Some(track) = app.now.as_ref() else {
-            let segments = [marquee::Segment::plain("Scegli un brano per iniziare")];
+            let segments = [marquee::Segment::plain(tr("Scegli un brano per iniziare"))];
             marquee::line(ui, key, area, &segments, &style, color, centred);
             return;
         };
-        let links = app.links_for(track);
-        if links.is_none() && self.links_requested.as_deref() != Some(track.id.0.as_str()) {
-            self.links_requested = Some(track.id.0.clone());
-            self.send(Message::LoadTrackLinks(track.id.0.clone()));
+        if app.is_mixing() {
+            mixing(ui, area, size, centred, app.mix_bpm());
+            return;
         }
+        let links = app.links_for(track);
+        self.request_links(app, track);
 
         // Until the catalog answers, the artist string is a single name.
         let artists: Vec<(String, Option<String>)> = match links {
-            Some(links) if !links.artists.is_empty() => links
+            Some(links) if !links.artists.is_empty() && !app.artist_rewritten(track) => links
                 .artists
                 .iter()
                 .map(|(id, name)| (name.clone(), Some(id.clone())))
                 .collect(),
             _ => vec![(track.artist.clone(), None)],
         };
+        if app.on_radio() {
+            // What the show is about, which leads to no artist.
+            let segments = [marquee::Segment::plain(&track.artist)];
+            marquee::line(ui, key, area, &segments, &style, color, centred);
+            return;
+        }
         let mut segments = Vec::new();
         let mut targets = Vec::new();
         for (index, (name, id)) in artists.into_iter().enumerate() {
@@ -271,7 +318,8 @@ impl GlassApp {
     }
 
     fn favourite_button(&mut self, ui: &mut Ui, app: &App, area: Rect) {
-        let track = app.now.as_ref();
+        // The radio is not a song to keep.
+        let track = app.now.as_ref().filter(|_| !app.on_radio());
         let favourite = track.is_some_and(|track| app.favourite_ids.contains(&track.id.0));
         let id = ui.make_id("player-favourite");
         let response = ui.interact(id, area, Sense::Click);
@@ -279,9 +327,9 @@ impl GlassApp {
         ui.ctx.access_label(
             response.id,
             if favourite {
-                "Rimuovi dai preferiti"
+                tr("Rimuovi dai preferiti")
             } else {
-                "Aggiungi ai preferiti"
+                tr("Aggiungi ai preferiti")
             },
         );
         let color = if favourite {
@@ -303,7 +351,7 @@ impl GlassApp {
     /// Opens the lyrics of the current song.
     fn lyrics_button(&mut self, ui: &mut Ui, app: &App) {
         let enabled = app.lyrics_available();
-        if icon_button(ui, &icons::LYRICS, "Testo", enabled) {
+        if icon_button(ui, &icons::LYRICS, tr("Testo"), enabled) {
             if let Some(track) = app.now.as_ref() {
                 if app.screen != Lyrics {
                     self.send(Message::Navigate(Screen::Lyrics));
@@ -318,28 +366,28 @@ impl GlassApp {
 
     pub(super) fn transport_buttons(&mut self, ui: &mut Ui, app: &App, previous: bool) {
         let enabled = app.now.is_some();
-        if previous && icon_button(ui, &icons::PREVIOUS, "Precedente", enabled) {
+        if previous && icon_button(ui, &icons::PREVIOUS, tr("Precedente"), enabled) {
             self.send(Message::Previous);
         }
         let playing = app.transport == am_audio::Transport::Playing;
         let (icon, name) = if playing {
-            (&icons::PAUSE, "Pausa")
+            (&icons::PAUSE, tr("Pausa"))
         } else {
-            (&icons::PLAY, "Riproduci")
+            (&icons::PLAY, tr("Riproduci"))
         };
         if icon_button(ui, icon, name, enabled) {
             self.send(Message::TogglePlay);
         }
-        if icon_button(ui, &icons::NEXT, "Successivo", enabled) {
+        if icon_button(ui, &icons::NEXT, tr("Successivo"), enabled) {
             self.send(Message::Next);
         }
     }
 
     pub(super) fn shuffle_button(&mut self, ui: &mut Ui, app: &App) {
         let label = if app.shuffle {
-            "Casuale attivo"
+            tr("Casuale attivo")
         } else {
-            "Casuale"
+            tr("Casuale")
         };
         let (area, color, clicked) = mode_button(ui, "mode-shuffle", label, app.shuffle);
         icons::SHUFFLE.draw(ui, area.center(), color);
@@ -365,6 +413,11 @@ impl GlassApp {
     /// Elapsed time, a thin scrubber and the total duration.
     pub(super) fn timeline(&mut self, ui: &mut Ui, app: &App, area: Rect) {
         const TIME: f32 = 36.0;
+        if app.on_air() {
+            self.seeking = false;
+            on_air(ui, area);
+            return;
+        }
         let duration = app.duration_ms().unwrap_or(1).max(1) as f32;
         let secondary = ui.surface.secondary_color();
         let elapsed = am_platform::format_duration(app.now.as_ref().map(|_| app.position_ms()));
@@ -384,9 +437,16 @@ impl GlassApp {
             area.height(),
         );
         let fraction = app.position_ms() as f32 / duration;
-        let (held, value) = thin_bar(ui, "player-scrubber", bar, fraction, "Posizione");
+        let (held, value) = thin_bar(ui, "player-scrubber", bar, fraction, tr("Posizione"));
         if app.now.is_none() {
             return;
+        }
+        if let Some(begins) = app.mix_begins() {
+            // Where AutoMix is going to pass to the next song.
+            let at = bar.min.x + bar.width() * (begins as f32 / duration).min(1.0);
+            let mark = Rect::from_center_size(vec2(at, bar.center().y), vec2(3.0, 9.0));
+            let color = crate::song_tone::accent(colors::SYSTEM_BLUE);
+            ui.painter().fill(mark, Corner::Capsule, color);
         }
         if let Some(value) = value {
             self.seeking = true;
@@ -400,9 +460,10 @@ impl GlassApp {
     pub(super) fn volume_bar(&mut self, ui: &mut Ui, app: &App, width: f32) {
         let icon = ui.allocate(vec2(20.0, CONTROL));
         let color = ui.surface.secondary_color();
-        ui.painter().icon(icon.center(), 16.0, Icon::Volume, color);
+        let playing = app.transport == am_audio::Transport::Playing;
+        widgets::speaker(ui, icon.center(), 16.0, playing, app.volume, color);
         let area = ui.allocate(vec2(width, CONTROL));
-        let (_, value) = thin_bar(ui, "player-volume-bar", area, app.volume, "Volume");
+        let (_, value) = thin_bar(ui, "player-volume-bar", area, app.volume, tr("Volume"));
         if let Some(volume) = value.filter(|volume| (volume - app.volume).abs() > 0.001) {
             self.send(Message::SetVolume(volume));
         }
@@ -421,7 +482,8 @@ impl GlassApp {
     /// A speaker button that opens the volume slider in a glass popup.
     fn volume_button(&mut self, ui: &mut Ui, app: &App) {
         let id = Id::new("player-volume");
-        let response = widgets::plain_icon(ui, Icon::Volume);
+        let playing = app.transport == am_audio::Transport::Playing;
+        let response = widgets::speaker_button(ui, playing, app.volume);
         if response.clicked() {
             ui.ctx.toggle_popup(id);
         }
@@ -429,6 +491,52 @@ impl GlassApp {
             self.volume_bar(ui, app, 130.0);
         });
     }
+}
+
+/// Two circles that pass through each other, as long as two songs are mixed.
+fn mixing(ui: &mut Ui, area: Rect, size: f32, centred: bool, bpm: Option<u32>) {
+    let color = crate::song_tone::accent(colors::SYSTEM_BLUE);
+    let text = match bpm {
+        Some(bpm) => format!("{} · {bpm} BPM", tr("In mix")),
+        None => tr("In mix").to_owned(),
+    };
+    let layout = ui.layout_text(&text, &TextStyle::new(size).weight(Weight::Semibold));
+    let radius = size * 0.42;
+    let mark = radius * 4.0 + 8.0;
+    let wide = mark + layout.size.x;
+    let left = if centred {
+        area.center().x - wide * 0.5
+    } else {
+        area.min.x
+    };
+    let middle = area.center().y;
+    let turn = (ui.ctx.time as f32 * std::f32::consts::TAU / 2.4).sin();
+    let center = left + radius * 2.0;
+    for (side, alpha) in [(turn, 0.95), (-turn, 0.45)] {
+        let at = vec2(center + side * radius, middle);
+        let place = rect(at.x - radius, at.y - radius, radius * 2.0, radius * 2.0);
+        ui.painter()
+            .fill(place, Corner::Capsule, color.alpha(alpha));
+    }
+    let top = middle - layout.size.y * 0.5;
+    ui.painter().text(vec2(left + mark, top), &layout, color);
+    ui.ctx.request_repaint();
+}
+
+/// Where the animated cover of a song is asked for. By its album when that is
+/// known, so the next song of the same album goes on without starting again.
+pub(super) fn motion_key(track: &am_core::Track) -> Option<String> {
+    // A picture chosen by the user is not covered by Apple's animation.
+    let chosen = |art: &am_core::Artwork| art.url_template.starts_with("file:");
+    if track.artwork.as_ref().is_some_and(chosen) {
+        return None;
+    }
+    let catalog = |id: &str| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
+    let album = track.album_id.as_ref().map(|id| id.0.as_str());
+    if let Some(album) = album.filter(|id| catalog(id)) {
+        return Some(format!("albums/{album}"));
+    }
+    catalog(&track.id.0).then(|| format!("songs/{}", track.id.0))
 }
 
 /// The clickable area of a play mode button, with the color of its drawing and
@@ -486,12 +594,17 @@ fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Color, bool) {
     (area, color, enabled && response.clicked)
 }
 
-/// The glass of the bar, tinted with the color of the song.
-fn bar_material(dark: bool) -> Material {
+/// The glass of the bar, tinted with the color of the song. As `clear` grows
+/// it gives way to a faint dark glass that keeps the light of the page.
+fn bar_material(dark: bool, clear: f32) -> Material {
     let mut material = theme::regular(dark);
     material.tint = material
         .tint
-        .map(|tint| crate::song_tone::glass(tint, dark));
+        .map(|tint| crate::song_tone::glass(tint, dark).lerp(Color::black(0.1), clear));
+    let range = |from: (f32, f32)| (lerp(from.0, 0.03, clear), lerp(from.1, 0.85, clear));
+    material.light_range = range(material.light_range);
+    material.dark_range = range(material.dark_range);
+    material.saturation = lerp(material.saturation, 1.3, clear);
     material
 }
 
@@ -537,4 +650,40 @@ fn thin_bar(ui: &mut Ui, key: &str, area: Rect, fraction: f32, name: &str) -> (b
         ui.painter().fill(knob, Corner::Capsule, ink);
     }
     (response.held, value)
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::motion_key;
+    use am_core::{Id, Track};
+
+    fn track(id: &str) -> Track {
+        Track {
+            id: am_core::Id::new(id),
+            title: id.into(),
+            artist: "a".into(),
+            album: "b".into(),
+            album_id: None,
+            artist_id: None,
+            artwork: None,
+            duration_ms: Some(1),
+            disc_number: None,
+            track_number: None,
+            qualities: Vec::new(),
+            has_lyrics: false,
+            is_favourite: false,
+            info: Default::default(),
+        }
+    }
+
+    #[test]
+    fn a_song_moves_with_its_album_when_that_is_known() {
+        let mut track = track("42");
+        track.album_id = Some(Id("7".into()));
+        assert_eq!(motion_key(&track).as_deref(), Some("albums/7"));
+        track.album_id = Some(Id("l.abc".into()));
+        assert_eq!(motion_key(&track).as_deref(), Some("songs/42"));
+        track.id = Id("local:3".into());
+        assert_eq!(motion_key(&track), None);
+    }
 }

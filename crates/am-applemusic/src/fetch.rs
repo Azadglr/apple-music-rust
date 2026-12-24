@@ -23,7 +23,7 @@ use std::path::Path;
 use tokio::io::AsyncWriteExt;
 use url::Url;
 
-use am_core::SourceQuality;
+use am_core::{AudioFormat, SourceQuality};
 
 use crate::error::{AppleError, Result};
 use crate::fmp4;
@@ -50,7 +50,7 @@ pub struct FetchJob<'a> {
     pub keys: &'a dyn crate::key_source::KeySource,
     /// Cap on the media bytes actually written.
     pub max_bytes: Option<u64>,
-    pub prefer_high_res: bool,
+    pub format: AudioFormat,
 }
 
 /// The playlist chain plus the clear init segment and its encryption metadata.
@@ -69,7 +69,7 @@ pub async fn prepare_playlist(
     http: &Client,
     master_url: &str,
     quality: Option<&SourceQuality>,
-    prefer_high_res: bool,
+    format: AudioFormat,
 ) -> Result<PreparedPlaylist> {
     let master_text = get_text(http, master_url).await?;
     let master = manifest::parse_master(&master_text);
@@ -83,7 +83,7 @@ pub async fn prepare_playlist(
             .ok_or_else(|| {
                 AppleError::NoRendition(format!("{} not in manifest", q.codec.as_str()))
             })?,
-        None => manifest::select_rendition(&master, prefer_high_res)
+        None => manifest::select_rendition(&master, format)
             .cloned()
             .ok_or_else(|| AppleError::NoRendition("no rendition".into()))?,
     };
@@ -170,13 +170,8 @@ pub async fn fetch_track(
     out_path: &Path,
     on_progress: impl FnMut(u64, Option<u64>),
 ) -> Result<FetchReport> {
-    let prepared = prepare_playlist(
-        &job.http,
-        &job.master_url,
-        job.quality.as_ref(),
-        job.prefer_high_res,
-    )
-    .await?;
+    let prepared =
+        prepare_playlist(&job.http, &job.master_url, job.quality.as_ref(), job.format).await?;
     fetch_prepared(
         &job.http,
         job.keys,
@@ -502,7 +497,7 @@ fn shift_trun_offsets(body: &[u8], removed: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-async fn get_text(http: &Client, url: &str) -> Result<String> {
+pub(crate) async fn get_text(http: &Client, url: &str) -> Result<String> {
     let resp = http.get(url).send().await?;
     if !resp.status().is_success() {
         return Err(AppleError::Rejected {

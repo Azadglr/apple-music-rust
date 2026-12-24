@@ -107,7 +107,13 @@ impl PlaylistView {
         }
         let mut hasher = DefaultHasher::new();
         for track in tracks {
+            // Everything a row shows, or an edited song would keep its old text.
             track.id.as_str().hash(&mut hasher);
+            (&track.title, &track.artist, &track.album).hash(&mut hasher);
+            (track.disc_number, track.track_number, track.duration_ms).hash(&mut hasher);
+            (track.is_favourite, track.info.explicit, &track.info.genre).hash(&mut hasher);
+            let artwork = track.artwork.as_ref();
+            artwork.map(|art| &art.url_template).hash(&mut hasher);
         }
         let key = (hasher.finish(), sort, self.query.clone());
         if self.key.as_ref() != Some(&key) {
@@ -235,6 +241,17 @@ mod tests {
             titles(&by(SortKey::Artist, false)),
             ["Zebra", "alba", "Èra"]
         );
+    }
+
+    #[test]
+    fn an_edited_song_is_shown_again() {
+        let mut view = PlaylistView::default();
+        let mut tracks = list();
+        let sort = PlaylistSort::default();
+        view.arrange("p.1", &tracks, sort);
+        tracks[0].title = "Nuovo".into();
+        let (_, shown) = view.arrange("p.1", &tracks, sort);
+        assert_eq!(shown[0].title, "Nuovo");
     }
 
     #[test]

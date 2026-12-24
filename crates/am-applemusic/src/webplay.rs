@@ -80,11 +80,30 @@ pub(crate) struct WebKeys {
     credentials: Credentials,
     license_url: String,
     cert_url: String,
+    /// What the license server wants to know besides the challenge.
+    extra: Value,
+}
+
+impl WebKeys {
+    pub(crate) fn new(
+        client: &AppleClient,
+        license_url: String,
+        cert_url: String,
+        extra: Value,
+    ) -> Self {
+        Self {
+            http: client.http_client(),
+            credentials: client.credentials(),
+            license_url,
+            cert_url,
+            extra,
+        }
+    }
 }
 
 #[async_trait::async_trait]
 impl KeySource for WebKeys {
-    async fn key(&self, adam_id: &str, uri: &str) -> Result<ContentKey> {
+    async fn key(&self, _adam_id: &str, uri: &str) -> Result<ContentKey> {
         let cert = self
             .http
             .get(&self.cert_url)
@@ -97,14 +116,10 @@ impl KeySource for WebKeys {
         let materials =
             am_fps::generator::build_spc(&cert, uri, &Default::default(), &mut am_fps::rng::OsRng)
                 .map_err(fairplay)?;
-        let request = json!({
-            "challenge": STANDARD.encode(&materials.spc),
-            "key-system": "com.apple.fps",
-            "uri": uri,
-            "adamId": adam_id,
-            "isLibrary": true,
-            "user-initiated": true,
-        });
+        let mut request = self.extra.clone();
+        request["challenge"] = STANDARD.encode(&materials.spc).into();
+        request["key-system"] = "com.apple.fps".into();
+        request["uri"] = uri.into();
         let reply = post(&self.http, &self.credentials, &self.license_url, &request).await?;
         let license = reply["license"].as_str().ok_or_else(|| {
             AppleError::KeySource(format!(
@@ -205,14 +220,14 @@ fn parse(client: &AppleClient, body: &Value, library_id: &str) -> Result<Library
                 .ok_or_else(unavailable)
         };
         return Ok(LibraryAsset::Protected {
-            song_id,
             playlist_url: url.to_string(),
-            keys: WebKeys {
-                http: client.http_client(),
-                credentials: client.credentials(),
-                license_url: field("hls-key-server-url")?,
-                cert_url: field("hls-key-cert-url")?,
-            },
+            keys: WebKeys::new(
+                client,
+                field("hls-key-server-url")?,
+                field("hls-key-cert-url")?,
+                json!({ "adamId": &song_id, "isLibrary": true, "user-initiated": true }),
+            ),
+            song_id,
         });
     }
     let file = assets

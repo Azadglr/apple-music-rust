@@ -5,10 +5,9 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Automix: harmonic, rhythmic transition planning and WSOLA tempo change."
+description = "AutoMix: chooses and renders the passage between two songs."
 
 [dependencies]
 am-analysis.workspace = true
-am-core.workspace = true
-serde.workspace = true
-thiserror.workspace = true
+rustfft.workspace = true
+tracing.workspace = true

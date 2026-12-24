@@ -4,6 +4,7 @@
 //! enters one of them is stored next to it: an Apple track can then be listed
 //! after a restart without asking the catalogue again.
 
+use crate::lang::{fill, tr};
 use std::collections::HashMap;
 
 use am_core::{Artwork, Track};
@@ -12,7 +13,7 @@ use rust_glass::icon::Icon;
 
 use crate::{App, Message, Screen, Task};
 
-const KIND: &str = "track";
+pub(crate) const KIND: &str = "track";
 const PLAYLIST_PREFIX: &str = "db:";
 /// Rows shown in the history page.
 const HISTORY_LIMIT: u32 = 100;
@@ -25,6 +26,58 @@ pub struct Collections {
     pub playlists: Vec<am_db::Playlist>,
     /// Cover of each local playlist: the first artwork among its tracks.
     pub covers: HashMap<i64, Artwork>,
+}
+
+/// A playlist being written, before it exists.
+#[derive(Debug, Clone, Default)]
+pub struct NewPlaylist {
+    pub name: String,
+    pub description: String,
+    pub only_here: bool,
+    /// What the list of songs to choose from is narrowed to.
+    pub search: String,
+    pub songs: Vec<Track>,
+}
+
+#[derive(Debug, Clone)]
+pub enum NewPlaylistMessage {
+    Name(String),
+    Description(String),
+    OnlyHere(bool),
+    Search(String),
+    /// Puts a song in the playlist, or takes it away.
+    Toggle(Box<Track>),
+}
+
+impl NewPlaylist {
+    fn change(&mut self, change: NewPlaylistMessage) {
+        match change {
+            NewPlaylistMessage::Name(name) => self.name = name,
+            NewPlaylistMessage::Description(text) => self.description = text,
+            NewPlaylistMessage::OnlyHere(only) => self.only_here = only,
+            NewPlaylistMessage::Search(text) => self.search = text,
+            NewPlaylistMessage::Toggle(track) => {
+                let before = self.songs.len();
+                self.songs.retain(|song| song.id != track.id);
+                if self.songs.len() == before {
+                    self.songs.push(*track);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn has(&self, id: &str) -> bool {
+        self.songs.iter().any(|song| song.id.0 == id)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CreatedPlaylist {
+    pub row: i64,
+    pub name: String,
+    /// `None` when it stays here; else whether it has songs to send, or why it
+    /// is not on the account.
+    pub apple: Option<Result<bool, String>>,
 }
 
 /// The playlist id used by the interface for a local playlist row.
@@ -48,7 +101,10 @@ pub(crate) async fn remember(db: &Db, track: &Track) -> Result<(), String> {
 }
 
 /// Tracks for `ids`, in order; ids without stored metadata are left out.
-pub(crate) async fn resolve(db: &Db, ids: impl IntoIterator<Item = String>) -> Result<Vec<Track>, String> {
+pub(crate) async fn resolve(
+    db: &Db,
+    ids: impl IntoIterator<Item = String>,
+) -> Result<Vec<Track>, String> {
     let mut tracks = Vec::new();
     for id in ids {
         let stored = db
@@ -62,7 +118,7 @@ pub(crate) async fn resolve(db: &Db, ids: impl IntoIterator<Item = String>) -> R
     Ok(tracks)
 }
 
-async fn load(db: Db) -> Result<Box<Collections>, String> {
+pub(crate) async fn load(db: Db) -> Result<Box<Collections>, String> {
     let error = |e: am_db::DbError| e.to_string();
     let favourites = db.favourites(KIND).await.map_err(error)?;
     let played = db.recent_ids(KIND, HISTORY_LIMIT).await.map_err(error)?;
@@ -90,7 +146,10 @@ fn radio_activity_container(
     station: Option<&crate::StationPlayback>,
 ) -> Option<am_applemusic::activity::ActivityContainer> {
     station.and_then(|station| {
-        if matches!(&station.source, crate::ContinuationSource::Station) {
+        // The songs that go on by themselves count for their own albums: their
+        // station is not one the user opened.
+        let opened = station.similar.is_empty();
+        if opened && matches!(&station.source, crate::ContinuationSource::Station) {
             Some(am_applemusic::activity::ActivityContainer::Radio {
                 id: station.id.clone(),
                 hash: station.hash.clone(),
@@ -102,7 +161,39 @@ fn radio_activity_container(
 }
 
 impl App {
-    fn db(&self) -> Db {
+    /// Whether a playlist of the account can hold this song.
+    pub(crate) fn can_travel(&self, id: &str) -> bool {
+        !am_catalog::is_local(id) || self.is_shared(id)
+    }
+
+    /// Songs to start a playlist with: the ones that match the search, or what
+    /// was played and liked last.
+    pub(crate) fn new_playlist_choices(&self, limit: usize) -> Vec<&Track> {
+        let form = &self.new_playlist;
+        let share = !form.only_here && self.services.apple.read().is_some();
+        let words = form.search.trim().to_lowercase();
+        let mut seen = std::collections::HashSet::new();
+        let chosen = form.songs.iter().filter(|_| words.is_empty());
+        chosen
+            .chain(&self.played)
+            .chain(&self.favourites)
+            .chain(&self.library.tracks)
+            .filter(|track| !share || self.can_travel(&track.id.0))
+            .filter(|track| {
+                words.is_empty()
+                    || track.title.to_lowercase().contains(&words)
+                    || track.artist.to_lowercase().contains(&words)
+            })
+            .filter(|track| seen.insert(track.id.0.as_str()))
+            .take(limit.max(if words.is_empty() {
+                form.songs.len()
+            } else {
+                0
+            }))
+            .collect()
+    }
+
+    pub(crate) fn db(&self) -> Db {
         self.services.catalog.db().clone()
     }
 
@@ -119,11 +210,7 @@ impl App {
             async move {
                 let upload_directory = upload_id.as_deref().map(|_| data_dir.as_path());
                 catalog
-                    .sync_local_playlist_to_apple(
-                        playlist,
-                        upload_id.as_deref(),
-                        upload_directory,
-                    )
+                    .sync_local_playlist_to_apple(playlist, upload_id.as_deref(), upload_directory)
                     .await
                     .map_err(|error| error.to_string())
             },
@@ -135,17 +222,26 @@ impl App {
     /// tracks, publishes the same start event to MusicKit. The two tasks are
     /// independent: a telemetry failure must not hide the local history.
     pub(crate) fn record_play(&mut self, track: &Track) -> Task<Message> {
+        // The radio is not a song: it has no place among the ones listened to.
+        if am_applemusic::radio::is_radio(track.id.as_str()) {
+            self.activity_started_at_ms = None;
+            self.activity_container = None;
+            return Task::none();
+        }
         let db = self.db();
         let track = track.clone();
         let activity_track = track.clone();
         let radio_container = radio_activity_container(self.station.as_ref());
         let activity_container = radio_container.or_else(|| match &self.screen {
-            Screen::Album(id) => Some(am_applemusic::activity::ActivityContainer::Album(
-                id.clone(),
-            )),
-            _ => track.album_id.as_ref().map(|id| {
-                am_applemusic::activity::ActivityContainer::Album(id.0.clone())
-            }),
+            // Only when it was started here: the next song of the queue may
+            // begin while the page of another album is open.
+            Screen::Album(id) if self.detail_tracks.iter().any(|t| t.id == track.id) => Some(
+                am_applemusic::activity::ActivityContainer::Album(id.clone()),
+            ),
+            _ => track
+                .album_id
+                .as_ref()
+                .map(|id| am_applemusic::activity::ActivityContainer::Album(id.0.clone())),
         });
         let started_at_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -154,6 +250,9 @@ impl App {
             .min(u64::MAX as u128) as u64;
         self.activity_started_at_ms = Some(started_at_ms);
         self.activity_container = activity_container.clone();
+        if let Some(am_applemusic::activity::ActivityContainer::Album(id)) = &activity_container {
+            self.home.just_played(id, &track);
+        }
         let catalog = self.services.catalog.clone_refs();
         let local = Task::perform(
             async move {
@@ -170,7 +269,6 @@ impl App {
                 catalog
                     .apple_track_started(&activity_track, activity_container)
                     .await
-                    .map(|_| ())
                     .map_err(|error| error.to_string())
             },
             Message::PlayActivitySent,
@@ -206,7 +304,6 @@ impl App {
                         end_reason_type,
                     )
                     .await
-                    .map(|_| ())
                     .map_err(|error| error.to_string())
             },
             Message::PlayActivitySent,
@@ -217,7 +314,7 @@ impl App {
         let id = local_playlist_id(row);
         let db = self.db();
         let playlist = self.local_playlists.iter().find(|p| p.id == row);
-        self.detail_title = playlist.map_or_else(|| "Playlist".into(), |p| p.name.clone());
+        self.detail_title = playlist.map_or_else(|| tr("Playlist").into(), |p| p.name.clone());
         let result_id = id.clone();
         let load = Task::perform(
             async move {
@@ -230,7 +327,7 @@ impl App {
                     .into_iter()
                     .find(|p| p.id == row);
                 let (name, description) = stored.map_or_else(
-                    || ("Playlist".to_string(), None),
+                    || (tr("Playlist").to_string(), None),
                     |p| (p.name, p.description),
                 );
                 Ok((
@@ -292,8 +389,8 @@ impl App {
                         .iter()
                         .find(|row| row.id == playlist)
                         .map(|row| row.name.clone())
-                        .unwrap_or_else(|| "Playlist".to_string());
-                    let status = format!("Playlist «{name}» sincronizzata con il cloud");
+                        .unwrap_or_else(|| tr("Playlist").to_string());
+                    let status = fill("Playlist «{0}» sincronizzata con il cloud", &[&name]);
                     self.status = Some(status.clone());
                     self.notify(Icon::Check, status);
                     return Task::done(Message::LoadPlaylists);
@@ -301,19 +398,29 @@ impl App {
                 Ok(false) => {}
                 Err(error) => {
                     self.status = None;
-                    self.error = Some(format!(
-                        "Playlist locale salvata, ma sincronizzazione cloud non riuscita: {error}"
+                    self.error = Some(fill(
+                        "Playlist locale salvata, ma sincronizzazione cloud non riuscita: {0}",
+                        &[&error],
                     ));
                 }
             },
             Message::PlayActivitySent(result) => {
-                if let Err(error) = result {
-                    tracing::warn!(%error, "MusicKit play-activity write failed");
+                match result {
+                    Ok(true) => {
+                        self.home.stale = true;
+                        return self.refresh_open_home();
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "MusicKit play-activity write failed");
+                    }
                 }
                 return Task::none();
             }
             Message::CollectionsLoaded(Ok(collections)) => {
-                let collections = *collections;
+                let mut collections = *collections;
+                self.freshen(&mut collections.favourites);
+                self.freshen(&mut collections.played);
                 self.local_favourites = collections.favourites;
                 self.played = collections.played;
                 self.local_playlists = collections.playlists;
@@ -338,15 +445,21 @@ impl App {
                 self.status = None;
                 self.error = Some(error);
             }
+            Message::FavouriteFailed(removed, error) => {
+                if let Some(account) = &mut self.account_favourites {
+                    account.extend(removed);
+                }
+                return self.update_collections(Message::CollectionsLoaded(Err(error)));
+            }
             Message::ToggleFavourite(track) => {
                 let db = self.db();
                 let catalog = self.services.catalog.clone_refs();
                 let favourite = !self.favourite_ids.contains(&track.id.0);
                 let apple_rating = !am_catalog::is_local(&track.id.0);
                 let status = if favourite {
-                    format!("Aggiunto ai preferiti: {}", track.title)
+                    fill("Aggiunto ai preferiti: {0}", &[&track.title])
                 } else {
-                    format!("Rimosso dai preferiti: {}", track.title)
+                    fill("Rimosso dai preferiti: {0}", &[&track.title])
                 };
                 self.status = Some(status.clone());
                 self.notify(Icon::Heart, status);
@@ -355,6 +468,16 @@ impl App {
                     self.favourite_ids.insert(track.id.0.clone());
                 } else {
                     self.favourite_ids.remove(&track.id.0);
+                }
+                // The favourites last read from Apple still hold a song that is
+                // being removed, and would bring its heart back.
+                let mut removed = Vec::new();
+                if let (false, Some(account)) = (favourite, &mut self.account_favourites) {
+                    let (gone, kept) = std::mem::take(account)
+                        .into_iter()
+                        .partition(|song| Self::same_song(song, &track));
+                    removed = gone;
+                    *account = kept;
                 }
                 return Task::perform(
                     async move {
@@ -373,7 +496,10 @@ impl App {
                             .map_err(|e| e.to_string())?;
                         load(db).await
                     },
-                    Message::CollectionsLoaded,
+                    move |result| match result {
+                        Ok(collections) => Message::CollectionsLoaded(Ok(collections)),
+                        Err(error) => Message::FavouriteFailed(removed.clone(), error),
+                    },
                 );
             }
             Message::OpenArtist(name) => {
@@ -395,25 +521,50 @@ impl App {
                 self.artists.remove_route(&name);
                 return self.navigate(Screen::Artist(name));
             }
-            Message::PlaylistNameChanged(name) => self.playlist_name = name,
+            Message::NewPlaylist(change) => self.new_playlist.change(change),
             Message::CreatePlaylist => {
-                let name = self.playlist_name.trim().to_string();
+                let connected = self.services.apple.read().is_some();
+                let form = std::mem::take(&mut self.new_playlist);
+                let name = form.name.trim().to_string();
                 if name.is_empty() {
+                    self.new_playlist = form;
                     return Task::none();
                 }
-                self.playlist_name.clear();
+                let share = connected && !form.only_here;
+                // A song that is only here cannot be in a playlist of the account.
+                let songs: Vec<Track> = form
+                    .songs
+                    .into_iter()
+                    .filter(|song| !share || self.can_travel(&song.id.0))
+                    .collect();
+                let description = form.description.trim().to_string();
                 let db = self.db();
                 let catalog = self.services.catalog.clone_refs();
                 return Task::perform(
                     async move {
+                        let error = |e: am_db::DbError| e.to_string();
+                        let description = (!description.is_empty()).then_some(description.as_str());
                         let row = db
-                            .create_playlist(&name, None)
+                            .create_playlist(&name, description)
                             .await
-                            .map_err(|e| e.to_string())?;
+                            .map_err(error)?;
+                        for song in &songs {
+                            remember(&db, song).await?;
+                            db.append_playlist_item(row, KIND, &song.id.0)
+                                .await
+                                .map_err(error)?;
+                        }
+                        if !share {
+                            return Ok(CreatedPlaylist {
+                                row,
+                                name,
+                                apple: None,
+                            });
+                        }
                         // The local playlist is safe: creating it on Apple's
                         // servers too is reported apart, without undoing it.
                         let apple = catalog
-                            .create_apple_playlist(&name)
+                            .create_apple_playlist(&name, description)
                             .await
                             .map_err(|e| e.to_string());
                         // When the cloud playlist was created, link it to the
@@ -429,29 +580,36 @@ impl App {
                                 tracing::warn!(%error, "non riesco a collegare la playlist al catalog");
                             }
                         }
-                        Ok((row, name, apple))
+                        let apple = Some(apple.map(|_| !songs.is_empty()));
+                        Ok(CreatedPlaylist { row, name, apple })
                     },
                     Message::PlaylistCreated,
                 );
             }
-            Message::PlaylistCreated(Ok((row, name, apple))) => {
-                match apple {
-                    Ok(id) => {
-                        tracing::info!(playlist = %name, id = %id, "playlist creata sul cloud");
-                        let status = format!("Playlist «{name}» anche sul cloud");
-                        self.status = Some(status.clone());
-                        self.notify(Icon::Check, status);
-                    }
-                    Err(error) => {
-                        tracing::warn!(playlist = %name, %error, "creazione playlist sul cloud non riuscita");
-                        self.error = Some(format!("Playlist locale creata, ma sul cloud: {error}"))
-                    }
-                }
-                return Task::batch([
+            Message::PlaylistCreated(Ok(CreatedPlaylist { row, name, apple })) => {
+                let mut tasks = vec![
                     Task::done(Message::LoadCollections),
                     Task::done(Message::OpenPlaylist(local_playlist_id(row))),
                     Task::done(Message::LoadPlaylists),
-                ]);
+                ];
+                match apple {
+                    None => self.notify(Icon::Check, fill("Playlist «{0}» creata", &[&name])),
+                    Some(Ok(has_songs)) => {
+                        self.notify(Icon::Check, fill("Playlist «{0}» creata ovunque", &[&name]));
+                        if has_songs {
+                            tasks.push(Task::done(Message::SyncLocalPlaylist {
+                                playlist: row,
+                                upload_id: None,
+                            }));
+                        }
+                    }
+                    Some(Err(error)) => {
+                        tracing::warn!(playlist = %name, %error, "creazione playlist sul cloud non riuscita");
+                        self.error =
+                            Some(fill("Playlist locale creata, ma sul cloud: {0}", &[&error]))
+                    }
+                }
+                return Task::batch(tasks);
             }
             Message::PlaylistCreated(Err(error)) => self.error = Some(error),
             Message::AddToPlaylist {
@@ -460,11 +618,10 @@ impl App {
                 front,
             } => {
                 let db = self.db();
-                let status = format!("Aggiunto alla playlist: {}", track.title);
+                let status = fill("Aggiunto alla playlist: {0}", &[&track.title]);
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
-                let upload_id = am_catalog::local_row(&track.id.0)
-                    .map(|_| track.id.0.clone());
+                let upload_id = am_catalog::local_row(&track.id.0).map(|_| track.id.0.clone());
                 return Task::perform(
                     async move {
                         remember(&db, &track).await?;
@@ -488,11 +645,10 @@ impl App {
             }
             Message::AddToPlaylistRandom { playlist, track } => {
                 let db = self.db();
-                let status = format!("Aggiunto alla playlist: {}", track.title);
+                let status = fill("Aggiunto alla playlist: {0}", &[&track.title]);
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
-                let upload_id = am_catalog::local_row(&track.id.0)
-                    .map(|_| track.id.0.clone());
+                let upload_id = am_catalog::local_row(&track.id.0).map(|_| track.id.0.clone());
                 return Task::perform(
                     async move {
                         remember(&db, &track).await?;
@@ -564,6 +720,8 @@ mod tests {
             play_when_loaded: false,
             source: crate::ContinuationSource::Station,
             last_page_ids: None,
+            similar: Vec::new(),
+            seed: None,
         };
         let container = radio_activity_container(Some(&station)).expect("radio container");
         assert_eq!(

@@ -1,10 +1,10 @@
 //! The library and playlist pages reached from the sidebar, and the menu of a
 //! track row.
 
+use crate::lang::tr;
 use rust_glass::prelude::*;
 
 use super::GlassApp;
-use crate::local_editor::EditorMessage;
 use crate::playlist_edit::PlaylistEdit;
 use crate::theme::{colors, spacing, Metrics};
 use crate::track_menu::TrackMenuMessage;
@@ -13,30 +13,89 @@ use crate::{App, Message, Screen};
 
 impl GlassApp {
     pub(super) fn draw_recently_added(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(ui, "Aggiunti di recente", None, app.dark);
-        self.track_page(ui, app, &app.recently_added, "Nessun brano importato");
+        widgets::page_title(ui, tr("Aggiunti di recente"), None, app.dark);
+        self.track_page(ui, app, &app.recently_added, tr("Nessun brano importato"));
     }
 
     pub(super) fn draw_favourites(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(ui, "Preferiti", None, app.dark);
-        self.track_page(ui, app, &app.favourites, "Nessun preferito");
+        widgets::page_title(ui, tr("Preferiti"), None, app.dark);
+        self.track_page(ui, app, &app.favourites, tr("Nessun preferito"));
     }
 
     pub(super) fn draw_history(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(ui, "Cronologia", None, app.dark);
-        self.track_page(ui, app, &app.played, "Non hai ancora ascoltato nulla");
+        widgets::page_title(ui, tr("Cronologia"), None, app.dark);
+        self.track_page(ui, app, &app.played, tr("Non hai ancora ascoltato nulla"));
     }
 
     pub(super) fn draw_songs(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(ui, "Brani", None, app.dark);
+        widgets::page_title(ui, tr("Brani"), None, app.dark);
         if ui
-            .add(Button::new("Aggiungi brano").icon(Icon::Plus))
+            .add(Button::new(tr("Aggiungi brano")).icon(Icon::Plus))
             .clicked()
         {
             self.send(Message::Navigate(Screen::ImportTrack));
         }
         ui.space(spacing::LG);
-        self.track_page(ui, app, &app.library.tracks, "Nessun brano nella libreria");
+        self.track_page(
+            ui,
+            app,
+            &app.library.tracks,
+            tr("Nessun brano nella libreria"),
+        );
+    }
+
+    /// The songs added from this computer, newest first. With an account they
+    /// can be told apart from the ones the other devices have too.
+    pub(super) fn draw_local_songs(&mut self, ui: &mut Ui, app: &App) {
+        let hint = tr("Le canzoni aggiunte dai file di questo computer.");
+        widgets::page_title(ui, tr("Brani locali"), Some(hint), app.dark);
+        if ui
+            .add(Button::new(tr("Aggiungi brano")).icon(Icon::Plus))
+            .clicked()
+        {
+            self.send(Message::Navigate(Screen::ImportTrack));
+        }
+        ui.space(spacing::MD);
+        let songs = &app.recently_added;
+        let mut shown = 0;
+        if app.services.apple.read().is_some() && !songs.is_empty() {
+            let key = Id::new("local-songs-shown");
+            shown = ui.ctx.get::<usize>(key);
+            let width = ui.available_width().min(420.0);
+            ui.vertical(width, |ui| {
+                ui.segmented(
+                    &mut shown,
+                    &[tr("Tutti"), tr("Solo questo PC"), tr("Tutti i dispositivi")],
+                );
+            });
+            ui.ctx.set(key, shown);
+            ui.space(spacing::MD);
+        }
+        if shown == 0 {
+            self.track_page(ui, app, songs, tr("Nessun brano locale"));
+            return;
+        }
+        let chosen: Vec<_> = songs
+            .iter()
+            .filter(|track| app.is_shared(&track.id.0) == (shown == 2))
+            .cloned()
+            .collect();
+        if chosen.is_empty() {
+            let (title, text) = if shown == 1 {
+                (
+                    tr("Nessun brano solo su questo PC"),
+                    tr("I tuoi brani locali sono su tutti i dispositivi."),
+                )
+            } else {
+                (
+                    tr("Nessun brano condiviso"),
+                    tr("Per averne uno ovunque, scegli «Carica su tutti i dispositivi» dal suo menu."),
+                )
+            };
+            widgets::empty_state(ui, title, text, app.dark);
+        } else {
+            self.draw_tracks(ui, &chosen, usize::MAX, app);
+        }
     }
 
     fn track_page(&mut self, ui: &mut Ui, app: &App, tracks: &[am_core::Track], empty: &str) {
@@ -44,7 +103,7 @@ impl GlassApp {
             widgets::empty_state(
                 ui,
                 empty,
-                "Ascolta, aggiungi ai preferiti o importa musica per riempire questa pagina.",
+                tr("Ascolta, aggiungi ai preferiti o importa musica per riempire questa pagina."),
                 app.dark,
             );
         } else {
@@ -53,12 +112,12 @@ impl GlassApp {
     }
 
     pub(super) fn draw_album_page(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        widgets::page_title(ui, "Album", None, app.dark);
+        widgets::page_title(ui, tr("Album"), None, app.dark);
         if app.library.albums.is_empty() {
             widgets::empty_state(
                 ui,
-                "Nessun album",
-                "Importa la tua musica dalle impostazioni.",
+                tr("Nessun album"),
+                tr("Importa la tua musica dalle impostazioni."),
                 app.dark,
             );
         } else {
@@ -67,12 +126,12 @@ impl GlassApp {
     }
 
     pub(super) fn draw_artists(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(ui, "Artisti", None, app.dark);
+        widgets::page_title(ui, tr("Artisti"), None, app.dark);
         if app.library.artists.is_empty() {
             widgets::empty_state(
                 ui,
-                "Nessun artista",
-                "Importa la tua musica dalle impostazioni.",
+                tr("Nessun artista"),
+                tr("Importa la tua musica dalle impostazioni."),
                 app.dark,
             );
         }
@@ -84,31 +143,21 @@ impl GlassApp {
         }
     }
 
-    pub(super) fn draw_new_playlist(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(
-            ui,
-            "Crea playlist",
-            Some("Aggiungi poi i brani dal menu con il tasto destro."),
-            app.dark,
-        );
-        let mut name = app.playlist_name.clone();
-        let width = ui.available_width().min(420.0);
-        let field = ui.add(
-            TextEdit::new(&mut name)
-                .hint("Nome della playlist")
-                .width(width),
-        );
-        self.text_editing |= field.focused;
-        if field.changed() {
-            self.send(Message::PlaylistNameChanged(name.clone()));
+    /// Asks for the artists and the album of a song, unless they are known or
+    /// on their way. After a failure they are asked for again, but not at once.
+    pub(super) fn request_links(&mut self, app: &App, track: &am_core::Track) {
+        const AGAIN: std::time::Duration = std::time::Duration::from_secs(15);
+        let id = &track.id.0;
+        let radio = am_applemusic::radio::is_radio(id);
+        if radio || am_catalog::is_local(id) || app.links_for(track).is_some() {
+            return;
         }
-        let submitted = field.focused && ui.ctx.input.take_key(rust_glass::input::Key::Enter);
-        ui.space(spacing::LG);
-        ui.add_enabled(!name.trim().is_empty(), |ui| {
-            if ui.add(Button::new("Crea").icon(Icon::Plus)).clicked() || submitted {
-                self.send(Message::CreatePlaylist);
-            }
-        });
+        self.links_requested.retain(|_, at| at.elapsed() < AGAIN);
+        if !self.links_requested.contains_key(id) {
+            self.links_requested
+                .insert(id.clone(), std::time::Instant::now());
+            self.send(Message::LoadTrackLinks(id.clone()));
+        }
     }
 
     /// The Liquid Glass menu opened with the secondary button on a track.
@@ -123,20 +172,18 @@ impl GlassApp {
         track: &am_core::Track,
         app: &App,
     ) {
+        // Nothing a song offers can be done with a stream of the radio.
+        if am_applemusic::radio::is_radio(&track.id.0) {
+            return;
+        }
         let menu = target.id.with("ctx");
         let face_id = menu.with("face");
         let position = menu.with("position");
         if target.secondary_clicked {
             ui.ctx.set(face_id, 0u8);
             ui.ctx.set(position, 0u8);
-            // The artists behind the names are needed by "Mostra autore".
-            if !am_catalog::is_local(&track.id.0)
-                && app.links_for(track).is_none()
-                && self.links_requested.as_deref() != Some(track.id.0.as_str())
-            {
-                self.links_requested = Some(track.id.0.clone());
-                self.send(Message::LoadTrackLinks(track.id.0.clone()));
-            }
+            // Needed by "Mostra autore" and "Mostra album".
+            self.request_links(app, track);
         }
         let limit = (ui.ctx.screen.height() - 90.0).max(240.0);
         context_menu(ui.ctx, target, 340.0, |ui| {
@@ -172,9 +219,9 @@ impl GlassApp {
         if library_song {
             let pinned = app.song_pinned(&track.id.0);
             let (label, icon) = if pinned {
-                ("Rimuovi pin dal brano", Icon::Pin)
+                (tr("Rimuovi pin dal brano"), Icon::Pin)
             } else {
-                ("Pinna brano", Icon::Pin)
+                (tr("Pinna brano"), Icon::Pin)
             };
             if ui.add(MenuItem::new(label).icon(icon)).clicked() {
                 self.send(Message::TrackMenu(TrackMenuMessage::Pin {
@@ -184,10 +231,23 @@ impl GlassApp {
                 close(ui);
             }
         }
+        if app.can_share(&track.id.0)
+            && ui
+                .add(MenuItem::new(tr("Carica su tutti i dispositivi")).icon(Icon::Share))
+                .clicked()
+        {
+            self.send(Message::UploadToCloudThenAdd {
+                playlist: None,
+                track: Box::new(track.clone()),
+                front: false,
+                random: false,
+            });
+            close(ui);
+        }
         if !am_catalog::is_local(&track.id.0) {
             if app.is_downloaded(&track.id.0) {
                 if ui
-                    .add(MenuItem::new("Rimuovi download").icon(Icon::Download))
+                    .add(MenuItem::new(tr("Rimuovi download")).icon(Icon::Download))
                     .clicked()
                 {
                     self.send(Message::RemoveDownload(track.id.0.clone()));
@@ -195,16 +255,19 @@ impl GlassApp {
                 }
             } else if app.download_pending(&track.id.0) {
                 ui.add_enabled(false, |ui| {
-                    ui.add(MenuItem::new("Scaricamento…").icon(Icon::Download));
+                    ui.add(MenuItem::new(tr("Scaricamento…")).icon(Icon::Download));
                 });
-            } else if ui.add(MenuItem::new("Scarica").icon(Icon::Download)).clicked() {
+            } else if ui
+                .add(MenuItem::new(tr("Scarica")).icon(Icon::Download))
+                .clicked()
+            {
                 self.send(Message::DownloadTrack(Box::new(track.clone())));
                 close(ui);
             }
         }
         if ui
             .add(
-                MenuItem::new("Aggiungi a playlist")
+                MenuItem::new(tr("Aggiungi a playlist"))
                     .icon(Icon::Plus)
                     .shortcut(">"),
             )
@@ -217,9 +280,9 @@ impl GlassApp {
         if current {
             let playing = app.transport_state() == am_audio::Transport::Playing;
             let (label, icon) = if playing {
-                ("Ferma", Icon::Pause)
+                (tr("Ferma"), Icon::Pause)
             } else {
-                ("Riproduci", Icon::Play)
+                (tr("Riproduci"), Icon::Play)
             };
             if ui.add(MenuItem::new(label).icon(icon)).clicked() {
                 // TogglePlay resume a paused current track instead of
@@ -228,15 +291,22 @@ impl GlassApp {
                 close(ui);
             }
         } else if ui
-            .add(MenuItem::new("Riproduci").icon(Icon::Play))
+            .add(MenuItem::new(tr("Riproduci")).icon(Icon::Play))
             .clicked()
         {
-            self.send(Message::PlayTrack(Box::new(track.clone())));
+            self.send(if app.screen == Screen::Search {
+                Message::PlayFound {
+                    tracks: vec![track.clone()],
+                    start: 0,
+                }
+            } else {
+                Message::PlayTrack(Box::new(track.clone()))
+            });
             close(ui);
         }
         if ui
             .add(
-                MenuItem::new("Aggiungi alla coda")
+                MenuItem::new(tr("Aggiungi alla coda"))
                     .icon(Icon::Layers)
                     .shortcut(">"),
             )
@@ -252,7 +322,7 @@ impl GlassApp {
             .any(|queued| queued.id == track.id);
         if upcoming
             && ui
-                .add(MenuItem::new("Rimuovi dalla coda").icon(Icon::Close))
+                .add(MenuItem::new(tr("Rimuovi dalla coda")).icon(Icon::Close))
                 .clicked()
         {
             self.send(Message::QueueRemove(track.id.0.clone()));
@@ -260,17 +330,26 @@ impl GlassApp {
         }
         if (catalog_song || local_row.is_some())
             && ui
-                .add(MenuItem::new("Crea stazione").icon(Icon::Flash))
+                .add(MenuItem::new(tr("Crea stazione")).icon(Icon::Flash))
                 .clicked()
         {
             self.send(Message::CreateStation(Box::new(track.clone())));
             close(ui);
         }
+        if app.services.apple.read().is_some()
+            && ui
+                .add(MenuItem::new(tr("Guarda il video")).icon(Icon::Play))
+                .clicked()
+        {
+            let song = Box::new(track.clone());
+            self.send(Message::Video(crate::video::VideoMsg::OfSong(song)));
+            close(ui);
+        }
         let favourite = app.favourite_ids.contains(&track.id.0);
         let label = if favourite {
-            "Rimuovi dai preferiti"
+            tr("Rimuovi dai preferiti")
         } else {
-            "Aggiungi ai preferiti"
+            tr("Aggiungi ai preferiti")
         };
         if ui.add(MenuItem::new(label).icon(Icon::Heart)).clicked() {
             self.send(Message::ToggleFavourite(Box::new(track.clone())));
@@ -278,7 +357,7 @@ impl GlassApp {
         }
         if apple
             && ui
-                .add(MenuItem::new("Suggerisci meno").icon(Icon::Minus))
+                .add(MenuItem::new(tr("Suggerisci meno")).icon(Icon::Minus))
                 .clicked()
         {
             self.send(Message::TrackMenu(TrackMenuMessage::SuggestLess(Box::new(
@@ -286,17 +365,8 @@ impl GlassApp {
             ))));
             close(ui);
         }
-        if let Some(row) = local_row {
-            if ui
-                .add(MenuItem::new("Modifica tag del file").icon(Icon::Pencil))
-                .clicked()
-            {
-                self.send(Message::Editor(EditorMessage::Edit(row)));
-                close(ui);
-            }
-        }
         if ui
-            .add(MenuItem::new("Proprietà…").icon(Icon::Info))
+            .add(MenuItem::new(tr("Proprietà…")).icon(Icon::Info))
             .clicked()
         {
             self.properties = Some(super::properties::PropertiesWindow::new(track.clone()));
@@ -310,7 +380,7 @@ impl GlassApp {
         if artists > 1 {
             if ui
                 .add(
-                    MenuItem::new("Mostra autore")
+                    MenuItem::new(tr("Mostra autore"))
                         .icon(Icon::User)
                         .shortcut(">"),
                 )
@@ -320,7 +390,7 @@ impl GlassApp {
                 ui.ctx.request_repaint();
             }
         } else if ui
-            .add(MenuItem::new("Mostra autore").icon(Icon::User))
+            .add(MenuItem::new(tr("Mostra autore")).icon(Icon::User))
             .clicked()
         {
             self.send(Message::OpenTrackArtist {
@@ -329,27 +399,18 @@ impl GlassApp {
             });
             close(ui);
         }
-        let album = track
-            .album_id
-            .clone()
-            .map(|id| id.0)
-            .or_else(|| app.links_for(track).and_then(|links| links.album.clone()))
-            .or_else(|| {
-                (local_row.is_some() && !track.album.is_empty())
-                    .then(|| format!("local:{}", track.album))
-            });
-        if let Some(album) = album {
+        if let Some(open) = open_album(track, app.links_for(track)) {
             if ui
-                .add(MenuItem::new("Mostra album").icon(Icon::Music))
+                .add(MenuItem::new(tr("Mostra album")).icon(Icon::Music))
                 .clicked()
             {
-                self.send(Message::OpenAlbum(album));
+                self.send(open);
                 close(ui);
             }
         }
         if catalog_song {
             if ui
-                .add(MenuItem::new("Condividi").icon(Icon::Share))
+                .add(MenuItem::new(tr("Condividi")).icon(Icon::Share))
                 .clicked()
             {
                 let link = app
@@ -360,15 +421,17 @@ impl GlassApp {
                         format!("https://music.apple.com/{storefront}/song/{}", track.id.0)
                     });
                 ui.ctx.copy_text(link);
-                ui.ctx
-                    .toast(Some(Icon::Check), "Link del brano copiato negli appunti");
+                ui.ctx.toast(
+                    Some(Icon::Check),
+                    tr("Link del brano copiato negli appunti"),
+                );
                 close(ui);
             }
         }
         if let Some(playlist) = app.removable_from(track) {
             if ui
                 .add(
-                    MenuItem::new("Rimuovi dalla playlist")
+                    MenuItem::new(tr("Rimuovi dalla playlist"))
                         .icon(Icon::Minus)
                         .destructive(),
                 )
@@ -385,7 +448,7 @@ impl GlassApp {
         if (local_row.is_some() || library_song)
             && ui
                 .add(
-                    MenuItem::new("Elimina dalla libreria")
+                    MenuItem::new(tr("Elimina dalla libreria"))
                         .icon(Icon::Trash)
                         .destructive(),
                 )
@@ -404,21 +467,21 @@ impl GlassApp {
         back_item(ui, face_id);
         let close = |ui: &mut Ui| ui.ctx.set_popup(menu, false);
         if ui
-            .add(MenuItem::new("Come ultimo").icon(Icon::ChevronDown))
+            .add(MenuItem::new(tr("Come ultimo")).icon(Icon::ChevronDown))
             .clicked()
         {
             self.send(Message::QueueAdd(vec![track.clone()]));
             close(ui);
         }
         if ui
-            .add(MenuItem::new("Come primo").icon(Icon::ChevronUp))
+            .add(MenuItem::new(tr("Come primo")).icon(Icon::ChevronUp))
             .clicked()
         {
             self.send(Message::QueueAddFirst(track.clone()));
             close(ui);
         }
         if ui
-            .add(MenuItem::new("Casualmente").icon(Icon::Flash))
+            .add(MenuItem::new(tr("Casualmente")).icon(Icon::Flash))
             .clicked()
         {
             self.send(Message::QueueAddRandom(track.clone()));
@@ -437,7 +500,7 @@ impl GlassApp {
     ) {
         back_item(ui, face_id);
         let Some(links) = app.links_for(track) else {
-            ui.secondary("Autori non disponibili");
+            ui.secondary(tr("Autori non disponibili"));
             return;
         };
         for (index, (id, name)) in links.artists.iter().enumerate() {
@@ -515,9 +578,9 @@ impl GlassApp {
         back_item(ui, face_id);
         let mut position = ui.ctx.get::<u8>(position_id);
         for (index, (label, icon)) in [
-            ("Per ultimo", Icon::ChevronDown),
-            ("Per primo", Icon::ChevronUp),
-            ("Casualmente", Icon::Flash),
+            (tr("Per ultimo"), Icon::ChevronDown),
+            (tr("Per primo"), Icon::ChevronUp),
+            (tr("Casualmente"), Icon::Flash),
         ]
         .into_iter()
         .enumerate()
@@ -534,11 +597,14 @@ impl GlassApp {
                 ui.ctx.set(position_id, position);
             }
         }
-        ui.secondary("  nella playlist:");
+        ui.secondary(tr("  nella playlist:"));
         // The account's playlists host every song: a track of this computer
         // joins one by being uploaded to the cloud library on the way in.
         let account: Vec<&am_core::Playlist> =
             app.playlists.iter().filter(|p| p.editable).collect();
+        if app.can_share(&track.id.0) && !account.is_empty() {
+            ui.caption(tr("  Quelle dell'account (♥) la caricano su Apple."));
+        }
         let rows = app.local_playlists.len() + account.len();
         // Past eight playlists the list scrolls, so the menu stays on screen.
         let height = rows.min(8) as f32 * 38.0;
@@ -602,7 +668,7 @@ impl GlassApp {
                 });
         }
         if ui
-            .add(MenuItem::new("Nuova playlist…").icon(Icon::Star))
+            .add(MenuItem::new(tr("Nuova playlist…")).icon(Icon::Star))
             .clicked()
         {
             self.send(Message::Navigate(Screen::NewPlaylist));
@@ -617,12 +683,57 @@ const MAIN_MENU_HEIGHT: f32 = 640.0;
 const ARTIST_PICTURE: u32 = 120;
 
 /// The row that goes back to the first face of the menu.
-fn back_item(ui: &mut Ui, face_id: Id) {
+pub(super) fn back_item(ui: &mut Ui, face_id: Id) {
     if ui
-        .add(MenuItem::new("Indietro").icon(Icon::ChevronLeft))
+        .add(MenuItem::new(tr("Indietro")).icon(Icon::ChevronLeft))
         .clicked()
     {
         ui.ctx.set(face_id, 0u8);
         ui.ctx.request_repaint();
+    }
+}
+
+/// What "Mostra album" does for a song; `None` for a file without an album. The
+/// links of the song may still be on their way, or have failed to arrive: the
+/// album is then looked up when it is chosen, rather than missing from the menu.
+fn open_album(
+    track: &am_core::Track,
+    links: Option<&am_applemusic::client::SongLinks>,
+) -> Option<Message> {
+    if am_catalog::is_local(&track.id.0) {
+        return (!track.album.is_empty())
+            .then(|| Message::OpenAlbum(format!("local:{}", track.album)));
+    }
+    let known = track.album_id.as_ref().map(|id| id.0.clone());
+    Some(
+        match known.or_else(|| links.and_then(|links| links.album.clone())) {
+            Some(album) => Message::OpenAlbum(album),
+            None => Message::OpenTrackAlbum(track.id.0.clone()),
+        },
+    )
+}
+
+#[cfg(test)]
+mod album_tests {
+    use super::*;
+    use am_core::Id;
+
+    #[test]
+    fn every_apple_song_offers_its_album() {
+        let mut track = crate::glass::preview_tests::track(0);
+        track.id = Id::new("42");
+        track.album_id = None;
+        let links = am_applemusic::client::SongLinks {
+            album: Some("7".into()),
+            ..Default::default()
+        };
+        let opened = |track: &_, links| open_album(track, links);
+        assert!(matches!(opened(&track, None), Some(Message::OpenTrackAlbum(id)) if id == "42"));
+        assert!(matches!(opened(&track, Some(&links)), Some(Message::OpenAlbum(id)) if id == "7"));
+        track.album_id = Some(Id::new("9"));
+        assert!(matches!(opened(&track, None), Some(Message::OpenAlbum(id)) if id == "9"));
+        track.id = Id::new("local:1");
+        track.album = String::new();
+        assert!(opened(&track, None).is_none());
     }
 }

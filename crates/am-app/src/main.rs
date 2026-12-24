@@ -96,7 +96,16 @@ fn main() -> Result<()> {
     tune_allocator();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // A windowed build has no console of its own; borrow the parent one for CLI runs.
-    if !args.is_empty() {
+    let link = args
+        .iter()
+        .position(|arg| arg == "--open")
+        .and_then(|at| args.get(at + 1))
+        .cloned();
+    // The window already open takes the link.
+    if link.as_deref().is_some_and(am_ui::link_handler::hand_over) {
+        return Ok(());
+    }
+    if !args.is_empty() && link.is_none() {
         attach_console();
     }
     am_output::init_com_sta();
@@ -355,23 +364,6 @@ fn main() -> Result<()> {
 
     let apple_slot = Arc::new(parking_lot::RwLock::new(apple));
 
-    // Rinnovo in background della sessione store Windows (canale MZFinance)
-    // dal PET salvato: non blocca l'avvio e non tocca `store` (FairPlay).
-    {
-        let data_dir = paths.data_dir.clone();
-        runtime.spawn(async move {
-            match am_cloudsync::refresh_saved_session(&data_dir).await {
-                Ok(Some(session)) => {
-                    tracing::info!("sessione store Windows rinnovata: {}", session.redacted())
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!("refresh sessione store Windows non riuscito: {error}")
-                }
-            }
-        });
-    }
-
     let ram_cache = Arc::new(am_applemusic::RamCachePolicy::new(
         config.apple_music.cache_track_in_ram,
     ));
@@ -394,7 +386,10 @@ fn main() -> Result<()> {
         storefront: parking_lot::Mutex::new(storefront),
     });
 
-    let result = am_ui::run(services);
+    runtime.spawn(am_ui::link_handler::receive(|link| {
+        am_ui::open_from_outside(link);
+    }));
+    let result = am_ui::run(services, link);
     tracing::info!(?result, "UI returned");
     engine.shutdown();
     result.map_err(|e| anyhow::anyhow!("ui: {e}"))
@@ -580,7 +575,7 @@ async fn play_headless(
         song_id,
         key_source.clone(),
         None,
-        true,
+        config.apple_music.format,
         None,
         ram_cache,
     )
@@ -652,6 +647,8 @@ async fn play_headless(
                     println!("trasporto: {transport:?}")
                 }
                 am_audio::Event::TrackEnded => println!("brano terminato"),
+                am_audio::Event::Mixing(since) => println!("mix: {since:?}"),
+                am_audio::Event::NextStarted { id } => println!("brano successivo: {id}"),
                 am_audio::Event::Stats {
                     quality,
                     sink_format,
@@ -1109,6 +1106,7 @@ USO:
     apple-music-rust [OPZIONI]
 
 OPZIONI:
+    --open <link>       apre un link di Apple Music, nella finestra già aperta se c'è
     --login             salva una sessione da cookie (catalogo; per la riproduzione
                         FairPlay serve --login-password)
     --cookie <valore>   valore del cookie media-user-token

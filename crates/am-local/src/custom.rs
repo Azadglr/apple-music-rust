@@ -75,6 +75,11 @@ pub async fn load_custom(db: &Db, audio: &Path) -> Result<CustomTrack, CustomErr
     })
 }
 
+/// The picture inside an audio file.
+pub fn embedded_cover(audio: &Path) -> Option<Vec<u8>> {
+    am_meta::read_artwork(audio).map(|(bytes, _)| bytes)
+}
+
 fn read_row(audio: &Path) -> Result<am_db::LocalTrack, CustomError> {
     let shown = audio.display().to_string();
     let size = std::fs::metadata(audio)

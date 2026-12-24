@@ -142,7 +142,9 @@ async fn ui_playback_runs_at_real_time() {
         path: wav.clone(),
     });
     // Let the catalog lookup and the sink settle.
-    let deadline = Instant::now() + Duration::from_secs(6);
+    // Opening the device takes about six seconds after the other tests: this only
+    // bounds the wait, the speed is what is checked below.
+    let deadline = Instant::now() + Duration::from_secs(20);
     while app.position() == 0 && Instant::now() < deadline {
         // Position comes from engine events, which the UI drains on its tick.
         let _ = app.dispatch(Message::Tick);
@@ -278,6 +280,7 @@ async fn scripted_services(
 fn queued(id: u32) -> Track {
     Track {
         id: am_core::Id::new(format!("local:{id}")),
+        title: format!("Brano {id}"),
         ..local_track()
     }
 }
@@ -434,7 +437,6 @@ async fn an_output_failure_stops_without_skipping() {
     assert!(messages(task).await.is_empty());
 }
 
-
 #[tokio::test]
 async fn saved_playback_ignores_early_engine_events_until_seek_completes() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -500,14 +502,12 @@ async fn saved_playback_ignores_early_engine_events_until_seek_completes() {
     let _ = app.dispatch(Message::WindowResized(1_234.0, 777.0));
     let _ = app.dispatch(Message::Navigate(am_ui::Screen::Settings));
     let _ = app.dispatch(Message::Tick);
-    let saved: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(data.join("ui-state.json")).expect("saved state"),
-    )
-    .expect("saved json");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(data.join("ui-state.json")).expect("saved state"))
+            .expect("saved json");
     assert_eq!(saved["window_size"], serde_json::json!([1_234.0, 777.0]));
     assert_eq!(saved["screen"], "settings");
 }
-
 
 #[tokio::test]
 async fn playing_session_is_restored_paused_at_the_same_position() {
@@ -621,7 +621,162 @@ async fn station_continues_beyond_the_first_ten_tracks() {
             let _ = app.dispatch(Message::Engine(Event::TrackEnded));
         }
     }
-    assert!(app.queue_index() <= 32, "station history grew without bound");
+    assert!(
+        app.queue_index() <= 32,
+        "station history grew without bound"
+    );
+}
+
+/// The app after a click on the second of three results.
+async fn app_with_a_searched_song(dir: &std::path::Path) -> App {
+    let (services, _events) = scripted_services(dir).await;
+    let client = am_applemusic::AppleClient::new(Default::default()).expect("client");
+    *services.apple.write() = Some(Arc::new(client));
+    let (mut app, _task) = App::new(services);
+    let _ = app.dispatch(Message::PlayFound {
+        tracks: (1..=3).map(queued).collect(),
+        start: 1,
+    });
+    app
+}
+
+fn similar(tracks: Vec<Track>) -> Message {
+    Message::StationLoaded {
+        id: "similar:local:2".into(),
+        generation: 1,
+        result: Ok(am_applemusic::home::StationPage {
+            tracks,
+            next: Some("ra.cp-2".into()),
+        }),
+    }
+}
+
+fn playing(app: &App) -> &str {
+    app.now_playing().expect("track").id.as_str()
+}
+
+#[tokio::test]
+async fn similar_songs_follow_a_searched_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut app = app_with_a_searched_song(dir.path()).await;
+    assert_eq!(playing(&app), "local:2");
+
+    // They arrive while the song plays, and do not interrupt it.
+    let _ = app.dispatch(similar(vec![queued(11), queued(12)]));
+    assert_eq!(playing(&app), "local:2");
+    let _ = app.dispatch(Message::Engine(Event::TrackEnded));
+    assert_eq!(playing(&app), "local:11", "not another result");
+    let _ = app.dispatch(Message::Engine(Event::TrackEnded));
+    assert_eq!(playing(&app), "local:12");
+
+    // Then their station goes on.
+    let _ = app.dispatch(Message::Engine(Event::TrackEnded));
+    let _ = app.dispatch(Message::StationLoaded {
+        id: "ra.cp-2".into(),
+        generation: 1,
+        result: Ok(am_applemusic::home::StationPage {
+            tracks: vec![queued(13)],
+            next: None,
+        }),
+    });
+    assert_eq!(playing(&app), "local:13");
+}
+
+#[tokio::test]
+async fn a_searched_song_never_leads_to_the_other_results() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut app = app_with_a_searched_song(dir.path()).await;
+    // Autoplay is off when the next song is searched.
+    let _ = app.dispatch(Message::ToggleAutoplay);
+    let _ = app.dispatch(Message::PlayFound {
+        tracks: (1..=3).map(queued).collect(),
+        start: 1,
+    });
+    assert_eq!(queue_ids(&app), ["2"]);
+    let _ = app.dispatch(Message::StationLoaded {
+        id: "similar:local:2".into(),
+        generation: app.continuation(),
+        result: Ok(am_applemusic::home::StationPage {
+            tracks: vec![queued(11), queued(12)],
+            next: Some("ra.cp-2".into()),
+        }),
+    });
+    assert_eq!(queue_ids(&app), ["2", "11", "12"]);
+    // Its button is lit, and takes them away at the first press.
+    let _ = app.dispatch(Message::ToggleAutoplay);
+    assert_eq!(queue_ids(&app), ["2"]);
+}
+
+#[tokio::test]
+async fn similar_songs_that_come_late_start_by_themselves() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut app = app_with_a_searched_song(dir.path()).await;
+    let _ = app.dispatch(Message::Engine(Event::TrackEnded));
+    let _ = app.dispatch(similar(vec![queued(11)]));
+    assert_eq!(playing(&app), "local:11");
+}
+
+#[tokio::test]
+async fn similar_songs_of_an_older_choice_are_dropped() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut app = app_with_a_searched_song(dir.path()).await;
+    let _ = app.dispatch(Message::PlayTracks {
+        tracks: vec![queued(5), queued(6)],
+        start: 0,
+    });
+    let _ = app.dispatch(similar(vec![queued(11)]));
+    let _ = app.dispatch(Message::Engine(Event::TrackEnded));
+    assert_eq!(playing(&app), "local:6");
+}
+
+fn queue_ids(app: &App) -> Vec<String> {
+    app.queued()
+        .iter()
+        .map(|t| t.id.0.replace("local:", ""))
+        .collect()
+}
+
+#[tokio::test]
+async fn an_ended_queue_goes_on_only_with_autoplay() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut app = app_with_a_searched_song(dir.path()).await;
+    // Off: the similar songs leave the queue, which then simply ends.
+    let _ = app.dispatch(similar(vec![queued(11)]));
+    let _ = app.dispatch(Message::ToggleAutoplay);
+    assert_eq!(queue_ids(&app), ["2"]);
+    let _ = app.dispatch(Message::Engine(Event::TrackEnded));
+    assert_eq!(app.transport_state(), Transport::Ended);
+
+    // On: the end of any list asks for songs like its last one.
+    let _ = app.dispatch(Message::ToggleAutoplay);
+    play_tracks(&mut app, &[5]);
+    let _ = app.dispatch(Message::Engine(Event::TrackEnded));
+    let _ = app.dispatch(Message::StationLoaded {
+        id: "similar:local:5".into(),
+        generation: app.continuation(),
+        result: Ok(am_applemusic::home::StationPage {
+            tracks: vec![queued(12)],
+            next: Some("ra.cp-5".into()),
+        }),
+    });
+    assert_eq!(playing(&app), "local:12");
+}
+
+#[tokio::test]
+async fn added_songs_play_before_the_similar_ones_and_can_be_moved() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut app = app_with_a_searched_song(dir.path()).await;
+    let _ = app.dispatch(similar(vec![queued(11), queued(12)]));
+    let _ = app.dispatch(Message::QueueAdd(vec![queued(7), queued(8)]));
+    assert_eq!(queue_ids(&app), ["2", "7", "8", "11", "12"]);
+    // The first upcoming song goes last, among the similar ones.
+    let _ = app.dispatch(Message::MoveQueued { from: 0, to: 3 });
+    assert_eq!(queue_ids(&app), ["2", "8", "11", "12", "7"]);
+    // A similar song put first is the user's choice from then on.
+    let _ = app.dispatch(Message::MoveQueued { from: 2, to: 0 });
+    assert_eq!(queue_ids(&app), ["2", "12", "8", "11", "7"]);
+    let _ = app.dispatch(Message::ToggleAutoplay);
+    assert_eq!(queue_ids(&app), ["2", "12", "8"]);
 }
 
 #[tokio::test]
@@ -771,7 +926,10 @@ async fn home_generated_playlist_without_next_uses_offset_endpoint() {
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             body.len(), body
         );
-        socket.write_all(response.as_bytes()).await.expect("response");
+        socket
+            .write_all(response.as_bytes())
+            .await
+            .expect("response");
         request
     });
 
@@ -990,7 +1148,6 @@ async fn motion_slot_cancellation_wakes_the_waiting_download() {
     assert!(slot.is_cancelled());
 }
 
-
 #[tokio::test]
 async fn station_continuation_survives_session_restore() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1014,8 +1171,8 @@ async fn station_continuation_survives_session_restore() {
     // Use the production periodic save path, then start a fresh App on the
     // same data directory just as the desktop does after a restart.
     let _ = app.dispatch(Message::Tick);
-    let saved = std::fs::read_to_string(dir.path().join("data/ui-state.json"))
-        .expect("saved UI state");
+    let saved =
+        std::fs::read_to_string(dir.path().join("data/ui-state.json")).expect("saved UI state");
     assert!(saved.contains("\"station\""), "station was not persisted");
     drop(app);
 
@@ -1032,4 +1189,194 @@ async fn station_continuation_survives_session_restore() {
         "restored station did not request another page: {:?}",
         continued
     );
+}
+
+/// With the fade, the second song starts while the first one is still ending,
+/// and the player moves on to it without being told by the end of the first.
+#[tokio::test]
+async fn the_next_song_fades_in_before_the_end() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (scripted, _events) = scripted_services(dir.path()).await;
+    let mut services = Arc::try_unwrap(scripted).ok().expect("unshared services");
+    let (engine, events) = Engine::spawn(EngineConfig::default()).expect("engine");
+    services.engine = engine;
+    services.events = parking_lot::Mutex::new(events);
+    {
+        let mut config = services.config.lock();
+        config.audio.transition = am_config::Transition::Fade;
+        config.audio.fade_secs = 2.0;
+    }
+    for id in [1, 2] {
+        write_stereo_wav(&dir.path().join(format!("{id}.wav")), 48_000 * 5);
+    }
+    let (mut app, _task) = App::new(Arc::new(services));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let tracks = [1, 2].map(queued).to_vec();
+    app.dispatch(Message::PlayTracks { tracks, start: 0 })
+        .spawn(sender.clone());
+
+    let (mut before, mut ended_early) = (0, false);
+    let deadline = Instant::now() + Duration::from_secs(40);
+    while app.queue_index() == 0 && Instant::now() < deadline {
+        before = before.max(app.position());
+        while let Ok(message) = receiver.try_recv() {
+            ended_early |= matches!(message, Message::Engine(Event::TrackEnded));
+            app.dispatch(message).spawn(sender.clone());
+        }
+        app.dispatch(Message::Tick).spawn(sender.clone());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(playing(&app), "local:2");
+    assert!(!ended_early);
+    assert!((2_700..3_600).contains(&before), "it began at {before} ms");
+    assert!(app.position() < 500, "{} ms", app.position());
+
+    // The second song goes on alone, past the end of the first one.
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        while let Ok(message) = receiver.try_recv() {
+            app.dispatch(message).spawn(sender.clone());
+        }
+        app.dispatch(Message::Tick).spawn(sender.clone());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(app.queue_index(), 1);
+    assert_eq!(app.transport_state(), Transport::Playing);
+    assert!(
+        (2_300..3_600).contains(&app.position()),
+        "{} ms",
+        app.position()
+    );
+}
+
+/// A song in four at `bpm`: a kick on each beat, a snare on 2 and 4, a chord
+/// that changes at every bar.
+fn write_song(path: &std::path::Path, bpm: f64, seconds: f64) {
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: 44_100,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut writer = hound::WavWriter::create(path, spec).expect("wav");
+    let (beat, mut noise) = (60.0 / bpm, 1u32);
+    for index in 0..(seconds * 44_100.0) as usize {
+        let time = index as f64 / 44_100.0;
+        let (count, into) = ((time / beat) as usize, time % beat);
+        noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let hiss = f64::from(noise) / f64::from(u32::MAX) * 2.0 - 1.0;
+        let wave = |hz: f64, time: f64| (std::f64::consts::TAU * hz * time).sin();
+        let size = if count % 4 == 0 { 0.5 } else { 0.35 };
+        let kick = wave(60.0, into) * size * (-into * 18.0).exp();
+        let snare = if count % 2 == 1 {
+            hiss * 0.2 * (-into * 25.0).exp()
+        } else {
+            0.0
+        };
+        let root = [220.0, 174.6, 261.6, 196.0][count / 4 % 4];
+        let chord = (wave(root, time) + wave(root * 1.5, time)) * 0.05;
+        let sample = ((kick + snare + chord) * 32_000.0) as i16;
+        writer.write_sample(sample).expect("sample");
+        writer.write_sample(sample).expect("sample");
+    }
+    writer.finalize().expect("finalize");
+}
+
+/// AutoMix finds the beat of two songs, mixes them on the bars, and the player
+/// moves on to the second one in the middle of the mix.
+#[tokio::test(flavor = "multi_thread")]
+async fn automix_brings_the_next_song_on_the_beat() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (scripted, _events) = scripted_services(dir.path()).await;
+    let mut services = Arc::try_unwrap(scripted).ok().expect("unshared services");
+    let (engine, events) = Engine::spawn(EngineConfig::default()).expect("engine");
+    services.engine = engine;
+    services.events = parking_lot::Mutex::new(events);
+    services.config.lock().audio.transition = am_config::Transition::AutoMix;
+    for (id, bpm) in [(1, 120.0), (2, 126.0)] {
+        write_song(&dir.path().join(format!("{id}.wav")), bpm, 60.0);
+    }
+    let (mut app, _task) = App::new(Arc::new(services));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let tracks = [1, 2].map(queued).to_vec();
+    app.dispatch(Message::PlayTracks { tracks, start: 0 })
+        .spawn(sender.clone());
+
+    let (mut last, mut began, mut moved, mut ended) = (0, None, false, false);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while (app.queue_index() == 0 || app.is_mixing()) && Instant::now() < deadline {
+        if app.queue_index() == 0 {
+            last = app.position();
+        }
+        if app.is_mixing() && began.is_none() {
+            began = Some(app.position());
+        }
+        while let Ok(message) = receiver.try_recv() {
+            ended |= matches!(message, Message::Engine(Event::TrackEnded));
+            app.dispatch(message).spawn(sender.clone());
+        }
+        app.dispatch(Message::Tick).spawn(sender.clone());
+        // Near the end, as someone who moves in the song: the mix is made again.
+        if !moved && app.position() > 500 {
+            moved = true;
+            app.dispatch(Message::Seek(34_000.0)).spawn(sender.clone());
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(playing(&app), "local:2");
+    assert!(!ended, "the first song was not left at its end");
+    // Bars of 2 s: the mix begins with one of them and the songs change hands
+    // half way.
+    let began = began.expect("a mix");
+    let off = (began + 1_000) % 2_000;
+    assert!(off.abs_diff(1_000) < 250, "it began at {began} ms");
+    assert!(last > began + 2_500, "{began} to {last}");
+    assert!(app.position() > 4_000, "{}", app.position());
+    assert_eq!(app.transport_state(), Transport::Playing);
+}
+
+/// A link of Apple Music opens in the app, whoever it comes from, and a video
+/// silences the music until it is closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn links_open_here_and_a_video_silences_the_music() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (scripted, _events) = scripted_services(dir.path()).await;
+    let mut services = Arc::try_unwrap(scripted).ok().expect("unshared services");
+    let (engine, events) = Engine::spawn(EngineConfig::default()).expect("engine");
+    services.engine = engine;
+    services.events = parking_lot::Mutex::new(events);
+    write_song(&dir.path().join("1.wav"), 120.0, 20.0);
+    let (mut app, _task) = App::new(Arc::new(services));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let send = |app: &mut App, message: Message| app.dispatch(message).spawn(sender.clone());
+    let tracks = vec![queued(1)];
+    send(&mut app, Message::PlayTracks { tracks, start: 0 });
+    let mut until = async |app: &mut App, done: &dyn Fn(&App) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !done(app) && Instant::now() < deadline {
+            while let Ok(message) = receiver.try_recv() {
+                app.dispatch(message).spawn(sender.clone());
+            }
+            app.dispatch(Message::Tick).spawn(sender.clone());
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(done(app));
+    };
+    until(&mut app, &|app| app.transport_state() == Transport::Playing).await;
+
+    let video = "https://music.apple.com/it/music-video/magnolia/1444848350";
+    app.dispatch(Message::OpenLink(video.into()));
+    assert_eq!(app.open_video_id(), Some("1444848350"));
+    until(&mut app, &|app| app.transport_state() == Transport::Paused).await;
+    // The space bar is for the video now.
+    app.dispatch(Message::TogglePlay);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    until(&mut app, &|app| app.transport_state() == Transport::Paused).await;
+    app.dispatch(Message::KeysPressed(vec!["escape".into()]));
+    assert_eq!(app.open_video_id(), None);
+
+    let album = "musics://music.apple.com/it/album/magnolia/1440887343?i=1440887515";
+    let task = app.dispatch(Message::OutsideLink(album.into()));
+    task.spawn(sender.clone());
+    until(&mut app, &|app| app.album_on_screen() == Some("1440887343")).await;
 }

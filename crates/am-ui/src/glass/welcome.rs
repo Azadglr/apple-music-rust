@@ -13,14 +13,15 @@ use rust_glass::text::TextAlign;
 use super::{logo, GlassApp};
 use crate::chrome::TITLE_BAR;
 use crate::theme::colors;
-use crate::{App, Message, Screen};
+use crate::{App, LibraryLink, Message, Screen};
 
 mod appearance;
 mod ink;
 mod texts;
 
 use appearance as look;
-use texts::{Language, GREETINGS, LANGUAGES};
+pub(crate) use texts::LANGUAGES;
+use texts::{Language, GREETINGS};
 
 /// Seconds a finished greeting stays, and seconds it takes to fade.
 const HOLD: f64 = 1.5;
@@ -51,8 +52,10 @@ enum Step {
 #[derive(Default)]
 pub(super) struct Welcome {
     step: Step,
-    /// Put off until the next start. The account page still opens it.
-    skipped: bool,
+    /// Never shown: the tests of the other pages have no account.
+    off: bool,
+    /// The sign-in is asked, rather than another try with the saved account.
+    asks_sign_in: bool,
     /// The screens were wanted in the last frame.
     wanted: bool,
     /// Nothing of the app shows behind them.
@@ -87,21 +90,31 @@ impl Welcome {
     #[cfg(test)]
     pub(super) fn dismissed() -> Self {
         Self {
-            skipped: true,
+            off: true,
             ..Default::default()
         }
     }
 
-    /// Back to the start, forgetting what was typed.
-    fn restart(&mut self) {
+    /// Back to the start, forgetting what was typed. Who has already signed in
+    /// once goes straight to the account, in the language of the `catalog`.
+    fn restart(&mut self, signed_in: bool, catalog: &str) {
+        let short = |tag: &str| tag.split('-').next().map(str::to_lowercase);
+        let language = LANGUAGES
+            .iter()
+            .position(|language| language.tag == catalog)
+            .or_else(|| {
+                LANGUAGES
+                    .iter()
+                    .position(|language| short(language.tag) == short(catalog))
+            })
+            .filter(|_| signed_in);
         *self = Self {
-            step: if self.skipped {
+            step: if signed_in {
                 Step::Account
             } else {
                 Step::Greeting
             },
-            skipped: self.skipped,
-            language: self.language,
+            language: language.unwrap_or(self.language),
             wallpaper: self.wallpaper,
             ..Default::default()
         };
@@ -313,17 +326,25 @@ fn privacy_mark(ui: &mut Ui) {
 }
 
 impl GlassApp {
-    /// Draws the welcome when nobody is signed in. Returns `true` while it
+    /// Draws the welcome when nobody is signed in, or when the library of the
+    /// account does not answer: the app needs both. Returns `true` while it
     /// hides the whole app, which then need not be drawn.
     pub(super) fn draw_welcome(&mut self, ctx: &mut Context, app: &App) -> bool {
         let signed_in = app.services.apple.read().is_some();
-        if signed_in {
-            self.welcome.skipped = false;
-        }
+        let link = app.library_link;
         let account_page = matches!(app.screen, Screen::Account);
-        let wanted = !signed_in && (!self.welcome.skipped || account_page);
+        // A new sign-in waits here for the library. At the start of the app the
+        // connection is made behind its pages, which close only if it fails.
+        let waiting = link == LibraryLink::Checking && self.welcome.wanted;
+        let wanted = !self.welcome.off && (!signed_in || link.blocked() || waiting);
         if wanted && !self.welcome.wanted {
-            self.welcome.restart();
+            let catalog = app.config().apple_music.language;
+            self.welcome.restart(signed_in, &catalog);
+        }
+        if !signed_in || link == LibraryLink::SignInNeeded {
+            self.welcome.asks_sign_in = true;
+        } else if link == LibraryLink::Unreachable {
+            self.welcome.asks_sign_in = false;
         }
         if !wanted && self.welcome.wanted {
             // Neither the password nor the focus outlive the screens.
@@ -373,7 +394,7 @@ impl GlassApp {
         if self.welcome.step == Step::Greeting && self.welcome.lift.value <= 0.001 {
             return;
         }
-        if app.services.apple.read().is_none() && !self.welcome_busy(ui.ctx, app) {
+        if active && !self.welcome_busy(ui.ctx, app) {
             self.welcome.verifying = false;
         }
         let asks_code = (app.pending_2fa.is_some() || self.welcome.verifying)
@@ -411,7 +432,8 @@ impl GlassApp {
             ui.in_rect(id.0, place, |ui| match page {
                 0 => self.draw_languages(ui, place, active),
                 1 => self.draw_theme(ui, app, place, active),
-                2 => self.draw_sign_in(ui, app, place, active),
+                2 if self.welcome.asks_sign_in => self.draw_sign_in(ui, app, place, active),
+                2 => self.draw_unreachable(ui, app, place, active),
                 _ => self.draw_code(ui, app, place, active),
             });
         }
@@ -619,7 +641,7 @@ impl GlassApp {
             self.welcome.language = index;
             self.welcome.step = Step::Theme;
             ui.ctx.set_focus(None);
-            self.send(Message::SetCatalogLanguage(LANGUAGES[index].tag.into()));
+            self.send(Message::SetLanguage(LANGUAGES[index].tag.into()));
         }
     }
 
@@ -631,21 +653,62 @@ impl GlassApp {
             .welcome
             .sent_at
             .is_some_and(|sent| ctx.time - sent < 0.4);
-        app.account_busy || just_sent
+        let checking =
+            app.library_link == LibraryLink::Checking && app.services.apple.read().is_some();
+        app.account_busy || just_sent || checking
+    }
+
+    /// The account is there, its library does not answer.
+    fn draw_unreachable(&mut self, ui: &mut Ui, app: &App, area: Rect, active: bool) {
+        let texts = self.welcome.texts();
+        let busy = self.welcome_busy(ui.ctx, app);
+        let mut retry = false;
+        let mut sign_in = false;
+        column(ui, area, "welcome-unreachable", COLUMN, |ui| {
+            ui.space(((area.height() - 460.0) * 0.4).clamp(4.0, 160.0));
+            account_badge(ui);
+            ui.space(18.0);
+            let title = texts.unreachable_title;
+            paragraph(ui, title, 28.0, Weight::Bold, look::text());
+            ui.space(12.0);
+            let text = texts.unreachable_text;
+            paragraph(ui, text, 16.0, Weight::Regular, look::text());
+            ui.space(34.0);
+            retry = proceed_button(ui, texts.retry, !busy, busy);
+            retry |= !busy && active && ui.ctx.input.take_key(Key::Enter);
+            ui.space(8.0);
+            sign_in = text_button(ui, texts.sign_in_again, 16.0);
+            ui.space(20.0);
+        });
+        if !active || busy {
+            return;
+        }
+        if sign_in {
+            self.send(Message::SignInAgain);
+        } else if retry {
+            self.welcome.sent_at = Some(ui.ctx.time);
+            self.send(Message::RetryLibraryLink);
+            ui.ctx.request_repaint();
+        }
     }
 
     fn draw_sign_in(&mut self, ui: &mut Ui, app: &App, area: Rect, active: bool) {
         let texts = self.welcome.texts();
         let busy = self.welcome_busy(ui.ctx, app);
         let mut submit = false;
-        let mut later = false;
+        let signed_in = app.services.apple.read().is_some();
+        let subtitle = if signed_in {
+            texts.expired
+        } else {
+            texts.subtitle
+        };
         column(ui, area, "welcome-account", COLUMN, |ui| {
             ui.space(((area.height() - 720.0) * 0.4).clamp(4.0, 90.0));
             account_badge(ui);
             ui.space(18.0);
             paragraph(ui, "Apple Account", 32.0, Weight::Bold, look::text());
             ui.space(12.0);
-            paragraph(ui, texts.subtitle, 16.0, Weight::Regular, look::text());
+            paragraph(ui, subtitle, 16.0, Weight::Regular, look::text());
             ui.space(24.0);
 
             let width = ui.available_width();
@@ -699,8 +762,6 @@ impl GlassApp {
                 && (!self.welcome.asks_password || !self.welcome.password.is_empty());
             submit = proceed_button(ui, texts.proceed, ready && !busy, busy);
             submit |= ready && !busy && active && ui.ctx.input.take_key(Key::Enter);
-            ui.space(8.0);
-            later = text_button(ui, texts.later, 16.0);
             ui.space(20.0);
         });
         let back = self.back_button(ui, area);
@@ -718,14 +779,13 @@ impl GlassApp {
             self.send(Message::LoginPasswordChanged(self.welcome.password.clone()));
             self.send(Message::LoginSubmit);
         }
-        if later {
-            self.welcome.skipped = true;
-            if matches!(app.screen, Screen::Account) {
-                self.send(Message::Navigate(Screen::Home));
+        if back && !busy {
+            if signed_in {
+                // Back to the account there was: maybe it answers now.
+                self.send(Message::RetryLibraryLink);
+            } else {
+                self.welcome.step = Step::Theme;
             }
-            ui.ctx.request_repaint();
-        } else if back && !busy {
-            self.welcome.step = Step::Theme;
             ui.ctx.set_focus(None);
         }
     }

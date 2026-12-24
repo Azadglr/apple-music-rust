@@ -109,9 +109,8 @@ async fn main() -> anyhow::Result<()> {
             .map(|dir| dir.join("store_device.json"))
             .ok_or_else(|| anyhow::anyhow!("cartella dati non trovata"))?;
         let store_device = State::from_json(&std::fs::read_to_string(&store_device_path)?)?;
-        match session::refresh_store_session(&http, &identity.store, &windows_state, &store_device)
-            .await
-        {
+        let current = Some(&identity.store);
+        match session::refresh_store_session(current, None, &windows_state, &store_device).await {
             Ok(fresh) => {
                 println!(
                     "  sessione rinnovata: {} (windows={})",
@@ -439,9 +438,7 @@ fn header_map(headers: &[(String, String)]) -> reqwest::header::HeaderMap {
 }
 
 /// Estrae `store_windows` dalla session.json dell'app, se presente.
-fn root_windows_session(
-    root: &serde_json::Value,
-) -> Option<StoreSession> {
+fn root_windows_session(root: &serde_json::Value) -> Option<StoreSession> {
     root.get("store_windows")
         .and_then(|value| serde_json::from_value(value.clone()).ok())
 }

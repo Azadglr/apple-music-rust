@@ -440,9 +440,7 @@ impl SignIn {
                             None => {
                                 return Err(AuthError::Unexpected(
                                     200,
-                                    format!(
-                                        "login Store: pet={pet_note}; veloce={fast_note}"
-                                    ),
+                                    format!("login Store: pet={pet_note}; veloce={fast_note}"),
                                 ))
                             }
                         }
@@ -454,6 +452,8 @@ impl SignIn {
         // coniare sessioni fresche (login store Windows) senza ripetere il
         // sign-in con password.
         let mut store = store;
+        let store_windows =
+            store_windows.or_else(|| store.clone().filter(|session| session.windows));
         if let Some(session) = store.as_mut() {
             if session.pet.is_none() {
                 session.pet = Some(pet.clone());

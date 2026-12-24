@@ -1,5 +1,6 @@
 //! Small Liquid Glass widgets shared by the Apple Music screens.
 
+use crate::lang::tr;
 use rust_glass::accessibility::Role;
 use rust_glass::input::Key;
 use rust_glass::prelude::*;
@@ -150,7 +151,6 @@ pub fn album_card(
 pub struct TrackRow<'a> {
     pub title: &'a str,
     pub artist: &'a str,
-    pub album: &'a str,
     pub duration: &'a str,
     pub info: &'a am_core::TrackInfo,
     /// The catalog badge, or the measured one of a local file.
@@ -207,6 +207,9 @@ pub fn track_row(
         40.0,
     );
     cover(ui, artwork, image, rounded::SMALL_COVER, dark);
+    if active {
+        playing_cover(ui, artwork, row.playing);
+    }
     let secondary = colors::secondary(dark);
     let accent = crate::song_tone::accent(colors::SYSTEM_BLUE);
     let top = response.rect.min.y;
@@ -303,33 +306,8 @@ pub fn track_row(
             );
         }
     }
-    let rest = text_width - layout.size.x;
-    if !row.album.is_empty() && rest > 40.0 {
-        let album = format!(" \u{b7} {}", row.album);
-        text(
-            ui,
-            vec2(left + layout.size.x, top + 26.0),
-            &fitted(&album, rest, 13.0),
-            13.0,
-            Weight::Regular,
-            secondary,
-        );
-    }
 
-    if active {
-        playing_indicator(
-            ui,
-            response.id.with("playing"),
-            rect(
-                response.rect.max.x - 34.0,
-                response.rect.center().y - 10.0,
-                24.0,
-                20.0,
-            ),
-            row.playing,
-            accent,
-        );
-    } else {
+    if !active {
         ui.painter().icon(
             vec2(response.rect.max.x - 22.0, response.rect.center().y),
             20.0,
@@ -340,29 +318,108 @@ pub fn track_row(
     (response, artist_clicked)
 }
 
-/// Three animated bars identify the track currently being played. Paused
-/// tracks keep a quiet, static indicator instead of running the animation.
-pub fn playing_indicator(ui: &mut Ui, _id: Id, area: Rect, playing: bool, color: Color) {
-    let time = ui.ctx.time;
-    if playing {
+/// Where the bars of the song being played stand, kept for the whole window.
+#[derive(Debug, Clone, Copy, Default)]
+struct Beat {
+    bars: [f32; am_audio::levels::BANDS],
+    /// The bass a moment ago: it reaches the outer wave of the speaker later.
+    late: f32,
+}
+
+/// Moves the bars of [`playing_indicator`] towards the sound of this moment,
+/// or to rest while nothing plays. Call it once a frame.
+pub fn follow_music(ctx: &mut Context, levels: Option<[f32; am_audio::levels::BANDS]>) {
+    let id = Id::new("music-levels");
+    let mut beat = ctx.get::<Beat>(id);
+    let target = levels.unwrap_or_default();
+    for (bar, target) in beat.bars.iter_mut().zip(target) {
+        // Up at once with the beat, down a little slower.
+        let seconds = if target > *bar { 0.025 } else { 0.09 };
+        *bar += (target - *bar) * (1.0 - (-ctx.dt / seconds).exp());
+    }
+    let seconds = if beat.bars[0] > beat.late { 0.05 } else { 0.12 };
+    beat.late += (beat.bars[0] - beat.late) * (1.0 - (-ctx.dt / seconds).exp());
+    ctx.set(id, beat);
+}
+
+/// The speaker of the volume, `size` points wide. While music plays its waves
+/// swell with the bass, the outer one just after the inner one; at rest it is
+/// the plain icon, and without volume it has no waves.
+pub fn speaker(ui: &mut Ui, center: Vec2, size: f32, playing: bool, volume: f32, color: Color) {
+    ui.painter().icon(center, size, Icon::Speaker, color);
+    speaker_waves(ui, center, size, playing, volume, color);
+}
+
+fn speaker_waves(ui: &mut Ui, center: Vec2, size: f32, playing: bool, volume: f32, color: Color) {
+    let id = Id::new("speaker-waves");
+    let heard = ui
+        .ctx
+        .animate_bool(id.with("heard"), volume > 0.001, Tuning::SNAP);
+    let moves = playing && volume > 0.001 && !ui.ctx.theme.reduce_motion;
+    let moving = ui.ctx.animate_bool(id.with("moving"), moves, Tuning::SNAP);
+    let beat: Beat = ui.ctx.get(Id::new("music-levels"));
+    if moves {
+        ui.ctx
+            .request_repaint_after(std::time::Duration::from_millis(33));
+    }
+    // The waves of `Icon::Volume`, two arcs of one circle on its 24 point grid.
+    const SPREAD: f32 = 0.76;
+    let unit = size / 24.0;
+    let from = center + vec2(0.9, 0.0) * unit;
+    for (radius, swell, bass) in [(4.35, 1.4, beat.bars[0]), (8.1, 3.0, beat.late)] {
+        // Squared, so that the hits stand out from a bass that never stops.
+        let bass = bass.clamp(0.0, 1.0).powi(2) * moving;
+        let light = (1.0 - 0.6 * moving + 0.6 * bass) * heard;
+        let ink = color.fade(light.clamp(0.0, 1.0));
+        let width = (1.9 + 0.5 * bass) * unit;
+        // `arc` draws its line inside the radius.
+        let radius = (radius + swell * bass - 0.5 * moving) * unit + width * 0.5;
+        ui.painter()
+            .arc(from, radius, width, -SPREAD, SPREAD * 2.0, ink, ink);
+    }
+}
+
+/// A button without a surface that shows the [`speaker`].
+pub fn speaker_button(ui: &mut Ui, playing: bool, volume: f32) -> Response {
+    let color = crate::song_tone::text(ui.surface.text_color());
+    let response = plain_icon(ui, Icon::Speaker);
+    ui.ctx.access_label(response.id, tr("Volume"));
+    speaker_waves(ui, response.rect.center(), 17.0, playing, volume, color);
+    response
+}
+
+/// The five bars that mark the song in the player, centred on `center`. They
+/// move with the music, low sounds on the left and high ones on the right, and
+/// shrink to five dots while it is paused.
+pub fn playing_indicator(ui: &mut Ui, center: Vec2, playing: bool, color: Color) {
+    const WIDTH: f32 = 2.2;
+    const STEP: f32 = 3.5;
+    const TALLEST: f32 = 15.0;
+    let Beat { bars, .. } = ui.ctx.get(Id::new("music-levels"));
+    if playing || bars.iter().any(|bar| *bar > 0.01) {
         ui.ctx
             .request_repaint_after(std::time::Duration::from_millis(16));
     }
-    for bar in 0..3 {
-        let phase = time * 5.0 + bar as f64 * 1.7;
-        let wave = if playing {
-            0.5 + 0.5 * phase.sin()
-        } else {
-            [0.25, 0.65, 0.4][bar]
-        };
-        let height = 5.0 + wave as f32 * 12.0;
-        let x = area.min.x + bar as f32 * 8.0;
+    let first = center.x - STEP * (bars.len() as f32 - 1.0) * 0.5;
+    for (index, bar) in bars.into_iter().enumerate() {
+        let height = WIDTH + (TALLEST - WIDTH) * bar.clamp(0.0, 1.0);
+        let at = vec2(first + STEP * index as f32, center.y);
         ui.painter().fill(
-            rect(x, area.center().y - height * 0.5, 4.0, height),
+            Rect::from_center_size(at, vec2(WIDTH, height)),
             Corner::Capsule,
             color,
         );
     }
+}
+
+/// The same bars over the cover of a song, dimmed so that they can be read.
+pub fn playing_cover(ui: &mut Ui, cover: Rect, playing: bool) {
+    ui.painter().fill(
+        cover,
+        Corner::Radius(rounded::SMALL_COVER),
+        Color::black(0.5),
+    );
+    playing_indicator(ui, cover.center(), playing, Color::WHITE);
 }
 
 /// The hairline between track rows, with no space around it.
@@ -431,11 +488,13 @@ pub fn search_field(ui: &mut Ui, query: &mut String, width: f32) -> SearchEdit {
     let id = ui.make_id("search-field-had-focus");
     let had_focus: bool = ui.ctx.get(id);
     let height = ui.ctx.theme.control_height;
-    ui.ctx.theme.control_height = 48.0;
+    ui.ctx.theme.control_height = 44.0;
+    let fill = colors::label(ui.ctx.theme.dark).alpha(0.1);
     let response = ui.add(
         TextEdit::new(query)
-            .hint("Artisti, brani, testi e altro")
+            .hint(tr("Artisti, brani, testi e altro"))
             .search()
+            .flat(Corner::Capsule, fill)
             .width(width),
     );
     ui.ctx.theme.control_height = height;
@@ -561,5 +620,98 @@ pub(crate) fn draw_upload_badge(ui: &mut Ui, center: Vec2, upload: UploadBadge) 
             ui.painter().line(left, mid, 1.8, Color::WHITE);
             ui.painter().line(mid, tip, 1.8, Color::WHITE);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_glass::headless::Headless;
+
+    /// A small and a large speaker, or the plain icon they come from.
+    struct Speakers {
+        bass: f32,
+        playing: bool,
+        volume: f32,
+        plain: bool,
+    }
+
+    impl rust_glass::App for Speakers {
+        fn update(&mut self, ctx: &mut Context, _: &rust_glass::FrameInfo) {
+            let mut levels = [0.0; am_audio::levels::BANDS];
+            levels[0] = self.bass;
+            follow_music(ctx, self.playing.then_some(levels));
+            let layer = ctx.layer(Id::new("speakers"), Order::Background);
+            let mut ui = Ui::new(ctx, layer, Id::new("speakers"), ctx_area());
+            ui.painter().fill(ctx_area(), 0.0, Color::BLACK);
+            for (center, size) in [(vec2(18.0, 60.0), 16.0), (vec2(80.0, 60.0), 90.0)] {
+                if self.plain {
+                    ui.painter().icon(center, size, Icon::Volume, Color::WHITE);
+                } else {
+                    speaker(
+                        &mut ui,
+                        center,
+                        size,
+                        self.playing,
+                        self.volume,
+                        Color::WHITE,
+                    );
+                }
+            }
+        }
+    }
+
+    fn ctx_area() -> Rect {
+        rect(0.0, 0.0, 130.0, 120.0)
+    }
+
+    #[test]
+    #[ignore = "needs a GPU; writes a preview"]
+    fn render_speaker_waves_follow_the_bass() {
+        let shot = |plain, playing, volume, bass| {
+            let mut app = Speakers {
+                bass,
+                playing,
+                volume,
+                plain,
+            };
+            let mut headless = Headless::new(260, 240, 2.0).expect("GPU headless renderer");
+            for _ in 0..90 {
+                headless.step(&mut app, 1.0 / 60.0, &[]);
+            }
+            headless.pixels()
+        };
+        let shots = [
+            shot(true, false, 1.0, 0.0),
+            shot(false, false, 1.0, 0.0),
+            shot(false, true, 1.0, 0.0),
+            shot(false, true, 1.0, 0.6),
+            shot(false, true, 1.0, 1.0),
+            shot(false, true, 0.0, 1.0),
+        ];
+        let mut sheet = image::RgbaImage::new(260 * shots.len() as u32, 240);
+        for (index, pixels) in shots.iter().enumerate() {
+            let one = image::RgbaImage::from_raw(260, 240, pixels.clone()).expect("pixels");
+            image::imageops::replace(&mut sheet, &one, 260 * index as i64, 0);
+        }
+        let folder =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-previews");
+        std::fs::create_dir_all(&folder).expect("folder");
+        sheet
+            .save(folder.join("speaker.png"))
+            .expect("save preview");
+        // The light of the large waves, right of the speaker itself.
+        let light = |pixels: &[u8]| -> u64 {
+            pixels
+                .chunks_exact(4)
+                .enumerate()
+                .filter(|(at, _)| at % 260 > 180)
+                .map(|(_, pixel)| u64::from(pixel[0]))
+                .sum()
+        };
+        let [plain, rest, still, half, full, mute] = shots.map(|pixels| light(&pixels));
+        assert!(plain.abs_diff(rest) < plain / 20, "{plain} {rest}");
+        assert!(still < half && half < full, "{still} {half} {full}");
+        assert!(mute < still / 20, "{mute} {still}");
     }
 }

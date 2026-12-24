@@ -125,7 +125,6 @@ fn playback_advances_on_a_real_device() {
     );
 }
 
-
 #[test]
 fn resume_reports_the_saved_position_and_transport_atomically() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -152,5 +151,8 @@ fn resume_reports_the_saved_position_and_transport_atomically() {
     engine.shutdown();
     let (position_ms, _) = confirmed.expect("resume confirmation");
     assert!(saw_paused, "resume did not restore Paused");
-    assert!((position_ms as i64 - 250).abs() <= 2, "position={position_ms}");
+    assert!(
+        (position_ms as i64 - 250).abs() <= 2,
+        "position={position_ms}"
+    );
 }

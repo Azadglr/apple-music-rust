@@ -92,10 +92,19 @@ pub type MediaSink = Arc<dyn MediaControls>;
 
 /// Opens a url in the system browser/association.
 pub fn open_url(url: &str) -> Result<(), PlatformError> {
+    let allowed = ["https://", "http://", "ms-settings:"];
+    if !allowed.iter().any(|start| url.starts_with(start)) {
+        return Err(PlatformError::Unsupported);
+    }
     let status = match PlatformInfo::current().os {
-        Os::Windows => std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .status(),
+        // Asked directly, without a shell that would read the address, and
+        // without waiting for the browser to come up.
+        Os::Windows => {
+            let asked = std::process::Command::new("rundll32.exe")
+                .args(["url.dll,FileProtocolHandler", url])
+                .spawn();
+            return asked.map(|_| ()).map_err(PlatformError::Io);
+        }
         Os::Linux => std::process::Command::new("xdg-open").arg(url).status(),
         Os::MacOs => std::process::Command::new("open").arg(url).status(),
         Os::Other => return Err(PlatformError::Unsupported),

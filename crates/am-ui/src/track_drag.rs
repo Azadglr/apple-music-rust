@@ -61,8 +61,9 @@ impl TrackDrag {
     }
 }
 
-/// Where the row carried from `from` would land with the pointer at
-/// `pointer`: before the first laid out row whose center is below it. `rows`
+/// The place the row carried from `from` takes with the pointer at `pointer`,
+/// counted once it has left its own: the edits remove it, then insert it
+/// there. It lands before the first other row whose center is below. `rows`
 /// are the rows of the page in order with their place in the list; the list
 /// has `count` rows. `None` when the pointer is away from the rows, which
 /// cancels the move instead of landing the row somewhere unexpected.
@@ -87,11 +88,7 @@ pub(crate) fn insertion(
         .iter()
         .filter(|(index, row)| *index != from && row.center().y <= pointer.y)
         .count();
-    // Up to its old place the row takes the place it points at; past it, the
-    // carried row has not left its slot yet, so it lands one later. At the
-    // very end it takes the last place there is.
-    let at = if before <= from { before } else { before + 1 };
-    Some(at.min(count.saturating_sub(1)))
+    Some(before.min(count.saturating_sub(1)))
 }
 
 /// Where the line that shows the landing place is drawn: over the top edge
@@ -107,7 +104,7 @@ pub(crate) fn line_y(rows: &[(usize, Rect)], from: usize, target: usize) -> Opti
             .map(|(_, row)| row.min.y)
     } else {
         rows.iter()
-            .find(|(i, _)| *i == target - 1)
+            .find(|(i, _)| *i == target)
             .map(|(_, row)| row.max.y)
     }
 }
@@ -193,7 +190,9 @@ mod tests {
         // The second row up before the first one.
         assert_eq!(insertion(&rows, 1, vec2(300.0, 10.0), 5), Some(0));
         // One place down, past the third row.
-        assert_eq!(insertion(&rows, 1, vec2(300.0, 130.0), 5), Some(3));
+        assert_eq!(insertion(&rows, 1, vec2(300.0, 130.0), 5), Some(2));
+        // Past the fourth one, and not yet past the last.
+        assert_eq!(insertion(&rows, 1, vec2(300.0, 180.0), 5), Some(3));
         // Just under the last row it takes the last place there is.
         assert_eq!(insertion(&rows, 1, vec2(300.0, 250.0), 5), Some(4));
         // Over its own place nothing changes.
@@ -220,10 +219,35 @@ mod tests {
         // Over another row: over its top edge.
         assert_eq!(line_y(&rows, 3, 0), Some(0.0));
         // Under another row: under its bottom edge.
-        assert_eq!(line_y(&rows, 1, 3), Some(144.0));
-        // One place down: under the carried row itself.
-        assert_eq!(line_y(&rows, 1, 2), Some(96.0));
+        assert_eq!(line_y(&rows, 1, 3), Some(192.0));
+        // One place down: under the next row.
+        assert_eq!(line_y(&rows, 1, 2), Some(144.0));
         // In place: no line.
         assert_eq!(line_y(&rows, 2, 2), None);
+    }
+
+    /// What the page does with the answer: the row ends up on the line.
+    #[test]
+    fn the_moved_row_ends_where_the_line_was() {
+        let rows = rows();
+        for from in 0..5 {
+            for step in 0..48 {
+                let pointer = vec2(300.0, step as f32 * 5.0);
+                let to = insertion(&rows, from, pointer, 5).expect("over the rows");
+                let mut order: Vec<usize> = (0..5).collect();
+                let moved = order.remove(from);
+                order.insert(to, moved);
+                let Some(line) = line_y(&rows, from, to) else {
+                    assert_eq!(to, from);
+                    continue;
+                };
+                // Every row above the line comes before the moved one.
+                let above = rows
+                    .iter()
+                    .filter(|(i, row)| *i != from && row.center().y < line);
+                assert_eq!(above.count(), to, "da {from} a {to}");
+                assert_eq!(order[to], from);
+            }
+        }
     }
 }

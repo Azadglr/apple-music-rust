@@ -1,5 +1,6 @@
-//! The light behind the whole window, in the colors of the song: its blurred
-//! cover stretched under the glass, fading from one song to the next.
+//! The light behind the whole window: the blurred cover of the open playlist or
+//! album, or elsewhere of the song, stretched under the glass and fading from
+//! one to the next.
 
 use rust_glass::prelude::*;
 
@@ -8,20 +9,52 @@ use crate::{song_tone, App, Screen};
 
 #[derive(Default)]
 pub(super) struct Glow {
-    /// The last song color seen, kept while the next cover loads and while the
+    /// The last cover color seen, kept while the next cover loads and while the
     /// interface fades back to its defaults.
     color: Option<Color>,
     current: Option<am_core::Artwork>,
     previous: Option<am_core::Artwork>,
     /// Counts the covers, so every change starts its own fade.
     change: u32,
+    /// How far the current cover has replaced the previous one.
+    fade: f32,
 }
 
 impl GlassApp {
+    /// The cover the window takes its colors from: that of the open playlist
+    /// or album, elsewhere that of the song. Also whether the page does not
+    /// know its own yet: the colors then stay as they are, rather than passing
+    /// through those of the song.
+    fn leading_artwork<'a>(&self, app: &'a App) -> (Option<&'a am_core::Artwork>, bool) {
+        // The immersive player hides the page: there the song leads again.
+        let on_page = !self.big_player.risen
+            && matches!(
+                app.screen,
+                Screen::Playlist(_) | Screen::Album(_) | Screen::Artist(_)
+            );
+        let own = if on_page { app.page_artwork() } else { None };
+        let waiting =
+            on_page && own.is_none() && (app.detail_loading || app.artists.loading.is_some());
+        let song = app.now.as_ref().and_then(|track| track.artwork.as_ref());
+        (own.or(if waiting { None } else { song }), waiting)
+    }
+
+    /// The blurred covers behind the window, with the share of each while one
+    /// fades into the next.
+    pub(super) fn leading_backdrops(&self) -> impl Iterator<Item = (ImageId, f32)> + '_ {
+        let fade = self.glow.fade;
+        [
+            (&self.glow.previous, 1.0 - fade),
+            (&self.glow.current, fade),
+        ]
+        .into_iter()
+        .filter_map(|(artwork, share)| Some((self.cover(artwork.as_ref()?)?.backdrop?, share)))
+    }
+
     /// Sets the colors of this frame and paints the light. Call it before
     /// anything else is drawn.
     pub(super) fn draw_glow(&mut self, ctx: &mut Context, app: &App) {
-        let artwork = app.now.as_ref().and_then(|track| track.artwork.as_ref());
+        let (artwork, waiting) = self.leading_artwork(app);
         // Asks for the cover if it is not loaded and keeps it from eviction.
         self.artwork(artwork);
         let loaded = artwork.and_then(|artwork| {
@@ -37,8 +70,8 @@ impl GlassApp {
         }
 
         let tuning = Tuning::new(0.9, 1.0);
-        let playing = app.now.is_some() && artwork.is_some() && self.glow.color.is_some();
-        let strength = ctx.animate_bool(Id::new("song-strength"), playing, tuning);
+        let lit = (artwork.is_some() || waiting) && self.glow.color.is_some();
+        let strength = ctx.animate_bool(Id::new("song-strength"), lit, tuning);
         let target = self.glow.color.unwrap_or(Color::WHITE);
         let mut channel = |name: &str, value: f32| ctx.animate(Id::new(name), value, tuning);
         let color = Color::rgb(
@@ -48,13 +81,15 @@ impl GlassApp {
         );
         song_tone::set(color, strength, app.dark);
 
+        let fade = ctx.animate(Id::new(("song-glow", self.glow.change)), 1.0, tuning);
+        self.glow.fade = fade;
+
         // The lyrics page and the immersive player cover the window with their
         // own backdrop.
         let covered = matches!(app.screen, Screen::Lyrics) || self.big_player.covers;
         if strength <= 0.01 || covered {
             return;
         }
-        let fade = ctx.animate(Id::new(("song-glow", self.glow.change)), 1.0, tuning);
         let opacity = strength * if app.dark { 0.5 } else { 0.26 };
         let area = ctx.screen;
         let layers = [

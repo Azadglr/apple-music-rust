@@ -261,27 +261,11 @@ pub(crate) async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSync
         .load()
         .ok_or_else(|| CloudSyncError::Bag("session.json assente: connetti l'account".into()))?;
 
-    let mut store = loaded.store_windows.clone();
+    drop(loaded);
 
-    if store
-        .as_ref()
-        .map(|w| w.cookie.as_deref().unwrap_or("").is_empty())
-        .unwrap_or(true)
-    {
-        if let Ok(Some(fresh)) = crate::session::refresh_saved_session(data_dir).await {
-            store = Some(fresh);
-        }
-    }
-
-    let mut store = store.ok_or_else(|| {
-        CloudSyncError::Bag("sessione store Windows assente: rifai l'accesso".into())
-    })?;
-
-    if store.cookie.as_deref().unwrap_or("").is_empty() {
-        return Err(CloudSyncError::Bag(
-            "sessione store Windows senza cookie: rifai l'accesso".into(),
-        ));
-    }
+    let mut store = crate::session::refresh_saved_session(data_dir)
+        .await?
+        .ok_or_else(|| CloudSyncError::SignIn("nessun accesso salvato".into()))?;
 
     // Debug: override del cookie (e token) da file, per test A/B con catture.
 

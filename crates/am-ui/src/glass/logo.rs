@@ -41,17 +41,17 @@ fn rasterize(path: &str, view: (f32, f32), size: f32) -> (u32, u32, Vec<u8>) {
 }
 
 /// Draws the logo with its top left corner at `position`.
-pub(super) fn draw(ctx: &mut Context, position: Vec2, color: Color) {
+pub(super) fn draw(ui: &mut Ui, position: Vec2, color: Color) {
     let key = Id::new("sidebar-logo");
-    let image = match ctx.try_get::<ImageId>(key) {
+    let image = match ui.ctx.try_get::<ImageId>(key) {
         Some(image) => image,
         None => {
             let (width, height, pixels) = rasterize(PATH, VIEW, WIDTH);
-            ctx.add_image(width, height, pixels)
+            ui.ctx.add_image(width, height, pixels)
         }
     };
-    ctx.set(key, image);
-    ctx.background().image(
+    ui.ctx.set(key, image);
+    ui.painter().image(
         // The padding rows are empty, so the letters keep their proportions.
         rect(
             position.x,

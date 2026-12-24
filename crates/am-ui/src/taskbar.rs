@@ -33,6 +33,7 @@ mod native {
     use zeno::{Mask, Transform};
 
     use super::Button;
+    use crate::lang::tr;
 
     const SUBCLASS_ID: usize = 0x414E;
     /// Notification code of `WM_COMMAND` for a click on a thumbnail button.
@@ -169,9 +170,9 @@ mod native {
         };
         let [previous, play, pause, next] = buttons.icons;
         let (toggle, label) = if state & PLAYING != 0 {
-            (pause, "Pausa")
+            (pause, tr("Pausa"))
         } else {
-            (play, "Riproduci")
+            (play, tr("Riproduci"))
         };
         let button = |id: Button, icon: HICON, tip: &str| {
             let mut button = THUMBBUTTON {
@@ -187,9 +188,9 @@ mod native {
             button
         };
         [
-            button(Button::Previous, previous, "Precedente"),
+            button(Button::Previous, previous, tr("Precedente")),
             button(Button::TogglePlay, toggle, label),
-            button(Button::Next, next, "Successivo"),
+            button(Button::Next, next, tr("Successivo")),
         ]
     }
 

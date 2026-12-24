@@ -28,7 +28,11 @@ async fn main() -> anyhow::Result<()> {
     let since = revision.saturating_sub(1);
     let t = Instant::now();
     let nodes = client.containers_delta(revision, since).await?;
-    println!("containers delta={since} -> {} nodi ({:?})", nodes.len(), t.elapsed());
+    println!(
+        "containers delta={since} -> {} nodi ({:?})",
+        nodes.len(),
+        t.elapsed()
+    );
     for node in &nodes {
         println!(
             "  {} payload={} figli={}",
@@ -39,10 +43,19 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let snapshot = client.snapshot().await?;
-    println!("playlist={} pin={}", snapshot.playlists.len(), snapshot.pins.len());
+    println!(
+        "playlist={} pin={}",
+        snapshot.playlists.len(),
+        snapshot.pins.len()
+    );
     if let Some(playlist) = snapshot.playlists.first() {
-        let forced: Option<u32> = std::env::var("PROBE_SINCE").ok().and_then(|v| v.parse().ok());
-        for since in forced.into_iter().chain(std::iter::once(revision.saturating_sub(1))) {
+        let forced: Option<u32> = std::env::var("PROBE_SINCE")
+            .ok()
+            .and_then(|v| v.parse().ok());
+        for since in forced
+            .into_iter()
+            .chain(std::iter::once(revision.saturating_sub(1)))
+        {
             let t = Instant::now();
             let nodes = client
                 .container_items_delta(playlist.cloud_id, revision, since)
@@ -72,7 +85,11 @@ fn dump(node: &am_cloudsync::daap::DmapNode, depth: usize, max: usize) {
         node.tag,
         node.payload.len(),
         node.children.len(),
-        if node.children.is_empty() { short } else { String::new() }
+        if node.children.is_empty() {
+            short
+        } else {
+            String::new()
+        }
     );
     for (i, child) in node.children.iter().enumerate() {
         if i >= 40 && child.tag == "mlit" {

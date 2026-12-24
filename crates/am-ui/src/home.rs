@@ -1,10 +1,11 @@
 //! Loading the Home shelves and starting a station from one of them.
 
+use crate::lang::{self, fill, tr};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use am_applemusic::browse::BrowseBlock;
-use am_applemusic::home::{HomeSection, StationPage};
+use am_applemusic::home::{HomeItem, HomeSection, ItemKind, StationPage};
 use am_core::Track;
 
 use crate::stations::{self, StationDefinition, StationOrigin};
@@ -13,6 +14,10 @@ use crate::{App, ContinuationSource, Message, PlaylistContinuation, StationPlayb
 /// Shelves older than this are asked for again when Home is opened.
 const STALE: Duration = Duration::from_secs(10 * 60);
 
+/// How long a play is shown among the recent ones on our word alone. Apple
+/// takes a moment to list it; after this its list is the right one.
+const UNCONFIRMED: Duration = Duration::from_secs(2 * 60);
+
 #[derive(Default)]
 pub(crate) struct Home {
     pub sections: Vec<HomeSection>,
@@ -20,19 +25,81 @@ pub(crate) struct Home {
     /// First card shown, per shelf position.
     pub pages: HashMap<usize, usize>,
     loaded_at: Option<Instant>,
+    /// Something was played after the shelves were asked for.
+    pub stale: bool,
+    /// Albums played a moment ago, the last one first.
+    played: Vec<(Instant, HomeItem)>,
     /// The "Esplora" page, kept here so a sign-out clears it too.
     pub browse: Vec<BrowseBlock>,
     pub browse_loading: bool,
     browse_loaded_at: Option<Instant>,
+    pub radio: Vec<BrowseBlock>,
+    pub radio_loading: bool,
+    radio_loaded_at: Option<Instant>,
+}
+
+/// Album of a live channel, which tells it from a recorded show.
+pub(crate) const ON_AIR: &str = "Radio in diretta";
+
+impl Home {
+    /// Shows the album of `track` first among the recent ones, without waiting
+    /// for Apple. Files of this computer are never in that list.
+    pub(crate) fn just_played(&mut self, album: &str, track: &Track) {
+        if am_catalog::is_local(&track.id.0) || am_catalog::is_local(album) {
+            return;
+        }
+        let item = HomeItem {
+            kind: ItemKind::Album,
+            id: album.to_string(),
+            title: track.album.clone(),
+            subtitle: track.artist.clone(),
+            artwork: track.artwork.clone(),
+            motion: None,
+        };
+        self.played.retain(|(_, other)| !same_album(other, &item));
+        self.played.insert(0, (Instant::now(), item));
+        self.show_played();
+    }
+
+    fn show_played(&mut self) {
+        self.played.retain(|(at, _)| at.elapsed() < UNCONFIRMED);
+        let Some(shelf) = self.sections.iter_mut().find(|section| section.recent) else {
+            return;
+        };
+        for (_, item) in self.played.iter().rev() {
+            // The card of Apple is richer: it is moved rather than replaced.
+            let known = shelf.items.iter().position(|other| same_album(other, item));
+            let card = known.map_or_else(|| item.clone(), |index| shelf.items.remove(index));
+            shelf.items.insert(0, card);
+        }
+    }
+}
+
+/// The library and the catalog give the same album two ids.
+fn same_album(a: &HomeItem, b: &HomeItem) -> bool {
+    a.kind == ItemKind::Album
+        && b.kind == ItemKind::Album
+        && (a.id == b.id || (a.title == b.title && a.subtitle == b.subtitle))
 }
 
 impl App {
+    /// Asks for the shelves again if they are on screen and out of date.
+    /// Elsewhere they are asked for when Home is opened.
+    pub(crate) fn refresh_open_home(&mut self) -> Task<Message> {
+        if self.home.stale && self.screen == crate::Screen::Home {
+            return self.load_home();
+        }
+        Task::none()
+    }
+
     pub(crate) fn load_home(&mut self) -> Task<Message> {
-        let fresh = self.home.loaded_at.is_some_and(|at| at.elapsed() < STALE);
+        let recent = self.home.loaded_at.is_some_and(|at| at.elapsed() < STALE);
+        let fresh = recent && !self.home.stale;
         if self.home.loading || fresh || !self.services.catalog.has_apple() {
             return Task::none();
         }
         self.home.loading = true;
+        self.home.stale = false;
         let catalog = self.services.catalog.clone_refs();
         Task::perform(
             async move { catalog.apple_home().await.map_err(|e| e.to_string()) },
@@ -47,13 +114,46 @@ impl App {
         }
         match result {
             Ok(sections) => {
+                // The same shelves with new contents stay where they were turned.
+                let titles = |sections: &[HomeSection]| -> Vec<String> {
+                    sections
+                        .iter()
+                        .map(|section| section.title.clone())
+                        .collect()
+                };
+                if titles(&sections) != titles(&self.home.sections) {
+                    self.home.pages.clear();
+                }
                 self.home.sections = sections;
-                self.home.pages.clear();
+                self.home.show_played();
                 self.home.loaded_at = Some(Instant::now());
             }
             // The shelves already on screen, or the local page, stay.
-            Err(error) => tracing::warn!(%error, "caricamento della Home fallito"),
+            Err(error) => {
+                tracing::warn!(%error, "caricamento della Home fallito");
+                // Not kept as good: the next visit asks again.
+                self.home.loaded_at = None;
+            }
         }
+    }
+
+    /// Changes the language of the interface and of the Apple Music catalogue.
+    pub(crate) fn set_language(&mut self, tag: String) -> Task<Message> {
+        lang::set(&tag);
+        if let Some(client) = self.services.apple.read().as_ref() {
+            client.set_language(&tag);
+        }
+        {
+            // Saved by the next tick; the sign-in builds its client with it.
+            let mut config = self.services.config.lock();
+            config.apple_music.language.clone_from(&tag);
+            config.ui.language = Some(tag);
+        }
+        // Their titles are still in the language of before.
+        self.home.stale = true;
+        self.home.browse_loaded_at = None;
+        self.home.radio_loaded_at = None;
+        self.load_home()
     }
 
     pub(crate) fn load_browse(&mut self) -> Task<Message> {
@@ -85,6 +185,56 @@ impl App {
         }
     }
 
+    pub(crate) fn load_radio(&mut self) -> Task<Message> {
+        let at = self.home.radio_loaded_at;
+        let fresh = at.is_some_and(|at| at.elapsed() < STALE);
+        if self.home.radio_loading || fresh || !self.services.catalog.has_apple() {
+            return Task::none();
+        }
+        self.home.radio_loading = true;
+        let catalog = self.services.catalog.clone_refs();
+        Task::perform(
+            async move { catalog.apple_radio().await.map_err(|e| e.to_string()) },
+            Message::RadioLoaded,
+        )
+    }
+
+    pub(crate) fn radio_loaded(&mut self, result: Result<Vec<BrowseBlock>, String>) {
+        if !std::mem::take(&mut self.home.radio_loading) {
+            return;
+        }
+        match result {
+            Ok(blocks) => {
+                self.home.radio = blocks;
+                self.home.radio_loaded_at = Some(Instant::now());
+            }
+            Err(error) => tracing::warn!(%error, "caricamento della Radio fallito"),
+        }
+    }
+
+    /// Plays a channel or a show as a queue of its own.
+    pub(crate) fn play_radio(&mut self, item: HomeItem) -> Task<Message> {
+        let live = item.kind == ItemKind::Radio { live: true };
+        let album = if live { ON_AIR } else { tr("Radio") };
+        let track = Track {
+            id: am_core::Id::new(item.id),
+            title: item.title,
+            artist: item.subtitle,
+            album: album.to_string(),
+            album_id: None,
+            artist_id: None,
+            artwork: item.artwork,
+            duration_ms: None,
+            disc_number: None,
+            track_number: None,
+            qualities: Vec::new(),
+            has_lyrics: false,
+            is_favourite: false,
+            info: Default::default(),
+        };
+        self.play_tracks(vec![track], 0)
+    }
+
     pub(crate) fn play_station(&mut self, id: String) -> Task<Message> {
         self.play_station_with_hash(id, None)
     }
@@ -103,6 +253,8 @@ impl App {
             play_when_loaded: false,
             source: ContinuationSource::Station,
             last_page_ids: None,
+            similar: Vec::new(),
+            seed: None,
         });
         let catalog = self.services.catalog.clone_refs();
         let result_id = id.clone();
@@ -131,12 +283,12 @@ impl App {
         let mut updated = self.stations.clone();
         updated.push(definition.clone());
         if let Err(error) = stations::save(&self.services.paths.data_dir, &updated) {
-            self.error = Some(format!("Stazione non salvata: {error}"));
+            self.error = Some(fill("Stazione non salvata: {0}", &[&error]));
             return Task::none();
         }
         self.stations = updated;
         self.error = None;
-        self.status = Some(format!("Stazione «{}» creata", definition.name));
+        self.status = Some(fill("Stazione «{0}» creata", &[&definition.name]));
         self.play_saved_station(definition.id)
     }
 
@@ -145,7 +297,7 @@ impl App {
             return Task::none();
         }
         self.station_create_pending = true;
-        self.status = Some("Creazione della stazione…".to_string());
+        self.status = Some(tr("Creazione della stazione…").to_string());
         let catalog = self.services.catalog.clone_refs();
         let request_track = track.clone();
         Task::perform(
@@ -171,7 +323,7 @@ impl App {
         let station = match result {
             Ok(station) => station,
             Err(error) => {
-                self.error = Some(format!("Stazione non creata: {error}"));
+                self.error = Some(fill("Stazione non creata: {0}", &[&error]));
                 return Task::none();
             }
         };
@@ -185,14 +337,18 @@ impl App {
             .collect();
         updated.push(definition.clone());
         if let Err(error) = stations::save(&self.services.paths.data_dir, &updated) {
-            self.error = Some(format!(
-                "Stazione creata, ma non salvata localmente: {error}"
+            self.error = Some(fill(
+                "Stazione creata, ma non salvata localmente: {0}",
+                &[&error],
             ));
             return Task::none();
         }
         self.stations = updated;
         self.error = None;
-        self.status = Some(format!("Stazione «{}» creata sul server", definition.name));
+        self.status = Some(fill(
+            "Stazione «{0}» creata sul server",
+            &[&definition.name],
+        ));
         self.play_saved_station(id)
     }
 
@@ -205,7 +361,7 @@ impl App {
             .find(|station| station.id == id)
             .cloned()
         else {
-            self.error = Some("Stazione non trovata.".to_string());
+            self.error = Some(tr("Stazione non trovata.").to_string());
             return Task::none();
         };
         match definition.origin {
@@ -213,7 +369,7 @@ impl App {
                 if let Some(apple_id) = definition.apple_station_id() {
                     self.play_station_with_hash(apple_id, definition.apple_hash.clone())
                 } else {
-                    self.error = Some("Seed Apple non valido.".to_string());
+                    self.error = Some(tr("Seed Apple non valido.").to_string());
                     Task::none()
                 }
             }
@@ -286,18 +442,18 @@ impl App {
             .find(|station| station.id == id)
             .cloned()
         else {
-            self.error = Some("Stazione non trovata.".to_string());
+            self.error = Some(tr("Stazione non trovata.").to_string());
             return Task::none();
         };
         if definition.origin == StationOrigin::Daap {
             let Some(playlist) = definition.daap_playlist_id().map(str::to_string) else {
-                self.error = Some("ID DAAP della stazione mancante.".to_string());
+                self.error = Some(tr("ID DAAP della stazione mancante.").to_string());
                 return Task::none();
             };
             if !self.station_delete_pending.insert(id.clone()) {
                 return Task::none();
             }
-            self.status = Some(format!("Eliminazione di «{}»…", definition.name));
+            self.status = Some(fill("Eliminazione di «{0}»…", &[&definition.name]));
             let catalog = self.services.catalog.clone_refs();
             let data_dir = self.services.paths.data_dir.clone();
             let result_id = id.clone();
@@ -322,11 +478,11 @@ impl App {
             .cloned()
             .collect();
         if let Err(error) = stations::save(&self.services.paths.data_dir, &updated) {
-            self.error = Some(format!("Stazione non eliminata: {error}"));
+            self.error = Some(fill("Stazione non eliminata: {0}", &[&error]));
             return Task::none();
         }
         self.stations = updated;
-        self.status = Some("Stazione eliminata".to_string());
+        self.status = Some(tr("Stazione eliminata").to_string());
         Task::none()
     }
 
@@ -341,22 +497,23 @@ impl App {
                     .cloned()
                     .collect();
                 if let Err(error) = stations::save(&self.services.paths.data_dir, &updated) {
-                    self.error = Some(format!(
-                        "Stazione eliminata sul server, ma non salvata localmente: {error}"
+                    self.error = Some(fill(
+                        "Stazione eliminata sul server, ma non salvata localmente: {0}",
+                        &[&error],
                     ));
                     return;
                 }
                 self.stations = updated;
                 self.error = None;
-                self.status = Some("Stazione DAAP eliminata sul server".to_string());
+                self.status = Some(tr("Stazione DAAP eliminata sul server").to_string());
             }
-            Err(error) => self.error = Some(format!("Stazione DAAP non eliminata: {error}")),
+            Err(error) => self.error = Some(fill("Stazione DAAP non eliminata: {0}", &[&error])),
         }
     }
 
     fn play_daap_station(&mut self, definition: StationDefinition) -> Task<Message> {
         let Some(cloud_id) = definition.daap_cloud_id else {
-            self.error = Some("ID cloud DAAP della stazione mancante.".to_string());
+            self.error = Some(tr("ID cloud DAAP della stazione mancante.").to_string());
             return Task::none();
         };
         self.station_generation += 1;
@@ -372,6 +529,8 @@ impl App {
             play_when_loaded: false,
             source: ContinuationSource::Daap,
             last_page_ids: None,
+            similar: Vec::new(),
+            seed: None,
         });
         self.request_station_page(false)
     }
@@ -389,6 +548,8 @@ impl App {
             play_when_loaded: false,
             source: ContinuationSource::Local,
             last_page_ids: None,
+            similar: Vec::new(),
+            seed: None,
         });
         self.request_station_page(false)
     }
@@ -404,6 +565,15 @@ impl App {
                 "/v1/catalog/{storefront}/playlists/{id}/tracks?offset={offset}&limit[tracks]=100"
             )
         }
+    }
+
+    /// Title of the open album or playlist, where a queue starts from.
+    pub(crate) fn page_title(&self) -> Option<String> {
+        let open = matches!(
+            &self.screen,
+            crate::Screen::Album(_) | crate::Screen::Playlist(_)
+        );
+        (open && !self.detail_title.is_empty()).then(|| self.detail_title.clone())
     }
 
     /// The open Home playlist can be Apple's generated station represented as
@@ -492,8 +662,160 @@ impl App {
                 personal: continuation.personal,
             },
             last_page_ids: Some(continuation.last_page_ids),
+            similar: Vec::new(),
+            seed: None,
         });
         task
+    }
+
+    /// Plays the song at `start` and goes on with songs like it. Without an
+    /// account nobody can tell which ones: the other results follow then.
+    pub(crate) fn play_found(&mut self, mut tracks: Vec<Track>, start: usize) -> Task<Message> {
+        // Also without autoplay: the other results are mostly the same song.
+        if start >= tracks.len() || self.services.apple.read().is_none() {
+            return self.play_tracks(tracks, start);
+        }
+        let track = tracks.swap_remove(start);
+        let id = track.id.0.clone();
+        let play = self.play_tracks(vec![track], 0);
+        // Asked for at once, so the queue shows them and no silence follows.
+        let similar = self.ask_similar(id, false);
+        Task::batch([play, similar])
+    }
+
+    fn knows_similar(&self) -> bool {
+        self.autoplay() && self.services.apple.read().is_some()
+    }
+
+    fn ask_similar(&mut self, seed: String, play_when_loaded: bool) -> Task<Message> {
+        self.station_generation += 1;
+        self.station = Some(StationPlayback {
+            id: format!("similar:{seed}"),
+            hash: None,
+            next: Some(seed.clone()),
+            generation: self.station_generation,
+            loading: false,
+            ready: true,
+            play_when_loaded: false,
+            source: ContinuationSource::Similar,
+            last_page_ids: None,
+            similar: Vec::new(),
+            seed: Some(seed),
+        });
+        self.request_station_page(play_when_loaded)
+    }
+
+    /// Similar songs were asked for and are not here yet.
+    pub(crate) fn awaits_similar(&self) -> bool {
+        self.station
+            .as_ref()
+            .is_some_and(|station| station.loading && station.source == ContinuationSource::Similar)
+    }
+
+    /// Queues `tracks` as Apple's answer would, for the previews.
+    #[cfg(test)]
+    pub(crate) fn mark_similar(&mut self, tracks: Vec<Track>) {
+        let _ = self.ask_similar("preview-0".into(), false);
+        let page = StationPage {
+            tracks,
+            next: Some("ra.cp-0".into()),
+        };
+        let station = self.station.clone().expect("asked");
+        let _ = self.similar_loaded(station, Ok(page));
+    }
+
+    /// Whether the queue ends with the current song and nothing continues it.
+    fn queue_can_go_on(&self) -> bool {
+        self.repeat == crate::Repeat::Off
+            && !self.on_radio()
+            && self.knows_similar()
+            && self.upcoming().is_empty()
+            && self
+                .station
+                .as_ref()
+                .is_none_or(|station| !station.loading && station.next.is_none())
+    }
+
+    /// The last song of the queue starts: the ones after it are looked for.
+    pub(crate) fn expect_similar(&mut self, track: &Track) -> Task<Message> {
+        if !self.queue_can_go_on() {
+            return Task::none();
+        }
+        self.ask_similar(track.id.0.clone(), false)
+    }
+
+    /// Nothing follows in the queue: similar songs, or the end.
+    pub(crate) fn queue_ended(&mut self) -> Task<Message> {
+        match self.now.clone().filter(|_| self.queue_can_go_on()) {
+            Some(track) => self.ask_similar(track.id.0, true),
+            None => self.refill_station(),
+        }
+    }
+
+    /// The songs already queued around the current one are not proposed again.
+    fn unheard(&self, tracks: Vec<Track>) -> Vec<Track> {
+        let fresh: Vec<Track> = tracks
+            .iter()
+            .filter(|track| {
+                !self.queue.iter().any(|queued| {
+                    queued.id == track.id || am_catalog::same_song(&queued.title, &track.title)
+                })
+            })
+            .cloned()
+            .collect();
+        if fresh.is_empty() {
+            tracks
+        } else {
+            fresh
+        }
+    }
+
+    /// The songs like the one that was searched: they join the queue, and the
+    /// station they come from has the next ones.
+    fn similar_loaded(
+        &mut self,
+        mut station: StationPlayback,
+        result: Result<StationPage, String>,
+    ) -> Task<Message> {
+        // The song may have ended while they were on their way.
+        let waiting = std::mem::take(&mut station.play_when_loaded);
+        station.loading = false;
+        let found = result.and_then(|page| match page.next {
+            Some(id) if !page.tracks.is_empty() => Ok((id, page.tracks)),
+            _ => Err(tr("Nessun brano simile trovato.").to_string()),
+        });
+        match found {
+            Ok((id, tracks)) => {
+                tracing::info!(station_id = %id, count = tracks.len(), "brani simili in coda");
+                station.next = Some(format!("/v1/me/stations/next-tracks/{id}"));
+                station.id = id;
+                station.source = ContinuationSource::Station;
+                let tracks = self.unheard(tracks);
+                // Added while none is marked yet, so they go last.
+                self.enqueue(tracks.clone());
+                station.similar = tracks.into_iter().map(|track| track.id.0).collect();
+                self.station = Some(station);
+                if waiting {
+                    self.queue_index += 1;
+                    if let Some(next) = self.queue.get(self.queue_index).cloned() {
+                        return self.play(next);
+                    }
+                }
+            }
+            Err(error) if waiting => {
+                // The music simply ends, as it does without them.
+                tracing::warn!(%error, "nessun brano simile");
+                self.station = None;
+                self.transport = am_audio::Transport::Ended;
+                self.status = Some(tr("Nessun brano simile trovato").to_string());
+            }
+            // The song still plays: its end asks once more.
+            Err(error) => {
+                tracing::warn!(%error, "brani simili non disponibili");
+                self.station = Some(station);
+            }
+        }
+        Task::none()
     }
 
     /// Whether the end of this queue should trigger a continuation request
@@ -547,34 +869,45 @@ impl App {
             station.play_when_loaded = false;
             self.station = None;
             self.transport = am_audio::Transport::Ended;
-            self.error = Some("Definizione della stazione locale non trovata.".to_string());
+            self.error = Some(tr("Definizione della stazione locale non trovata.").to_string());
             return Task::none();
         }
+        let playing = self.now.as_ref();
+        let wanted = match &source {
+            ContinuationSource::Similar => Some(&next),
+            _ => station.seed.as_ref(),
+        };
+        // Long after it was played the seed is no longer in the queue: the
+        // current song has the same feel.
+        let seed = wanted.and_then(|id| {
+            let mut known = self.queue.iter().chain(playing);
+            known.find(|track| track.id.0 == *id).or(playing).cloned()
+        });
         let catalog = self.services.catalog.clone_refs();
         let data_dir = self.services.paths.data_dir.clone();
         let request_id = id.clone();
         let result_id = id;
         if play_when_loaded {
-            self.status = Some("Carico altri brani…".to_string());
+            self.status = Some(tr("Carico altri brani…").to_string());
         }
         let request = async move {
             match source {
-                ContinuationSource::Station => catalog
-                    .apple_station_page(&request_id, Some(&next))
-                    .await
-                    .map_err(|e| e.to_string()),
+                ContinuationSource::Station => match seed {
+                    Some(seed) => catalog.similar_songs(&seed).await,
+                    None => catalog.apple_station_page(&request_id, Some(&next)).await,
+                }
+                .map_err(|e| e.to_string()),
                 ContinuationSource::Daap => {
                     let cloud_id = request_id
                         .parse::<u32>()
-                        .map_err(|_| "ID cloud DAAP non numerico nella stazione".to_string())?;
-                    let offset =
-                        if next.is_empty() {
-                            None
-                        } else {
-                            Some(next.parse::<u32>().map_err(|_| {
-                                "offset DAAP non numerico nella stazione".to_string()
-                            })?)
-                        };
+                        .map_err(|_| tr("ID cloud DAAP non numerico nella stazione").to_string())?;
+                    let offset = if next.is_empty() {
+                        None
+                    } else {
+                        Some(next.parse::<u32>().map_err(|_| {
+                            tr("offset DAAP non numerico nella stazione").to_string()
+                        })?)
+                    };
                     catalog
                         .apple_daap_station_page(&data_dir, cloud_id, offset)
                         .await
@@ -582,8 +915,16 @@ impl App {
                 }
                 ContinuationSource::Local => {
                     let definition = local_definition
-                        .ok_or_else(|| "Definizione locale mancante.".to_string())?;
+                        .ok_or_else(|| tr("Definizione locale mancante.").to_string())?;
                     stations::local_station_page(&catalog, &definition, Some(&next)).await
+                }
+                ContinuationSource::Similar => {
+                    let seed =
+                        seed.ok_or_else(|| tr("Nessun brano simile trovato.").to_string())?;
+                    catalog
+                        .similar_songs(&seed)
+                        .await
+                        .map_err(|e| e.to_string())
                 }
                 ContinuationSource::Playlist { personal } => catalog
                     // A single page keeps an open-ended station from downloading
@@ -617,6 +958,9 @@ impl App {
         let Some(mut station) = self.station.clone() else {
             return Task::none();
         };
+        if station.source == ContinuationSource::Similar {
+            return self.similar_loaded(station, result);
+        }
         let initial = !station.ready;
         let refill = station.ready && station.play_when_loaded;
         match result {
@@ -661,6 +1005,8 @@ impl App {
                         station.next = (!tracks.is_empty())
                             .then(|| next.clone().unwrap_or_else(stations::initial_local_cursor));
                     }
+                    // Left to `similar_loaded`.
+                    ContinuationSource::Similar => {}
                     ContinuationSource::Playlist { .. } => {
                         station.next = if repeated_page { None } else { next.clone() };
                     }
@@ -680,9 +1026,9 @@ impl App {
                         self.transport = am_audio::Transport::Ended;
                         self.error = Some(
                             if refill {
-                                "La fonte non ha altri brani."
+                                tr("La fonte non ha altri brani.")
                             } else {
-                                "La fonte non ha brani da riprodurre."
+                                tr("La fonte non ha brani da riprodurre.")
                             }
                             .to_string(),
                         );
@@ -698,6 +1044,20 @@ impl App {
                 }
                 if refill {
                     let start = self.queue.len();
+                    let tracks = match station.seed {
+                        Some(_) => self.unheard(tracks),
+                        None => tracks,
+                    };
+                    if !station.similar.is_empty() {
+                        // Only the ones still in the queue matter.
+                        let queue = &self.queue;
+                        station
+                            .similar
+                            .retain(|id| queue.iter().any(|t| t.id.0 == *id));
+                        station
+                            .similar
+                            .extend(tracks.iter().map(|track| track.id.0.clone()));
+                    }
                     self.enqueue(tracks);
                     station.play_when_loaded = false;
                     self.station = Some(station);
@@ -725,5 +1085,71 @@ impl App {
                 Task::none()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(id: &str, title: &str) -> HomeItem {
+        HomeItem {
+            kind: ItemKind::Album,
+            id: id.into(),
+            title: title.into(),
+            subtitle: "Artista".into(),
+            artwork: None,
+            motion: None,
+        }
+    }
+
+    fn song(id: &str, album: &str) -> Track {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "title": "Brano", "artist": "Artista", "album": album,
+            "album_id": null, "artist_id": null, "artwork": null, "duration_ms": 1,
+            "disc_number": null, "track_number": null, "qualities": [],
+            "has_lyrics": false, "is_favourite": false
+        }))
+        .expect("track")
+    }
+
+    fn recent(items: Vec<HomeItem>) -> Vec<HomeSection> {
+        vec![
+            HomeSection::default(),
+            HomeSection {
+                recent: true,
+                items,
+                ..Default::default()
+            },
+        ]
+    }
+
+    fn ids(home: &Home) -> Vec<&str> {
+        home.sections[1]
+            .items
+            .iter()
+            .map(|i| i.id.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_play_comes_first_among_the_recent_ones_at_once() {
+        let mut home = Home {
+            sections: recent(vec![card("1", "Uno"), card("l.2", "Due")]),
+            ..Default::default()
+        };
+        home.just_played("3", &song("30", "Tre"));
+        assert_eq!(ids(&home), ["3", "1", "l.2"]);
+        // Known under its library id: moved, not repeated.
+        home.just_played("2", &song("20", "Due"));
+        assert_eq!(ids(&home), ["l.2", "3", "1"]);
+        // An answer of Apple that does not have them yet keeps them.
+        home.sections = recent(vec![card("1", "Uno")]);
+        home.show_played();
+        assert_eq!(ids(&home), ["2", "3", "1"]);
+        // A file of this computer is not something Apple lists.
+        home.just_played("local:x", &song("local:x", "Quattro"));
+        assert_eq!(ids(&home), ["2", "3", "1"]);
+        assert!(home.sections[0].items.is_empty());
     }
 }

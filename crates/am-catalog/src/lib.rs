@@ -10,6 +10,7 @@
 //! Local results always win on identical title/artist, because the file is already
 //! available and needs no network.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 pub mod downloads;
@@ -20,11 +21,11 @@ pub use downloads::{
 
 use am_applemusic::search::{Item, Kind, Section, Suggestions};
 use am_applemusic::AppleClient;
-use am_core::{Album, Id, QualityTier, Track};
-use am_db::{Db, DbError, LocalTrack};
 use am_cloudsync::daap::TrackMetadataEdit;
 use am_cloudsync::track_assets;
 use am_cloudsync::track_tags::TrackTags;
+use am_core::{Album, Id, QualityTier, Track};
+use am_db::{Db, DbError, LocalTrack};
 use parking_lot::{Mutex, RwLock};
 use thiserror::Error;
 
@@ -137,6 +138,13 @@ impl Catalog {
     }
 
     /// The editorial "Browse" page of the storefront.
+    pub async fn apple_radio(
+        &self,
+    ) -> Result<Vec<am_applemusic::browse::BrowseBlock>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.radio().await?)
+    }
+
     pub async fn apple_browse(
         &self,
     ) -> Result<Vec<am_applemusic::browse::BrowseBlock>, CatalogError> {
@@ -156,6 +164,69 @@ impl Catalog {
     ) -> Result<am_applemusic::home::StationPage, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         Ok(apple.station_page(id, next).await?)
+    }
+
+    /// Songs with the feel of `track`: what Apple would go on with, the ones of
+    /// its genre first and never `track` again in another version. In `next`,
+    /// the id of the station they come from.
+    pub async fn similar_songs(
+        &self,
+        track: &Track,
+    ) -> Result<am_applemusic::home::StationPage, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let found = if is_local(&track.id.0) {
+            // Apple does not know the files of this computer, only their songs.
+            let sections = apple
+                .search_page(&format!("{} {}", track.title, track.artist))
+                .await?;
+            sections
+                .into_iter()
+                .flat_map(|section| section.items)
+                .filter_map(|item| item.track)
+                .find(|found| same_title_and_artist(found, track))
+                .ok_or_else(|| {
+                    CatalogError::NotFound(format!("«{}» non è su Apple Music", track.title))
+                })?
+        } else {
+            track.clone()
+        };
+        let seed = found.id.0.clone();
+        // Each call to a station answers with ten other songs. A few of them
+        // leave enough to choose from.
+        let own = format!("ra.{seed}");
+        let created = async {
+            let station = apple
+                .create_autoplay_station(std::slice::from_ref(&seed))
+                .await?;
+            let (first, second, third) = tokio::join!(
+                apple.station_page(&station.id, None),
+                apple.station_page(&station.id, None),
+                apple.station_page(&station.id, None),
+            );
+            let mut tracks = station.tracks;
+            for page in [first, second, third] {
+                match page {
+                    Ok(page) => tracks.extend(page.tracks),
+                    Err(error) => tracing::warn!(%error, "brani simili: pagina non arrivata"),
+                }
+            }
+            Ok::<_, am_applemusic::AppleError>((station.id, tracks))
+        };
+        // The station of the song itself, for songs of the catalog.
+        let (created, page) = tokio::join!(created, apple.station_page(&own, None));
+        let (id, mut tracks) = created.unwrap_or_else(|error| {
+            tracing::warn!(%error, "brani simili: uso la stazione del brano");
+            (own, Vec::new())
+        });
+        match page {
+            Ok(page) => tracks.extend(page.tracks),
+            Err(error) if tracks.is_empty() => return Err(error.into()),
+            Err(_) => {}
+        }
+        Ok(am_applemusic::home::StationPage {
+            tracks: pick_similar(&found, tracks),
+            next: Some(id),
+        })
     }
 
     /// Resolves the deterministic station used by the official **Create
@@ -234,25 +305,21 @@ impl Catalog {
                             let ids = entry.ids;
                             let refreshed =
                                 DaapStationCacheEntry::new(ids.clone(), requested_offset);
-                            self.daap_station_cache
-                                .lock()
-                                .insert(cloud_id, refreshed);
+                            self.daap_station_cache.lock().insert(cloud_id, refreshed);
                             (ids, requested_offset)
                         }
                         _ => (fresh, 0),
                     }
                 } else {
-                    let same = cached.as_ref().is_some_and(|entry| {
-                        entry.ids.as_slice() == fresh.as_slice()
-                    });
+                    let same = cached
+                        .as_ref()
+                        .is_some_and(|entry| entry.ids.as_slice() == fresh.as_slice());
                     // Il cursore è assoluto: il modulo viene applicato solo
                     // dentro la pagina. Azzerarlo qui blocca le stazioni con
                     // un solo brano al primo refresh.
                     let cursor = daap_station_refresh_cursor(initial, same, requested_offset);
                     let refreshed = DaapStationCacheEntry::new(fresh.clone(), cursor);
-                    self.daap_station_cache
-                        .lock()
-                        .insert(cloud_id, refreshed);
+                    self.daap_station_cache.lock().insert(cloud_id, refreshed);
                     (fresh, cursor)
                 }
             }
@@ -282,8 +349,7 @@ impl Catalog {
         container: Option<am_applemusic::activity::ActivityContainer>,
     ) -> Option<am_applemusic::activity::ActivityContainer> {
         let mut container = container;
-        if let Some(am_applemusic::activity::ActivityContainer::Radio { id, hash }) =
-            &mut container
+        if let Some(am_applemusic::activity::ActivityContainer::Radio { id, hash }) = &mut container
         {
             if hash.is_none() {
                 match apple.station_details(id).await {
@@ -498,6 +564,7 @@ impl Catalog {
                 track_count: None,
                 release_date: None,
                 best_quality: Some(tier_of(&row)),
+                about: Default::default(),
             });
         }
         Ok(out)
@@ -603,6 +670,44 @@ impl Catalog {
         Ok(apple.song_links(id).await?)
     }
 
+    /// The video of a song: the one Apple ties to it or, since it often ties
+    /// none, the one with its name.
+    pub async fn song_video(
+        &self,
+        track: &Track,
+    ) -> Result<Option<am_applemusic::home::HomeItem>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let id = track.id.as_str();
+        if !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()) {
+            match apple.song_videos(id).await {
+                Ok(videos) if !videos.is_empty() => return Ok(videos.into_iter().next()),
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "videos of the song unavailable"),
+            }
+        }
+        let term = format!("{} {}", track.title, track.artist);
+        let found = apple.search_videos(&term).await?;
+        Ok(video_of(track, found))
+    }
+
+    /// The videos of the songs of an album.
+    pub async fn album_videos(
+        &self,
+        id: &str,
+    ) -> Result<Vec<am_applemusic::home::HomeItem>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.album_videos(id).await?)
+    }
+
+    /// A page of Apple's editors: its name and what is on it.
+    pub async fn apple_room(
+        &self,
+        room: &am_applemusic::link::Room,
+    ) -> Result<(String, Vec<Item>), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.room(room).await?)
+    }
+
     /// Everything the page of an artist shows.
     pub async fn apple_artist_page(
         &self,
@@ -624,6 +729,23 @@ impl Catalog {
             .map(|s| s.to_track())
             .collect();
         Ok((album, tracks))
+    }
+
+    /// Adds a catalog album (`albums`) or playlist (`playlists`) to the
+    /// account's library.
+    pub async fn add_to_apple_library(&self, kind: &str, id: &str) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.add_library_collection(kind, id).await?)
+    }
+
+    /// Appends many Apple songs to one of the account's playlists.
+    pub async fn add_all_to_apple_playlist(
+        &self,
+        playlist: &str,
+        ids: &[String],
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.add_playlist_tracks(playlist, ids).await?)
     }
 
     /// Appends a song to one of the account's playlists.
@@ -871,9 +993,13 @@ impl Catalog {
 
     /// Creates one of the account's own playlists on Apple's servers and
     /// returns the id Apple assigned to it.
-    pub async fn create_apple_playlist(&self, name: &str) -> Result<String, CatalogError> {
+    pub async fn create_apple_playlist(
+        &self,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<String, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
-        Ok(apple.create_playlist(name).await?)
+        Ok(apple.create_playlist(name, description).await?)
     }
 
     /// Links a cloud playlist to its catalog counterpart, so that the
@@ -978,8 +1104,8 @@ impl Catalog {
                 let (_, id, kind) = match twin {
                     Some(twin) => twin,
                     None => {
-                        let Some(directory) = upload_directory
-                            .filter(|_| upload_id == Some(entity_id.as_str()))
+                        let Some(directory) =
+                            upload_directory.filter(|_| upload_id == Some(entity_id.as_str()))
                         else {
                             return Err(CatalogError::NotFound(format!(
                                 "{} — {} non è ancora nella libreria cloud: caricalo prima di sincronizzare la playlist",
@@ -1017,9 +1143,7 @@ impl Catalog {
         // songs that were already present on another device.
         for (id, kind) in &desired {
             if !current.iter().any(|song| same_song(song, id)) {
-                apple
-                    .add_playlist_track_kind(&apple_id, id, kind)
-                    .await?;
+                apple.add_playlist_track_kind(&apple_id, id, kind).await?;
             }
         }
 
@@ -1027,8 +1151,7 @@ impl Catalog {
         // DELETE uses mode=all, so do not issue it twice for duplicate rows.
         let mut removed = std::collections::HashSet::new();
         for song in &current {
-            if removed.insert(song.id.clone())
-                && !desired.iter().any(|(id, _)| same_song(song, id))
+            if removed.insert(song.id.clone()) && !desired.iter().any(|(id, _)| same_song(song, id))
             {
                 apple.remove_playlist_track(&apple_id, &song.id).await?;
             }
@@ -1043,10 +1166,9 @@ impl Catalog {
             let mut ordered = Vec::with_capacity(desired.len());
             for (id, kind) in desired {
                 match after_tracks.iter().find(|song| same_song(song, &id)) {
-                    Some(song) => ordered.push((
-                        song.id.clone(),
-                        song.kind.clone().unwrap_or(kind),
-                    )),
+                    Some(song) => {
+                        ordered.push((song.id.clone(), song.kind.clone().unwrap_or(kind)))
+                    }
                     None => ordered.push((id, kind)),
                 }
             }
@@ -1112,9 +1234,7 @@ impl Catalog {
                 playlist.kind == 3
                     && !previous.contains(&playlist.cloud_id)
                     && playlist.name == name
-                    && playlist
-                        .genius_seed_cloud_ids
-                        .contains(&seed.cloud_id)
+                    && playlist.genius_seed_cloud_ids.contains(&seed.cloud_id)
             })
             .cloned()
             .ok_or_else(|| {
@@ -1293,6 +1413,12 @@ impl Catalog {
         Ok(apple.unpin_playlist(playlist).await?)
     }
 
+    /// Who the account belongs to.
+    pub async fn apple_profile(&self) -> Result<am_applemusic::AccountProfile, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.profile().await?)
+    }
+
     /// The account's pinned playlists, in pin order: each entry is the
     /// playlist id and the pin's `positionUUID`, used to move it.
     pub async fn apple_pins(&self) -> Result<Vec<(String, Option<String>)>, CatalogError> {
@@ -1433,10 +1559,7 @@ impl Catalog {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         let mut favourites: Vec<Track> = Vec::new();
         for batch in library.chunks(50) {
-            let ids: Vec<String> = batch
-                .iter()
-                .map(|track| track.id.0.clone())
-                .collect();
+            let ids: Vec<String> = batch.iter().map(|track| track.id.0.clone()).collect();
             if ids.is_empty() {
                 continue;
             }
@@ -1462,6 +1585,15 @@ impl Catalog {
     pub async fn set_apple_favourite(&self, id: &str, favourite: bool) -> Result<(), CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         Ok(apple.set_favourite(id, favourite).await?)
+    }
+
+    pub async fn set_apple_favourite_artist(
+        &self,
+        id: &str,
+        favourite: bool,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.set_favourite_artist(id, favourite).await?)
     }
 
     pub async fn apple_playlist(
@@ -1763,6 +1895,137 @@ pub fn is_local(id: &str) -> bool {
     id.starts_with("local:")
 }
 
+/// Among `found`, the video of `track`: the real one before those that only
+/// show its words or a concert.
+fn video_of(
+    track: &Track,
+    found: Vec<am_applemusic::home::HomeItem>,
+) -> Option<am_applemusic::home::HomeItem> {
+    let plain = |text: &str| -> String {
+        let letters = text.chars().filter(|c| c.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    let name = song_name(&track.title);
+    let artist = plain(&track.artist);
+    let other = |title: &str| {
+        let title = title.to_lowercase();
+        let marks = ["lyric", "live", "visualizer", "behind", "making", "teaser"];
+        marks.iter().filter(|mark| title.contains(**mark)).count()
+    };
+    found
+        .into_iter()
+        .filter(|video| {
+            let by = plain(&video.subtitle);
+            let same = !by.is_empty() && (artist.contains(&by) || by.contains(&artist));
+            same && !artist.is_empty() && song_name(&video.title) == name
+        })
+        .min_by_key(|video| other(&video.title))
+}
+
+fn same_title_and_artist(left: &Track, right: &Track) -> bool {
+    left.title.to_lowercase() == right.title.to_lowercase()
+        && left.artist.to_lowercase() == right.artist.to_lowercase()
+}
+
+/// A title without what tells one version of a song from another: "Billie Jean
+/// (Instrumental) [2012 Remaster]" and "Billie Jean - Live" are "billiejean".
+fn song_name(title: &str) -> String {
+    let mut depth = 0u32;
+    let mut plain = String::with_capacity(title.len());
+    for c in title.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    let lower = plain.to_lowercase();
+    let end = [" - ", " – ", " feat. ", " ft. "]
+        .iter()
+        .filter_map(|mark| lower.find(mark))
+        .min()
+        .unwrap_or(lower.len());
+    let letters = |text: &str| -> String { text.chars().filter(|c| c.is_alphanumeric()).collect() };
+    let name = letters(&lower[..end]);
+    if name.is_empty() {
+        letters(&title.to_lowercase())
+    } else {
+        name
+    }
+}
+
+/// Whether two titles are of the same song, whatever the version.
+pub fn same_song(left: &str, right: &str) -> bool {
+    song_name(left) == song_name(right)
+}
+
+/// Versions nobody means when asking for songs like another one.
+fn is_makeshift(title: &str) -> bool {
+    const MARKS: [&str; 9] = [
+        "instrumental",
+        "strumentale",
+        "karaoke",
+        "acapella",
+        "a cappella",
+        "sped up",
+        "slowed",
+        "nightcore",
+        "tribute",
+    ];
+    let title = title.to_lowercase();
+    MARKS.iter().any(|mark| title.contains(mark))
+}
+
+/// "Hip-Hop/Rap", "Hip-hop" and "Rap" name one genre.
+fn same_genre(left: Option<&str>, right: Option<&str>) -> bool {
+    let parts = |genre: &str| -> Vec<String> {
+        genre
+            .split('/')
+            .map(|part| part.trim().to_lowercase())
+            .collect()
+    };
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            let right = parts(right);
+            parts(left).iter().any(|part| right.contains(part))
+        }
+        _ => false,
+    }
+}
+
+/// The songs to play after `seed`, out of what Apple proposes.
+fn pick_similar(seed: &Track, proposed: Vec<Track>) -> Vec<Track> {
+    const WANTED: usize = 15;
+    /// Songs by one artist, `seed`'s own included.
+    const EACH: usize = 2;
+    let mut names = vec![song_name(&seed.title)];
+    let mut artists: HashMap<String, usize> = HashMap::new();
+    let genre = seed.info.genre.as_deref();
+    let (alike, others): (Vec<Track>, Vec<Track>) = proposed
+        .into_iter()
+        .filter(|track| track.id != seed.id && !is_makeshift(&track.title))
+        .partition(|track| same_genre(genre, track.info.genre.as_deref()));
+    let mut picked = Vec::with_capacity(WANTED);
+    for track in alike.into_iter().chain(others) {
+        if picked.len() == WANTED {
+            break;
+        }
+        let name = song_name(&track.title);
+        // "A, B & C" counts for A.
+        let artist = track.artist.to_lowercase();
+        let artist = artist.split([',', '&']).next().unwrap_or_default().trim();
+        let count = artists.entry(artist.to_string()).or_default();
+        if *count == EACH || names.contains(&name) {
+            continue;
+        }
+        *count += 1;
+        names.push(name);
+        picked.push(track);
+    }
+    picked
+}
+
 /// Numeric local row id, if any.
 pub fn local_row(id: &str) -> Option<i64> {
     id.strip_prefix("local:")?.parse().ok()
@@ -1803,6 +2066,35 @@ mod tests {
             .expect("insert");
         }
         Catalog::new(db, None)
+    }
+
+    #[test]
+    fn the_real_video_of_a_song_comes_first() {
+        let video = |title: &str, artist: &str| am_applemusic::home::HomeItem {
+            kind: am_applemusic::home::ItemKind::Link,
+            id: format!("{title} by {artist}"),
+            title: title.into(),
+            subtitle: artist.into(),
+            artwork: None,
+            motion: None,
+        };
+        let found = vec![
+            video("Laugh Now Cry Later (Lyric Video)", "Drake"),
+            video("Laugh Now Cry Later", "Someone Else"),
+            video("Laugh Now", "Drake"),
+            video("Laugh Now Cry Later (feat. Lil Durk)", "Drake"),
+        ];
+        let mut song: Track = serde_json::from_value(serde_json::json!({
+            "id": "1", "title": "Laugh Now Cry Later (feat. Lil Durk)",
+            "artist": "Drake & Lil Durk", "album": "", "qualities": [],
+            "has_lyrics": false, "is_favourite": false, "album_id": null, "artist_id": null,
+            "artwork": null, "duration_ms": null, "disc_number": null, "track_number": null
+        }))
+        .expect("track");
+        let chosen = video_of(&song, found.clone()).expect("a video");
+        assert_eq!(chosen.id, "Laugh Now Cry Later (feat. Lil Durk) by Drake");
+        song.title = "God's Plan".into();
+        assert!(video_of(&song, found).is_none());
     }
 
     #[tokio::test]
@@ -1875,7 +2167,10 @@ mod tests {
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(), body
             );
-            socket.write_all(response.as_bytes()).await.expect("response");
+            socket
+                .write_all(response.as_bytes())
+                .await
+                .expect("response");
             request
         });
         let client = AppleClient::new(am_applemusic::ClientConfig {
@@ -1904,6 +2199,39 @@ mod tests {
         assert!(request.starts_with("GET /v1/catalog/us/stations/ra.6835545002?"));
         assert!(!request.contains("/continuous"));
         assert!(!request.contains("/library"));
+    }
+
+    #[test]
+    fn similar_songs_are_other_songs_of_the_genre() {
+        let song = |id: &str, title: &str, artist: &str, genre: &str| {
+            let mut track = domain_track(id, title, artist, None);
+            track.info.genre = Some(genre.into());
+            track
+        };
+        let seed = song("1", "Billie Jean", "Michael Jackson", "Pop");
+        let picked = pick_similar(
+            &seed,
+            vec![
+                song("2", "Billie Jean (Instrumental)", "Michael Jackson", "Pop"),
+                song("3", "Billie Jean - Live", "Altri", "Pop"),
+                song("4", "BILLIE JEAN [2012 Remaster]", "Michael Jackson", "Pop"),
+                song("5", "HUMBLE.", "Kendrick Lamar", "Hip-Hop/Rap"),
+                song("6", "Thriller (Karaoke Version)", "Altri", "Pop"),
+                song("7", "Purple Rain", "Prince & The Revolution", "Pop"),
+                song("8", "Purple Rain (Live)", "Altri", "Pop"),
+                song("9", "Kiss", "Prince", "Pop"),
+                song("10", "1999", "Prince", "Pop"),
+            ],
+        );
+        let ids: Vec<&str> = picked.iter().map(|track| track.id.as_str()).collect();
+        assert_eq!(ids, ["7", "9", "5"]);
+        assert!(same_genre(Some("Hip-hop"), Some("Hip-Hop/Rap")));
+        // A title all in brackets still has a name.
+        assert!(!same_song("(One)", "(Two)"));
+        assert!(same_song(
+            "(I Can't Get No) Satisfaction",
+            "Satisfaction - Mono"
+        ));
     }
 
     #[tokio::test]
@@ -2086,7 +2414,61 @@ mod tests {
         assert!(requests[1].contains("102"));
         assert!(requests[2].starts_with("GET /v1/me/library/playlists/p.1?"));
         assert!(requests[3].starts_with("PUT /v1/me/library/playlists/p.1/tracks"));
-        assert!(requests[3].find("101").expect("first song") < requests[3].find("102").expect("second song"));
+        assert!(
+            requests[3].find("101").expect("first song")
+                < requests[3].find("102").expect("second song")
+        );
+    }
+
+    /// What follows a few searched songs, with the saved session.
+    #[tokio::test]
+    #[ignore = "needs a signed-in account and the network"]
+    async fn read_live_similar_songs() {
+        let session = std::env::var("AM_SESSION").expect("AM_SESSION");
+        let session = am_applemusic::SessionStore::new(session)
+            .load()
+            .expect("session");
+        let client = AppleClient::new(am_applemusic::ClientConfig {
+            storefront: am_core::Storefront::new(session.storefront.clone().expect("storefront")),
+            language: "it".to_string(),
+            ..Default::default()
+        })
+        .expect("client");
+        client.set_credentials(session.credentials());
+        client
+            .ensure_token(std::time::Duration::from_secs(600))
+            .await
+            .expect("token");
+        let db = Db::open_memory().await.expect("db");
+        let catalog = Catalog::new(db, Some(Arc::new(client)));
+        for term in [
+            "billie jean",
+            "ti ricordi sfera ebbasta",
+            "blinding lights",
+            "espresso",
+        ] {
+            let sections = catalog
+                .apple()
+                .expect("apple")
+                .search_page(term)
+                .await
+                .expect("search");
+            let seed = sections
+                .into_iter()
+                .flat_map(|section| section.items)
+                .find_map(|item| item.track)
+                .expect("song");
+            println!("{} - {} [{:?}]", seed.title, seed.artist, seed.info.genre);
+            let page = catalog.similar_songs(&seed).await.expect("similar");
+            for track in &page.tracks {
+                assert!(!same_song(&track.title, &seed.title));
+                println!(
+                    "    {} - {} [{:?}]",
+                    track.title, track.artist, track.info.genre
+                );
+            }
+            assert!(page.tracks.len() >= 8);
+        }
     }
 
     fn domain_track(id: &str, title: &str, artist: &str, duration_ms: Option<u64>) -> Track {
@@ -2393,8 +2775,7 @@ Connection: close
         entry = DaapStationCacheEntry::new(entry.ids, cursor);
         assert!(entry.accepts(cursor));
         assert!(!entry.accepts(20));
-        let after_refresh =
-            daap_station_page_from_ids(&entry.ids, &library, cursor as usize);
+        let after_refresh = daap_station_page_from_ids(&entry.ids, &library, cursor as usize);
         assert_eq!(after_refresh.next.as_deref(), Some("11"));
     }
 

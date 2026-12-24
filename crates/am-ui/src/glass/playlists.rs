@@ -1,8 +1,10 @@
-//! The playlist overview and the page of one collection of tracks (playlist,
-//! album or artist).
+//! The playlist overview and the page of one collection of tracks (playlist or
+//! artist).
 
+use crate::lang::{fill, tr};
 use rust_glass::prelude::*;
 
+use super::album::{description, format_facts, line, Head, Page};
 use super::GlassApp;
 use crate::collections::local_playlist_row;
 use crate::playlist_view::PlaylistSort;
@@ -13,6 +15,8 @@ use crate::{App, Message, Screen};
 /// Width from which the cover sits beside the titles instead of above them.
 const SIDE_BY_SIDE: f32 = 620.0;
 const BUTTONS: f32 = 44.0;
+/// Height of the search field and of the order.
+const TOOLS: f32 = 40.0;
 
 enum Card<'a> {
     New,
@@ -22,8 +26,8 @@ enum Card<'a> {
 
 impl GlassApp {
     pub(super) fn draw_my_playlists(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        widgets::page_title(ui, "Le mie playlist", None, app.dark);
-        widgets::section_title(ui, "Personalizzate", app.dark);
+        widgets::page_title(ui, tr("Le mie playlist"), None, app.dark);
+        widgets::section_title(ui, tr("Personalizzate"), app.dark);
         let local: Vec<_> = std::iter::once(Card::New)
             .chain(app.local_playlists.iter().map(Card::Local))
             .collect();
@@ -118,36 +122,39 @@ impl GlassApp {
             .map_or(app.detail_tracks.as_slice(), |(_, _, ordered, _)| {
                 ordered.as_slice()
             });
-        self.detail_header(ui, app, metrics, all);
-        if matches!(app.screen, Screen::Playlist(_)) {
+        let mut page = None;
+        if let Some((id, ..)) = &playlist {
+            let head = self.draw_head(ui, app, metrics, &playlist_head(app, id, all));
+            page = Some(head);
             super::downloads::draw_playlist_progress(ui, app);
+            let about = app.detail_playlist.as_ref();
+            if let Some(text) = about.and_then(|p| p.description.as_deref()) {
+                description(ui, head, id, &plain_text(text));
+            }
+        } else {
+            self.detail_header(ui, app, metrics, all);
+            ui.space(spacing::XL);
         }
-        ui.space(spacing::XL);
-        let about = match &app.screen {
-            Screen::Playlist(_) => app.detail_playlist.as_ref(),
-            _ => None,
-        };
-        if let Some(description) = about.and_then(|p| p.description.as_deref()) {
-            paragraph(ui, &plain_text(description), colors::secondary(app.dark));
-        }
-        if let Some((id, sort, ..)) = &playlist {
+        if let (Some((id, sort, ..)), Some(page)) = (&playlist, page) {
             if !app.detail_tracks.is_empty() {
-                self.playlist_tools(ui, id, *sort);
+                self.playlist_tools(ui, page, id, *sort);
                 ui.space(spacing::MD);
             }
+            line(ui, page, 0.0);
+        } else {
+            widgets::divider(ui);
         }
-        widgets::divider(ui);
         ui.space(spacing::SM);
         if app.detail_tracks.is_empty() {
             let (title, subtitle) = if app.detail_loading {
                 (
-                    "Caricamento brani…",
-                    "La prima pagina apparirà appena pronta.",
+                    tr("Caricamento brani…"),
+                    tr("La prima pagina apparirà appena pronta."),
                 )
             } else {
                 (
-                    "Nessun brano",
-                    "Aggiungi brani dal menu con il tasto destro.",
+                    tr("Nessun brano"),
+                    tr("Aggiungi brani dal menu con il tasto destro."),
                 )
             };
             widgets::empty_state(ui, title, subtitle, app.dark);
@@ -155,8 +162,8 @@ impl GlassApp {
             if shown.is_empty() {
                 widgets::empty_state(
                     ui,
-                    "Nessun risultato",
-                    "Prova con un altro titolo, autore o album.",
+                    tr("Nessun risultato"),
+                    tr("Prova con un altro titolo, autore o album."),
                     app.dark,
                 );
             } else {
@@ -172,40 +179,40 @@ impl GlassApp {
         }
     }
 
-    /// Search field, sort key and direction of a playlist.
-    fn playlist_tools(&mut self, ui: &mut Ui, id: &str, sort: PlaylistSort) {
-        let width = ui.available_width().min(420.0);
-        let field = ui.add(
-            TextEdit::new(&mut self.playlist_view.query)
-                .hint("Cerca nella playlist")
-                .search()
-                .width(width),
-        );
-        self.text_editing |= field.focused;
-        ui.space(spacing::SM);
-        let mut index = sort.index();
-        let mut descending = sort.descending;
-        ui.horizontal(|ui| {
-            ui.segmented(&mut index, &["Aggiunta", "Titolo", "Autore"]);
-            let (label, icon) = if descending {
-                ("Decrescente", Icon::ChevronDown)
-            } else {
-                ("Crescente", Icon::ChevronUp)
-            };
-            if ui.add(Button::new(label).icon(icon).clear()).clicked() {
-                descending = !descending;
-            }
-        });
-        let chosen = PlaylistSort {
-            key: PlaylistSort::key_at(index),
-            descending,
+    /// Search field and order of a playlist, as flat as the buttons above.
+    fn playlist_tools(&mut self, ui: &mut Ui, page: Page, id: &str, sort: PlaylistSort) {
+        let available = ui.available_width();
+        // One line when there is room, or the songs start too far down.
+        let one_line = available >= 660.0;
+        let height = if one_line {
+            TOOLS
+        } else {
+            TOOLS * 2.0 + spacing::SM
         };
+        let area = ui.allocate(vec2(available, height));
+        let search = if one_line { 300.0 } else { available };
+        let search = rect(area.min.x, area.min.y, search, TOOLS);
+        ui.row_in_rect("playlist-search", search, |ui| {
+            let usual = std::mem::replace(&mut ui.ctx.theme.control_height, TOOLS);
+            let field = ui.add(
+                TextEdit::new(&mut self.playlist_view.query)
+                    .hint(tr("Cerca nella playlist"))
+                    .search()
+                    .flat(Corner::Capsule, page.ink.alpha(0.1))
+                    .width(search.width()),
+            );
+            ui.ctx.theme.control_height = usual;
+            self.text_editing |= field.focused;
+        });
+        let width = if one_line { 318.0 } else { available };
+        let picker = rect(area.max.x - width, area.max.y - TOOLS, width, TOOLS);
+        let chosen = sort_picker(ui, page, picker, sort);
         if chosen != sort {
             self.send(Message::SetPlaylistSort(id.to_owned(), chosen));
         }
     }
 
-    /// Cover, titles and actions, laid out as Apple Music does on macOS.
+    /// Cover, titles and actions of an artist without a page of their own.
     /// `tracks` is what the buttons play: the collection in the order shown.
     fn detail_header(
         &mut self,
@@ -242,35 +249,24 @@ impl GlassApp {
             24.0,
             Color::rgba(0.0, 0.0, 0.0, 0.18),
         );
-        // Albums and editorial playlists of the catalog may have an animation.
-        let motion = match &app.screen {
-            Screen::Album(id) if id.bytes().all(|b| b.is_ascii_digit()) => {
-                Some(format!("albums/{id}"))
-            }
-            Screen::Playlist(id) if id.starts_with("pl.") => Some(format!("playlists/{id}")),
-            _ => None,
-        };
-        let image = motion
-            .and_then(|key| self.motion_cover(ui.ctx, &key, cover_size))
-            .or_else(|| self.large_artwork(app.detail_artwork.as_ref()));
+        let image = self.large_artwork(app.detail_artwork.as_ref());
         widgets::cover(ui, cover, image, rounded::COVER, app.dark);
 
         let title = if app.detail_title.is_empty() {
             app.detail_tracks
                 .first()
-                .map_or("Album", |track| track.album.as_str())
+                .map_or(tr("Album"), |track| track.album.as_str())
         } else {
             app.detail_title.as_str()
         };
         let subtitle = match &app.screen {
-            Screen::Playlist(_) => "Playlist",
-            Screen::Artist(_) => "Artista",
+            Screen::Artist(_) => tr("Artista"),
             _ => app
                 .detail_tracks
                 .first()
                 .map_or("Apple Music", |track| track.artist.as_str()),
         };
-        let meta = summary(app);
+        let meta = summary(app).join(" · ");
 
         let text_left = if side { cover.max.x + 28.0 } else { area.min.x };
         let text_width = area.max.x - text_left;
@@ -307,20 +303,8 @@ impl GlassApp {
             ui.painter().text(vec2(x, top + offset), &layout, color);
         }
 
-        // Play, shuffle and, for playlists, a complete offline download.
-        let playlist_id = match &app.screen {
-            // Local db: playlists are not Apple Music downloads. Keep their
-            // playback actions without showing an action that always fails.
-            Screen::Playlist(id) if !id.starts_with("db:") => Some(id.clone()),
-            _ => None,
-        };
-        let download_width = if playlist_id.is_some() {
-            if width >= 520.0 { 110.0 } else { 44.0 }
-        } else {
-            0.0
-        };
-        let gaps = if playlist_id.is_some() { 2.0 } else { 1.0 };
-        let row_width = (150.0 + 130.0 + download_width + spacing::MD * gaps).min(width);
+        let row_width = 150.0 + spacing::MD + 130.0;
+        let row_width = row_width.min(width);
         let row_left = if side {
             text_left
         } else {
@@ -332,7 +316,7 @@ impl GlassApp {
             ui.add_enabled(!app.detail_tracks.is_empty(), |ui| {
                 if ui
                     .add(
-                        Button::new("Riproduci")
+                        Button::new(tr("Riproduci"))
                             .icon(Icon::Play)
                             .prominent()
                             .width(150.0),
@@ -350,7 +334,7 @@ impl GlassApp {
                 }
                 if ui
                     .add(
-                        Button::new("Casuale")
+                        Button::new(tr("Casuale"))
                             .icon(Icon::Flash)
                             .width(130.0)
                             .clear(),
@@ -360,49 +344,90 @@ impl GlassApp {
                     self.send(Message::PlayShuffled(tracks.to_vec()));
                 }
             });
-            if let Some(id) = playlist_id {
-                if app.playlist_download().is_some() {
-                    ui.add_enabled(false, |ui| {
-                        if width >= 520.0 {
-                            ui.add(
-                                Button::new("Download…")
-                                    .icon(Icon::Download)
-                                    .width(110.0)
-                                    .clear(),
-                            );
-                        } else {
-                            ui.add(Button::icon_only(Icon::Download).clear().width(44.0));
-                        }
-                    });
-                } else if width >= 520.0 {
-                    if ui
-                        .add(
-                            Button::new("Scarica")
-                                .icon(Icon::Download)
-                                .width(110.0)
-                                .clear(),
-                        )
-                        .clicked()
-                    {
-                        self.send(Message::DownloadPlaylist(id));
-                    }
-                } else {
-                    let response = ui.add(Button::icon_only(Icon::Download).clear().width(44.0));
-                    ui.ctx.access_label(response.id, "Scarica playlist");
-                    if response.clicked() {
-                        self.send(Message::DownloadPlaylist(id));
-                    }
-                }
-            }
         });
     }
 }
 
-fn track_count(count: usize) -> String {
+/// What the songs are ordered by. The chosen key carries an arrow, and choosing
+/// it again turns the order around.
+fn sort_picker(ui: &mut Ui, page: Page, area: Rect, sort: PlaylistSort) -> PlaylistSort {
+    let mut chosen = sort;
+    let base = ui.make_id("playlist-sort");
+    ui.painter()
+        .fill(area, Corner::Capsule, page.ink.alpha(0.1));
+    let width = area.width() / 3.0;
+    let slot = ui
+        .ctx
+        .animate(base, sort.index() as f32, Tuning::SMOOTH)
+        .clamp(0.0, 2.0);
+    let thumb = rect(area.min.x + width * slot, area.min.y, width, TOOLS);
+    ui.painter()
+        .fill(thumb.shrink(3.0), Corner::Capsule, page.ink.alpha(0.18));
+    for (index, name) in [tr("Aggiunta"), tr("Titolo"), tr("Autore")]
+        .into_iter()
+        .enumerate()
+    {
+        let part = rect(area.min.x + width * index as f32, area.min.y, width, TOOLS);
+        let response = ui.interact(base.with(index), part, Sense::Click);
+        ui.ctx.focusable(response.id);
+        let active = index == sort.index();
+        let order = if sort.descending {
+            tr("decrescente")
+        } else {
+            tr("crescente")
+        };
+        let label = if active {
+            fill("{0}, ordine {1}: inverti", &[&name, &order])
+        } else {
+            fill("Ordina per {0}", &[&name.to_lowercase()])
+        };
+        ui.ctx.access_label(response.id, &label);
+        if response.hovered {
+            ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
+            tooltip(ui.ctx, response.id, response.rect, &label);
+        }
+        let weight = if active {
+            Weight::Semibold
+        } else {
+            Weight::Medium
+        };
+        let color = if active || response.hovered {
+            page.ink
+        } else {
+            page.soft()
+        };
+        let layout = ui.layout_text(name, &TextStyle::new(14.0).weight(weight));
+        let arrow = if active { 18.0 } else { 0.0 };
+        let left = part.center().x - (layout.size.x + arrow) * 0.5;
+        let middle = part.center().y;
+        ui.painter()
+            .text(vec2(left, middle - layout.size.y * 0.5), &layout, color);
+        if active {
+            let icon = if sort.descending {
+                Icon::ChevronDown
+            } else {
+                Icon::ChevronUp
+            };
+            let at = vec2(left + layout.size.x + 11.0, middle);
+            ui.painter().icon(at, 14.0, icon, color);
+        }
+        ui.focus_ring(response.id, part.shrink(3.0), Corner::Capsule);
+        if response.clicked() {
+            if active {
+                chosen.descending = !sort.descending;
+            } else {
+                chosen.key = PlaylistSort::key_at(index);
+            }
+        }
+    }
+    chosen
+}
+
+pub(super) fn track_count(count: usize) -> String {
     if count == 1 {
-        "1 brano".into()
+        tr("1 brano").into()
     } else {
-        format!("{count} brani")
+        fill("{0} brani", &[&count])
     }
 }
 
@@ -419,7 +444,7 @@ fn paragraph(ui: &mut Ui, text: &str, color: Color) {
 }
 
 /// Editorial copy without its HTML tags and common entities.
-fn plain_text(html: &str) -> String {
+pub(super) fn plain_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
     while let Some(open) = rest.find('<') {
@@ -443,7 +468,7 @@ fn plain_text(html: &str) -> String {
 }
 
 /// `2024-05-31T10:00:00Z` as "31 maggio 2024".
-fn long_date(iso: &str) -> Option<String> {
+pub(super) fn long_date(iso: &str) -> Option<String> {
     const MONTHS: [&str; 12] = [
         "gennaio",
         "febbraio",
@@ -463,15 +488,15 @@ fn long_date(iso: &str) -> Option<String> {
     let month: usize = parts.next()?.parse().ok()?;
     let day: u32 = parts.next()?.parse().ok()?;
     let month = MONTHS.get(month.checked_sub(1)?)?;
-    Some(format!("{day} {month} {year}"))
+    Some(fill("{0} {1} {2}", &[&day, &tr(month), &year]))
 }
 
-fn length(minutes: u64) -> String {
+pub(super) fn length(minutes: u64) -> String {
     let (hours, rest) = (minutes / 60, minutes % 60);
     match hours {
-        0 => format!("{rest} minuti"),
-        1 => format!("1 ora e {rest} minuti"),
-        _ => format!("{hours} ore e {rest} minuti"),
+        0 => fill("{0} minuti", &[&rest]),
+        1 => fill("1 ora e {0} minuti", &[&rest]),
+        _ => fill("{0} ore e {1} minuti", &[&hours, &rest]),
     }
 }
 
@@ -498,22 +523,22 @@ fn footer(ui: &mut Ui, app: &App) {
     if let Some(rights) = about.and_then(|p| p.copyright.as_deref()) {
         lines.push(rights.to_string());
     } else if let Some(curator) = about.and_then(|p| p.curator.as_deref()) {
-        lines.push(format!("A cura di {curator}"));
+        lines.push(fill("A cura di {0}", &[&curator]));
     }
     ui.space(spacing::MD);
     paragraph(ui, &lines.join("\n"), colors::secondary(app.dark));
 }
 
-/// Number of tracks, total length and best quality of the open collection.
-fn summary(app: &App) -> String {
+/// Number of tracks and total length of the open collection.
+fn summary(app: &App) -> Vec<String> {
     let loaded = app.detail_tracks.len();
     let mut parts = vec![track_count(loaded)];
     if app.detail_loading {
         if let Some(total) = app.detail_total.filter(|total| *total as usize > loaded) {
-            parts = vec![format!("{loaded} di {total} brani")];
+            parts = vec![fill("{0} di {1} brani", &[&loaded, &total])];
         }
-        parts.push("caricamento…".into());
-        return parts.join(" · ");
+        parts.push(tr("caricamento…").into());
+        return parts;
     }
     let minutes = app
         .detail_tracks
@@ -522,16 +547,33 @@ fn summary(app: &App) -> String {
         .sum::<u64>()
         / 60_000;
     if minutes > 0 {
-        parts.push(format!("{minutes} min"));
+        parts.push(fill("{0} min", &[&minutes]));
     }
-    if let Some(quality) = app
-        .detail_tracks
-        .iter()
-        .find_map(|track| track.tier().badge())
-    {
-        parts.push(quality.to_string());
+    parts
+}
+
+/// The head of any playlist: of Apple Music, of the account or of this
+/// computer.
+fn playlist_head<'a>(app: &'a App, id: &'a str, tracks: &'a [am_core::Track]) -> Head<'a> {
+    // Editorial playlists of the catalog may have an animation.
+    let catalog = id.starts_with("pl.");
+    let owned = app.playlists.iter().any(|p| p.id.0 == id);
+    let curator = app
+        .detail_playlist
+        .as_ref()
+        .and_then(|p| p.curator.as_deref());
+    let written = summary(app).into_iter().map(|text| (None, text));
+    Head {
+        id,
+        motion: catalog.then(|| format!("playlists/{id}")),
+        subtitle: curator.unwrap_or(tr("Playlist")),
+        artist: None,
+        facts: written.chain(format_facts(app)).collect(),
+        tracks,
+        addable: (catalog && !owned && app.connected()).then_some("playlists"),
+        // A playlist of this computer has nothing to download as a whole.
+        downloadable: local_playlist_row(id).is_none(),
     }
-    parts.join(" · ")
 }
 
 /// The tile that opens the "new playlist" page, sized like the other cards.
@@ -539,7 +581,7 @@ fn new_playlist_card(ui: &mut Ui, dark: bool) -> Response {
     let width = ui.available_width();
     let response = ui.allocate_response(vec2(width, width + 62.0), Sense::Click);
     ui.ctx.focusable(response.id);
-    ui.ctx.access_label(response.id, "Nuova playlist");
+    ui.ctx.access_label(response.id, tr("Nuova playlist"));
     let tile = rect(response.rect.min.x, response.rect.min.y, width, width);
     let fill = if response.hovered {
         colors::label(dark).alpha(0.10)
@@ -557,7 +599,7 @@ fn new_playlist_card(ui: &mut Ui, dark: bool) -> Response {
     widgets::text(
         ui,
         response.rect.min + vec2(0.0, width + 10.0),
-        "Nuova playlist",
+        tr("Nuova playlist"),
         15.0,
         Weight::Semibold,
         colors::label(dark),

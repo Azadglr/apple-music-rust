@@ -25,8 +25,9 @@ use tokio::sync::mpsc;
 
 use am_audio::source::{FileTrackSource, SourceHint};
 use am_auth::fps::ContentKey;
-use am_core::{ChannelLayout, Codec, SampleKind, SourceQuality};
+use am_core::{AudioFormat, ChannelLayout, Codec, SampleKind, SourceQuality};
 
+use crate::broadcast::{self, Live};
 use crate::client::AppleClient;
 use crate::error::{AppleError, Result};
 use crate::fetch::{self, PreparedPlaylist};
@@ -228,7 +229,9 @@ pub struct StreamPlan {
     init: Vec<u8>,
     tencs: HashMap<u32, crate::fmp4::Tenc>,
     quality: SourceQuality,
-    duration: Duration,
+    /// `None` for a live channel, which never ends.
+    duration: Option<Duration>,
+    live: Option<Live>,
     starts: Vec<Duration>,
     key_cache: tokio::sync::Mutex<HashMap<String, ContentKey>>,
     ram_cache: Option<Arc<RamCachePolicy>>,
@@ -297,6 +300,17 @@ impl StreamPlan {
         let segment = self.segments.get(index).ok_or_else(|| {
             AppleError::Manifest(format!("segment {index} outside the media playlist"))
         })?;
+        let clear = self.clear(segment).await?;
+        self.cache_segment(index, &clear);
+        Ok(clear)
+    }
+
+    /// Whether the sound comes as it is made, so there is nowhere to seek.
+    pub fn is_live(&self) -> bool {
+        self.live.is_some()
+    }
+
+    async fn clear(&self, segment: &Segment) -> Result<Arc<Vec<u8>>> {
         let raw = fetch::get_segment(&self.http, segment, &self.media_base).await?;
         let key = match &segment.key {
             Some(uri) => Some(self.key_for(uri).await?),
@@ -317,9 +331,7 @@ impl StreamPlan {
             }
             None => raw.to_vec(),
         };
-        let clear = Arc::new(clear);
-        self.cache_segment(index, &clear);
-        Ok(clear)
+        Ok(Arc::new(clear))
     }
 
     async fn open_at(
@@ -352,7 +364,7 @@ impl StreamPlan {
         };
         let hint = SourceHint::from_quality(&self.quality);
         let label = format!("apple:{}", self.adam_id);
-        let duration = Some(self.duration);
+        let duration = self.duration;
         let source = tokio::task::spawn_blocking(move || {
             FileTrackSource::from_media_source(
                 Box::new(MediaStream::new(receiver)),
@@ -373,6 +385,11 @@ impl StreamPlan {
     }
 }
 
+/// Between two attempts to reach a live channel.
+const WAIT: Duration = Duration::from_secs(4);
+/// Failures in a row that end the channel: a minute without network.
+const PATIENCE: u32 = 15;
+
 struct Worker {
     plan: Arc<StreamPlan>,
     start_index: usize,
@@ -385,6 +402,11 @@ struct Worker {
 impl Worker {
     async fn run(mut self) {
         let plan = self.plan.clone();
+        match &plan.live {
+            Some(Live::Endless(url)) => return self.listen(&plan, url).await,
+            Some(live) => return self.follow(&plan, live).await,
+            None => {}
+        }
         for index in self.start_index..plan.segments.len() {
             if self.max_bytes.is_some_and(|limit| self.written >= limit) {
                 break;
@@ -404,6 +426,96 @@ impl Worker {
         }
         tracing::debug!(bytes = self.written, "streaming fetch finished");
     }
+
+    /// Sends an endless answer, asking again whenever it stops.
+    async fn listen(mut self, plan: &StreamPlan, url: &url::Url) {
+        let mut failures = 0;
+        loop {
+            let result = async {
+                let mut answer = broadcast::open(&plan.http, url).await?;
+                while let Some(chunk) = answer.chunk().await? {
+                    failures = 0;
+                    self.written += chunk.len() as u64;
+                    self.bytes.store(self.written, Ordering::Relaxed);
+                    let item = StreamItem::Bytes(Arc::new(chunk.to_vec()));
+                    if self.sender.send(item).await.is_err() {
+                        return Ok(true);
+                    }
+                }
+                Ok::<_, AppleError>(false)
+            }
+            .await;
+            match result {
+                Ok(true) => return,
+                Ok(false) => failures += 1,
+                Err(error) => {
+                    failures += 1;
+                    tracing::warn!(%error, failures, "live radio");
+                }
+            }
+            if failures >= PATIENCE {
+                let gone = StreamItem::Error("la stazione non trasmette più".into());
+                let _ = self.sender.send(gone).await;
+                return;
+            }
+            tokio::time::sleep(WAIT).await;
+        }
+    }
+
+    /// Sends the segments of a live playlist as they appear in it.
+    async fn follow(mut self, plan: &StreamPlan, live: &Live) {
+        let Some(playlist) = live.playlist() else {
+            return;
+        };
+        let mut wait = WAIT;
+        let mut last = None;
+        let mut failures = 0;
+        loop {
+            if self.max_bytes.is_some_and(|limit| self.written >= limit) {
+                return;
+            }
+            let step = async {
+                let text = fetch::get_text(&plan.http, playlist.as_str()).await?;
+                let media = crate::manifest::parse_media(&text);
+                if let Some(length) = media.segments.last().and_then(|last| last.duration) {
+                    // Asked often enough not to miss one.
+                    wait = Duration::from_secs_f64((length * 0.5).clamp(1.0, 4.0));
+                }
+                let Some(index) = crate::radio::next_live(&media, last) else {
+                    return Ok(None);
+                };
+                let segment = &media.segments[index];
+                let clear = if matches!(live, Live::Packed(_)) {
+                    let raw = fetch::get_segment(&plan.http, segment, playlist).await?;
+                    Arc::new(broadcast::unpack(&raw))
+                } else {
+                    plan.clear(segment).await?
+                };
+                Ok::<_, AppleError>(Some((media.sequence + index as u64, clear)))
+            };
+            match step.await {
+                Ok(Some((number, clear))) => {
+                    failures = 0;
+                    last = Some(number);
+                    self.written += clear.len() as u64;
+                    self.bytes.store(self.written, Ordering::Relaxed);
+                    if self.sender.send(StreamItem::Bytes(clear)).await.is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => tokio::time::sleep(wait).await,
+                Err(error) => {
+                    failures += 1;
+                    tracing::warn!(%error, failures, "live radio segment");
+                    if failures >= PATIENCE {
+                        let _ = self.sender.send(StreamItem::Error(error.to_string())).await;
+                        return;
+                    }
+                    tokio::time::sleep(WAIT).await;
+                }
+            }
+        }
+    }
 }
 
 /// A playlist resolved through the same catalog/library path used by playback.
@@ -413,6 +525,8 @@ pub(crate) struct ResolvedPlaylist {
     pub keys: Arc<dyn KeySource>,
     /// Set only for a plain uploaded file, whose container is not necessarily fMP4.
     pub plain_file_url: Option<String>,
+    /// The playlist to follow, when it is a live one.
+    pub live: Option<Live>,
 }
 
 /// Resolves a song without opening a decoder or starting a streaming worker.
@@ -423,8 +537,11 @@ pub(crate) async fn resolve_playlist(
     mut keys: Arc<dyn KeySource>,
     song_id: &str,
     preferred: Option<&SourceQuality>,
-    prefer_high_res: bool,
+    format: AudioFormat,
 ) -> Result<ResolvedPlaylist> {
+    if crate::radio::is_radio(song_id) {
+        return crate::radio::resolve(client, song_id).await;
+    }
     let http = client.http_client();
     // `Err` carries why the catalog cannot serve it, for when the library cannot either.
     let catalog = if song_id.starts_with("i.") {
@@ -444,9 +561,7 @@ pub(crate) async fn resolve_playlist(
     let mut adam_id = song_id.to_string();
     let mut plain_file_url = None;
     let prepared = match catalog {
-        Ok(master_url) => {
-            fetch::prepare_playlist(&http, &master_url, preferred, prefer_high_res).await?
-        }
+        Ok(master_url) => fetch::prepare_playlist(&http, &master_url, preferred, format).await?,
         Err(error) => {
             let library_id = if song_id.starts_with("i.") {
                 song_id.to_string()
@@ -478,6 +593,7 @@ pub(crate) async fn resolve_playlist(
         adam_id,
         keys,
         plain_file_url,
+        live: None,
     })
 }
 
@@ -487,7 +603,7 @@ pub async fn open_stream(
     keys: Arc<dyn KeySource>,
     song_id: &str,
     preferred: Option<SourceQuality>,
-    prefer_high_res: bool,
+    format: AudioFormat,
     max_bytes: Option<u64>,
     ram_cache: Option<Arc<RamCachePolicy>>,
 ) -> Result<StreamHandle> {
@@ -497,7 +613,8 @@ pub async fn open_stream(
         adam_id,
         keys,
         plain_file_url: _,
-    } = resolve_playlist(client, keys, song_id, preferred.as_ref(), prefer_high_res).await?;
+        live,
+    } = resolve_playlist(client, keys, song_id, preferred.as_ref(), format).await?;
     let PreparedPlaylist {
         quality,
         media,
@@ -527,7 +644,8 @@ pub async fn open_stream(
         init,
         tencs,
         quality,
-        duration: total,
+        duration: live.is_none().then_some(total),
+        live,
         starts,
         key_cache: tokio::sync::Mutex::new(HashMap::new()),
         ram_cache,
@@ -575,7 +693,8 @@ mod tests {
                 44_100,
                 ChannelLayout::Stereo,
             ),
-            duration: Duration::from_secs(15),
+            duration: Some(Duration::from_secs(15)),
+            live: None,
             starts: vec![Duration::ZERO],
             key_cache: tokio::sync::Mutex::new(HashMap::new()),
             ram_cache: Some(ram_cache),

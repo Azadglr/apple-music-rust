@@ -60,6 +60,10 @@ pub struct SessionState {
     pub transport: SessionTransport,
     /// Station continuation is restored with the queue, without credentials.
     pub(crate) station: Option<StationPlayback>,
+    /// Album or playlist the queue was started from.
+    pub queue_source: Option<String>,
+    /// The songs added from this computer are not sent to the account.
+    pub add_only_here: bool,
 }
 
 impl Default for SessionState {
@@ -76,6 +80,8 @@ impl Default for SessionState {
             repeat: Repeat::Off,
             transport: SessionTransport::Idle,
             station: None,
+            queue_source: None,
+            add_only_here: false,
         }
     }
 }
@@ -194,6 +200,9 @@ mod tests {
     #[test]
     fn transport_conversion_preserves_paused_state() {
         assert_eq!(Transport::from(SessionTransport::Paused), Transport::Paused);
-        assert_eq!(SessionTransport::from(Transport::Playing), SessionTransport::Playing);
+        assert_eq!(
+            SessionTransport::from(Transport::Playing),
+            SessionTransport::Playing
+        );
     }
 }

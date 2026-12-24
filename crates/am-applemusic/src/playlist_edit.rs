@@ -9,16 +9,18 @@ impl AppleClient {
     /// web player does: `POST /v1/me/library/playlists`. The web host expects
     /// a flat body with `attributes` only — the public API's `data`/`type`
     /// wrapper is rejected here with 40007. Returns the id Apple assigned.
-    pub async fn create_playlist(&self, name: &str) -> Result<String> {
+    pub async fn create_playlist(&self, name: &str, description: Option<&str>) -> Result<String> {
+        let mut attributes = serde_json::json!({ "name": name });
+        if let Some(description) = description {
+            attributes["description"] = description.into();
+        }
         let response: serde_json::Value = self
             .request(
                 Method::POST,
                 "/v1/me/library/playlists",
                 &[],
                 true,
-                Some(serde_json::json!({
-                    "attributes": { "name": name }
-                })),
+                Some(serde_json::json!({ "attributes": attributes })),
             )
             .await?;
         response
@@ -75,6 +77,31 @@ impl AppleClient {
                 &[],
                 true,
                 Some(serde_json::json!({ "data": [{ "id": id, "type": kind }] })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Appends many songs at once, in their order.
+    pub async fn add_playlist_tracks(&self, playlist: &str, ids: &[String]) -> Result<()> {
+        let data: Vec<serde_json::Value> = ids
+            .iter()
+            .map(|id| {
+                let kind = if id.starts_with("i.") {
+                    "library-songs"
+                } else {
+                    "songs"
+                };
+                serde_json::json!({ "id": id, "type": kind })
+            })
+            .collect();
+        let _: serde_json::Value = self
+            .request(
+                Method::POST,
+                &format!("/v1/me/library/playlists/{playlist}/tracks"),
+                &[],
+                true,
+                Some(serde_json::json!({ "data": data })),
             )
             .await?;
         Ok(())
@@ -308,7 +335,8 @@ mod tests {
                 {"id": "i.a", "type": "library-songs", "attributes": {}},
                 {"id": "i.b", "type": "library-songs", "attributes": {}}
             ]}}
-        }]}).to_string();
+        }]})
+        .to_string();
         let after = serde_json::json!({"data": [{
             "id": "p.1",
             "relationships": {"tracks": {"data": [
@@ -316,7 +344,8 @@ mod tests {
                 {"id": "i.b", "type": "library-songs", "attributes": {}},
                 {"id": "i.new", "type": "library-songs", "attributes": {}}
             ]}}
-        }]}).to_string();
+        }]})
+        .to_string();
         let (client, handle) = server(vec![
             ("200 OK", before),
             ("204 No Content", String::new()),
@@ -352,8 +381,8 @@ mod tests {
 
     #[tokio::test]
     async fn linking_catalog_posts_to_the_playlist_catalog_resource() {
-        let created = serde_json::json!({"data": [{"id": "pl.u-1", "type": "playlists"}]})
-            .to_string();
+        let created =
+            serde_json::json!({"data": [{"id": "pl.u-1", "type": "playlists"}]}).to_string();
         let (client, handle) = server(vec![("200 OK", created)]).await;
         client.link_catalog("p.1").await.expect("link catalog");
         let requests = handle.await.expect("server task");
@@ -362,10 +391,13 @@ mod tests {
 
     #[tokio::test]
     async fn creating_playlist_posts_to_the_library_playlists() {
-        let created = serde_json::json!({"data": [{"id": "p.new", "type": "library-playlists"}]})
-            .to_string();
+        let created =
+            serde_json::json!({"data": [{"id": "p.new", "type": "library-playlists"}]}).to_string();
         let (client, handle) = server(vec![("200 OK", created)]).await;
-        let id = client.create_playlist("La mia playlist").await.expect("create");
+        let id = client
+            .create_playlist("La mia playlist", None)
+            .await
+            .expect("create");
         assert_eq!(id, "p.new");
         let requests = handle.await.expect("server task");
         assert!(requests[0].starts_with("POST /v1/me/library/playlists "));

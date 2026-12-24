@@ -31,10 +31,7 @@ impl PlayEvent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActivityContainer {
     Album(String),
-    Radio {
-        id: String,
-        hash: Option<String>,
-    },
+    Radio { id: String, hash: Option<String> },
 }
 
 fn now_ms() -> u64 {
@@ -116,7 +113,10 @@ fn track_ids(track: &Track, container: Option<&ActivityContainer>) -> Map<String
         // Ordinary catalog songs use their catalog id as the subscription
         // Adam id. `cloud-id` is only added when MusicKit has a separate one;
         // the domain Track does not, so it is intentionally omitted here.
-        ids.insert("subscription-adam-id".to_string(), Value::String(id.to_string()));
+        ids.insert(
+            "subscription-adam-id".to_string(),
+            Value::String(id.to_string()),
+        );
     }
     ids
 }
@@ -151,7 +151,10 @@ fn build_event(
         descriptor.insert("ids".to_string(), Value::Object(ids));
     }
     if let Some(duration) = track.duration_ms {
-        descriptor.insert("media-duration-in-milliseconds".to_string(), json!(duration));
+        descriptor.insert(
+            "media-duration-in-milliseconds".to_string(),
+            json!(duration),
+        );
     }
     let start_position_ms = if event == PlayEvent::Start {
         position_ms
@@ -163,7 +166,10 @@ fn build_event(
         json!(start_position_ms),
     );
     if event == PlayEvent::End {
-        descriptor.insert("end-position-in-milliseconds".to_string(), json!(position_ms));
+        descriptor.insert(
+            "end-position-in-milliseconds".to_string(),
+            json!(position_ms),
+        );
         descriptor.insert("end-reason-type".to_string(), json!(end_reason_type));
     }
     descriptor.insert(
@@ -256,7 +262,14 @@ pub fn track_ended_in_from(
     position_ms: u64,
     started_at_ms: u64,
 ) -> Option<Value> {
-    track_ended_in_from_with_reason(track, container, initial_position_ms, position_ms, started_at_ms, 7)
+    track_ended_in_from_with_reason(
+        track,
+        container,
+        initial_position_ms,
+        position_ms,
+        started_at_ms,
+        7,
+    )
 }
 
 /// Builds an end event with an explicit container and end-reason code.
@@ -391,8 +404,7 @@ mod tests {
 
     #[test]
     fn end_event_preserves_a_nonzero_initial_position() {
-        let body = track_ended_from(&track("123", None), 71_000, 151_000, 1_000)
-            .expect("body");
+        let body = track_ended_from(&track("123", None), 71_000, 151_000, 1_000).expect("body");
         let event = &body["data"][0];
         assert_eq!(event["start-position-in-milliseconds"], 71_000);
         assert_eq!(event["end-position-in-milliseconds"], 151_000);

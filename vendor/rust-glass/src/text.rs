@@ -209,6 +209,16 @@ pub(crate) struct AtlasUpload {
     pub data: Vec<u8>,
 }
 
+/// The same picture with one empty pixel on every side.
+fn with_border(data: &[u8], w: u32, h: u32, bpp: usize) -> Vec<u8> {
+    let (row, wide) = (w as usize * bpp, (w as usize + 2) * bpp);
+    let mut out = vec![0; wide * (h as usize + 2)];
+    for (from, to) in data.chunks_exact(row).zip(out.chunks_exact_mut(wide).skip(1)) {
+        to[bpp..bpp + row].copy_from_slice(from);
+    }
+    out
+}
+
 struct Shelf {
     size: u32,
     x: u32,
@@ -236,9 +246,46 @@ impl Shelf {
     }
 }
 
+/// Blurs of glyphs are rounded to this many pixels, so that one which changes
+/// little by little does not fill the atlas.
+const SOFT_STEP: f32 = 0.5;
+
+/// A single channel picture under a Gaussian blur of deviation `sigma`, with
+/// the room it spreads into added on every side. Returns that room as well.
+fn gaussian(data: &[u8], w: usize, h: usize, sigma: f32) -> (Vec<u8>, usize) {
+    let pad = (sigma * 3.0).ceil() as usize;
+    let weights: Vec<f32> = (0..=pad * 2)
+        .map(|i| (-(i as f32 - pad as f32).powi(2) / (2.0 * sigma * sigma)).exp())
+        .collect();
+    let total: f32 = weights.iter().sum();
+    let (wide, high) = (w + pad * 2, h + pad * 2);
+    let mut rows = vec![0.0f32; wide * h];
+    for y in 0..h {
+        for x in 0..w {
+            let v = data[y * w + x] as f32;
+            if v > 0.0 {
+                for (i, weight) in weights.iter().enumerate() {
+                    rows[y * wide + x + i] += v * weight / total;
+                }
+            }
+        }
+    }
+    let mut out = vec![0.0f32; wide * high];
+    for y in 0..h {
+        for (i, weight) in weights.iter().enumerate() {
+            for x in 0..wide {
+                out[(y + i) * wide + x] += rows[y * wide + x] * weight / total;
+            }
+        }
+    }
+    (out.into_iter().map(|v| v.round().min(255.0) as u8).collect(), pad)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Key {
     Glyph(CacheKey),
+    /// A blurred glyph, with its blur in [`SOFT_STEP`]s.
+    Soft(CacheKey, u16),
     Icon(Icon, u32),
 }
 
@@ -579,6 +626,35 @@ impl TextEngine {
         entry.map(|e| (e, origin))
     }
 
+    /// A glyph at `px` pixels under a Gaussian blur of deviation `sigma`
+    /// pixels. Its offset is from the pen position, which needs no whole pixel.
+    /// Color glyphs have none.
+    pub(crate) fn soft_glyph(&mut self, g: &Glyph, px: f32, sigma: f32) -> Option<AtlasEntry> {
+        let (key, ..) = CacheKey::new(g.font, g.glyph, px, (0.0, 0.0), g.weight, g.flags);
+        let steps = (sigma / SOFT_STEP).round().max(1.0) as u16;
+        let k = Key::Soft(key, steps);
+        if let Some(e) = self.atlas.get(&k) {
+            return *e;
+        }
+        let entry = self.swash.get_image_uncached(&mut self.fonts, key).and_then(|img| {
+            let p = img.placement;
+            if p.width == 0 || p.height == 0 || matches!(img.content, SwashContent::Color) {
+                return None;
+            }
+            let data: Vec<u8> = match img.content {
+                SwashContent::SubpixelMask => img.data.as_chunks::<4>().0.iter().map(|c| c[1]).collect(),
+                _ => img.data,
+            };
+            let (w, h) = (p.width as usize, p.height as usize);
+            let (data, pad) = gaussian(&data, w, h, steps as f32 * SOFT_STEP);
+            let (w, h) = (w + pad * 2, h + pad * 2);
+            let offset = vec2(p.left as f32 - pad as f32, -p.top as f32 - pad as f32);
+            self.insert(false, w as u32, h as u32, data, offset)
+        });
+        self.atlas.insert(k, entry);
+        entry
+    }
+
     /// Icon rasterized at `px` by `px` pixels.
     pub(crate) fn icon(&mut self, icon: Icon, px: u32) -> Option<AtlasEntry> {
         let k = Key::Icon(icon, px);
@@ -602,7 +678,10 @@ impl TextEngine {
             self.full = true;
             return None;
         };
-        self.uploads.push(AtlasUpload { color, x, y, w, h, data });
+        // The empty pixel around it is written too. An atlas that starts over
+        // still holds what it held before, which would show at the edges.
+        let data = with_border(&data, w, h, if color { 4 } else { 1 });
+        self.uploads.push(AtlasUpload { color, x: x - 1, y: y - 1, w: w + 2, h: h + 2, data });
         Some(AtlasEntry {
             uv: [x as f32 / size, y as f32 / size, (x + w) as f32 / size, (y + h) as f32 / size],
             offset,
@@ -638,6 +717,27 @@ impl TextEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blurred_dot_is_a_smooth_round_hill() {
+        let (out, pad) = gaussian(&[255; 9], 3, 3, 2.0);
+        let side = 3 + pad * 2;
+        assert_eq!((pad, out.len()), (6, side * side));
+        let row = &out[side * (side / 2)..][..side];
+        let middle = side / 2;
+        // Down from the middle without ever rising again: no copies, no lines.
+        assert!(row[middle..].windows(2).all(|pair| pair[0] >= pair[1]), "{row:?}");
+        assert!(row[..=middle].windows(2).all(|pair| pair[0] <= pair[1]), "{row:?}");
+        let column: Vec<u8> = (0..side).map(|y| out[y * side + middle]).collect();
+        assert_eq!(row, column);
+        let sum: u32 = out.iter().map(|&v| v as u32).sum();
+        assert!((sum as f32 - 255.0 * 9.0).abs() < 60.0, "light lost: {sum}");
+    }
+
+    #[test]
+    fn a_border_surrounds_the_picture() {
+        assert_eq!(with_border(&[1, 2], 2, 1, 1), [0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0]);
+    }
 
     #[test]
     fn caret_and_hit_agree() {

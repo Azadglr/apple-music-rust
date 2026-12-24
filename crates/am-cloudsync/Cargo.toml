@@ -23,7 +23,7 @@ sha2 = { workspace = true }
 md5 = "0.7"
 url = { workspace = true }
 uuid = { workspace = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]

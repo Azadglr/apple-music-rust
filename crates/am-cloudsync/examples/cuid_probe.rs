@@ -13,12 +13,9 @@ async fn main() -> anyhow::Result<()> {
         .expect("serve il CUID (es. 4590083d84310c84130ceea0338f590c)")
         .clone();
     let update_id = args.get(2).map(|s| s.as_str());
-    let report = am_cloudsync::upload::cuid_check_probe(
-        std::path::Path::new(&data_dir),
-        &cuid,
-        update_id,
-    )
-    .await?;
+    let report =
+        am_cloudsync::upload::cuid_check_probe(std::path::Path::new(&data_dir), &cuid, update_id)
+            .await?;
     println!("{report}");
     Ok(())
 }

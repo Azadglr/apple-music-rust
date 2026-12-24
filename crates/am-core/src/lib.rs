@@ -274,6 +274,28 @@ impl QualityTier {
     }
 }
 
+/// The format songs are asked for in. A song that lacks it is played in the
+/// best one it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AudioFormat {
+    /// AAC, the lightest on the network.
+    Normal,
+    /// ALAC up to 48 kHz.
+    Lossless,
+    /// ALAC up to 192 kHz.
+    #[default]
+    HiRes,
+    /// The Dolby Atmos mix, as Apple renders it for headphones.
+    Dolby,
+}
+
+impl AudioFormat {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Artist {
     pub id: Id,
@@ -307,6 +329,21 @@ pub struct Album {
     pub release_date: Option<String>,
     /// Best quality advertised by the album's tracks, when known.
     pub best_quality: Option<QualityTier>,
+    /// What the catalog tells about it, shown on its page.
+    #[serde(default)]
+    pub about: AlbumAbout,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlbumAbout {
+    pub genre: Option<String>,
+    /// Sound formats it is offered in, in the order they are shown.
+    pub formats: Vec<AudioBadge>,
+    pub description: Option<String>,
+    pub copyright: Option<String>,
+    /// Its page on Apple Music.
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

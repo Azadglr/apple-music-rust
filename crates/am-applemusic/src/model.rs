@@ -5,7 +5,9 @@
 //! manifest, never inferred from the track: `attributes.extended_asset_urls` only
 //! gives us the entry point.
 
-use am_core::{Album, Artwork, AudioBadge, Id, QualityTier, SourceQuality, Track, TrackInfo};
+use am_core::{
+    Album, AlbumAbout, Artwork, AudioBadge, Id, QualityTier, SourceQuality, Track, TrackInfo,
+};
 use serde::{Deserialize, Serialize};
 
 /// Attribute block of a song resource.
@@ -135,6 +137,14 @@ pub struct AlbumAttributes {
     pub artwork: Option<ArtworkUrl>,
     #[serde(default)]
     pub tracks: ResourceList<SongResource>,
+    #[serde(rename = "genreNames")]
+    pub genre_names: Vec<String>,
+    #[serde(rename = "audioTraits")]
+    pub audio_traits: Vec<String>,
+    #[serde(rename = "editorialNotes")]
+    pub editorial_notes: Option<Description>,
+    pub copyright: Option<String>,
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -420,7 +430,43 @@ impl AlbumResource {
             track_count: a.track_count,
             release_date: a.release_date.clone(),
             best_quality: None,
+            about: AlbumAbout {
+                genre: a.genre_names.first().cloned(),
+                formats: self.formats(),
+                description: a
+                    .editorial_notes
+                    .as_ref()
+                    .map(|notes| notes.text().to_string())
+                    .filter(|text| !text.is_empty()),
+                copyright: a.copyright.clone(),
+                url: a.url.clone(),
+            },
         }
+    }
+
+    /// The formats of the album, or those of its songs when it names none.
+    fn formats(&self) -> Vec<AudioBadge> {
+        let own = &self.attributes.audio_traits;
+        let songs = &self.track_list().data;
+        let has = |name: &str| {
+            if own.is_empty() {
+                songs
+                    .iter()
+                    .any(|song| song.attributes.audio_traits.iter().any(|t| t == name))
+            } else {
+                own.iter().any(|t| t == name)
+            }
+        };
+        let mut formats = Vec::new();
+        if has("atmos") {
+            formats.push(AudioBadge::DolbyAtmos);
+        }
+        if has("hi-res-lossless") {
+            formats.push(AudioBadge::HiResLossless);
+        } else if has("lossless") {
+            formats.push(AudioBadge::Lossless);
+        }
+        formats
     }
 }
 
@@ -460,6 +506,30 @@ mod tests {
         "extendedAssetUrls": {"enhancedHls": "https://example/master.m3u8", "plus": "https://example/preview.m4a"}
       }
     }"#;
+
+    #[test]
+    fn an_album_tells_its_formats_and_notes() {
+        let json = r#"{"id": "1", "attributes": {"name": "Mix", "genreNames": ["Dance", "Musica"],
+            "audioTraits": ["atmos", "lossless", "lossy-stereo", "spatial"],
+            "editorialNotes": {"name": "Mix", "standard": "Lunga", "short": "Corta"}}}"#;
+        let album: AlbumResource = serde_json::from_str(json).expect("album");
+        let about = album.to_album().about;
+        assert_eq!(
+            about.formats,
+            [AudioBadge::DolbyAtmos, AudioBadge::Lossless]
+        );
+        assert_eq!(about.genre.as_deref(), Some("Dance"));
+        assert_eq!(about.description.as_deref(), Some("Lunga"));
+    }
+
+    #[test]
+    fn formats_come_from_the_songs_when_the_album_names_none() {
+        let json = r#"{"id": "1", "relationships": {"tracks": {"data": [
+            {"id": "2", "attributes": {"audioTraits": ["lossless", "hi-res-lossless"]}}]}}}"#;
+        let album: AlbumResource = serde_json::from_str(json).expect("album");
+        assert_eq!(album.to_album().about.formats, [AudioBadge::HiResLossless]);
+        assert!(AlbumResource::default().to_album().about.formats.is_empty());
+    }
 
     #[test]
     fn lyrics_are_read_from_inside_the_resource() {

@@ -34,19 +34,21 @@ fn anisette(state: &am_auth::adi::State, now: u64) -> HeaderMap {
         .clone()
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "84215040".into());
-    headers.insert("X-Apple-I-MD-RINFO", HeaderValue::from_str(&routing).unwrap());
-    if let Some(lu) = state
-        .local_user_hash
-        .as_deref()
-        .filter(|v| !v.is_empty())
-    {
+    headers.insert(
+        "X-Apple-I-MD-RINFO",
+        HeaderValue::from_str(&routing).unwrap(),
+    );
+    if let Some(lu) = state.local_user_hash.as_deref().filter(|v| !v.is_empty()) {
         headers.insert("X-Apple-I-MD-LU", HeaderValue::from_str(lu).unwrap());
     }
     if let Some(id) = state.device_id.as_deref() {
         headers.insert("X-Mme-Device-Id", HeaderValue::from_str(id).unwrap());
     }
     headers.insert("X-MMe-Client-Info", HeaderValue::from_static(client_info));
-    headers.insert("X-Apple-Client-App-Name", HeaderValue::from_static(app_name));
+    headers.insert(
+        "X-Apple-Client-App-Name",
+        HeaderValue::from_static(app_name),
+    );
     headers.insert(reqwest::header::USER_AGENT, HeaderValue::from_static(agent));
     headers.insert("X-Apple-I-TimeZone", HeaderValue::from_static("UTC"));
     headers.insert("X-Apple-Locale", HeaderValue::from_static("en_US"));

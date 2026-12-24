@@ -3,8 +3,9 @@
 use rust_glass::prelude::*;
 use zeno::{Fill, Mask, Transform};
 
-/// Pixels rasterized per point, enough for a 300% display.
-const DENSITY: f32 = 3.0;
+/// Empty pixels around a rasterized mark, so that no edge of it is softened
+/// away with the edge of the image.
+const MARGIN: u32 = 1;
 
 /// A path and the size of its `viewBox`.
 pub struct Glyph {
@@ -41,20 +42,24 @@ impl Glyph {
 
     /// Draws it `height` points tall with its top left corner at `position`.
     pub fn draw(&self, ui: &mut Ui, position: Vec2, height: f32, color: Color) {
-        let width = self.width(height);
-        let key = Id::new(("glyph", self.name, height.to_bits()));
+        // One pixel of the image is one of the screen: strokes this thin break
+        // when they are scaled or fall between two pixels.
+        let density = ui.ctx.pixels_per_point.max(0.5);
+        let mark = (
+            (self.width(height) * density).round().max(1.0),
+            (height * density).round().max(1.0),
+        );
+        let pixels = (mark.0 as u32 + 2 * MARGIN, mark.1 as u32 + 2 * MARGIN);
+        let key = Id::new(("glyph", self.name, pixels));
         let image = match ui.ctx.try_get::<ImageId>(key) {
             Some(image) => image,
             None => {
-                let pixels = (
-                    (width * DENSITY).round() as u32,
-                    (height * DENSITY).round() as u32,
-                );
-                let scale = pixels.0 as f32 / self.view.0;
                 let mut coverage = vec![0u8; (pixels.0 * pixels.1) as usize];
+                let place = Transform::scale(mark.0 / self.view.0, mark.1 / self.view.1)
+                    .then_translate(MARGIN as f32, MARGIN as f32);
                 Mask::new(self.path)
                     .size(pixels.0, pixels.1)
-                    .transform(Some(Transform::scale(scale, scale)))
+                    .transform(Some(place))
                     .style(Fill::NonZero)
                     .render_into(&mut coverage, None);
                 let rgba = coverage
@@ -65,8 +70,14 @@ impl Glyph {
             }
         };
         ui.ctx.set(key, image);
+        let snap = |value: f32| ((value * density).round() - MARGIN as f32) / density;
         ui.painter().image(
-            rect(position.x, position.y, width, height),
+            rect(
+                snap(position.x),
+                snap(position.y),
+                pixels.0 as f32 / density,
+                pixels.1 as f32 / density,
+            ),
             Corner::Radius(0.0),
             image,
             rect(0.0, 0.0, 1.0, 1.0),

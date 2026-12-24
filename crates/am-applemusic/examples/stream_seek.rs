@@ -33,7 +33,8 @@ async fn main() -> anyhow::Result<()> {
         store,
         data.join("fps_cert.der"),
     ));
-    let source = AppleTrackSource::open(&client, &id, keys, None, true, None, None).await?;
+    let source =
+        AppleTrackSource::open(&client, &id, keys, None, Default::default(), None, None).await?;
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
         let mut source = source;
         let mut buffer = vec![0u8; 64 * 1024];

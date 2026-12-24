@@ -1,8 +1,9 @@
 //! Animated covers of the cards and page headers on screen. Each one is a
-//! decoder of its own, so only a few play at a time, and it stops as soon as it
-//! is no longer drawn.
+//! decoder of its own. Every cover on screen plays; one that is no longer drawn
+//! goes on for a moment, in case it comes back, and then stops.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use rust_glass::prelude::*;
 
@@ -10,13 +11,16 @@ use super::motion::MotionPlayer;
 use super::GlassApp;
 use crate::{Message, MotionSlot};
 
-/// Covers animating at once: the first ones drawn, from the top of the page.
-const PLAYING: usize = 4;
+/// How long a cover out of sight keeps playing.
+const LINGER: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub(super) struct CardMotion {
     covers: HashMap<String, Cover>,
     frame: u64,
+    /// Decoders told to stop, kept until they have: waiting for them here would
+    /// hold up the page while it scrolls.
+    leaving: Vec<MotionPlayer>,
 }
 
 #[derive(Default)]
@@ -27,6 +31,13 @@ struct Cover {
     player: Option<MotionPlayer>,
     image: Option<ImageId>,
     drawn: u64,
+    seen: Option<Instant>,
+}
+
+impl Cover {
+    fn lingers(&self) -> bool {
+        self.seen.is_some_and(|at| at.elapsed() < LINGER)
+    }
 }
 
 impl Drop for Cover {
@@ -44,21 +55,24 @@ impl GlassApp {
         key: &str,
         _side: f32,
     ) -> Option<ImageId> {
+        // Keep one rendition per animation. The width is part of the disk-cache
+        // key, so varying it downloads the same video again.
+        self.motion_frame(ctx, key, 480)
+    }
+
+    /// `motion_cover` for an animation shown at one size only, `width` pixels.
+    pub(super) fn motion_frame(
+        &mut self,
+        ctx: &mut Context,
+        key: &str,
+        width: u32,
+    ) -> Option<ImageId> {
         if ctx.theme.reduce_motion {
             return None;
         }
         let frame = self.card_motion.frame;
         if !self.card_motion.covers.contains_key(key) {
-            let playing = self.card_motion.covers.values();
-            // Covers known to have no animation do not take a place.
-            let playing = playing.filter(|cover| !matches!(&cover.video, Some(v) if v.is_empty()));
-            if playing.count() >= PLAYING {
-                return None;
-            }
             let cover = Cover::default();
-            // Keep one rendition per animation. The width is part of the
-            // disk-cache key, so varying it downloads the same video again.
-            let width = 480;
             self.send(Message::LoadCardMotion(
                 key.to_string(),
                 width,
@@ -72,6 +86,7 @@ impl GlassApp {
             return cover.image;
         }
         cover.drawn = frame;
+        cover.seen = Some(Instant::now());
         if cover.video.is_none() {
             cover.video = cover.slot.lock().take();
             if cover.video.is_none() {
@@ -92,13 +107,19 @@ impl GlassApp {
         cover.image
     }
 
-    /// Stops the covers the last frame did not draw, then starts a new one.
+    /// Stops the covers that have been out of sight for a while.
     pub(super) fn sweep_card_motion(&mut self, ctx: &mut Context) {
-        let drawn = self.card_motion.frame;
-        self.card_motion.frame += 1;
-        self.card_motion.covers.retain(|_, cover| {
-            let keep = cover.drawn == drawn;
+        let motion = &mut self.card_motion;
+        motion.frame += 1;
+        motion.leaving.retain(|player| !player.is_finished());
+        let leaving = &mut motion.leaving;
+        motion.covers.retain(|_, cover| {
+            let keep = cover.lingers();
             if !keep {
+                if let Some(player) = cover.player.take() {
+                    player.stop();
+                    leaving.push(player);
+                }
                 if let Some(image) = cover.image.take() {
                     ctx.remove_image(image);
                 }
@@ -108,8 +129,16 @@ impl GlassApp {
     }
 }
 
-
 impl CardMotion {
+    /// Stands in for a film: `image` is its current frame.
+    #[cfg(test)]
+    pub(super) fn show_frame(&mut self, key: &str, image: ImageId) {
+        let mut cover = Cover::default();
+        cover.image = Some(image);
+        cover.seen = Some(Instant::now());
+        self.covers.insert(key.to_string(), cover);
+    }
+
     /// Stops every decoder and releases every card texture while the window is
     /// hidden. The next visible frame asks for the covers again.
     pub(super) fn stop_all(&mut self, ctx: &mut Context) {
@@ -123,10 +152,19 @@ impl CardMotion {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cover_is_kept_for_a_moment_out_of_sight() {
+        let old = Instant::now().checked_sub(LINGER * 2);
+        for (seen, kept) in [(Some(Instant::now()), true), (old, false)] {
+            let mut cover = Cover::default();
+            cover.seen = seen;
+            assert_eq!(cover.lingers(), kept);
+        }
+    }
 
     #[test]
     fn stop_all_cancels_slots_and_releases_covers() {
@@ -139,6 +177,7 @@ mod tests {
             player: None,
             image: Some(image),
             drawn: 0,
+            seen: None,
         };
         let mut motion = CardMotion::default();
         motion.covers.insert("cover".into(), cover);

@@ -7,20 +7,30 @@
 //! | [`ring`] | lock-free byte ring between decoder and output callback |
 //! | [`source`] | decoders (today: files; Apple Music lives in `am-applemusic`) |
 //! | [`gain`] | volume and crossfade arithmetic |
+//! | [`levels`] | how loud each band is, for the interface |
+//! | [`blend`] | the mix of two songs, made before it is heard |
 //! | [`diagnostics`] | why a path is or is not bit-perfect |
 //! | [`engine`] | decks, transport, control loop |
 //!
 //! The engine depends on `am-output` for the sink but not on any provider: a
 //! decoded source is anything that implements [`source::TrackSource`].
 
+pub mod blend;
 pub mod diagnostics;
 pub mod engine;
 pub mod error;
 pub mod gain;
+pub mod levels;
+mod matched;
 pub mod resample;
 pub mod ring;
 pub mod source;
 
+pub use am_analysis::Shape;
+pub use am_automix::{
+    plan, Length as MixLength, Mix, Request as MixRequest, Score, Style as MixStyle,
+};
+pub use blend::{blend, study, Blend, BlendRequest};
 pub use diagnostics::{Limitation, PathReport};
 pub use engine::{Engine, EngineConfig, Event, Transport};
 pub use error::{EngineError, Result};

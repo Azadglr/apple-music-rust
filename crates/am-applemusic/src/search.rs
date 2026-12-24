@@ -227,7 +227,7 @@ fn typed<T: DeserializeOwned>(value: &Value) -> Option<T> {
     T::deserialize(value).ok()
 }
 
-fn item(resource: &Value) -> Option<Item> {
+pub(crate) fn item(resource: &Value) -> Option<Item> {
     let kind = match resource["type"].as_str()? {
         "artists" => Kind::Artist,
         "songs" => Kind::Song,

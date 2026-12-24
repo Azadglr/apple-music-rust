@@ -10,7 +10,6 @@ fn http_client() -> anyhow::Result<reqwest::Client> {
         .build()?)
 }
 
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let http = http_client()?;
@@ -26,12 +25,21 @@ async fn main() -> anyhow::Result<()> {
     let body = b"<probe>hello</probe>";
     let sig = session.sign(body)?;
     println!("firma: {} byte", sig.len());
-    println!("head: {}", sig[..40].iter().map(|b| format!("{b:02x}")).collect::<String>());
+    println!(
+        "head: {}",
+        sig[..40]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
     let blen = u32::from_be_bytes([sig[33], sig[34], sig[35], sig[36]]) as usize;
     println!("blob_len nel pacchetto: {blen}, resto: {}", sig.len() - 37);
     println!(
         "blob head: {}",
-        sig[37..57].iter().map(|b| format!("{b:02x}")).collect::<String>()
+        sig[37..57]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
     );
     println!(
         "tail pacchetto: {}",

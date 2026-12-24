@@ -176,3 +176,59 @@ impl Headless {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prelude::*;
+
+    /// Large letters first, small icons between two pixels afterwards.
+    struct Scene {
+        letters: bool,
+    }
+
+    impl App for Scene {
+        fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+            let layouts: Vec<_> = "MWHN#@%&BEFKLTIZXVA0123456789"
+                .chars()
+                .enumerate()
+                .map(|(index, letter)| {
+                    let style = TextStyle::new(60.0 + index as f32).weight(Weight::Bold);
+                    ctx.text.layout(&letter.to_string(), &style)
+                })
+                .collect();
+            let mut painter = ctx.background();
+            painter.fill(rect(0.0, 0.0, 400.0, 200.0), Corner::Radius(0.0), Color::BLACK);
+            if self.letters {
+                for (index, layout) in layouts.iter().enumerate() {
+                    painter.text(vec2(index as f32 * 5.0, 10.0), layout, Color::WHITE);
+                }
+                return;
+            }
+            for index in 0..12 {
+                let center = vec2(20.0 + index as f32 * 30.3, 60.2);
+                painter.icon(center, 14.0 + index as f32 * 0.7, Icon::User, Color::WHITE);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a GPU"]
+    fn a_reused_atlas_leaves_no_trace_of_old_letters() {
+        let draw = |dirty: bool| {
+            let mut headless = Headless::new(400, 200, 1.0).expect("GPU");
+            let mut scene = Scene { letters: true };
+            if dirty {
+                headless.step(&mut scene, 0.016, &[]);
+            }
+            scene.letters = false;
+            // Another density empties the atlas, as running out of room does.
+            headless.ppp = 1.1;
+            headless.step(&mut scene, 0.016, &[]);
+            headless.pixels()
+        };
+        let (clean, reused) = (draw(false), draw(true));
+        let wrong = clean.iter().zip(&reused).filter(|(a, b)| a.abs_diff(**b) > 2).count();
+        assert_eq!(wrong, 0, "values left over from the old letters");
+    }
+}

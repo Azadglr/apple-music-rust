@@ -4,17 +4,19 @@
 //! mirrors those records into the UI, loads the existing `track_meta:` cache,
 //! and forwards progress messages from async tasks to the renderer.
 
+use crate::lang::{fill, tr};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use am_applemusic::{AppleClient, KeySource};
-use am_catalog::{Catalog, DownloadManager, DownloadRecord};
+use am_catalog::{Catalog, DownloadManager, DownloadOptions, DownloadRecord};
 use am_core::Track;
 use am_db::Db;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+use crate::collection_menu::ALBUM_DOWNLOAD;
 use crate::collections::{remember, resolve};
-use crate::{App, Message, PlaylistDownloadState, Task};
+use crate::{download_groups, App, DownloadGroup, Message, PlaylistDownloadState, Task};
 
 impl App {
     /// Handles all download messages in one place so pending flags and the
@@ -25,10 +27,18 @@ impl App {
                 self.download_load_generation = self.download_load_generation.wrapping_add(1);
                 let generation = self.download_load_generation;
                 let manager = self.downloads.clone();
-                Task::perform(
+                let db = self.services.catalog.db().clone();
+                let records = Task::perform(
                     async move { manager.list().await.map_err(|error| error.to_string()) },
                     move |result| Message::DownloadsLoaded { generation, result },
-                )
+                );
+                // They change only here, so they are read once.
+                if std::mem::replace(&mut self.download_groups_asked, true) {
+                    return Task::batch([records, self.match_old_downloads()]);
+                }
+                let groups =
+                    Task::perform(download_groups::load(db), Message::DownloadGroupsLoaded);
+                Task::batch([records, groups])
             }
             Message::DownloadsLoaded { generation, result } => {
                 // A slower response from an earlier navigation or mutation must
@@ -59,7 +69,64 @@ impl App {
                         restore
                     }
                 }
-            },
+            }
+            Message::DownloadGroupsLoaded(result) => {
+                match result {
+                    Ok((groups, matched)) => {
+                        // One may have started while they were being read.
+                        let known: Vec<_> = self
+                            .download_groups
+                            .iter()
+                            .map(|group| group.id.clone())
+                            .collect();
+                        let older = groups
+                            .into_iter()
+                            .filter(|group| !known.contains(&group.id));
+                        self.download_groups.extend(older);
+                        self.downloads_matched = matched;
+                    }
+                    Err(error) => tracing::warn!(%error, "download groups not read"),
+                }
+                Task::none()
+            }
+            Message::DownloadGroupFound(group) => self.keep_group(group),
+            Message::OldDownloadsMatched(found) => self.old_downloads_matched(found),
+            Message::RemoveDownloadGroup(id) => {
+                if self.playlist_download.is_some()
+                    || !self.download_pending.is_empty()
+                    || !self.download_removing.is_empty()
+                {
+                    self.error = Some(
+                        tr("Attendi la fine del download in corso prima di eliminare.").into(),
+                    );
+                    return Task::none();
+                }
+                let songs = self.songs_only_in(&id);
+                self.download_removing.extend(songs.iter().cloned());
+                let forgotten = self.forget_group(&id);
+                let manager = self.downloads.clone();
+                let removal = Task::perform(
+                    async move {
+                        let mut result = Ok(());
+                        for song in songs {
+                            if let Err(error) = manager.remove(&song).await {
+                                result = Err(error.to_string());
+                            }
+                        }
+                        result
+                    },
+                    Message::DownloadGroupRemoved,
+                );
+                Task::batch([forgotten, removal])
+            }
+            Message::DownloadGroupRemoved(result) => {
+                self.download_removing.clear();
+                match result {
+                    Ok(()) => self.notify(rust_glass::icon::Icon::Check, tr("Download eliminati")),
+                    Err(error) => self.error = Some(error),
+                }
+                Task::done(Message::LoadDownloads)
+            }
             Message::DownloadMetadataLoaded(result) => {
                 match result {
                     Ok(metadata) => self.download_metadata.extend(metadata),
@@ -82,7 +149,8 @@ impl App {
             Message::DownloadTrack(track) => {
                 let id = track.id.0.clone();
                 if am_catalog::is_local(&id) {
-                    self.error = Some("I brani locali non richiedono un download Apple Music.".into());
+                    self.error =
+                        Some(tr("I brani locali non richiedono un download Apple Music.").into());
                     return Task::none();
                 }
                 if self.is_downloaded(&id) {
@@ -92,16 +160,15 @@ impl App {
                     || !self.download_pending.is_empty()
                     || !self.download_removing.is_empty()
                 {
-                    self.error = Some(
-                        "Attendi il completamento del download in corso.".into(),
-                    );
+                    self.error = Some(tr("Attendi il completamento del download in corso.").into());
                     return Task::none();
                 }
                 if !self.download_pending.insert(id.clone()) {
                     return Task::none();
                 }
                 self.download_progress.insert(id.clone(), (0, None));
-                self.download_metadata.insert(id.clone(), track.as_ref().clone());
+                self.download_metadata
+                    .insert(id.clone(), track.as_ref().clone());
 
                 let manager = self.downloads.clone();
                 let apple = self.services.apple.read().clone();
@@ -109,6 +176,7 @@ impl App {
                 let db = self.services.catalog.db().clone();
                 let (progress_tx, progress_rx) = tokio::sync::mpsc::unbounded_channel();
                 let result_id = id.clone();
+                let format = self.config().apple_music.format;
                 let download_id = id.clone();
                 let callback_id = id.clone();
                 let download = async move {
@@ -117,14 +185,17 @@ impl App {
                     if let Err(error) = remember(&db, &track).await {
                         tracing::warn!(%error, id = %download_id, "cannot cache track metadata");
                     }
-                    let apple = apple
-                        .ok_or_else(|| "Apple Music non è connesso".to_string())?;
+                    let apple =
+                        apple.ok_or_else(|| tr("Apple Music non è connesso").to_string())?;
                     manager
                         .download_with_progress(
                             &apple,
                             keys,
                             &download_id,
-                            Default::default(),
+                            DownloadOptions {
+                                quality: None,
+                                format,
+                            },
                             move |bytes, total| {
                                 let _ = progress_tx.send(Message::DownloadTrackProgress {
                                     id: callback_id.clone(),
@@ -157,7 +228,9 @@ impl App {
                 match result {
                     Ok(record) => {
                         self.upsert_download_record(record.clone());
-                        let status = format!("Brano scaricato: {}", record.apple_id);
+                        let title = self.download_metadata.get(&record.apple_id);
+                        let title = title.map_or(tr("un brano"), |track| track.title.as_str());
+                        let status = fill("Scaricato: {0}", &[&title]);
                         self.status = Some(status.clone());
                         self.notify(rust_glass::icon::Icon::Download, status);
                     }
@@ -209,8 +282,17 @@ impl App {
                 match result {
                     Ok(completed) => {
                         let status = format!(
-                            "Playlist scaricata: {completed} {}",
-                            if completed == 1 { "brano" } else { "brani" }
+                            "{}: {completed} {}",
+                            if playlist.starts_with(ALBUM_DOWNLOAD) {
+                                tr("Album scaricato")
+                            } else {
+                                tr("Playlist scaricata")
+                            },
+                            if completed == 1 {
+                                tr("brano")
+                            } else {
+                                tr("brani")
+                            }
                         );
                         self.status = Some(status.clone());
                         self.error = None;
@@ -225,9 +307,8 @@ impl App {
                     || self.download_pending.contains(&id)
                     || self.download_removing.contains(&id)
                 {
-                    self.error = Some(
-                        "Non è possibile eliminare un download mentre è in corso.".into(),
-                    );
+                    self.error =
+                        Some(tr("Non è possibile eliminare un download mentre è in corso.").into());
                     return Task::none();
                 }
                 if !self.download_removing.insert(id.clone()) {
@@ -243,7 +324,10 @@ impl App {
                             .map(|_| ())
                             .map_err(|error| error.to_string())
                     },
-                    move |result| Message::RemoveDownloadFinished { id: result_id, result },
+                    move |result| Message::RemoveDownloadFinished {
+                        id: result_id,
+                        result,
+                    },
                 )
             }
             Message::RemoveDownloadFinished { id, result } => {
@@ -252,7 +336,7 @@ impl App {
                 match result {
                     Ok(()) => {
                         self.remove_download_record(&id);
-                        let status = format!("Download rimosso: {id}");
+                        let status = tr("Download rimosso").to_string();
                         self.status = Some(status.clone());
                         self.notify(rust_glass::icon::Icon::Check, status);
                     }
@@ -332,14 +416,12 @@ impl App {
             || !self.download_pending.is_empty()
             || !self.download_removing.is_empty()
         {
-            self.error = Some(
-                "Attendi il completamento del download in corso.".into(),
-            );
+            self.error = Some(tr("Attendi il completamento del download in corso.").into());
             return Task::none();
         }
         let apple = self.services.apple.read().clone();
         let Some(apple) = apple else {
-            self.error = Some("Apple Music non è connesso".into());
+            self.error = Some(tr("Apple Music non è connesso").into());
             return Task::none();
         };
 
@@ -354,8 +436,17 @@ impl App {
                 (self.detail_owner.as_deref() == Some(playlist.as_str()))
                     .then(|| self.detail_title.clone())
             })
+            .or_else(|| {
+                let groups = &self.download_groups;
+                let group = groups.iter().find(|group| group.id == playlist)?;
+                Some(group.title.clone())
+            })
             .unwrap_or_else(|| playlist.clone());
-        let title = if title.is_empty() { playlist.clone() } else { title };
+        let title = match &self.detail_album {
+            Some(album) if playlist.starts_with(ALBUM_DOWNLOAD) => album.title.clone(),
+            _ if title.is_empty() => playlist.clone(),
+            _ => title,
+        };
         self.playlist_download = Some(PlaylistDownloadState {
             playlist: playlist.clone(),
             generation,
@@ -380,6 +471,7 @@ impl App {
             apple,
             keys,
             db,
+            self.config().apple_music.format,
             playlist,
             generation,
             progress_tx,
@@ -406,7 +498,8 @@ impl App {
             && self.detail_playlist.is_none()
         {
             return Some(
-                "Attendi il caricamento dei dettagli della playlist prima di scaricarla.".into(),
+                tr("Attendi il caricamento dei dettagli della playlist prima di scaricarla.")
+                    .into(),
             );
         }
         if self
@@ -415,20 +508,16 @@ impl App {
             .any(|station| station.apple_station_id().as_deref() == Some(playlist))
         {
             return Some(
-                "Le stazioni generate e open-ended non possono essere scaricate come playlist finita."
+                tr("Le stazioni generate e open-ended non possono essere scaricate come playlist finita.")
                     .into(),
             );
         }
-        let generated = self
-            .detail_playlist
-            .as_ref()
-            .is_some_and(|item| {
-                item.id.0 == playlist && crate::is_generated_station_title(&item.name)
-            })
-            || (self.detail_owner.as_deref() == Some(playlist)
-                && crate::is_generated_station_title(&self.detail_title));
+        let generated = self.detail_playlist.as_ref().is_some_and(|item| {
+            item.id.0 == playlist && crate::is_generated_station_title(&item.name)
+        }) || (self.detail_owner.as_deref() == Some(playlist)
+            && crate::is_generated_station_title(&self.detail_title));
         generated.then(|| {
-            "Le stazioni generate e open-ended non possono essere scaricate come playlist finita."
+            tr("Le stazioni generate e open-ended non possono essere scaricate come playlist finita.")
                 .into()
         })
     }
@@ -447,9 +536,10 @@ async fn load_download_metadata(
 
 /// Turns a tokio channel into the existing `Task::stream` message pump.
 fn forward_messages(receiver: UnboundedReceiver<Message>) -> Task<Message> {
-    Task::stream(futures_util::stream::unfold(receiver, |mut receiver| async move {
-        receiver.recv().await.map(|message| (message, receiver))
-    }))
+    Task::stream(futures_util::stream::unfold(
+        receiver,
+        |mut receiver| async move { receiver.recv().await.map(|message| (message, receiver)) },
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -485,25 +575,31 @@ async fn run_playlist_download(
     apple: Arc<AppleClient>,
     keys: Arc<dyn KeySource>,
     db: Db,
+    format: am_core::AudioFormat,
     playlist: String,
     generation: u64,
     sender: UnboundedSender<Message>,
 ) -> Result<usize, String> {
-    send_playlist_progress(
-        &sender,
-        &playlist,
-        generation,
-        true,
-        0,
-        0,
-        None,
-        0,
-        None,
-    );
-    let (_, tracks) = catalog
-        .apple_playlist(&playlist)
-        .await
-        .map_err(|error| format!("Impossibile leggere tutte le pagine della playlist: {error}"))?;
+    send_playlist_progress(&sender, &playlist, generation, true, 0, 0, None, 0, None);
+    let (group, tracks) = match playlist.strip_prefix(ALBUM_DOWNLOAD) {
+        Some(album) => catalog.apple_album(album).await.map(|(album, tracks)| {
+            let group = DownloadGroup::new(&playlist, album.title, album.artwork, &tracks);
+            (group, tracks)
+        }),
+        None => catalog
+            .apple_playlist(&playlist)
+            .await
+            .map(|(list, tracks)| {
+                let group = DownloadGroup::new(&playlist, list.name, list.artwork, &tracks);
+                (group, tracks)
+            }),
+    }
+    .map_err(|error| {
+        fill(
+            "Impossibile leggere tutti i brani da scaricare: {0}",
+            &[&error],
+        )
+    })?;
 
     // Cache real metadata before starting I/O. Failure to write this optional
     // cache must not prevent the actual download.
@@ -513,24 +609,22 @@ async fn run_playlist_download(
             tracing::warn!(%error, id = %track.id.0, "cannot cache playlist track metadata");
         }
     }
-    if let Some(track) = tracks.iter().find(|track| am_catalog::is_local(&track.id.0)) {
-        return Err(format!(
-            "La playlist contiene il brano locale «{}»: non è un download Apple Music valido.",
-            track.title
+    if let Some(track) = tracks
+        .iter()
+        .find(|track| am_catalog::is_local(&track.id.0))
+    {
+        return Err(fill(
+            "La playlist contiene il brano locale «{0}»: non è un download Apple Music valido.",
+            &[&track.title],
         ));
     }
 
+    // Kept from the start: what an interruption leaves is still that playlist.
+    let _ = sender.send(Message::DownloadGroupFound(group));
+
     let total = tracks.len();
     send_playlist_progress(
-        &sender,
-        &playlist,
-        generation,
-        false,
-        0,
-        total,
-        None,
-        0,
-        None,
+        &sender, &playlist, generation, false, 0, total, None, 0, None,
     );
     let mut completed = 0usize;
     for track in tracks {
@@ -554,7 +648,10 @@ async fn run_playlist_download(
                 &apple,
                 keys.clone(),
                 &id,
-                Default::default(),
+                DownloadOptions {
+                    quality: None,
+                    format,
+                },
                 move |bytes, total_bytes| {
                     send_playlist_progress(
                         &callback_sender,
@@ -575,15 +672,7 @@ async fn run_playlist_download(
                 completed += 1;
                 let _ = sender.send(Message::DownloadRecordUpdated(record));
                 send_playlist_progress(
-                    &sender,
-                    &playlist,
-                    generation,
-                    false,
-                    completed,
-                    total,
-                    None,
-                    0,
-                    None,
+                    &sender, &playlist, generation, false, completed, total, None, 0, None,
                 );
             }
             Err(error) => {
@@ -592,8 +681,9 @@ async fn run_playlist_download(
                 } else {
                     track.title
                 };
-                return Err(format!(
-                    "Download di «{name}» fallito ({completed}/{total}): {error}"
+                return Err(fill(
+                    "Download di «{0}» fallito ({1}/{2}): {3}",
+                    &[&name, &completed, &total, &error],
                 ));
             }
         }
@@ -603,9 +693,13 @@ async fn run_playlist_download(
 
 fn unsupported_playlist_id(id: &str) -> Option<&'static str> {
     if id.starts_with("db:") {
-        Some("Le playlist locali db: non possono essere scaricate come playlist Apple Music.")
+        Some(tr(
+            "Le playlist locali db: non possono essere scaricate come playlist Apple Music.",
+        ))
     } else if id.starts_with("ra.") || id.starts_with("station-") {
-        Some("Le stazioni generate e open-ended non possono essere scaricate come playlist finita.")
+        Some(tr(
+            "Le stazioni generate e open-ended non possono essere scaricate come playlist finita.",
+        ))
     } else {
         None
     }

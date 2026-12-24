@@ -6,6 +6,7 @@
 //! station can still be described after a restart, even when the library has
 //! changed in the meantime.
 
+use crate::lang::{fill, tr};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -59,9 +60,9 @@ impl StationDefinition {
             StationOrigin::Apple
         };
         let name = if track.title.trim().is_empty() {
-            "Stazione".to_string()
+            tr("Stazione").to_string()
         } else {
-            format!("Stazione di {}", track.title)
+            fill("Stazione di {0}", &[&track.title])
         };
         Self {
             id: new_id(),
@@ -100,7 +101,7 @@ impl StationDefinition {
         let seed = seed.unwrap_or_else(|| Track {
             id: am_core::Id::new(format!("daap:{}", playlist.cloud_id)),
             title: playlist.name.clone(),
-            artist: "Stazione DAAP".to_string(),
+            artist: tr("Stazione DAAP").to_string(),
             album: String::new(),
             album_id: None,
             artist_id: None,

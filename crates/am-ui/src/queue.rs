@@ -1,5 +1,6 @@
 //! Play order: shuffle, repeat and moving through the queue.
 
+use crate::lang::tr;
 use am_core::Track;
 use rand::seq::SliceRandom;
 use rand::Rng;
@@ -9,9 +10,9 @@ use crate::{App, Message, Repeat, Task};
 impl Repeat {
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Off => "Non ripetere",
-            Self::All => "Ripeti tutto",
-            Self::One => "Ripeti brano",
+            Self::Off => tr("Non ripetere"),
+            Self::All => tr("Ripeti tutto"),
+            Self::One => tr("Ripeti brano"),
         }
     }
 }
@@ -50,6 +51,7 @@ impl App {
         self.skipped = 0;
         // A normal playlist or album replaces the station continuation.
         self.station = None;
+        self.queue_source = None;
         if self.shuffle {
             self.unshuffled = Some(tracks.clone());
             self.queue = shuffled_from(tracks, start);
@@ -77,13 +79,102 @@ impl App {
         if let Some(original) = self.unshuffled.as_mut() {
             original.extend(tracks.iter().cloned());
         }
-        self.queue.extend(tracks);
+        // What the user adds plays before what goes on by itself.
+        let at = self.queue_index + 1 + self.chosen_upcoming();
+        let at = at.min(self.queue.len());
+        self.queue.splice(at..at, tracks);
+    }
+
+    /// The songs after the current one.
+    pub(crate) fn upcoming(&self) -> &[Track] {
+        self.queue.get(self.queue_index + 1..).unwrap_or_default()
+    }
+
+    /// Whether Apple chose this song of the queue, rather than the user.
+    fn is_similar(&self, id: &str) -> bool {
+        self.station
+            .as_ref()
+            .is_some_and(|station| station.similar.iter().any(|similar| similar == id))
+    }
+
+    /// How many of the upcoming songs come before the similar ones.
+    pub(crate) fn chosen_upcoming(&self) -> usize {
+        let upcoming = self.upcoming();
+        upcoming
+            .iter()
+            .position(|track| self.is_similar(&track.id.0))
+            .unwrap_or(upcoming.len())
+    }
+
+    /// Moves an upcoming song. It joins the part of the queue it lands in.
+    pub(crate) fn move_upcoming(&mut self, from: usize, to: usize) {
+        let first = self.queue_index + 1;
+        let count = self.upcoming().len();
+        if from >= count || from == to {
+            return;
+        }
+        let chosen = self.chosen_upcoming();
+        let to = to.min(count - 1);
+        let track = self.queue.remove(first + from);
+        let id = track.id.0.clone();
+        self.queue.insert(first + to, track);
+        // Without the moved song, the chosen ones end here.
+        let end = if from < chosen { chosen - 1 } else { chosen };
+        let similar = to > end || (to == end && from >= chosen);
+        if let Some(station) = self.station.as_mut() {
+            let known = station.similar.iter().position(|other| *other == id);
+            match known {
+                Some(at) if !similar => {
+                    station.similar.remove(at);
+                }
+                None if similar && chosen < count => station.similar.push(id),
+                _ => {}
+            }
+        }
+    }
+
+    pub(crate) fn autoplay(&self) -> bool {
+        self.services.config.lock().audio.autoplay
+    }
+
+    /// Whether similar songs follow this queue: always with autoplay, and
+    /// without it after a searched song.
+    pub(crate) fn goes_on(&self) -> bool {
+        self.autoplay()
+            || self.station.as_ref().is_some_and(|station| {
+                station.source == crate::ContinuationSource::Similar || station.seed.is_some()
+            })
+    }
+
+    /// Takes the similar songs out of the queue, and asks for no more.
+    pub(crate) fn drop_similar(&mut self) {
+        let Some(station) = self.station.as_ref() else {
+            return;
+        };
+        let asked = station.source == crate::ContinuationSource::Similar;
+        if !asked && station.similar.is_empty() && station.seed.is_none() {
+            return;
+        }
+        let similar = station.similar.clone();
+        let first = (self.queue_index + 1).min(self.queue.len());
+        let gone = |track: &Track| similar.contains(&track.id.0);
+        let upcoming = self.queue.split_off(first);
+        self.queue
+            .extend(upcoming.into_iter().filter(|track| !gone(track)));
+        if let Some(original) = self.unshuffled.as_mut() {
+            let queue = &self.queue;
+            original.retain(|track| !gone(track) || queue.iter().any(|kept| kept.id == track.id));
+        }
+        self.station = None;
     }
 
     /// Inserts immediately after the current track, so it is the next one to
     /// play. The original order is updated too when shuffle is on.
     pub(crate) fn enqueue_first(&mut self, track: Track) {
-        let current = self.queue.get(self.queue_index).map(|track| track.id.0.clone());
+        let current = self
+            .queue
+            .get(self.queue_index)
+            .map(|track| track.id.0.clone());
         let at = if self.queue.is_empty() {
             0
         } else {
@@ -101,15 +192,19 @@ impl App {
 
     /// Inserts at a random upcoming position rather than always at the end.
     pub(crate) fn enqueue_random(&mut self, track: Track) {
-        let current = self.queue.get(self.queue_index).map(|track| track.id.0.clone());
+        let current = self
+            .queue
+            .get(self.queue_index)
+            .map(|track| track.id.0.clone());
         let at = if self.queue.is_empty() {
             0
         } else {
             let first = self.queue_index + 1;
-            if first >= self.queue.len() {
-                self.queue.len()
+            let last = (first + self.chosen_upcoming()).min(self.queue.len());
+            if first >= last {
+                last
             } else {
-                rand::thread_rng().gen_range(first..=self.queue.len())
+                rand::thread_rng().gen_range(first..=last)
             }
         };
         self.queue.insert(at, track.clone());
@@ -145,6 +240,23 @@ impl App {
                 original.remove(index);
             }
         }
+        true
+    }
+
+    /// Empties the queue after the current song, which goes on playing. What
+    /// would have continued it goes too; with autoplay, similar songs are
+    /// looked for again when the song ends.
+    pub(crate) fn clear_upcoming(&mut self) -> bool {
+        if self.upcoming().is_empty() {
+            return false;
+        }
+        self.queue.truncate(self.queue_index + 1);
+        if let Some(original) = self.unshuffled.as_mut() {
+            let queue = &self.queue;
+            original.retain(|track| queue.iter().any(|kept| kept.id == track.id));
+        }
+        self.station = None;
+        self.queue_source = None;
         true
     }
 
@@ -193,9 +305,14 @@ impl App {
         self.queue_index -= remove;
     }
 
+    /// Place in the queue of the next track, if there is one.
+    pub(crate) fn following_index(&self) -> Option<usize> {
+        following(self.queue_index, self.queue.len(), self.repeat)
+    }
+
     /// Moves to the next track, if the queue has one.
     pub(crate) fn advance(&mut self) -> Option<Track> {
-        self.queue_index = following(self.queue_index, self.queue.len(), self.repeat)?;
+        self.queue_index = self.following_index()?;
         self.queue.get(self.queue_index).cloned()
     }
 }
@@ -235,6 +352,26 @@ mod tests {
             .collect();
         ids.sort_unstable();
         assert_eq!(ids, (0..20).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn clearing_keeps_the_current_song_and_what_was_played() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.queue = (0..6).map(track).collect();
+        app.queue_index = 2;
+        app.toggle_shuffle();
+        app.queue_source = Some("Playlist".into());
+        assert!(app.clear_upcoming());
+        let titles = |app: &App| -> Vec<String> {
+            app.queue.iter().map(|track| track.title.clone()).collect()
+        };
+        assert_eq!(titles(&app), ["0", "1", "2"]);
+        assert!(app.station.is_none() && app.queue_source.is_none());
+        assert!(!app.clear_upcoming());
+        // The removed songs do not come back with the original order.
+        app.toggle_shuffle();
+        assert_eq!((titles(&app).len(), app.queue_index), (3, 2));
+        app.services.engine.shutdown();
     }
 
     #[test]

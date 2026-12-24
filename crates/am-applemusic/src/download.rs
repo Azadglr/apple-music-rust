@@ -8,7 +8,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use am_core::SourceQuality;
+use am_core::{AudioFormat, SourceQuality};
 
 use crate::client::AppleClient;
 use crate::error::Result;
@@ -38,15 +38,14 @@ pub async fn download_track(
     song_id: &str,
     out_path: &Path,
     quality: Option<SourceQuality>,
-    prefer_high_res: bool,
+    format: AudioFormat,
     on_progress: impl FnMut(u64, Option<u64>),
 ) -> Result<DownloadReport> {
     if let Some(parent) = out_path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
     let resolved =
-        crate::stream::resolve_playlist(client, keys, song_id, quality.as_ref(), prefer_high_res)
-            .await?;
+        crate::stream::resolve_playlist(client, keys, song_id, quality.as_ref(), format).await?;
     let file_extension = resolved
         .plain_file_url
         .as_deref()
@@ -256,9 +255,17 @@ mod tests {
         let keys: Arc<dyn KeySource> = Arc::new(NoKeys);
         let directory = tempfile::tempdir().expect("tempdir");
         let output = directory.path().join("track.part");
-        let downloaded = download_track(&client, keys, "123", &output, None, true, |_, _| {})
-            .await
-            .expect("download");
+        let downloaded = download_track(
+            &client,
+            keys,
+            "123",
+            &output,
+            None,
+            am_core::AudioFormat::Lossless,
+            |_, _| {},
+        )
+        .await
+        .expect("download");
 
         assert_eq!(downloaded.file_extension, "m4a");
         assert_eq!(downloaded.report.quality.codec, Codec::Alac);

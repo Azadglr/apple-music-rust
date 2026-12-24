@@ -175,9 +175,7 @@ fn normalize_links(value: &mut Value) {
     match value {
         Value::Object(map) => {
             for (key, child) in map.iter_mut() {
-                if matches!(key.as_str(), "next" | "href")
-                    && !child.is_string()
-                    && !child.is_null()
+                if matches!(key.as_str(), "next" | "href") && !child.is_string() && !child.is_null()
                 {
                     *child = continuation_link(child)
                         .map(Value::String)
@@ -217,6 +215,8 @@ pub struct HomeSection {
     pub title: String,
     /// The web player draws these with larger cards.
     pub hero: bool,
+    /// "Ascoltati di recente", which changes with every play.
+    pub recent: bool,
     pub items: Vec<HomeItem>,
     /// Songs of a chart; empty for the other shelves.
     pub tracks: Vec<Track>,
@@ -227,6 +227,10 @@ pub enum ItemKind {
     Playlist,
     Album,
     Station,
+    /// A channel or a show of Apple's radio, played as a single stream.
+    Radio {
+        live: bool,
+    },
     /// A page only Apple's site can show: the id is its address.
     Link,
 }
@@ -297,7 +301,7 @@ impl AppleClient {
             .iter()
             .map(|(key, value)| (*key, value.to_string()))
             .collect();
-        query.push(("l", self.config().language.clone()));
+        query.push(("l", self.language()));
         // Apple refuses the request without the listener's offset, e.g. `+01:00`.
         query.push(("timezone", chrono::Local::now().format("%:z").to_string()));
         self.request(Method::GET, "/v1/me/recommendations", &query, true, None)
@@ -328,7 +332,7 @@ impl AppleClient {
             ("with", "cityCharts,dailyGlobalTopCharts".to_string()),
             ("chart", "most-played".to_string()),
             ("limit", "20".to_string()),
-            ("l", self.config().language.clone()),
+            ("l", self.language()),
         ];
         self.request(Method::GET, &path, &query, false, None).await
     }
@@ -377,13 +381,7 @@ impl AppleClient {
         let storefront = self.config().storefront.0.clone();
         let path = format!("/v1/catalog/{storefront}/stations/{id}");
         let body: Value = self
-            .request(
-                Method::GET,
-                &path,
-                &[("l", self.config().language.clone())],
-                false,
-                None,
-            )
+            .request(Method::GET, &path, &[("l", self.language())], false, None)
             .await?;
         station_details_from_body(body)
     }
@@ -428,10 +426,7 @@ impl AppleClient {
     pub async fn station_page(&self, id: &str, next: Option<&str>) -> Result<StationPage> {
         let path = format!("/v1/me/stations/next-tracks/{id}");
         let limit = if next.is_some() { "1" } else { "10" };
-        let query = [
-            ("limit", limit.to_string()),
-            ("l", self.config().language.clone()),
-        ];
+        let query = [("limit", limit.to_string()), ("l", self.language())];
         let body: Value = self
             .request(Method::POST, &path, &query, true, None)
             .await?;
@@ -473,13 +468,21 @@ fn artwork(resource: &Value) -> Option<Artwork> {
     })
 }
 
-/// A card for what the app can open or play. Editorial pages, concerts and live
-/// radio have nowhere to lead, so they are left out.
+/// A card for what the app can open or play. Editorial pages, concerts and the
+/// radios of others have nowhere to lead, so they are left out.
 pub(crate) fn item(resource: &Value) -> Option<HomeItem> {
+    if text(resource, "/type") == Some("stations") {
+        if let Some(radio) = crate::radio::card(resource) {
+            return Some(radio);
+        }
+    }
     let kind = match text(resource, "/type")? {
         "playlists" | "library-playlists" => ItemKind::Playlist,
-        "albums" => ItemKind::Album,
-        "stations" if resource.pointer("/attributes/isLive") != Some(&Value::Bool(true)) => {
+        "albums" | "library-albums" => ItemKind::Album,
+        "stations"
+            if resource.pointer("/attributes/isLive") != Some(&Value::Bool(true))
+                && text(resource, "/attributes/playParams/format") != Some("stream") =>
+        {
             ItemKind::Station
         }
         _ => return None,
@@ -488,7 +491,7 @@ pub(crate) fn item(resource: &Value) -> Option<HomeItem> {
         ItemKind::Album => text(resource, "/attributes/artistName"),
         ItemKind::Playlist => text(resource, "/attributes/curatorName"),
         ItemKind::Station => text(resource, "/meta/reason/stringForDisplay"),
-        ItemKind::Link => None,
+        ItemKind::Radio { .. } | ItemKind::Link => None,
     };
     Some(HomeItem {
         subtitle: subtitle
@@ -496,7 +499,7 @@ pub(crate) fn item(resource: &Value) -> Option<HomeItem> {
                 ItemKind::Album => "Album",
                 ItemKind::Playlist => "Playlist",
                 ItemKind::Station => "Stazione",
-                ItemKind::Link => "Apple Music",
+                ItemKind::Radio { .. } | ItemKind::Link => "Apple Music",
             })
             .to_string(),
         kind,
@@ -522,6 +525,7 @@ fn personal_sections(body: &Value) -> Vec<HomeSection> {
                     .unwrap_or("Per te")
                     .to_string(),
                 hero: text(shelf, "/attributes/display/kind") == Some("MusicNotesHeroShelf"),
+                recent: text(shelf, "/attributes/kind") == Some("recently-played"),
                 items,
                 tracks: Vec::new(),
             })
@@ -553,6 +557,7 @@ fn chart_sections(body: &Value) -> Vec<HomeSection> {
             let section = HomeSection {
                 title: text(chart, "/name").unwrap_or("Classifiche").to_string(),
                 hero: false,
+                recent: false,
                 items,
                 tracks,
             };
@@ -608,6 +613,29 @@ mod tests {
                 .map(|art| art.sized(256)),
             Some("https://a/256x256cc.jpg".to_string())
         );
+    }
+
+    #[test]
+    fn the_recent_shelf_keeps_albums_of_the_library() {
+        let body = json!({"data": [{
+            "attributes": {
+                "kind": "recently-played",
+                "title": {"stringForDisplay": "Ascoltati di recente"}
+            },
+            "relationships": {"contents": {"data": [
+                {"id": "l.abc", "type": "library-albums", "attributes": {
+                    "name": "Gym Class - Single", "artistName": "Lil Peep"
+                }},
+                {"id": "1", "type": "albums", "attributes": {"name": "Altro"}}
+            ]}}
+        }]});
+
+        let sections = personal_sections(&body);
+
+        assert!(sections[0].recent);
+        assert_eq!(sections[0].items.len(), 2);
+        assert_eq!(sections[0].items[0].kind, ItemKind::Album);
+        assert_eq!(sections[0].items[0].subtitle, "Lil Peep");
     }
 
     #[test]
@@ -687,7 +715,10 @@ mod station_http_tests {
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     body.len(), body
                 );
-                socket.write_all(response.as_bytes()).await.expect("response");
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("response");
             }
             requests
         });
@@ -734,7 +765,8 @@ mod station_http_tests {
             }
             bytes.extend_from_slice(&buffer[..read]);
             if expected.is_none() {
-                if let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n") {
+                if let Some(header_end) = bytes.windows(4).position(|window| window == b"\r\n\r\n")
+                {
                     let headers = String::from_utf8_lossy(&bytes[..header_end]);
                     let content_length = headers
                         .lines()
@@ -784,7 +816,10 @@ mod station_http_tests {
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(), body
             );
-            socket.write_all(response.as_bytes()).await.expect("response");
+            socket
+                .write_all(response.as_bytes())
+                .await
+                .expect("response");
             request
         });
 
@@ -841,7 +876,10 @@ mod station_http_tests {
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 body.len(), body
             );
-            socket.write_all(response.as_bytes()).await.expect("response");
+            socket
+                .write_all(response.as_bytes())
+                .await
+                .expect("response");
             request
         });
         let client = AppleClient::new(ClientConfig {
@@ -927,6 +965,54 @@ mod recent_refresh_tests {
 #[cfg(test)]
 mod live {
     use crate::{AppleClient, ClientConfig, SessionStore};
+
+    /// What Apple plays after a searched song, by both of its ways.
+    #[tokio::test]
+    #[ignore = "needs a signed-in account and the network"]
+    async fn similar_songs() {
+        let session = std::env::var("AM_SESSION").expect("AM_SESSION");
+        let session = SessionStore::new(session).load().expect("session");
+        let client = AppleClient::new(ClientConfig {
+            storefront: am_core::Storefront::new(session.storefront.clone().expect("storefront")),
+            language: "it".to_string(),
+            ..Default::default()
+        })
+        .expect("client");
+        client.set_credentials(session.credentials());
+        client
+            .ensure_token(std::time::Duration::from_secs(600))
+            .await
+            .expect("token");
+        let names = |tracks: &[am_core::Track]| {
+            let name = |t: &am_core::Track| format!("{} - {}", t.title, t.artist);
+            tracks.iter().map(name).collect::<Vec<_>>()
+        };
+        for term in ["lost forever travis scott", "blinding lights"] {
+            let page = client.search_page(term).await.expect("search");
+            let song = page
+                .iter()
+                .flat_map(|section| &section.items)
+                .find_map(|item| item.track.clone())
+                .expect("song");
+            println!("SEED {} {} - {}", song.id, song.title, song.artist);
+            match client.create_autoplay_station(&[song.id.0.clone()]).await {
+                Ok(station) => {
+                    println!("autoplay {} {:?}", station.id, names(&station.tracks));
+                    for next in [None, Some("x")] {
+                        match client.station_page(&station.id, next).await {
+                            Ok(page) => println!("  page {next:?} {:?}", names(&page.tracks)),
+                            Err(error) => println!("  page {next:?} {error}"),
+                        }
+                    }
+                }
+                Err(error) => println!("autoplay: {error}"),
+            }
+            match client.station_page(&format!("ra.{}", song.id), None).await {
+                Ok(page) => println!("ra: {:?}", names(&page.tracks)),
+                Err(error) => println!("ra: {error}"),
+            }
+        }
+    }
 
     /// Writes the live answers to `AM_DUMP_DIR`, using the saved session.
     #[tokio::test]

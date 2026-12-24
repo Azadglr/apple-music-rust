@@ -23,9 +23,11 @@ libreria locale, upload di brani custom e sincronizzazione con i servizi Apple.
 - **Bit-perfect:** obiettivo solo quando il percorso è esclusivo, il formato coincide
   e non vengono applicati volume digitale, DSP o resampling; il verdetto va verificato
   sul backend specifico, soprattutto ALSA.
-- **Automix:** analisi offline di BPM, tonalità, energia e struttura, crossfade e
-  time-stretch WSOLA sono presenti, ma il percorso automatico end-to-end non è ancora
-  considerato verificato.
+- **AutoMix:** i due brani vengono analizzati per intero (tempo, battute, tonalità,
+  struttura, parti cantate) e uniti con un passaggio preparato in anticipo: scambio dei
+  bassi, filtri, loop, riverbero, tempo e tonalità che cambiano poco alla volta. Si sceglie
+  nelle Impostazioni, insieme alla dissolvenza; all'inizio è spento. I passaggi durano
+  circa 20 secondi, oppure 10 o 30 con la durata breve o lunga.
 - **Libreria locale:** scansione, metadati, artwork, brani custom, playlist e coda.
 - **Cloud:** upload diretto dei brani custom, download/aggiornamento della libreria,
   pin e riordino delle playlist tramite REST e DAAP.
@@ -165,6 +167,9 @@ sono quelli dello schema Rust.
 | `exclusive_fallback` | `true` | degrada a shared se l'apertura esclusiva fallisce |
 | `minimum_tier` | `None` | tetto minimo opzionale per la selezione della resa |
 | `resume_last_queue` | `true` | riprende la coda all'avvio |
+| `transition` | `none` | passaggio tra i brani: `none`, `fade` oppure `auto-mix` |
+| `fade_secs` | `6.0` | durata della dissolvenza; normalizzata fra 1 e 12 |
+| `mix_length` | `medium` | durata dei passaggi di AutoMix: `short` (circa 10 secondi), `medium` (20) oppure `long` (30) |
 
 ### `[apple_music]`
 
@@ -267,7 +272,7 @@ am-app
 | `am-output` | dispositivi, WASAPI esclusivo, ALSA `hw:` e CPAL shared |
 | `am-audio` | decoder, ring buffer, deck, trasporto, gain e diagnostica |
 | `am-analysis` | BPM, beat, tonalità, energia, loudness e struttura |
-| `am-automix` | piano delle transizioni e WSOLA |
+| `am-automix` | scelta del passaggio tra due brani e resa del suo audio |
 | `am-catalog` | faccia neutra fra UI, Apple e libreria locale |
 | `am-local` | scansione e brani custom locali |
 | `am-meta` | tag e artwork tramite `lofty` |
@@ -281,7 +286,7 @@ Regole importanti:
 - La UI usa l'API di controllo del motore attraverso `Services` e consuma `Event`;
   resta separata dai dettagli di provider/rete, ma non è disconnessa da `Engine`.
 - `am-audio` non dipende da `am-applemusic`; una sorgente audio espone `TrackSource`.
-- `am-automix` produce un `Transition`, non tocca il dispositivo.
+- `am-automix` sceglie un `Mix` e ne prepara l'audio, non tocca il dispositivo.
 - `am-db` non contiene la logica di riproduzione.
 - `thiserror` è usato nei crate di libreria; `anyhow` è riservato al binario.
 
@@ -346,8 +351,9 @@ Note operative:
   una cronologia limitata e non accumula padding a ogni callback.
 - La modalità `cache_track_in_ram` è opzionale, non ha un limite di byte esplicito e
   può aumentare la memoria, soprattutto con Hi-Res.
-- La UI espone lo stato automix, ma la revisione non ha trovato una chiamata UI a
-  `Engine::crossfade`: non dichiarare l'automix end-to-end come completato.
+- Con AutoMix il passaggio è già pronto prima di essere ascoltato: `Engine::queue_blend`
+  lo mette al posto della fine del brano, nel punto esatto, e poi prosegue con il brano
+  seguente. Se non è pronto in tempo lo sostituisce una dissolvenza breve.
 
 ## Protocolli e endpoint Apple Music
 
@@ -530,6 +536,12 @@ paginazione segue i link `next` con retry per i 404 transitori. I pin REST usano
 `GET`/`POST`/`DELETE /v1/me/library/pins...`; la creazione è asincrona con `202 Accepted`.
 
 ### DAAP, playlist e pin
+
+L'app richiede DAAP: senza una connessione riuscita mostra solo l'accesso (credenziali
+rifiutate) o una pagina per riprovare (rete). Dopo la prima connessione riuscita un'interruzione
+di rete non chiude l'app. La sessione Store Windows con i suoi cookie nasce all'accesso e viene
+rinnovata solo quando il server la rifiuta: PET e `passwordToken` sono monouso, quindi non va
+mai rinnovata una sessione ancora valida.
 
 Base DAAP:
 

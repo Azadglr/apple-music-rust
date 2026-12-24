@@ -32,9 +32,23 @@ pub enum BrowseBlock {
 impl AppleClient {
     /// The page as the web player receives it. It needs no account.
     pub async fn browse_json(&self) -> Result<Value> {
-        let path = format!("/v1/editorial/{}/groupings", self.config().storefront.0);
+        self.grouping_json("music").await
+    }
+
+    pub(crate) async fn grouping_json(&self, name: &str) -> Result<Value> {
+        self.groupings("", ("name", name)).await
+    }
+
+    pub(crate) async fn grouping_by_id(&self, id: &str) -> Result<Value> {
+        self.groupings(&format!("/{id}"), ("tabs", "subscriber"))
+            .await
+    }
+
+    async fn groupings(&self, which: &str, (key, value): (&str, &str)) -> Result<Value> {
+        let storefront = &self.config().storefront.0;
+        let path = format!("/v1/editorial/{storefront}/groupings{which}");
         let query = [
-            ("name", "music".to_string()),
+            (key, value.to_string()),
             ("platform", "web".to_string()),
             (
                 "extend",
@@ -42,7 +56,7 @@ impl AppleClient {
             ),
             ("include[albums]", "artists".to_string()),
             ("art[url]", "f".to_string()),
-            ("l", self.config().language.clone()),
+            ("l", self.language()),
         ];
         self.request(Method::GET, &path, &query, false, None).await
     }
@@ -53,8 +67,14 @@ impl AppleClient {
 }
 
 fn blocks(body: &Value) -> Vec<BrowseBlock> {
+    tab_blocks(body, None)
+}
+
+/// The blocks of the first `tabs` tabs, or of all of them.
+pub(crate) fn tab_blocks(body: &Value, tabs: Option<usize>) -> Vec<BrowseBlock> {
     list(body, "/data/0/relationships/tabs/data")
         .iter()
+        .take(tabs.unwrap_or(usize::MAX))
         .flat_map(|tab| list(tab, "/relationships/children/data"))
         .filter_map(block)
         .collect()
@@ -142,9 +162,8 @@ fn is_video(resource: &Value) -> bool {
     )
 }
 
-/// What the app cannot open or play itself (videos, live radio, editorial
-/// pages) leads to Apple's page.
-fn card(resource: &Value) -> Option<HomeItem> {
+/// Videos and editorial pages are known by the address of Apple's page.
+pub(crate) fn card(resource: &Value) -> Option<HomeItem> {
     let video = is_video(resource);
     if !video {
         if let Some(item) = item(resource) {

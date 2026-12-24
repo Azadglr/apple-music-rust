@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use am_core::{CoreError, SampleKind};
+use am_core::{AudioFormat, CoreError, SampleKind};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -70,6 +70,59 @@ pub struct AudioConfig {
     pub minimum_tier: Option<String>,
     /// Resume playback of the queue on start.
     pub resume_last_queue: bool,
+    /// Go on with similar songs when the queue ends.
+    pub autoplay: bool,
+    /// How one song gives way to the next. Like its length, written only when
+    /// it is not the default, for the versions that do not know it.
+    #[serde(skip_serializing_if = "Transition::is_default")]
+    pub transition: Transition,
+    /// Seconds two songs overlap when fading.
+    #[serde(skip_serializing_if = "is_usual_fade")]
+    pub fade_secs: f32,
+    /// How long the passages of AutoMix are.
+    #[serde(skip_serializing_if = "MixLength::is_default")]
+    pub mix_length: MixLength,
+}
+
+/// Passage from a song to the next one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Transition {
+    /// One ends, then the other starts.
+    #[default]
+    None,
+    /// The first fades away while the second fades in.
+    Fade,
+    /// The two are mixed on the beat when they can be, as a DJ would.
+    AutoMix,
+}
+
+impl Transition {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// About ten seconds, twenty or thirty: it depends on the tempo of the songs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MixLength {
+    Short,
+    #[default]
+    Medium,
+    Long,
+}
+
+impl MixLength {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+const FADE_SECS: f32 = 6.0;
+
+fn is_usual_fade(seconds: &f32) -> bool {
+    *seconds == FADE_SECS
 }
 
 impl Default for AudioConfig {
@@ -85,17 +138,25 @@ impl Default for AudioConfig {
             exclusive_fallback: true,
             minimum_tier: None,
             resume_last_queue: true,
+            autoplay: true,
+            transition: Transition::None,
+            fade_secs: FADE_SECS,
+            mix_length: MixLength::Medium,
         }
     }
 }
 
 impl AudioConfig {
+    /// Shortest and longest overlap of two songs, in seconds.
+    pub const FADES: (f32, f32) = (1.0, 12.0);
+
     /// Clamps the buffer to a sane range and reports whether it changed.
     pub fn normalized(mut self) -> (Self, bool) {
-        let before = (self.buffer_frames, self.volume_step);
+        let before = (self.buffer_frames, self.volume_step, self.fade_secs);
+        self.fade_secs = self.fade_secs.clamp(Self::FADES.0, Self::FADES.1);
         self.buffer_frames = self.buffer_frames.clamp(64, 65_536);
         self.volume_step = self.volume_step.clamp(0.01, 0.5);
-        let changed = before != (self.buffer_frames, self.volume_step);
+        let changed = before != (self.buffer_frames, self.volume_step, self.fade_secs);
         (self, changed)
     }
 }
@@ -113,6 +174,10 @@ pub struct AppleMusicConfig {
     pub token_refresh_skew: u64,
     /// Prefer the highest advertised tier instead of a user ceiling.
     pub prefer_high_res: bool,
+    /// Format songs are asked for in. Written only when it is not the default,
+    /// so that versions without this setting can still read the file.
+    #[serde(skip_serializing_if = "AudioFormat::is_default")]
+    pub format: AudioFormat,
     /// Slow-connection mode: keep the downloaded segments of the current stream
     /// (clear fMP4) in RAM, so seeking backwards does not download them again.
     /// Off by default because it can use a lot of memory on long Hi-Res tracks.
@@ -127,6 +192,7 @@ impl Default for AppleMusicConfig {
             download_concurrency: 4,
             token_refresh_skew: 600,
             prefer_high_res: true,
+            format: AudioFormat::default(),
             cache_track_in_ram: false,
         }
     }
@@ -244,6 +310,9 @@ pub struct UiConfig {
     /// that versions without this setting can still read the file.
     #[serde(skip_serializing_if = "PlayerStyle::is_default")]
     pub player_style: PlayerStyle,
+    /// Tag of the language chosen for the interface, Italian until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 impl Default for UiConfig {
@@ -257,6 +326,7 @@ impl Default for UiConfig {
             row_height: 36.0,
             playlist_sort: Default::default(),
             player_style: PlayerStyle::default(),
+            language: None,
         }
     }
 }
@@ -565,14 +635,18 @@ mod tests {
     }
 
     #[test]
-    fn the_player_style_is_written_only_when_chosen() {
+    fn what_is_new_is_written_only_when_chosen() {
         let mut config = Config::default();
         let text = toml::to_string(&config).unwrap();
         assert!(!text.contains("player_style"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
+        assert!(!text.contains("format =") && !text.contains("mix_length"));
+        config.apple_music.format = AudioFormat::Dolby;
         config.ui.player_style = PlayerStyle::Immersive;
+        config.audio.mix_length = MixLength::Short;
         let text = toml::to_string(&config).unwrap();
         assert!(text.contains("player_style = \"immersive\""));
+        assert!(text.contains("mix_length = \"short\""));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
     }
 }

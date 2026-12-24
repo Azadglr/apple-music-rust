@@ -80,35 +80,12 @@ pub(crate) async fn connect(data_dir: &Path) -> Result<(CloudConnection, State),
     let loaded = session_store
         .load()
         .ok_or_else(|| CloudSyncError::Bag("session.json assente: connetti l'account".into()))?;
-    let mut store = loaded.store_windows.clone();
-    // Auto-riparazione: senza sessione Windows (o senza cookie) si prova prima
-    // un refresh dal PET salvato, come farebbe l'utente rilanciando l'accesso.
-    if store
-        .as_ref()
-        .map(|w| w.cookie.as_deref().unwrap_or("").is_empty())
-        .unwrap_or(true)
-    {
-        match crate::session::refresh_saved_session(data_dir).await {
-            Ok(Some(fresh)) => store = Some(fresh),
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(
-                    %error,
-                    "refresh sessione store Windows fallito prima dell'upload"
-                );
-            }
-        }
-    }
-    let store = store.ok_or_else(|| {
-        CloudSyncError::Bag(
-            "sessione store Windows assente: rifai l'accesso una volta (email + password)".into(),
-        )
-    })?;
-    if store.cookie.as_deref().unwrap_or("").is_empty() {
-        return Err(CloudSyncError::Bag(
-            "sessione store Windows senza cookie: rifai l'accesso (il login deve coniarla; vedi log)".into(),
-        ));
-    }
+    drop(loaded);
+    // Senza sessione Windows (o senza cookie) la rinnova con le credenziali
+    // salvate, come farebbe l'utente rilanciando l'accesso.
+    let store = crate::session::refresh_saved_session(data_dir)
+        .await?
+        .ok_or_else(|| CloudSyncError::SignIn("nessun accesso salvato".into()))?;
     let read_state = |name: &str| -> Result<State, CloudSyncError> {
         let text = std::fs::read_to_string(data_dir.join(name))
             .map_err(|e| CloudSyncError::Bag(format!("{name} non leggibile: {e}")))?;
@@ -210,18 +187,40 @@ pub(crate) async fn ensure_enabled(
         })
         .ok_or_else(|| {
             let preview = plist_preview(&response);
-            CloudSyncError::Bag(format!(
-                "enable senza cloud-info (sessione store non accettata?): {preview}"
-            ))
+            CloudSyncError::Rejected(preview)
         })
+}
+
+/// Apre la connessione e abilita la libreria. Una sessione scaduta viene
+/// rinnovata e riprovata una volta.
+pub(crate) async fn connect_enabled(
+    data_dir: &Path,
+) -> Result<(CloudConnection, CloudAccountInfo), CloudSyncError> {
+    let (connection, _store_device) = connect(data_dir).await?;
+    let machine_guid = connection.identity.store.guid.clone();
+    match ensure_enabled(&connection, &machine_guid).await {
+        Ok(info) => Ok((connection, info)),
+        Err(
+            error @ (CloudSyncError::Rejected(_)
+            | CloudSyncError::Unexpected {
+                status: 401 | 403, ..
+            }),
+        ) => {
+            tracing::info!(%error, "sessione store Windows scaduta: si rinnova");
+            crate::session::replace_rejected_session(data_dir, &connection.identity.store).await?;
+            let (connection, _store_device) = connect(data_dir).await?;
+            let machine_guid = connection.identity.store.guid.clone();
+            let info = ensure_enabled(&connection, &machine_guid).await?;
+            Ok((connection, info))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 /// CUID/TID della libreria cloud per il flusso SGCourier: apre la connessione
 /// ed esegue l'enable (idempotente) per ottenere il cloud-info.
 pub async fn cloud_info_for(data_dir: &Path) -> Result<CloudAccountInfo, CloudSyncError> {
-    let (connection, _store_device) = connect(data_dir).await?;
-    let machine_guid = connection.identity.store.guid.clone();
-    ensure_enabled(&connection, &machine_guid).await
+    connect_enabled(data_dir).await.map(|(_, info)| info)
 }
 
 /// `requestLibraryUpdate`: apre la sessione di lavoro sul cloud e restituisce

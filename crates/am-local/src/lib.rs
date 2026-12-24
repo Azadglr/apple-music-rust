@@ -7,7 +7,7 @@
 
 mod custom;
 
-pub use custom::{load_custom, save_custom, CustomError, CustomTrack};
+pub use custom::{embedded_cover, load_custom, save_custom, CustomError, CustomTrack};
 
 use std::path::{Path, PathBuf};
 

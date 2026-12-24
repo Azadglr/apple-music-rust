@@ -6,7 +6,9 @@ use am_auth::sap::{self, Platform};
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let path = args.first().ok_or_else(|| anyhow::anyhow!("uso: sap_sign_file <file> [tail_hex]"))?;
+    let path = args
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("uso: sap_sign_file <file> [tail_hex]"))?;
     let body = std::fs::read(path)?;
     let http = reqwest::Client::builder()
         .danger_accept_invalid_certs(true)

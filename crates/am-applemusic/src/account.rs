@@ -108,7 +108,7 @@ pub async fn probe(
         .and_then(|u| u.enhanced_hls)
         .ok_or_else(|| AppleError::NoRendition(song_id.to_string()))?;
     let master = manifest::parse_master(&client.get_text(&master_url).await?);
-    let rendition = manifest::select_rendition(&master, true)
+    let rendition = manifest::select_rendition(&master, am_core::AudioFormat::HiRes)
         .ok_or_else(|| AppleError::NoRendition("no rendition".into()))?;
     let declared = rendition.quality;
     if !declared.is_lossless() {
@@ -127,7 +127,7 @@ pub async fn probe(
         song_id,
         keys.clone(),
         Some(declared),
-        true,
+        am_core::AudioFormat::HiRes,
         Some(bound),
         None,
     )

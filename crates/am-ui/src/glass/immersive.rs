@@ -2,6 +2,7 @@
 //! music video behind a tall clock, the queue, the words being sung and a thin
 //! glass bar.
 
+use crate::lang::{fill, tr};
 use std::time::Duration;
 
 use am_applemusic::lyrics::{active_line, LyricLine};
@@ -17,7 +18,7 @@ use crate::widgets;
 use crate::{song_tone, App, Message};
 
 /// Pause between two frames of the light and of the drifting cover.
-const DRIFT: Duration = Duration::from_millis(33);
+pub(super) const DRIFT: Duration = Duration::from_millis(33);
 /// The same while a video plays, which already asks for its own frames.
 const DRIFT_WITH_VIDEO: Duration = Duration::from_millis(80);
 /// How long the covers stay after the song changes, in seconds.
@@ -43,8 +44,10 @@ pub(super) struct Immersive {
     /// The song on screen and when it started to be shown.
     song: String,
     since: f64,
-    /// Seconds of movement so far; it stands still while the music does.
+    /// Seconds of movement so far.
     phase: f32,
+    /// Like `phase`, but only while the music plays.
+    beat: f32,
     /// The song whose lyrics were asked for from here.
     lyrics_requested: String,
 }
@@ -222,7 +225,7 @@ impl GlassApp {
         let screen = ctx.screen;
         let area = screen.translate(vec2(0.0, screen.height() * (1.0 - shown)));
         let playing = app.transport == am_audio::Transport::Playing;
-        let moving = playing && !ctx.theme.reduce_motion;
+        let moving = !ctx.theme.reduce_motion;
         let now = ctx.time;
         let state = &mut self.big_player.immersive;
         if state.song != track.id.0 {
@@ -231,6 +234,9 @@ impl GlassApp {
         }
         if moving {
             state.phase += ctx.dt.min(0.1);
+            if playing {
+                state.beat += ctx.dt.min(0.1);
+            }
             ctx.request_repaint_after(if self.big_player.motion.image.is_some() {
                 DRIFT_WITH_VIDEO
             } else {
@@ -311,7 +317,7 @@ impl GlassApp {
         if let Some((line, group, chunk)) = words.filter(|_| covers_shown < 0.6) {
             let alpha = 1.0 - covers_shown / 0.6;
             draw_words(ui, stage, (line, group), &chunk, position, alpha);
-            if moving {
+            if moving && playing {
                 // Every frame while a word appears, then the next word.
                 let wait = chunk
                     .words
@@ -326,27 +332,27 @@ impl GlassApp {
         }
 
         let buttons = vec2(bar.max.x - 20.0, bar.min.y - 26.0);
-        if round_button(ui, buttons, Icon::ChevronDown, "Chiudi il player") {
+        if round_button(ui, buttons, Icon::ChevronDown, tr("Chiudi il player")) {
             self.big_player.open = false;
         }
         let at = buttons - vec2(40.0, 0.0);
-        if round_button(ui, at, Icon::Window, "Passa al player classico") {
+        if round_button(ui, at, Icon::Window, tr("Passa al player classico")) {
             self.send(Message::SetPlayerStyle(am_config::PlayerStyle::Classic));
         }
         if !narrow {
             let name = if queue_hidden {
-                "Mostra la coda"
+                tr("Mostra la coda")
             } else {
-                "Nascondi la coda"
+                tr("Nascondi la coda")
             };
             if round_button(ui, at - vec2(80.0, 0.0), Icon::Layers, name) {
                 self.big_player.immersive.queue_hidden = !queue_hidden;
             }
         }
         let name = if self.big_player.fullscreen {
-            "Esci da schermo intero"
+            tr("Esci da schermo intero")
         } else {
-            "Schermo intero"
+            tr("Schermo intero")
         };
         if round_button(ui, at - vec2(40.0, 0.0), Icon::ChevronsUpDown, name) {
             self.big_player.immersive.windowed = self.big_player.fullscreen;
@@ -683,9 +689,9 @@ impl GlassApp {
         ui.ctx.access_label(
             response.id,
             if folded {
-                "Mostra i prossimi brani"
+                tr("Mostra i prossimi brani")
             } else {
-                "Nascondi i prossimi brani"
+                tr("Nascondi i prossimi brani")
             },
         );
         if response.clicked {
@@ -694,13 +700,13 @@ impl GlassApp {
         let style = TextStyle::new(13.8 * unit).weight(Weight::Bold);
         let at = place(rect(50.7, 15.2, 0.0, 0.0)).min;
         let room = 150.0 * unit;
-        let title = "Continua l\u{2019}ascolto";
+        let title = tr("Continua l’ascolto");
         let color = Color::white(0.98 * shown);
         let end = tilted_text(ui, tilt, title, at, room, &style, color);
         let style = TextStyle::new(10.4 * unit);
         let below = place(rect(50.7, 30.7, 0.0, 0.0)).min;
         let color = Color::white(0.72 * shown);
-        let name = "In coda su Apple Music";
+        let name = tr("In coda su Apple Music");
         tilted_text(ui, tilt, name, below, room, &style, color);
         // The arrow points right while the list is folded.
         let turn = if folded { -1.571_f32 } else { 0.0 };
@@ -863,8 +869,8 @@ impl GlassApp {
             let style = TextStyle::new(size * unit).weight(weight);
             tilted_text(ui, tilt, text, at, room, &style, color.fade(shown));
         }
-        // Still while paused, like everything else here.
-        let phase = self.big_player.immersive.phase;
+        // They tell whether the music plays: still while it is paused.
+        let phase = self.big_player.immersive.beat;
         let mut painter = tilted(ui, tilt);
         for (bar, rest) in [1.0, 0.55, 0.65, 0.35].into_iter().enumerate() {
             let speed = 5.1 + bar as f32 * 1.7;
@@ -1073,7 +1079,15 @@ fn song_pair() -> (Color, Color) {
 
 /// The date and the time, in tall digits with the colors of the song.
 fn draw_clock(ui: &mut Ui, middle: f32, top: f32, height: f32) {
-    const DAYS: [&str; 7] = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"];
+    const DAYS: [&str; 7] = [
+        "lunedì",
+        "martedì",
+        "mercoledì",
+        "giovedì",
+        "venerdì",
+        "sabato",
+        "domenica",
+    ];
     const MONTHS: [&str; 12] = [
         "gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic",
     ];
@@ -1081,12 +1095,14 @@ fn draw_clock(ui: &mut Ui, middle: f32, top: f32, height: f32) {
     let left = 60_u32.saturating_sub(now.second()).max(1);
     ui.ctx
         .request_repaint_after(Duration::from_secs(u64::from(left)));
-    let date = format!(
-        "{} {} {}",
-        DAYS[now.weekday().num_days_from_monday() as usize],
-        now.day(),
-        MONTHS[now.month0() as usize]
-    );
+    let name = DAYS[now.weekday().num_days_from_monday() as usize];
+    // The other languages have their own short form, not always three letters.
+    let day = match tr(name) {
+        same if same == name => &name[..3],
+        short => short,
+    };
+    let month = tr(MONTHS[now.month0() as usize]);
+    let date = format!("{day} {}", fill("{0} {1}", &[&now.day(), &month]));
     let layout = ui.layout_text(&date, &TextStyle::new(14.0).weight(Weight::Semibold));
     ui.painter().text(
         vec2(middle - layout.size.x * 0.5, top - 18.0),

@@ -74,8 +74,17 @@ pub struct FileTrackSource {
     quality: SourceQuality,
     duration: Option<Duration>,
     exhausted: bool,
+    /// Packets in a row that could not be decoded.
+    damaged: u32,
     scratch: Vec<u8>,
+    /// Bytes of `scratch` already handed out.
+    sent: usize,
+    /// Frames before the point asked by the last seek, still to be dropped.
+    skip: u64,
 }
+
+/// Packets in a row after which a source is given up as unreadable.
+const MAX_DAMAGED: u32 = 20;
 
 impl FileTrackSource {
     /// Probes `path` and prepares a decoder.
@@ -187,7 +196,10 @@ impl FileTrackSource {
             quality: SourceQuality::new(codec, sample_kind, sample_rate, channels),
             duration,
             exhausted: false,
+            damaged: 0,
             scratch: Vec::new(),
+            sent: 0,
+            skip: 0,
         })
     }
 }
@@ -222,10 +234,17 @@ impl TrackSource for FileTrackSource {
     }
 
     fn read(&mut self, out: &mut [u8]) -> Result<usize> {
-        if self.exhausted {
-            return Ok(0);
-        }
         loop {
+            // What did not fit in the previous call comes first.
+            if self.sent < self.scratch.len() {
+                let count = out.len().min(self.scratch.len() - self.sent);
+                out[..count].copy_from_slice(&self.scratch[self.sent..self.sent + count]);
+                self.sent += count;
+                return Ok(count);
+            }
+            if self.exhausted {
+                return Ok(0);
+            }
             let packet = match self.format.next_packet() {
                 Ok(p) => p,
                 Err(SymphoniaError::IoError(e))
@@ -243,21 +262,26 @@ impl TrackSource for FileTrackSource {
             if packet.track_id() != self.track_id {
                 continue;
             }
-            let decoded = self
-                .decoder
-                .decode(&packet)
-                .map_err(|e| EngineError::Decode(format!("{e}")))?;
+            let decoded = match self.decoder.decode(&packet) {
+                Ok(decoded) => decoded,
+                // A radio is joined in the middle and may lose a packet: the
+                // next ones are still good.
+                Err(SymphoniaError::DecodeError(error)) if self.damaged < MAX_DAMAGED => {
+                    tracing::debug!(error, "damaged packet skipped");
+                    self.damaged += 1;
+                    continue;
+                }
+                Err(e) => return Err(EngineError::Decode(format!("{e}"))),
+            };
+            self.damaged = 0;
             self.scratch.clear();
             write_samples(&decoded, self.quality.sample_kind, &mut self.scratch);
-            let n = out.len().min(self.scratch.len());
-            // Keep the remainder for the next call rather than dropping it.
-            if n < self.scratch.len() {
-                out.copy_from_slice(&self.scratch[..n]);
-                self.scratch.drain(..n);
-                return Ok(n);
-            }
-            out[..n].copy_from_slice(&self.scratch);
-            return Ok(n);
+            let width =
+                self.quality.sample_kind.bytes() * usize::from(self.quality.channels.count());
+            let frames = (self.scratch.len() / width.max(1)) as u64;
+            let skipped = self.skip.min(frames);
+            self.skip -= skipped;
+            self.sent = skipped as usize * width;
         }
     }
 
@@ -274,6 +298,17 @@ impl TrackSource for FileTrackSource {
             .map_err(|e| EngineError::Decode(format!("{e}")))?;
         self.decoder.reset();
         self.exhausted = false;
+        self.scratch.clear();
+        self.sent = 0;
+        // A packet begins before the point asked: the frames in between go.
+        let early = seeked.required_ts.saturating_sub(seeked.actual_ts);
+        let params = self.format.tracks().iter().find(|t| t.id == self.track_id);
+        let unit = params.and_then(|track| track.codec_params.time_base);
+        let rate = f64::from(self.quality.sample_rate);
+        self.skip = unit.map_or(0, |unit| {
+            let time = unit.calc_time(early);
+            ((time.seconds as f64 + time.frac) * rate).round() as u64
+        });
         tracing::debug!(?seeked, ?to, "seeked source");
         Ok(())
     }
@@ -444,6 +479,36 @@ mod tests {
         let mut buffer = vec![0u8; 4096];
         let read = TrackSource::read(&mut source, &mut buffer).expect("decoded samples");
         assert!(read > 0, "an mp3 stream hands out samples");
+    }
+
+    /// However small the reads, nothing is lost, and a seek lands on the frame
+    /// asked and not on the packet it is in.
+    #[test]
+    fn small_reads_and_seeks_are_exact() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/assets/upload.mp3");
+        let all = |source: &mut FileTrackSource, size: usize| {
+            let (mut out, mut buffer) = (Vec::new(), vec![0u8; size]);
+            loop {
+                let read = TrackSource::read(source, &mut buffer).expect("read");
+                if read == 0 {
+                    return out;
+                }
+                out.extend_from_slice(&buffer[..read]);
+            }
+        };
+        let open = || FileTrackSource::open(&path).expect("open");
+        let whole = all(&mut open(), 256 * 1024);
+        assert_eq!(all(&mut open(), 700), whole);
+
+        let mut source = open();
+        let quality = TrackSource::quality(&source);
+        let width = quality.sample_kind.bytes() * usize::from(quality.channels.count());
+        let frame = whole.len() / width / 2 + 123;
+        let to = frame as f64 / f64::from(quality.sample_rate);
+        source.seek(Duration::from_secs_f64(to)).expect("seek");
+        let rest = all(&mut source, 4_096);
+        let missing = (whole.len() - rest.len()) / width;
+        assert!(missing.abs_diff(frame) <= 1, "{missing} for {frame}");
     }
 
     /// A 32 bit decoder buffer must come out as three byte samples when 24 bit is asked.

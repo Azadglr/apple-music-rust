@@ -1,8 +1,10 @@
 //! Loading the page of a catalog artist.
 
+use crate::lang::fill;
 use std::collections::HashMap;
 
 use am_applemusic::artist::ArtistPage;
+use rust_glass::icon::Icon;
 
 use crate::{App, Message, Screen, Task};
 
@@ -18,6 +20,8 @@ pub(crate) struct Artists {
     pub first: HashMap<(String, usize), usize>,
     /// Whose "i" panel is open.
     pub info: Option<String>,
+    /// Whose favourite state is on its way to Apple.
+    favouring: Option<String>,
     /// Least recently used first; the last entry is the current page.
     order: Vec<String>,
     /// Catalog ids remain available even after a page is evicted, so Back can
@@ -104,5 +108,93 @@ impl App {
             }
             Err(error) => self.error = Some(error),
         }
+    }
+
+    /// Shown at once; a refusal takes it back.
+    pub(crate) fn toggle_favourite_artist(&mut self, name: String) -> Task<Message> {
+        if self.artists.favouring.is_some() {
+            return Task::none();
+        }
+        let Some(page) = self.artists.pages.get_mut(&name) else {
+            return Task::none();
+        };
+        let Some(before) = page.favourite else {
+            return Task::none();
+        };
+        page.favourite = Some(!before);
+        let id = page.id.clone();
+        self.artists.favouring = Some(name.clone());
+        let catalog = self.services.catalog.clone_refs();
+        Task::perform(
+            async move {
+                catalog
+                    .set_apple_favourite_artist(&id, !before)
+                    .await
+                    .map_err(|e| e.to_string())
+            },
+            move |result| Message::ArtistFavourited {
+                name: name.clone(),
+                favourite: !before,
+                result,
+            },
+        )
+    }
+
+    pub(crate) fn artist_favourited(
+        &mut self,
+        name: String,
+        favourite: bool,
+        result: Result<(), String>,
+    ) {
+        self.artists.favouring = None;
+        match result {
+            Ok(()) if favourite => {
+                self.notify(Icon::Star, fill("{0} è tra i preferiti", &[&name]));
+            }
+            Ok(()) => {
+                self.notify(
+                    Icon::StarOutline,
+                    fill("{0} non è più tra i preferiti", &[&name]),
+                );
+            }
+            Err(error) => {
+                if let Some(page) = self.artists.pages.get_mut(&name) {
+                    page.favourite = Some(!favourite);
+                }
+                self.error = Some(fill("Preferiti non aggiornati: {0}", &[&error]));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_refused_favourite_is_taken_back() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let page = ArtistPage {
+            id: "7".into(),
+            name: "Nome".into(),
+            favourite: Some(false),
+            ..ArtistPage::default()
+        };
+        app.artists.pages.insert("Nome".into(), page);
+        let state = |app: &App| app.artists.pages["Nome"].favourite;
+
+        let _ = app.toggle_favourite_artist("Nome".into());
+        assert_eq!(state(&app), Some(true));
+        // A second click waits for the answer to the first one.
+        let _ = app.toggle_favourite_artist("Nome".into());
+        assert_eq!(state(&app), Some(true));
+
+        app.artist_favourited("Nome".into(), true, Err("no".into()));
+        assert_eq!(state(&app), Some(false));
+        assert!(app.error.is_some());
+
+        let _ = app.toggle_favourite_artist("Nome".into());
+        app.artist_favourited("Nome".into(), true, Ok(()));
+        assert_eq!(state(&app), Some(true));
     }
 }

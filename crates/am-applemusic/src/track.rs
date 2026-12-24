@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use am_audio::source::{FileTrackSource, TrackSource};
-use am_core::{Codec, Id, SourceQuality};
+use am_core::{AudioFormat, Codec, Id, SourceQuality};
 
 use crate::client::AppleClient;
 use crate::error::Result;
@@ -41,19 +41,13 @@ impl AppleTrackSource {
         song_id: &str,
         keys: Arc<dyn KeySource>,
         preferred: Option<SourceQuality>,
-        prefer_high_res: bool,
+        format: AudioFormat,
         max_bytes: Option<u64>,
         ram_cache: Option<Arc<crate::stream::RamCachePolicy>>,
     ) -> Result<Self> {
         let runtime = tokio::runtime::Handle::current();
         let handle = crate::stream::open_stream(
-            client,
-            keys,
-            song_id,
-            preferred,
-            prefer_high_res,
-            max_bytes,
-            ram_cache,
+            client, keys, song_id, preferred, format, max_bytes, ram_cache,
         )
         .await?;
         Ok(Self {
@@ -82,6 +76,10 @@ impl TrackSource for AppleTrackSource {
     }
 
     fn duration(&self) -> Option<Duration> {
+        // The header of a live channel only counts what its playlist holds.
+        if self.plan.is_live() {
+            return None;
+        }
         self.file.duration()
     }
 
@@ -91,6 +89,9 @@ impl TrackSource for AppleTrackSource {
 
     fn seek(&mut self, to: Duration) -> am_audio::error::Result<()> {
         let plan = self.plan.clone();
+        if plan.is_live() {
+            return Ok(());
+        }
         let (index, offset) = plan.seek_position(to);
         // Stop prefetching from the old position before opening the new one.
         if let Some(worker) = self.worker.take() {

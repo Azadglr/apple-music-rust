@@ -189,9 +189,7 @@ pub struct DaapClient {
 impl DaapClient {
     /// Apre la sessione e recupera il CUID con il flusso `cloud-info` esistente.
     pub async fn connect(data_dir: &Path) -> Result<Self, CloudSyncError> {
-        let (connection, _store_device) = upload::connect(data_dir).await?;
-        let machine_guid = connection.identity.store.guid.clone();
-        let info = upload::ensure_enabled(&connection, &machine_guid).await?;
+        let (connection, info) = upload::connect_enabled(data_dir).await?;
         let base = std::env::var("AM_DAAP_BASE")
             .ok()
             .filter(|value| !value.is_empty())
@@ -554,18 +552,9 @@ fn parse_library_tracks(root: &DmapNode) -> Result<Vec<DaapTrackRef>, CloudSyncE
             name: item.child("minm").map(DmapNode::text).unwrap_or_default(),
             artist: item.child("asar").map(DmapNode::text).unwrap_or_default(),
             album: item.child("asal").map(DmapNode::text).unwrap_or_default(),
-            duration_ms: item
-                .child("astm")
-                .and_then(DmapNode::u32)
-                .map(u64::from),
-            disc_number: item
-                .child("asdn")
-                .and_then(DmapNode::u16)
-                .map(u32::from),
-            track_number: item
-                .child("astn")
-                .and_then(DmapNode::u16)
-                .map(u32::from),
+            duration_ms: item.child("astm").and_then(DmapNode::u32).map(u64::from),
+            disc_number: item.child("asdn").and_then(DmapNode::u16).map(u32::from),
+            track_number: item.child("astn").and_then(DmapNode::u16).map(u32::from),
             cloud_id,
         });
     }
@@ -703,10 +692,7 @@ impl DaapClient {
     ///
     /// Il server ignora offset/limit su questo endpoint e restituisce l'elenco
     /// completo `apso`: il caller lo pagina localmente e lo riutilizza in cache.
-    pub async fn station_item_cloud_ids(
-        &self,
-        cloud_id: u32,
-    ) -> Result<Vec<u32>, CloudSyncError> {
+    pub async fn station_item_cloud_ids(&self, cloud_id: u32) -> Result<Vec<u32>, CloudSyncError> {
         let path = format!("/databases/1/containers/{cloud_id}/items");
         let bytes = self
             .post_form(
@@ -849,11 +835,7 @@ impl DaapClient {
         request_type: CloudAssetRequestType,
         assets: &[CloudAssetInfo],
     ) -> Result<CloudAssetInfoResponse, CloudSyncError> {
-        let body = build_cloud_asset_info_body(
-            request_type,
-            assets,
-            upload::now_seconds(),
-        )?;
+        let body = build_cloud_asset_info_body(request_type, assets, upload::now_seconds())?;
         let response = self
             .post(
                 &request_type.path(database),
@@ -969,8 +951,7 @@ impl DaapClient {
         kind: TrackAssetKind,
     ) -> Result<(), CloudSyncError> {
         let revision = self.current_revision().await?;
-        let body =
-            build_remove_asset_body(cloud_id, kind, revision, upload::now_seconds() as u32);
+        let body = build_remove_asset_body(cloud_id, kind, revision, upload::now_seconds() as u32);
         let response = self
             .post("/databases/1/edit", body, "application/x-dmap-tagged")
             .await?;
@@ -1277,11 +1258,7 @@ pub struct AddGeniusPlaylistEdit {
 }
 
 impl AddGeniusPlaylistEdit {
-    pub fn new(
-        name: impl Into<String>,
-        seed_cloud_ids: Vec<u32>,
-        smart_info: [u8; 112],
-    ) -> Self {
+    pub fn new(name: impl Into<String>, seed_cloud_ids: Vec<u32>, smart_info: [u8; 112]) -> Self {
         Self {
             revision: 0,
             session_id: 0,
@@ -1343,10 +1320,7 @@ pub fn build_add_genius_playlist_edit_body(
         return Err(dmap_error("seed Genius con cloud ID zero"));
     }
 
-    let mut item = vec![
-        dmap_text(b"minm", &edit.name),
-        dmap_byte(b"aePK", 3),
-    ];
+    let mut item = vec![dmap_text(b"minm", &edit.name), dmap_byte(b"aePK", 3)];
     if let Some(value) = edit.special_playlist {
         item.push(dmap_byte(b"aePs", value));
     }
@@ -1356,16 +1330,14 @@ pub fn build_add_genius_playlist_edit_body(
     item.push(dmap_element(b"aePD", genius_playlist_data(edit)?));
     item.push(dmap_container(
         b"aeGS",
-        edit
-            .seed_cloud_ids
+        edit.seed_cloud_ids
             .iter()
             .map(|id| dmap_u32(b"miid", *id))
             .collect(),
     ));
     item.push(dmap_container(
         b"mida",
-        edit
-            .item_cloud_ids
+        edit.item_cloud_ids
             .iter()
             .map(|id| dmap_u32(b"miid", *id))
             .collect(),
@@ -1389,10 +1361,7 @@ pub fn build_add_genius_playlist_edit_body(
         }
     }
     envelope.push(dmap_byte(b"mikd", 1));
-    envelope.push(dmap_container(
-        b"mlcl",
-        vec![dmap_container(b"mlit", item)],
-    ));
+    envelope.push(dmap_container(b"mlcl", vec![dmap_container(b"mlit", item)]));
     Ok(dmap_container(b"meba", envelope))
 }
 
@@ -1451,8 +1420,7 @@ pub fn build_delete_playlists_edit_body(
     envelope.push(dmap_byte(b"mikd", 1));
     envelope.push(dmap_container(
         b"mida",
-        edit
-            .cloud_ids
+        edit.cloud_ids
             .iter()
             .map(|cloud_id| dmap_u32(b"miid", *cloud_id))
             .collect(),
@@ -1571,10 +1539,7 @@ impl TrackMetadataEdit {
         u32_field!(stop_ms, b"assp");
         u16_field!(track_count, b"astc");
         if let Some(value) = self.track_number {
-            fields.push(dmap_u16(
-                b"astn",
-                value.min(u16::MAX as u32) as u16,
-            ));
+            fields.push(dmap_u16(b"astn", value.min(u16::MAX as u32) as u16));
         }
         if let Some(value) = self.rating {
             fields.push(dmap_byte(b"asur", value.min(u8::MAX as u16) as u8));
@@ -1628,9 +1593,7 @@ pub struct ChangeTracksEdit {
 /// client. Questo builder non esegue rete e non inventa i campi non forniti
 /// dall'editor; in particolare non aggiunge automaticamente `ashp` quando
 /// viene impostato solamente `play_count`.
-pub fn build_change_tracks_edit_body(
-    edit: &ChangeTracksEdit,
-) -> Result<Vec<u8>, CloudSyncError> {
+pub fn build_change_tracks_edit_body(edit: &ChangeTracksEdit) -> Result<Vec<u8>, CloudSyncError> {
     if edit.tracks.is_empty() {
         return Err(dmap_error("nessun track da serializzare"));
     }
@@ -1702,9 +1665,7 @@ impl CloudAssetRequestType {
     /// Percorso relativo al database DAAP.
     pub fn path(self, database: u32) -> String {
         match self {
-            Self::TrackLyrics => format!(
-                "/databases/{database}/extra_data/cloud-lyrics-info"
-            ),
+            Self::TrackLyrics => format!("/databases/{database}/extra_data/cloud-lyrics-info"),
             _ => format!("/databases/{database}/extra_data/cloud-artwork-info"),
         }
     }
@@ -2078,9 +2039,13 @@ mod tests {
         let roots = parse_dmap(&body).expect("request DMAP");
         let root = &roots[0];
         assert_eq!(root.tag, "aeBA");
-        assert_eq!(root.child("mstc").and_then(DmapNode::u32), Some(1_700_000_000));
         assert_eq!(
-            root.child("mikd").and_then(|node| node.payload.first().copied()),
+            root.child("mstc").and_then(DmapNode::u32),
+            Some(1_700_000_000)
+        );
+        assert_eq!(
+            root.child("mikd")
+                .and_then(|node| node.payload.first().copied()),
             Some(2)
         );
         let items = root.child("mida").expect("mida");
@@ -2088,10 +2053,7 @@ mod tests {
         assert_eq!(items.children[0].tag, "miid");
         assert_eq!(items.children[0].u32(), Some(0x0102_0304));
         assert_eq!(items.children[1].tag, "mild");
-        assert_eq!(
-            items.children[1].u64(),
-            Some(0x0102_0304_0506_0708)
-        );
+        assert_eq!(items.children[1].u64(), Some(0x0102_0304_0506_0708));
         assert_eq!(
             CloudAssetRequestType::TrackLyrics.path(1),
             "/databases/1/extra_data/cloud-lyrics-info"
@@ -2131,11 +2093,9 @@ mod tests {
             b"aeBR",
             &[integer(b"mstt", 200), element(b"mlcl", &item)].concat(),
         );
-        let parsed = parse_cloud_asset_info_response(
-            CloudAssetRequestType::TrackArtwork,
-            &response,
-        )
-        .expect("asset response");
+        let parsed =
+            parse_cloud_asset_info_response(CloudAssetRequestType::TrackArtwork, &response)
+                .expect("asset response");
         assert_eq!(parsed.status, 200);
         assert_eq!(parsed.entries.len(), 1);
         let entry = &parsed.entries[0];
@@ -2187,43 +2147,66 @@ mod tests {
         assert_eq!(roots.len(), 1);
         let root = &roots[0];
         assert_eq!(root.tag, "mebs");
-        let envelope_tags: Vec<_> = root
-            .children
-            .iter()
-            .map(|node| node.tag.as_str())
-            .collect();
+        let envelope_tags: Vec<_> = root.children.iter().map(|node| node.tag.as_str()).collect();
         assert_eq!(
             envelope_tags,
             vec!["mstc", "mlid", "musr", "ajFA", "ajFL", "mikd", "mlcl"]
         );
-        assert_eq!(root.child("mstc").and_then(DmapNode::u32), Some(0x1112_1314));
-        assert_eq!(root.child("mlid").and_then(DmapNode::u32), Some(0x0506_0708));
-        assert_eq!(root.child("musr").and_then(DmapNode::u32), Some(0x0102_0304));
-        assert_eq!(root.child("mikd").and_then(|node| node.payload.first().copied()), Some(2));
+        assert_eq!(
+            root.child("mstc").and_then(DmapNode::u32),
+            Some(0x1112_1314)
+        );
+        assert_eq!(
+            root.child("mlid").and_then(DmapNode::u32),
+            Some(0x0506_0708)
+        );
+        assert_eq!(
+            root.child("musr").and_then(DmapNode::u32),
+            Some(0x0102_0304)
+        );
+        assert_eq!(
+            root.child("mikd")
+                .and_then(|node| node.payload.first().copied()),
+            Some(2)
+        );
 
         let list = root.child("mlcl").expect("mlcl");
         assert_eq!(list.children.len(), 1);
         let item = &list.children[0];
         assert_eq!(item.tag, "mlit");
-        let item_tags: Vec<_> = item
-            .children
-            .iter()
-            .map(|node| node.tag.as_str())
-            .collect();
+        let item_tags: Vec<_> = item.children.iter().map(|node| node.tag.as_str()).collect();
         assert_eq!(
             item_tags,
             vec![
-                "miid", "asal", "asar", "ascm", "ascp", "asdc", "asdn", "asgn",
-                "astc", "astn", "asur", "asyr", "minm", "asbt", "agrp", "asaa",
-                "ashp", "assn", "assa", "assl", "assu", "assc", "asss", "aspc",
+                "miid", "asal", "asar", "ascm", "ascp", "asdc", "asdn", "asgn", "astc", "astn",
+                "asur", "asyr", "minm", "asbt", "agrp", "asaa", "ashp", "assn", "assa", "assl",
+                "assu", "assc", "asss", "aspc",
             ]
         );
-        assert_eq!(item.child("miid").and_then(DmapNode::u32), Some(0x0102_0304));
-        assert_eq!(item.child("astn").map(|node| node.payload.clone()), Some(vec![0xff, 0xff]));
-        assert_eq!(item.child("asur").map(|node| node.payload.clone()), Some(vec![0xff]));
-        assert_eq!(item.child("asyr").map(|node| node.payload.clone()), Some(2024u16.to_be_bytes().to_vec()));
-        assert_eq!(item.child("minm").map(DmapNode::text).as_deref(), Some("Caffè"));
-        assert_eq!(item.child("ashp").map(|node| node.payload.clone()), Some(vec![1]));
+        assert_eq!(
+            item.child("miid").and_then(DmapNode::u32),
+            Some(0x0102_0304)
+        );
+        assert_eq!(
+            item.child("astn").map(|node| node.payload.clone()),
+            Some(vec![0xff, 0xff])
+        );
+        assert_eq!(
+            item.child("asur").map(|node| node.payload.clone()),
+            Some(vec![0xff])
+        );
+        assert_eq!(
+            item.child("asyr").map(|node| node.payload.clone()),
+            Some(2024u16.to_be_bytes().to_vec())
+        );
+        assert_eq!(
+            item.child("minm").map(DmapNode::text).as_deref(),
+            Some("Caffè")
+        );
+        assert_eq!(
+            item.child("ashp").map(|node| node.payload.clone()),
+            Some(vec![1])
+        );
         assert_eq!(item.child("aspc").and_then(DmapNode::u32), Some(7));
     }
 
@@ -2443,10 +2426,23 @@ mod tests {
         edit.cloud_ids.push(42);
         let body = build_delete_playlists_edit_body(&edit).expect("delete body");
         let root = one_root(parse_dmap(&body).expect("parse"), "mebr").expect("root");
-        assert_eq!(root.child("mstc").and_then(DmapNode::u32), Some(0x1112_1314));
-        assert_eq!(root.child("mlid").and_then(DmapNode::u32), Some(0x0506_0708));
-        assert_eq!(root.child("musr").and_then(DmapNode::u32), Some(0x0102_0304));
-        assert_eq!(root.child("mikd").and_then(|node| node.payload.first().copied()), Some(1));
+        assert_eq!(
+            root.child("mstc").and_then(DmapNode::u32),
+            Some(0x1112_1314)
+        );
+        assert_eq!(
+            root.child("mlid").and_then(DmapNode::u32),
+            Some(0x0506_0708)
+        );
+        assert_eq!(
+            root.child("musr").and_then(DmapNode::u32),
+            Some(0x0102_0304)
+        );
+        assert_eq!(
+            root.child("mikd")
+                .and_then(|node| node.payload.first().copied()),
+            Some(1)
+        );
         let tracker = root.child("mida").expect("mida");
         assert!(tracker.child("mlit").is_none());
         let ids: Vec<u32> = tracker
@@ -2474,18 +2470,46 @@ mod tests {
         edit.timestamp = Some(0x1112_1314);
         let body = build_add_genius_playlist_edit_body(&edit).expect("AddPlaylists body");
         let root = one_root(parse_dmap(&body).expect("parse request"), "meba").expect("root");
-        assert_eq!(root.child("mstc").and_then(DmapNode::u32), Some(0x1112_1314));
-        assert_eq!(root.child("mlid").and_then(DmapNode::u32), Some(0x0506_0708));
-        assert_eq!(root.child("musr").and_then(DmapNode::u32), Some(0x0102_0304));
-        assert_eq!(root.child("mikd").and_then(|node| node.payload.first().copied()), Some(1));
+        assert_eq!(
+            root.child("mstc").and_then(DmapNode::u32),
+            Some(0x1112_1314)
+        );
+        assert_eq!(
+            root.child("mlid").and_then(DmapNode::u32),
+            Some(0x0506_0708)
+        );
+        assert_eq!(
+            root.child("musr").and_then(DmapNode::u32),
+            Some(0x0102_0304)
+        );
+        assert_eq!(
+            root.child("mikd")
+                .and_then(|node| node.payload.first().copied()),
+            Some(1)
+        );
         let item = root
             .child("mlcl")
             .and_then(|list| list.child("mlit"))
             .expect("mlit");
-        assert_eq!(item.child("minm").map(DmapNode::text).as_deref(), Some("Stazione di test"));
-        assert_eq!(item.child("aePK").and_then(|node| node.payload.first().copied()), Some(3));
-        assert_eq!(item.child("aePs").and_then(|node| node.payload.first().copied()), Some(8));
-        assert_eq!(item.child("aePr").and_then(|node| node.payload.first().copied()), Some(0));
+        assert_eq!(
+            item.child("minm").map(DmapNode::text).as_deref(),
+            Some("Stazione di test")
+        );
+        assert_eq!(
+            item.child("aePK")
+                .and_then(|node| node.payload.first().copied()),
+            Some(3)
+        );
+        assert_eq!(
+            item.child("aePs")
+                .and_then(|node| node.payload.first().copied()),
+            Some(8)
+        );
+        assert_eq!(
+            item.child("aePr")
+                .and_then(|node| node.payload.first().copied()),
+            Some(0)
+        );
         let seeds: Vec<u32> = item
             .child("aeGS")
             .expect("aeGS")
@@ -2499,11 +2523,12 @@ mod tests {
 
         let data = &item.child("aePD").expect("aePD").payload;
         assert!(data.starts_with(b"bplist00"));
-        let value = plist::Value::from_reader(std::io::Cursor::new(data))
-            .expect("binary plist");
+        let value = plist::Value::from_reader(std::io::Cursor::new(data)).expect("binary plist");
         let dictionary = value.as_dictionary().expect("dictionary");
         assert_eq!(
-            dictionary.get("isDefaultSmartPlaylist").and_then(plist::Value::as_boolean),
+            dictionary
+                .get("isDefaultSmartPlaylist")
+                .and_then(plist::Value::as_boolean),
             Some(false)
         );
         assert_eq!(
@@ -2522,11 +2547,8 @@ mod tests {
 
     #[test]
     fn genius_add_playlists_rejects_missing_or_invalid_seeds() {
-        let mut edit = AddGeniusPlaylistEdit::new(
-            "Stazione",
-            Vec::new(),
-            native_zero_options_smart_info(),
-        );
+        let mut edit =
+            AddGeniusPlaylistEdit::new("Stazione", Vec::new(), native_zero_options_smart_info());
         assert!(build_add_genius_playlist_edit_body(&edit).is_err());
         edit.seed_cloud_ids.push(0);
         assert!(build_add_genius_playlist_edit_body(&edit).is_err());
@@ -2570,15 +2592,9 @@ mod tests {
 
     #[test]
     fn reads_station_item_ids_without_ulid() {
-        let first = dmap_container(
-            b"mlit",
-            vec![dmap_byte(b"mikd", 2), dmap_u32(b"miid", 42)],
-        );
+        let first = dmap_container(b"mlit", vec![dmap_byte(b"mikd", 2), dmap_u32(b"miid", 42)]);
         let second = dmap_container(b"mlit", vec![dmap_u32(b"miid", 84)]);
-        let bytes = dmap_container(
-            b"apso",
-            vec![dmap_container(b"mlcl", vec![first, second])],
-        );
+        let bytes = dmap_container(b"apso", vec![dmap_container(b"mlcl", vec![first, second])]);
         let nodes = parse_dmap(&bytes).expect("station DMAP");
         let ids = parse_station_item_cloud_ids(&nodes[0]).expect("station ids");
         assert_eq!(ids, [42, 84]);
@@ -2613,5 +2629,4 @@ mod tests {
         assert!(snapshot.station("p.station").is_some());
         assert!(snapshot.stations().next().is_some());
     }
-
 }

@@ -533,6 +533,39 @@ impl Painter<'_> {
         }
     }
 
+    /// [`Painter::text_scaled`] under a Gaussian blur of deviation `sigma`
+    /// points. Emoji are left out.
+    pub fn text_soft(
+        &mut self,
+        position: Vec2,
+        layout: &Rc<TextLayout>,
+        color: Color,
+        scale: f32,
+        origin: Vec2,
+        sigma: f32,
+    ) {
+        if self.hidden || color.a * self.opacity <= 0.002 {
+            return;
+        }
+        let ppp = self.paint.ppp;
+        let near = self.clip.expand(layout.font_size * scale.max(1.0) * 1.5 + sigma * 3.0);
+        for g in &layout.glyphs {
+            let at = origin + (position + g.pos - origin) * scale;
+            if !near.contains(at) {
+                continue;
+            }
+            let px = layout.font_size * ppp;
+            let Some(e) = self.text.soft_glyph(g, px, sigma * ppp) else { continue };
+            let min = at * ppp + e.offset * scale;
+            let max = min + e.size * scale;
+            let mut s = self.base(Rect::default(), color);
+            s.rect = [min.x, min.y, max.x, max.y];
+            s.uv = e.uv;
+            s.kind = GLYPH;
+            self.push(s, ANY_IMAGE);
+        }
+    }
+
     /// Draws text centered in `rect`, scaled around the center.
     pub fn text_centered(&mut self, rect: Rect, layout: &Rc<TextLayout>, color: Color, scale: f32) {
         let pos = rect.center() - layout.size * 0.5;

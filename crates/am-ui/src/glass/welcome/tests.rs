@@ -48,11 +48,12 @@ impl Stage {
             match message {
                 Message::LoginSubmit => sent.push("submit".to_string()),
                 Message::LoginCodeSubmit => sent.push("code".to_string()),
-                Message::SetCatalogLanguage(_)
+                Message::SetLanguage(_)
                 | Message::LoginEmailChanged(_)
                 | Message::LoginPasswordChanged(_)
                 | Message::LoginCodeChanged(_)
                 | Message::SetAppearance(_)
+                | Message::SignInAgain
                 | Message::Navigate(_) => drop(self.app.app.lock().update(message)),
                 _ => {}
             }
@@ -238,6 +239,7 @@ async fn a_language_leads_to_the_sign_in_and_its_code() {
     // Connected after a code: the app takes over.
     stage.app.welcome.verifying = true;
     stage.sign_in();
+    stage.app.app.lock().library_link = LibraryLink::Ready;
     stage.wait(2.0);
     assert!(!stage.app.welcome.shown);
     assert!(stage.app.welcome.password.is_empty());
@@ -246,17 +248,38 @@ async fn a_language_leads_to_the_sign_in_and_its_code() {
 
 #[tokio::test]
 #[ignore = "requires a GPU"]
-async fn it_can_be_put_off_and_reopened_from_the_account_page() {
+async fn the_app_stays_closed_without_the_library() {
     let mut stage = Stage::new(1200, 800, 1.0).await;
-    stage.wait(0.2);
-    stage.app.welcome.skipped = true;
-    stage.wait(2.0);
+    stage
+        .app
+        .app
+        .lock()
+        .services
+        .config
+        .lock()
+        .apple_music
+        .language = "it-IT".into();
+    stage.sign_in();
+    // While the first connection is made the app can be seen.
+    stage.wait(0.5);
     assert!(!stage.app.welcome.shown);
 
-    stage.app.app.lock().screen = Screen::Account;
-    stage.wait(2.0);
+    stage.app.app.lock().library_link = LibraryLink::Unreachable;
+    stage.wait(1.5);
     assert!(stage.app.welcome.covers);
-    assert_eq!(stage.app.welcome.step, Step::Account);
+    stage.save("welcome-unreachable");
+    stage.click("Accedi di nuovo");
+    assert_eq!(stage.app.app.lock().library_link, LibraryLink::SignInNeeded);
+    stage.wait(0.5);
+    stage.save("welcome-expired");
+
+    // The new account is there: it still waits for the library.
+    stage.app.app.lock().library_link = LibraryLink::Checking;
+    stage.wait(1.0);
+    assert!(stage.app.welcome.covers);
+    stage.app.app.lock().library_link = LibraryLink::Ready;
+    stage.wait(2.0);
+    assert!(!stage.app.welcome.shown);
     stage.finish();
 }
 
@@ -305,7 +328,7 @@ async fn render_welcome_previews() {
         stage.save(&format!("{name}-9-busy"));
         stage.app.app.lock().account_busy = false;
         stage.wait(0.1);
-        stage.app.welcome.skipped = true;
+        stage.app.welcome.off = true;
         stage.wait(0.25);
         stage.save(&format!("{name}-leaving"));
         stage.finish();

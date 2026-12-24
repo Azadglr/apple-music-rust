@@ -1,5 +1,6 @@
 //! Home and Esplora: the shelves of Apple Music, one row each.
 
+use crate::lang::tr;
 use am_applemusic::browse::{BrowseBlock, Feature};
 use am_applemusic::home::{HomeItem, HomeSection, ItemKind};
 use rust_glass::prelude::*;
@@ -17,6 +18,7 @@ const STATIONS_SHELF_PAGE: usize = usize::MAX - 1;
 
 /// Keeps the pages of Esplora apart from those of Home.
 const BROWSE_PAGES: usize = 1000;
+const RADIO_PAGES: usize = 2000;
 
 impl GlassApp {
     /// Draws the Apple Music shelves, if there are any.
@@ -30,8 +32,33 @@ impl GlassApp {
 
     /// Draws the "Esplora" page, if it has arrived.
     pub(super) fn draw_browse_blocks(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) -> bool {
-        for (index, block) in app.home.browse.iter().enumerate() {
-            let index = BROWSE_PAGES + index;
+        self.draw_blocks(ui, app, metrics, &app.home.browse, BROWSE_PAGES)
+    }
+
+    pub(super) fn draw_radio(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
+        widgets::page_title(ui, tr("Radio"), None, app.dark);
+        if self.draw_blocks(ui, app, metrics, &app.home.radio, RADIO_PAGES) {
+            return;
+        }
+        if app.home.radio_loading {
+            ui.secondary(tr("Carico la Radio…"));
+            return;
+        }
+        let text =
+            tr("Collega Apple Music per ascoltare Apple Music 1, i programmi e le emittenti.");
+        widgets::empty_state(ui, tr("La Radio non è disponibile"), text, app.dark);
+    }
+
+    fn draw_blocks(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        metrics: Metrics,
+        blocks: &[BrowseBlock],
+        pages: usize,
+    ) -> bool {
+        for (index, block) in blocks.iter().enumerate() {
+            let index = pages + index;
             match block {
                 BrowseBlock::Features(cards) => {
                     self.draw_features(ui, app, metrics, index, cards, 16.0 / 9.0)
@@ -65,7 +92,7 @@ impl GlassApp {
             }
             ui.space(spacing::XL);
         }
-        !app.home.browse.is_empty()
+        !blocks.is_empty()
     }
 
     /// A row of wide cards, paged like the shelves.
@@ -182,11 +209,12 @@ impl GlassApp {
             ItemKind::Playlist => Message::OpenHomePlaylist(item.id.clone()),
             ItemKind::Album => Message::OpenAlbum(item.id.clone()),
             ItemKind::Station => Message::PlayStation(item.id.clone()),
+            ItemKind::Radio { .. } => Message::PlayRadio(Box::new(item.clone())),
             ItemKind::Link => Message::OpenLink(item.id.clone()),
         });
     }
 
-    fn draw_shelf(
+    pub(super) fn draw_shelf(
         &mut self,
         ui: &mut Ui,
         app: &App,
@@ -267,12 +295,7 @@ impl GlassApp {
 
     /// The user's stations are a local shelf, independent of Apple's Home
     /// response. It is drawn even when Apple returned several shelves.
-    pub(super) fn draw_station_shelf(
-        &mut self,
-        ui: &mut Ui,
-        app: &App,
-        metrics: Metrics,
-    ) {
+    pub(super) fn draw_station_shelf(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         let stations = app.stations();
         let columns = metrics.album_columns().max(1);
         let count = stations.len();
@@ -284,9 +307,16 @@ impl GlassApp {
             .unwrap_or(0)
             .min(count.saturating_sub(1));
         ui.horizontal(|ui| {
-            widgets::section_title(ui, "Stazioni", app.dark);
+            widgets::section_title(ui, tr("Stazioni"), app.dark);
             if ui
-                .add(Button::new(if stations.is_empty() { "Apri" } else { "Vedi tutte" }).icon(Icon::ChevronRight))
+                .add(
+                    Button::new(if stations.is_empty() {
+                        tr("Apri")
+                    } else {
+                        tr("Vedi tutte")
+                    })
+                    .icon(Icon::ChevronRight),
+                )
                 .clicked()
             {
                 self.send(Message::Navigate(Screen::Stations));
@@ -310,15 +340,17 @@ impl GlassApp {
     pub(super) fn draw_stations(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         widgets::page_title(
             ui,
-            "Stazioni",
-            Some("Le stazioni create da te sono salvate su questo dispositivo."),
+            tr("Stazioni"),
+            Some(tr(
+                "Le stazioni create da te sono salvate su questo dispositivo.",
+            )),
             app.dark,
         );
         if app.stations().is_empty() {
             widgets::empty_state(
                 ui,
-                "Nessuna stazione salvata",
-                "Apri il menu di un brano e scegli “Crea stazione”.",
+                tr("Nessuna stazione salvata"),
+                tr("Apri il menu di un brano e scegli “Crea stazione”."),
                 app.dark,
             );
             return;
@@ -354,7 +386,7 @@ impl GlassApp {
             self.send(Message::PlaySavedStation(station.id.clone()));
         }
         if ui
-            .add(Button::new("Elimina").icon(Icon::Trash))
+            .add(Button::new(tr("Elimina")).icon(Icon::Trash))
             .clicked()
         {
             self.send(Message::DeleteStation(station.id.clone()));

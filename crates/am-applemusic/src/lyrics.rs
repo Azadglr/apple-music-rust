@@ -39,6 +39,27 @@ pub struct LyricLine {
     pub opposite: bool,
 }
 
+/// When each line is sung, in seconds: from its first word to its last one.
+/// Nothing for words without a time.
+pub fn sung(lines: &[LyricLine]) -> Vec<(f64, f64)> {
+    let lines = lines.iter().filter(|line| !line.text.trim().is_empty());
+    let sung = lines.map(|line| {
+        // The end of a line is often the beginning of the next one: its last
+        // word tells better. Without it, about three words a second.
+        let count = line.text.split_whitespace().count() as f64;
+        let guess = line.begin + (count / 3.0).clamp(1.0, 5.0);
+        let words = line.syllables.iter().chain(&line.background);
+        let last = words.map(|word| word.end).reduce(f64::max);
+        let end = last.map_or(guess, |end| end.min(guess + 4.0));
+        (line.begin, line.end.map_or(end, |line| line.min(end)))
+    });
+    let sung: Vec<(f64, f64)> = sung.collect();
+    if sung.iter().all(|line| line.0 == 0.0) {
+        return Vec::new();
+    }
+    sung
+}
+
 /// Parses `mm:ss.xx` timestamps into seconds.
 pub fn parse_lrc_time(stamp: &str) -> Option<f64> {
     let (min, sec) = stamp.split_once(':')?;

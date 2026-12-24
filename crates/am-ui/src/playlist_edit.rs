@@ -1,5 +1,6 @@
 //! Adding and removing the tracks of a playlist from the menu of a track.
 
+use crate::lang::{fill, tr};
 use am_core::Track;
 use rust_glass::icon::Icon;
 
@@ -135,7 +136,7 @@ impl App {
                         } else {
                             catalog.add_track_to_apple_playlist(&playlist, &track).await
                         }
-                        .map(|()| format!("Aggiunto alla playlist: {}", track.title))
+                        .map(|()| fill("Aggiunto alla playlist: {0}", &[&track.title]))
                         .map_err(|e| e.to_string())
                     },
                     |result| Message::PlaylistEdit(PlaylistEdit::Added(result)),
@@ -160,7 +161,7 @@ impl App {
                                 .await
                                 .map_err(|e| e.to_string()),
                         }
-                        .map(|()| format!("Rimosso dalla playlist: {}", track.title))
+                        .map(|()| fill("Rimosso dalla playlist: {0}", &[&track.title]))
                     },
                     move |result| {
                         Message::PlaylistEdit(PlaylistEdit::Removed {
@@ -227,7 +228,7 @@ impl App {
             }
             PlaylistEdit::ReorderedOnAccount { playlist, result } => match result {
                 Ok(()) => {
-                    let status = format!("Ordine della playlist aggiornato: {}", playlist);
+                    let status = fill("Ordine della playlist aggiornato: {0}", &[&playlist]);
                     self.status = Some(status.clone());
                     self.notify(Icon::Check, status);
                 }
@@ -246,7 +247,7 @@ impl App {
                 playlist,
                 result: Ok(()),
             } => {
-                let status = "Ordine della playlist aggiornato".to_string();
+                let status = tr("Ordine della playlist aggiornato").to_string();
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
                 return Task::batch([
@@ -258,8 +259,7 @@ impl App {
                 ]);
             }
             PlaylistEdit::Reordered {
-                result: Err(error),
-                ..
+                result: Err(error), ..
             } => self.error = Some(error),
             PlaylistEdit::Removed {
                 playlist,
@@ -319,7 +319,7 @@ impl App {
                     return Task::done(Message::PlaylistEdit(PlaylistEdit::DeletedLocal {
                         playlist,
                         cloud_id: None,
-                        result: Err("Playlist locale non trovata".to_string()),
+                        result: Err(tr("Playlist locale non trovata").to_string()),
                         cloud_result: None,
                     }));
                 };
@@ -364,7 +364,7 @@ impl App {
             }
             PlaylistEdit::Deleted { playlist, result } => match result {
                 Ok(()) => {
-                    let status = format!("Playlist eliminata: {}", playlist);
+                    let status = fill("Playlist eliminata: {0}", &[&playlist]);
                     self.status = Some(status.clone());
                     self.notify(Icon::Check, status);
                     // La riga cloud sparisce dalla sidebar, e con lei la playlist
@@ -396,10 +396,10 @@ impl App {
                     match cloud_result {
                         Some(Err(error)) => {
                             self.error =
-                                Some(format!("Eliminata in locale, ma sul cloud: {error}"));
+                                Some(fill("Eliminata in locale, ma sul cloud: {0}", &[&error]));
                         }
                         _ => {
-                            let status = format!("Playlist eliminata: {}", playlist);
+                            let status = fill("Playlist eliminata: {0}", &[&playlist]);
                             self.status = Some(status.clone());
                             self.notify(Icon::Check, status);
                         }
@@ -440,9 +440,9 @@ impl App {
                                     Ok(()) => catalog.apple_pins().await.map_err(|error| {
                                         format!("DAAP: {native_error}; REST: {error}")
                                     }),
-                                    Err(rest_error) => Err(format!(
-                                        "DAAP: {native_error}; REST: {rest_error}"
-                                    )),
+                                    Err(rest_error) => {
+                                        Err(format!("DAAP: {native_error}; REST: {rest_error}"))
+                                    }
                                 }
                             }
                         }
@@ -469,9 +469,9 @@ impl App {
                         // reali, invece di un aggiornamento ottimistico.
                         self.pinned_playlists = pins;
                         let status = if pin {
-                            format!("Playlist pinnata: {}", playlist)
+                            fill("Playlist pinnata: {0}", &[&playlist])
                         } else {
-                            format!("Pin rimosso: {}", playlist)
+                            fill("Pin rimosso: {0}", &[&playlist])
                         };
                         self.status = Some(status.clone());
                         self.notify(Icon::Check, status);
@@ -489,21 +489,17 @@ impl App {
                 let place = after.clone();
                 return Task::perform(
                     async move {
-                        let native = catalog
-                            .move_apple_pin_native(&data_dir, &id, &place)
-                            .await;
+                        let native = catalog.move_apple_pin_native(&data_dir, &id, &place).await;
                         match native {
                             Ok(pins) => Ok(pins),
-                            Err(native_error) => {
-                                match catalog.move_apple_pin(&id, &place).await {
-                                    Ok(()) => catalog.apple_pins().await.map_err(|error| {
-                                        format!("DAAP: {native_error}; REST: {error}")
-                                    }),
-                                    Err(rest_error) => Err(format!(
-                                        "DAAP: {native_error}; REST: {rest_error}"
-                                    )),
+                            Err(native_error) => match catalog.move_apple_pin(&id, &place).await {
+                                Ok(()) => catalog.apple_pins().await.map_err(|error| {
+                                    format!("DAAP: {native_error}; REST: {error}")
+                                }),
+                                Err(rest_error) => {
+                                    Err(format!("DAAP: {native_error}; REST: {rest_error}"))
                                 }
-                            }
+                            },
                         }
                     },
                     move |result| {
@@ -523,7 +519,7 @@ impl App {
                 Ok(pins) => {
                     self.pin_pending.remove(&playlist);
                     self.pinned_playlists = pins;
-                    let status = format!("Ordine dei pin aggiornato: {} ({})", playlist, after);
+                    let status = fill("Ordine dei pin aggiornato: {0} ({1})", &[&playlist, &after]);
                     self.status = Some(status.clone());
                     self.notify(Icon::Check, status);
                 }

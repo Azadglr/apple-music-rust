@@ -1,6 +1,7 @@
 //! What the menu of a track does beyond playing it: the pins of the account,
 //! "Suggest less like this", and the data behind the Properties window.
 
+use crate::lang::{fill, tr};
 use am_core::Track;
 use rust_glass::icon::Icon;
 use serde::{Deserialize, Serialize};
@@ -146,16 +147,19 @@ impl TrackProps {
     /// Empty numbers are allowed and mean "not set".
     pub(crate) fn validate(&self) -> Result<(), String> {
         for (label, value) in [
-            ("Anno", self.year.as_str()),
-            ("Numero traccia", self.track_number.as_str()),
-            ("Totale tracce", self.track_total.as_str()),
-            ("Numero disco", self.disc_number.as_str()),
-            ("Totale dischi", self.disc_total.as_str()),
+            (tr("Anno"), self.year.as_str()),
+            (tr("Numero traccia"), self.track_number.as_str()),
+            (tr("Totale tracce"), self.track_total.as_str()),
+            (tr("Numero disco"), self.disc_number.as_str()),
+            (tr("Totale dischi"), self.disc_total.as_str()),
         ] {
             let value = value.trim();
             if !value.is_empty() {
                 value.parse::<u32>().map_err(|_| {
-                    format!("{label}: scrivi solo un numero oppure lascia vuoto il campo")
+                    fill(
+                        "{0}: scrivi solo un numero oppure lascia vuoto il campo",
+                        &[&label],
+                    )
                 })?;
             }
         }
@@ -166,18 +170,24 @@ impl TrackProps {
     /// these values yet; validation merely prevents saving a malformed range.
     pub(crate) fn validate_options(&self) -> Result<(), String> {
         let start = if self.start_on && !self.start.trim().is_empty() {
-            Some(parse_time(&self.start).map_err(|_| "Inizio: usa il formato m:ss (o i secondi)")?)
+            Some(
+                parse_time(&self.start)
+                    .map_err(|_| tr("Inizio: usa il formato m:ss (o i secondi)"))?,
+            )
         } else {
             None
         };
         let stop = if self.stop_on && !self.stop.trim().is_empty() {
-            Some(parse_time(&self.stop).map_err(|_| "Fine: usa il formato m:ss (o i secondi)")?)
+            Some(
+                parse_time(&self.stop)
+                    .map_err(|_| tr("Fine: usa il formato m:ss (o i secondi)"))?,
+            )
         } else {
             None
         };
         if let (Some(start), Some(stop)) = (start, stop) {
             if stop <= start {
-                return Err("Fine deve essere successiva all'inizio".to_string());
+                return Err(tr("Fine deve essere successiva all'inizio").to_string());
             }
         }
         Ok(())
@@ -307,13 +317,21 @@ pub enum TrackMenuMessage {
     AddedRandom(Result<String, String>),
     Properties(Box<Track>),
     PropertiesLoaded(Box<PropertiesData>),
+    /// The lyrics Apple Music has for the song with this id.
+    AppleLyrics(String, String),
+    /// Asks for a new cover for the song with this id.
+    ChoosePicture(String),
+    DropPicture(String, std::path::PathBuf),
+    PictureReady(String, Option<Result<String, String>>),
     SaveProperties {
-        track_id: String,
+        track: Box<Track>,
         props: Box<TrackProps>,
         cloud: CloudState,
     },
     PropertiesSaved {
-        result: Result<String, String>,
+        result: Result<String, track_sync::SaveError>,
+        /// Puts the lists back if the account refuses the values.
+        undo: Box<crate::track_edits::Undo>,
         /// Set only when the saved track is the one currently playing.
         reload_lyrics: Option<String>,
     },
@@ -362,7 +380,11 @@ impl App {
             TrackMenuMessage::Pinned { id, pin, result } => match result {
                 Ok(()) => {
                     self.song_pin_pending.remove(&id);
-                    let text = if pin { "Brano pinnato" } else { "Pin rimosso" };
+                    let text = if pin {
+                        tr("Brano pinnato")
+                    } else {
+                        tr("Pin rimosso")
+                    };
                     self.notify(Icon::Pin, text);
                 }
                 Err(error) => {
@@ -372,7 +394,7 @@ impl App {
                     } else {
                         self.pinned_songs.insert(id);
                     }
-                    self.error = Some(format!("Pin del brano non riuscito: {error}"));
+                    self.error = Some(fill("Pin del brano non riuscito: {0}", &[&error]));
                 }
             },
             TrackMenuMessage::PinsLoaded(pins) => {
@@ -394,9 +416,11 @@ impl App {
             TrackMenuMessage::SuggestedLess { title, result } => match result {
                 Ok(()) => self.notify(
                     Icon::Check,
-                    format!("Te ne suggeriremo meno come «{title}»"),
+                    fill("Te ne suggeriremo meno come «{0}»", &[&title]),
                 ),
-                Err(error) => self.error = Some(format!("Suggerisci meno non riuscito: {error}")),
+                Err(error) => {
+                    self.error = Some(fill("Suggerisci meno non riuscito: {0}", &[&error]))
+                }
             },
             TrackMenuMessage::AddRandomToAccount { playlist, track } => {
                 self.playlist_edit_generation += 1;
@@ -408,7 +432,7 @@ impl App {
                         catalog
                             .add_track_to_apple_playlist_random(&playlist, &track, slot)
                             .await
-                            .map(|()| format!("Aggiunto alla playlist: {}", track.title))
+                            .map(|()| fill("Aggiunto alla playlist: {0}", &[&track.title]))
                             .map_err(|e| e.to_string())
                     },
                     |result| Message::TrackMenu(TrackMenuMessage::AddedRandom(result)),
@@ -429,7 +453,8 @@ impl App {
                 let row = am_catalog::local_row(&track.id.0);
                 let catalog = self.services.catalog.clone_refs();
                 let data_dir = self.services.paths.data_dir.clone();
-                return Task::perform(
+                let lyrics = self.ask_apple_lyrics(track.id.0.clone());
+                let data = Task::perform(
                     async move {
                         let id = track.id.0.clone();
                         let mut props: TrackProps = db
@@ -457,6 +482,10 @@ impl App {
                     },
                     |data| Message::TrackMenu(TrackMenuMessage::PropertiesLoaded(data)),
                 );
+                return Task::batch([data, lyrics]);
+            }
+            TrackMenuMessage::AppleLyrics(id, text) => {
+                self.properties_lyrics = Some((id, text));
             }
             TrackMenuMessage::PropertiesLoaded(data) => {
                 let mut data = *data;
@@ -470,11 +499,37 @@ impl App {
                 }
                 self.properties_loaded = Some(data);
             }
+            TrackMenuMessage::ChoosePicture(id) => {
+                return Task::perform(self.choose_picture(), |picture| {
+                    Message::TrackMenu(TrackMenuMessage::PictureReady(id, picture))
+                });
+            }
+            TrackMenuMessage::DropPicture(id, path) => {
+                let covers = self.covers_dir();
+                return Task::perform(crate::pictures::prepare(covers, path), |picture| {
+                    Message::TrackMenu(TrackMenuMessage::PictureReady(id, Some(picture)))
+                });
+            }
+            TrackMenuMessage::PictureReady(id, picture) => {
+                self.properties_picture = picture.map(|picture| (id, picture));
+            }
             TrackMenuMessage::SaveProperties {
-                track_id,
+                track,
                 props,
                 cloud,
             } => {
+                let undo = Box::new(self.show_track_edit(&track, &props, &cloud));
+                let track_id = track.id.0.clone();
+                let artwork = if props.artwork_path.trim().is_empty() {
+                    Task::none()
+                } else {
+                    let shown = self.now.iter().chain(&self.detail_tracks);
+                    let pictures = shown.filter_map(|track| track.artwork.clone());
+                    let pictures = pictures
+                        .filter(|picture| picture.url_template.starts_with("file:"))
+                        .collect();
+                    self.prefetch_artworks(pictures)
+                };
                 let catalog = self.services.catalog.clone_refs();
                 let data_dir = self.services.paths.data_dir.clone();
                 let reload_lyrics = self
@@ -485,32 +540,48 @@ impl App {
                 let completed_reload = reload_lyrics.clone();
                 // LoadLyrics is deliberately not in this task: it is emitted by
                 // PropertiesSaved only after the document has been stored.
-                return Task::perform(
+                let save = Task::perform(
                     async move {
                         track_sync::save(&catalog, &data_dir, &track_id, *props, &cloud).await
                     },
                     move |result| {
                         Message::TrackMenu(TrackMenuMessage::PropertiesSaved {
                             result,
+                            undo,
                             reload_lyrics: completed_reload,
                         })
                     },
                 );
+                return Task::batch([artwork, save]);
             }
             TrackMenuMessage::PropertiesSaved {
                 result,
+                undo,
                 reload_lyrics,
             } => {
                 let reload_lyrics = reload_lyrics_after_save(&result, reload_lyrics);
+                let mut refresh = Task::none();
                 match result {
-                    Ok(text) => self.notify(Icon::Check, text),
-                    Err(error) => self.error = Some(error),
+                    Ok(text) => {
+                        self.notify(Icon::Check, text);
+                        // The albums and artists of the files are made of
+                        // the values just written.
+                        if undo.is_local() {
+                            refresh = Task::done(Message::RefreshLibrary);
+                        }
+                    }
+                    Err(error) => {
+                        if error.tags || error.artwork {
+                            self.undo_track_edit(*undo, error.tags, error.artwork);
+                        }
+                        self.error = Some(error.reason);
+                    }
                 }
                 // This task is created by the completion handler, after the
                 // database write (and only for a successful write).
                 return match reload_lyrics {
-                    Some(id) => Task::done(Message::LoadLyrics(id)),
-                    None => Task::none(),
+                    Some(id) => Task::batch([refresh, Task::done(Message::LoadLyrics(id))]),
+                    None => refresh,
                 };
             }
         }
@@ -518,10 +589,71 @@ impl App {
     }
 }
 
+impl App {
+    /// Asks for the lyrics of Apple Music to be changed in the window. Without
+    /// any the answer is empty.
+    fn ask_apple_lyrics(&mut self, id: String) -> Task<Message> {
+        self.properties_lyrics = None;
+        let catalog = self.services.catalog.clone_refs();
+        let asked = id.clone();
+        Task::perform(
+            async move {
+                if am_catalog::is_local(&asked) {
+                    return String::new();
+                }
+                match catalog.lyrics(&asked).await {
+                    Ok(lines) => lyrics_text(&lines),
+                    Err(error) => {
+                        tracing::debug!(%error, "no lyrics for the Properties window");
+                        String::new()
+                    }
+                }
+            },
+            move |text| Message::TrackMenu(TrackMenuMessage::AppleLyrics(id, text)),
+        )
+    }
+}
+
+/// Lyrics as they are written in the Properties window.
+pub(crate) fn lyrics_text(lines: &[am_applemusic::lyrics::LyricLine]) -> String {
+    let lines = lines.iter().map(|line| line.text.trim());
+    lines
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Lyrics of the user that have the lines of Apple's, with some words changed,
+/// keep their times. `None` when the lines are not the same.
+pub(crate) fn timed_lyrics(
+    text: &str,
+    apple: &[am_applemusic::lyrics::LyricLine],
+) -> Option<Vec<am_applemusic::lyrics::LyricLine>> {
+    let filled = |text: &str| !text.trim().is_empty();
+    let mine: Vec<&str> = text.lines().filter(|line| filled(line)).collect();
+    let apple: Vec<_> = apple.iter().filter(|line| filled(&line.text)).collect();
+    if apple.is_empty() || mine.len() != apple.len() {
+        return None;
+    }
+    let lines = mine.into_iter().zip(apple).map(|(mine, line)| {
+        if mine.trim() == line.text.trim() {
+            return line.clone();
+        }
+        am_applemusic::lyrics::LyricLine {
+            begin: line.begin,
+            end: line.end,
+            text: mine.trim().to_string(),
+            opposite: line.opposite,
+            ..Default::default()
+        }
+    });
+    Some(lines.collect())
+}
+
 /// The completion handler is the only place that can request the lyrics reload.
 /// A failed save must leave the currently displayed lyrics untouched.
-fn reload_lyrics_after_save(
-    result: &Result<String, String>,
+fn reload_lyrics_after_save<E>(
+    result: &Result<String, E>,
     reload: Option<String>,
 ) -> Option<String> {
     if result.is_ok() {
@@ -761,6 +893,28 @@ mod tests {
             reload_lyrics_after_save(&failed, Some("local:7".into())),
             None
         );
+    }
+
+    #[test]
+    fn a_corrected_word_keeps_the_times_of_apple() {
+        let line = |begin: f64, text: &str| am_applemusic::lyrics::LyricLine {
+            begin,
+            end: Some(begin + 2.0),
+            text: text.into(),
+            word_timed: true,
+            ..Default::default()
+        };
+        let apple = [line(1.5, "Prima riga "), line(7.0, "Seconda rgia")];
+        assert_eq!(lyrics_text(&apple), "Prima riga\nSeconda rgia");
+        let mine = timed_lyrics("Prima riga\n\nSeconda riga\n", &apple).expect("same lines");
+        assert_eq!(mine[0], apple[0]);
+        assert_eq!(
+            (mine[1].begin, mine[1].text.as_str()),
+            (7.0, "Seconda riga")
+        );
+        assert!(!mine[1].word_timed);
+        assert!(timed_lyrics("Una sola", &apple).is_none());
+        assert!(timed_lyrics("", &[]).is_none());
     }
 
     #[test]

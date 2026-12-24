@@ -13,10 +13,7 @@ async fn main() -> anyhow::Result<()> {
         title: args.get(2).cloned().unwrap_or_else(|| "Test".into()),
         artist: args.get(3).cloned().unwrap_or_else(|| "Artista".into()),
         album: args.get(4).cloned().unwrap_or_default(),
-        duration_ms: args
-            .get(5)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(14832),
+        duration_ms: args.get(5).and_then(|s| s.parse().ok()).unwrap_or(14832),
         path: args
             .get(6)
             .map(std::path::PathBuf::from)

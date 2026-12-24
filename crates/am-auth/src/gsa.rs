@@ -540,7 +540,11 @@ pub async fn sign_in(
         let body = lookup.text().await.unwrap_or_default();
         if matches!(lookup_status, 502 | 503 | 504) && attempt < 4 {
             attempt += 1;
-            tracing::warn!(lookup_status, attempt, "GrandSlam lookup unavailable; retrying");
+            tracing::warn!(
+                lookup_status,
+                attempt,
+                "GrandSlam lookup unavailable; retrying"
+            );
             tokio::time::sleep(std::time::Duration::from_secs(1 << attempt)).await;
             continue;
         }

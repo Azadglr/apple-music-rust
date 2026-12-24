@@ -48,7 +48,11 @@ async fn main() -> anyhow::Result<()> {
         path,
         artwork,
     };
-    println!("[track] duration_ms={} size={}", track.duration_ms, std::fs::metadata(&track.path)?.len());
+    println!(
+        "[track] duration_ms={} size={}",
+        track.duration_ms,
+        std::fs::metadata(&track.path)?.len()
+    );
     let outcome = sgcourier::upload_track(&data_dir, &track, &|stage| match stage {
         UploadStage::Connecting => println!("· connessione…"),
         UploadStage::LibrarySent => println!("· libreria inviata, attesa server…"),

@@ -16,7 +16,7 @@ const RESIZE_BORDER: f32 = 6.0;
 
 #[cfg(windows)]
 mod native {
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
     use rust_glass::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use rust_glass::winit::window::Window;
@@ -25,9 +25,10 @@ mod native {
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowRect, IsZoomed, PostMessageW, ShowWindow, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT,
-        HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, SW_MAXIMIZE,
-        SW_MINIMIZE, SW_RESTORE, WM_CLOSE, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE,
+        GetWindowRect, IsIconic, IsZoomed, PostMessageW, SetForegroundWindow, ShowWindow, HTBOTTOM,
+        HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
+        HTTOPRIGHT, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WM_CLOSE, WM_NCDESTROY, WM_NCHITTEST,
+        WM_SIZE,
     };
 
     const SUBCLASS_ID: usize = 0x414D;
@@ -38,6 +39,8 @@ mod native {
     static CLIENT_LEFT: AtomicU32 = AtomicU32::new(84);
     static CLIENT_RIGHT: AtomicU32 = AtomicU32::new(0);
     /// The window fills the monitor: square, and not to be moved or resized.
+    /// The window of the app, for the links that come from other programs.
+    static MAIN: AtomicIsize = AtomicIsize::new(0);
     static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 
     #[derive(Clone, Copy)]
@@ -67,6 +70,7 @@ mod native {
                 tracing::warn!("impossibile agganciare la finestra: angoli non aggiornati");
             }
             apply_region(self.raw());
+            MAIN.store(self.0, Ordering::Relaxed);
         }
 
         /// Call it before the window changes size, in either direction.
@@ -95,10 +99,39 @@ mod native {
             unsafe { ShowWindow(self.raw(), command) };
         }
 
+        /// For what is put inside the window.
+        pub fn borrowed(
+            &self,
+        ) -> Result<
+            rust_glass::winit::raw_window_handle::WindowHandle<'_>,
+            rust_glass::winit::raw_window_handle::HandleError,
+        > {
+            use rust_glass::winit::raw_window_handle as raw;
+            let id = std::num::NonZeroIsize::new(self.0).ok_or(raw::HandleError::Unavailable)?;
+            let handle = RawWindowHandle::Win32(raw::Win32WindowHandle::new(id));
+            // SAFETY: it is the window of the app, open for as long as its pages.
+            Ok(unsafe { raw::WindowHandle::borrow_raw(handle) })
+        }
+
         /// Asks the window to close, through the same path as Alt+F4.
         pub fn close(self) {
             // SAFETY: posting a message never re-enters the current event.
             unsafe { PostMessageW(self.raw(), WM_CLOSE, 0, 0) };
+        }
+    }
+
+    /// Brings the window of the app before the others, from any thread.
+    pub fn raise() {
+        let window = MAIN.load(Ordering::Relaxed) as HWND;
+        if window.is_null() {
+            return;
+        }
+        // SAFETY: a window closed in the meantime only makes the calls fail.
+        unsafe {
+            if IsIconic(window) != 0 {
+                ShowWindow(window, SW_RESTORE);
+            }
+            SetForegroundWindow(window);
         }
     }
 
@@ -244,7 +277,9 @@ mod native {
         pub fn close(self) {}
     }
 
+    pub fn raise() {}
+
     pub fn set_title_bar_insets(_left: f32, _right: f32) {}
 }
 
-pub use native::{set_title_bar_insets, WindowHandle};
+pub use native::{raise, set_title_bar_insets, WindowHandle};

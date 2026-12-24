@@ -34,6 +34,15 @@ pub(crate) async fn write(dir: &Path, url: &str, bytes: &[u8]) {
     }
 }
 
+/// Bytes taken by the covers in the folder.
+pub(crate) fn size(dir: &Path) -> u64 {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries
+        .filter(|entry| entry.path().extension().is_some_and(|e| e == EXTENSION))
+        .filter_map(|entry| Some(entry.metadata().ok()?.len()))
+        .sum()
+}
+
 /// Deletes the covers written longest ago until the rest fit in `limit` bytes.
 /// Other files in the folder are left alone.
 pub(crate) fn prune(dir: &Path, limit: u64) {

@@ -1,5 +1,6 @@
 //! The fixed frame of the window: grey sidebar, separator and window buttons.
 
+use crate::lang::tr;
 use rust_glass::prelude::*;
 
 use super::{logo, GlassApp, PlaylistDeletion};
@@ -54,24 +55,30 @@ impl Entry {
 
 fn entries(app: &App) -> Vec<Entry> {
     let mut entries = vec![
-        Entry::item(Icon::Home, "Home", Screen::Home),
-        Entry::item(Icon::Grid, "Esplora", Screen::Browse),
-        Entry::item(Icon::Search, "Cerca", Screen::Search),
-        Entry::Header("Libreria"),
-        Entry::item(Icon::Calendar, "Aggiunti di recente", Screen::RecentlyAdded),
-        Entry::item(Icon::Heart, "Preferiti", Screen::Favourites),
-        Entry::item(Icon::Eye, "Cronologia", Screen::History),
-        Entry::item(Icon::Layers, "Album", Screen::Albums),
-        Entry::item(Icon::User, "Artisti", Screen::Artists),
-        Entry::item(Icon::Music, "Brani", Screen::Songs),
-        Entry::Header("Download"),
-        Entry::item(Icon::Download, "Canzoni scaricate", Screen::Downloaded),
-        Entry::item(Icon::Plus, "Aggiungi brano", Screen::ImportTrack),
-        Entry::Header("Stazioni"),
-        Entry::item(Icon::Flash, "Le mie stazioni", Screen::Stations),
-        Entry::Header("Playlist"),
-        Entry::item(Icon::Folder, "Le mie playlist", Screen::Playlists),
-        Entry::item(Icon::Plus, "Crea playlist", Screen::NewPlaylist),
+        Entry::item(Icon::Home, tr("Home"), Screen::Home),
+        Entry::item(Icon::Grid, tr("Esplora"), Screen::Browse),
+        Entry::item(Icon::Wifi, tr("Radio"), Screen::Radio),
+        Entry::item(Icon::Search, tr("Cerca"), Screen::Search),
+        Entry::Header(tr("Libreria")),
+        Entry::item(
+            Icon::Calendar,
+            tr("Aggiunti di recente"),
+            Screen::RecentlyAdded,
+        ),
+        Entry::item(Icon::Heart, tr("Preferiti"), Screen::Favourites),
+        Entry::item(Icon::Eye, tr("Cronologia"), Screen::History),
+        Entry::item(Icon::Layers, tr("Album"), Screen::Albums),
+        Entry::item(Icon::User, tr("Artisti"), Screen::Artists),
+        Entry::item(Icon::Music, tr("Brani"), Screen::Songs),
+        Entry::item(Icon::Window, tr("Brani locali"), Screen::LocalSongs),
+        Entry::Header(tr("Download")),
+        Entry::item(Icon::Download, tr("Scaricati"), Screen::Downloaded),
+        Entry::item(Icon::Plus, tr("Aggiungi brano"), Screen::ImportTrack),
+        Entry::Header(tr("Stazioni")),
+        Entry::item(Icon::Flash, tr("Le mie stazioni"), Screen::Stations),
+        Entry::Header(tr("Playlist|più di una")),
+        Entry::item(Icon::Folder, tr("Le mie playlist"), Screen::Playlists),
+        Entry::item(Icon::Plus, tr("Crea playlist"), Screen::NewPlaylist),
     ];
     entries.extend(app.local_playlists.iter().map(|playlist| {
         Entry::item(
@@ -134,7 +141,12 @@ impl GlassApp {
             colors::TEXT
         };
         let logo_color = crate::song_tone::text(logo_color);
-        logo::draw(ctx, vec2(18.0, TITLE_BAR + 4.0), logo_color);
+        let top = TITLE_BAR + 4.0;
+        let place = rect(0.0, top, SIDEBAR_WIDTH, logo::HEIGHT + 8.0);
+        // Above the picture of the lyrics page, which reaches under it.
+        region(ctx, "sidebar-logo", place, |ui| {
+            logo::draw(ui, vec2(18.0, top), logo_color);
+        });
 
         let entries = entries(app);
         let top = TITLE_BAR + logo::HEIGHT + 20.0;
@@ -149,8 +161,9 @@ impl GlassApp {
         let footer = rect(0.0, height - FOOTER, SIDEBAR_WIDTH, FOOTER);
         region(ctx, "sidebar-footer", footer, |ui| {
             let account = [
-                Entry::item(Icon::User, "Account", Screen::Account),
-                Entry::item(Icon::Gear, "Impostazioni", Screen::Settings),
+                Entry::item(Icon::User, tr("Account"), Screen::Account)
+                    .cover(app.avatar().cloned()),
+                Entry::item(Icon::Gear, tr("Impostazioni"), Screen::Settings),
             ];
             self.draw_entries(ui, app, &account);
         });
@@ -242,7 +255,12 @@ impl GlassApp {
                             ui,
                             rect(row.min.x + 7.0, row.center().y - 11.0, 22.0, 22.0),
                             Some(image),
-                            5.0,
+                            // The picture of a person is round.
+                            if *screen == Screen::Account {
+                                11.0
+                            } else {
+                                5.0
+                            },
                             app.dark,
                         );
                         if *icon == Icon::Pin {
@@ -305,7 +323,7 @@ impl GlassApp {
                             };
                             context_menu(ui.ctx, &response, 220.0, |ui| {
                                 if ui
-                                    .add(MenuItem::new("Riproduci").icon(Icon::Play))
+                                    .add(MenuItem::new(tr("Riproduci")).icon(Icon::Play))
                                     .clicked()
                                 {
                                     self.send(Message::PlayPlaylist {
@@ -315,7 +333,9 @@ impl GlassApp {
                                     ui.ctx.set_popup(menu, false);
                                 }
                                 if ui
-                                    .add(MenuItem::new("Riproduci in casuale").icon(Icon::Flash))
+                                    .add(
+                                        MenuItem::new(tr("Riproduci in casuale")).icon(Icon::Flash),
+                                    )
                                     .clicked()
                                 {
                                     self.send(Message::PlayPlaylist {
@@ -324,15 +344,18 @@ impl GlassApp {
                                     });
                                     ui.ctx.set_popup(menu, false);
                                 }
-                                if ui.add(MenuItem::new("Apri").icon(Icon::Folder)).clicked() {
+                                if ui
+                                    .add(MenuItem::new(tr("Apri")).icon(Icon::Folder))
+                                    .clicked()
+                                {
                                     self.send(Message::OpenPlaylist(pid.clone()));
                                     ui.ctx.set_popup(menu, false);
                                 }
                                 if account {
                                     let label = if pinned {
-                                        "Rimuovi pin"
+                                        tr("Rimuovi pin")
                                     } else {
-                                        "Pinna playlist"
+                                        tr("Pinna playlist")
                                     };
                                     if ui.add(MenuItem::new(label).icon(Icon::Pin)).clicked() {
                                         self.send(Message::PlaylistEdit(
@@ -347,7 +370,9 @@ impl GlassApp {
                                     // other clients through Apple's servers.
                                     if pinned && pin_index.is_some_and(|i| i > 0) {
                                         if ui
-                                            .add(MenuItem::new("Sposta in cima").icon(Icon::Pin))
+                                            .add(
+                                                MenuItem::new(tr("Sposta in cima")).icon(Icon::Pin),
+                                            )
                                             .clicked()
                                         {
                                             self.send(Message::PlaylistEdit(
@@ -363,7 +388,10 @@ impl GlassApp {
                                     // two swap their places.
                                     if let (Some((prev_id, _)), Some(pos)) = (&prev_pin, &pin_pos) {
                                         if ui
-                                            .add(MenuItem::new("Sposta su").icon(Icon::ChevronUp))
+                                            .add(
+                                                MenuItem::new(tr("Sposta su"))
+                                                    .icon(Icon::ChevronUp),
+                                            )
                                             .clicked()
                                         {
                                             self.send(Message::PlaylistEdit(
@@ -382,7 +410,8 @@ impl GlassApp {
                                     {
                                         if ui
                                             .add(
-                                                MenuItem::new("Sposta giù").icon(Icon::ChevronDown),
+                                                MenuItem::new(tr("Sposta giù"))
+                                                    .icon(Icon::ChevronDown),
                                             )
                                             .clicked()
                                         {
@@ -397,7 +426,11 @@ impl GlassApp {
                                     }
                                 }
                                 if ui
-                                    .add(MenuItem::new("Elimina").icon(Icon::Trash).destructive())
+                                    .add(
+                                        MenuItem::new(tr("Elimina"))
+                                            .icon(Icon::Trash)
+                                            .destructive(),
+                                    )
                                     .clicked()
                                 {
                                     self.playlist_deletion = Some(PlaylistDeletion {
@@ -474,8 +507,10 @@ impl GlassApp {
         }
         let maximized = self.window_maximized;
         let mut toggle_maximize = false;
-        // Above the immersive player and the welcome, which cover the whole window.
-        let order = if self.big_player.risen || self.welcome.shown {
+        // Above the immersive player, the welcome and the videos, which cover
+        // the whole window.
+        let covered = self.big_player.risen || self.welcome.shown || self.video.on_screen();
+        let order = if covered {
             Order::Modal
         } else {
             Order::Content
@@ -485,13 +520,13 @@ impl GlassApp {
         let mut ui = Ui::new(ctx, layer, Id::new("window-buttons"), place);
         ui.scope(|ui| {
             let buttons = [
-                ("Chiudi", Color::hex(0xFF5F57), Icon::Close),
-                ("Riduci a icona", Color::hex(0xFEBC2E), Icon::Minus),
+                (tr("Chiudi"), Color::hex(0xFF5F57), Icon::Close),
+                (tr("Riduci a icona"), Color::hex(0xFEBC2E), Icon::Minus),
                 (
                     if maximized {
-                        "Ripristina"
+                        tr("Ripristina")
                     } else {
-                        "Ingrandisci"
+                        tr("Ingrandisci")
                     },
                     Color::hex(0x28C840),
                     if maximized {

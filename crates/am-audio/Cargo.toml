@@ -8,6 +8,8 @@ repository.workspace = true
 description = "Audio engine: decode thread, ring buffer, transport, bit-perfect rules, diagnostics."
 
 [dependencies]
+am-analysis.workspace = true
+am-automix.workspace = true
 am-core.workspace = true
 am-output.workspace = true
 parking_lot = { workspace = true }

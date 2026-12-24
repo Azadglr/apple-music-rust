@@ -12,7 +12,7 @@
 //! (`c23` = ALAC, `c24` = Atmos, `c22` = AAC, `c6` = preshare). The suffix is what
 //! tells the key source which context to fetch, so it is kept with the rendition.
 
-use am_core::{ChannelLayout, Codec, SampleKind, SourceQuality};
+use am_core::{AudioFormat, ChannelLayout, Codec, SampleKind, SourceQuality};
 use regex::Regex;
 
 use crate::error::{AppleError, Result};
@@ -215,6 +215,10 @@ pub struct MediaPlaylist {
     pub map: Option<String>,
     /// `#EXT-X-MAP` byte range, when the init segment is a slice of the file.
     pub map_range: Option<(u64, Option<u64>)>,
+    /// Number of the first segment, which grows in a live playlist.
+    pub sequence: u64,
+    /// Whether nothing will be added.
+    pub ended: bool,
 }
 
 /// Parses a media playlist.
@@ -238,6 +242,14 @@ pub fn parse_media(text: &str) -> MediaPlaylist {
                     current_key = Some(uri);
                 }
             }
+            continue;
+        }
+        if let Some(number) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
+            out.sequence = number.trim().parse().unwrap_or(0);
+            continue;
+        }
+        if line == "#EXT-X-ENDLIST" || line == "#EXT-X-PLAYLIST-TYPE:VOD" {
+            out.ended = true;
             continue;
         }
         if let Some(rest) = line.strip_prefix("#EXT-X-MAP:") {
@@ -272,28 +284,37 @@ pub fn parse_media(text: &str) -> MediaPlaylist {
     out
 }
 
-/// Chooses the best rendition under `prefer_high_res`.
+/// Chooses the rendition for the format the listener wants.
 ///
-/// The ordering is: Hi-Res ALAC, ALAC, Atmos, AC3, AAC. A codec the caller does not
-/// want is still returned rather than `None` — `prefer_high_res` only reorders.
-pub fn select_rendition(master: &MasterPlaylist, prefer_high_res: bool) -> Option<&Rendition> {
-    let codec_rank = |c: Codec| match c {
-        Codec::Alac => 0u8,
-        Codec::Ec3 => 1,
-        Codec::Ac3 => 2,
-        _ => 3,
-    };
+/// The Dolby streams themselves (EC-3, AC-3) cannot be decoded here, so they come
+/// after everything else: `Dolby` takes the Atmos mix that Apple renders to two
+/// channels. A song without the wanted format gets the best of the others.
+pub fn select_rendition(master: &MasterPlaylist, format: AudioFormat) -> Option<&Rendition> {
     master
         .renditions
         .iter()
         .filter(|r| !r.uri.is_empty())
         .min_by_key(|r| {
-            let rate_key = if prefer_high_res {
-                u32::MAX - r.quality.sample_rate
-            } else {
-                r.quality.sample_rate
+            let quality = &r.quality;
+            let bitrate = u32::MAX - quality.bitrate.unwrap_or(0);
+            let highest = u32::MAX - quality.sample_rate;
+            let depth = u32::MAX - quality.bit_depth().unwrap_or(0);
+            let binaural = r.group_id.ends_with("-binaural");
+            let rendered = binaural || r.group_id.ends_with("-downmix");
+            let (rank, first, then) = match (quality.codec, format) {
+                (Codec::Ec3 | Codec::Ac3, _) => (9, bitrate, 0),
+                (Codec::Alac, AudioFormat::HiRes | AudioFormat::Dolby) => (1, highest, depth),
+                (Codec::Alac, AudioFormat::Lossless) if quality.is_high_res() => {
+                    (2, quality.sample_rate, depth)
+                }
+                (Codec::Alac, AudioFormat::Lossless) => (1, highest, depth),
+                (Codec::Alac, AudioFormat::Normal) => (4, quality.sample_rate, depth),
+                (_, AudioFormat::Dolby) if rendered => (0, u32::from(!binaural), bitrate),
+                // The Atmos mix is not the one of the album.
+                _ if rendered => (5, bitrate, 0),
+                _ => (3, bitrate, 0),
             };
-            (codec_rank(r.quality.codec), rate_key)
+            (rank, first, then)
         })
 }
 
@@ -393,7 +414,7 @@ mod tests {
         );
         assert_eq!(master.renditions.len(), 2);
         assert_eq!(master.renditions[0].uri, "https://cdn/variant.m3u8");
-        let best = select_rendition(&master, true).expect("best");
+        let best = select_rendition(&master, AudioFormat::HiRes).expect("best");
         assert_eq!(best.group_id, "audio-alac-stereo-96000-24");
         assert_eq!(best.quality.codec, Codec::Alac);
     }
@@ -405,12 +426,66 @@ mod tests {
              #EXT-X-STREAM-INF:BANDWIDTH=1200000,AUDIO=\"audio-alac-stereo-44100-16\"\nhttps://cdn/cd.m3u8\n",
         );
         assert_eq!(
-            select_rendition(&master, true).map(|r| r.quality.sample_rate),
+            select_rendition(&master, AudioFormat::HiRes).map(|r| r.quality.sample_rate),
             Some(192_000)
         );
         assert_eq!(
-            select_rendition(&master, false).map(|r| r.quality.sample_rate),
+            select_rendition(&master, AudioFormat::Lossless).map(|r| r.quality.sample_rate),
             Some(44_100)
+        );
+    }
+
+    #[test]
+    fn each_format_takes_its_own_rendition() {
+        let groups = [
+            "audio-ec3-768",
+            "audio-stereo-64",
+            "audio-stereo-256",
+            "audio-stereo-256-downmix",
+            "audio-stereo-256-binaural",
+            "audio-alac-stereo-44100-16",
+            "audio-alac-stereo-48000-24",
+            "audio-alac-stereo-192000-24",
+        ];
+        let master = |groups: &[&str]| {
+            let lines = groups.iter().map(|group| {
+                format!("#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"{group}\"\nhttps://{group}\n")
+            });
+            parse_master(&lines.collect::<String>())
+        };
+        let chosen = |groups: &[&str], format| {
+            let master = master(groups);
+            select_rendition(&master, format)
+                .expect("rendition")
+                .group_id
+                .clone()
+        };
+        assert_eq!(chosen(&groups, AudioFormat::Normal), "audio-stereo-256");
+        assert_eq!(
+            chosen(&groups, AudioFormat::Lossless),
+            "audio-alac-stereo-48000-24"
+        );
+        assert_eq!(
+            chosen(&groups, AudioFormat::HiRes),
+            "audio-alac-stereo-192000-24"
+        );
+        assert_eq!(
+            chosen(&groups, AudioFormat::Dolby),
+            "audio-stereo-256-binaural"
+        );
+        // Without the wanted one, the best that can be played.
+        assert_eq!(chosen(&groups[..3], AudioFormat::HiRes), "audio-stereo-256");
+        assert_eq!(
+            chosen(&groups[5..], AudioFormat::Dolby),
+            "audio-alac-stereo-192000-24"
+        );
+        assert_eq!(
+            chosen(&groups[7..], AudioFormat::Lossless),
+            "audio-alac-stereo-192000-24"
+        );
+        assert_eq!(
+            chosen(&groups[5..], AudioFormat::Normal),
+            "audio-alac-stereo-44100-16"
         );
     }
 

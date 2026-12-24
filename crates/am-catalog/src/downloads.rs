@@ -17,20 +17,11 @@ use thiserror::Error;
 pub use am_db::{DownloadRecord, DownloadStatus};
 
 /// Selection of a rendition for an offline download.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DownloadOptions {
     /// `None` asks Apple for the best rendition, as streaming does.
     pub quality: Option<SourceQuality>,
-    pub prefer_high_res: bool,
-}
-
-impl Default for DownloadOptions {
-    fn default() -> Self {
-        Self {
-            quality: None,
-            prefer_high_res: true,
-        }
-    }
+    pub format: am_core::AudioFormat,
 }
 
 #[derive(Debug, Error)]
@@ -155,7 +146,7 @@ impl DownloadManager {
             apple_id,
             &temporary_path,
             options.quality,
-            options.prefer_high_res,
+            options.format,
             &mut on_progress,
         )
         .await;

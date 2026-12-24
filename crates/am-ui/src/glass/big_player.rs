@@ -1,6 +1,7 @@
 //! The large player that slides in from the right, opened by the arrow over the
 //! cover of the mini player.
 
+use crate::lang::tr;
 use am_config::PlayerStyle;
 use am_core::QualityTier;
 use rust_glass::prelude::*;
@@ -100,9 +101,9 @@ impl GlassApp {
         ui.ctx.access_label(
             response.id,
             if self.big_player.open {
-                "Chiudi il player grande"
+                tr("Chiudi il player grande")
             } else {
-                "Apri il player grande"
+                tr("Apri il player grande")
             },
         );
         let shown = ui
@@ -221,7 +222,8 @@ impl GlassApp {
         );
         let response = ui.interact(ui.make_id("big-player-close"), close, Sense::Click);
         ui.ctx.focusable(response.id);
-        ui.ctx.access_label(response.id, "Chiudi il player grande");
+        ui.ctx
+            .access_label(response.id, tr("Chiudi il player grande"));
         if response.hovered {
             ui.painter()
                 .fill(close, Corner::Capsule, Color::WHITE.fade(0.14));
@@ -239,7 +241,7 @@ impl GlassApp {
             CONTROLS,
             CONTROLS,
         );
-        let name = "Passa al player immersivo";
+        let name = tr("Passa al player immersivo");
         let response = ui.interact(ui.make_id("big-player-style"), switch, Sense::Click);
         ui.ctx.focusable(response.id);
         ui.ctx.access_label(response.id, name);
@@ -407,11 +409,6 @@ impl GlassApp {
                 motion.player = Some(MotionPlayer::start(video.clone(), ctx.waker()));
             }
         }
-        // The video stands still with the music, once there is a picture.
-        if let Some(player) = &motion.player {
-            let playing = app.transport == am_audio::Transport::Playing;
-            player.set_paused(clip && !playing && motion.image.is_some());
-        }
         if let Some(frame) = motion.player.as_ref().and_then(MotionPlayer::take_frame) {
             if let Some(old) = motion.image.take() {
                 ctx.remove_image(old);
@@ -424,6 +421,12 @@ impl GlassApp {
             motion.size = vec2(frame.width as f32, frame.height as f32);
             motion.image = Some(ctx.add_image(frame.width, frame.height, frame.rgba));
         }
+    }
+
+    /// Frees the decoder while the window is hidden. The film stays, so it is
+    /// playing again as soon as the window is back.
+    pub(super) fn suspend_motion(&mut self) {
+        self.big_player.motion.player = None;
     }
 
     pub(super) fn stop_motion(&mut self, ctx: &mut Context) {

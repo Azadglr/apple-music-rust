@@ -5,6 +5,8 @@ use reqwest::Method;
 
 use crate::{AppleClient, Result};
 
+/// The rating of a favourite song.
+pub const LOVE: i8 = 1;
 /// The rating Apple stores for "Suggest less like this".
 pub const DISLIKE: i8 = -1;
 

@@ -93,6 +93,16 @@ fn within(color: Color, low: f32, high: f32) -> Color {
     }
 }
 
+/// The page of an album: the color of its cover, deep or pale enough for white
+/// or black text. The song in the player does not change it.
+pub fn paper(color: Color, dark: bool) -> Color {
+    if dark {
+        within(color, 0.05, 0.15)
+    } else {
+        within(color, 0.86, 0.94)
+    }
+}
+
 /// The song color readable as text or an icon on a dark or light surface.
 fn readable(color: Color, dark: bool) -> Color {
     if dark {
@@ -160,6 +170,15 @@ mod tests {
         assert_eq!(light.a, default.a);
         let dark = glass(default, true);
         assert!(dark.b > dark.r && dark.luma() < 0.4);
+    }
+
+    #[test]
+    fn the_page_of_an_album_carries_text() {
+        for rgb in [[0, 0, 0], [255, 255, 255], [40, 60, 255], [255, 255, 0]] {
+            let color = dominant(&cover(rgb));
+            assert!(paper(color, true).luma() <= 0.16);
+            assert!(paper(color, false).luma() >= 0.85);
+        }
     }
 
     #[test]

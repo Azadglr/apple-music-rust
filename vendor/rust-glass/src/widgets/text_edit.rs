@@ -224,6 +224,7 @@ impl Widget for TextEdit<'_> {
 
         let before = self.text.clone();
         e.clamp(self.text);
+        let caret_before = (e.cursor, e.anchor);
         if r.pressed {
             ui.ctx.set_focus(Some(id));
             r.focused = true;
@@ -377,14 +378,22 @@ impl Widget for TextEdit<'_> {
         // Keep the caret visible.
         let (cx, cy, ch) = l.caret(caret);
         if multi {
+            // The wheel may leave the caret behind, until it moves again.
             let view = inner.height();
-            if cy < e.scroll {
-                e.scroll = cy;
+            let end = (l.size.y - view).max(0.0);
+            let moved = caret_before != (e.cursor, e.anchor) || before != *self.text;
+            if moved || composing.is_some() {
+                if cy < e.scroll {
+                    e.scroll = cy;
+                }
+                if cy + ch > e.scroll + view {
+                    e.scroll = cy + ch - view;
+                }
             }
-            if cy + ch > e.scroll + view {
-                e.scroll = cy + ch - view;
+            if end > 0.0 {
+                e.scroll -= ui.scroll_wheel(id.with("wheel"), r.rect, false, true).y;
             }
-            e.scroll = e.scroll.clamp(0.0, (l.size.y - view).max(0.0));
+            e.scroll = e.scroll.clamp(0.0, end);
         } else {
             let view = inner.width();
             if cx < e.scroll {
@@ -461,6 +470,15 @@ impl Widget for TextEdit<'_> {
             p.fill(Rect { min: c + vec2(-1.0, 1.0), max: c + vec2(1.0, ch - 1.0) }, 1.0, accent);
         }
         ui.clip = old_clip;
+        if multi && l.size.y > inner.height() {
+            let track = r.rect.height() - 16.0;
+            let long = (track * inner.height() / l.size.y).max(24.0);
+            let at = e.scroll / (l.size.y - inner.height()).max(1.0) * (track - long);
+            let min = vec2(r.rect.max.x - 7.0, r.rect.min.y + 8.0 + at);
+            let bar = Rect { min, max: min + vec2(3.5, long) };
+            let c = s.tertiary_color();
+            ui.painter().fill(bar, Corner::Capsule, c);
+        }
         if let Some(i) = self.icon {
             let y = if multi { r.rect.min.y + 11.0 + line * 0.5 } else { r.rect.center().y };
             let c = s.secondary_color();

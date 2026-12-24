@@ -12,31 +12,39 @@ const VIEWS: &str = "featured-release,latest-release,top-songs,featured-albums,f
     singles,top-music-videos,featured-playlists,live-albums,compilation-albums,\
     appears-on-albums,similar-artists";
 
-/// The shelves under the top songs, in the order of the web player.
-const SHELVES: [(&str, CardShape); 9] = [
-    ("featured-albums", CardShape::Cover),
-    ("full-albums", CardShape::Cover),
-    ("singles", CardShape::Cover),
-    ("top-music-videos", CardShape::Video),
-    ("featured-playlists", CardShape::Cover),
-    ("live-albums", CardShape::Cover),
-    ("compilation-albums", CardShape::Cover),
-    ("appears-on-albums", CardShape::Cover),
-    ("similar-artists", CardShape::Circle),
+/// The shelves under the top songs, in the order of the web player. Apple
+/// titles them in the language of the catalog, which may not be the one of the
+/// interface.
+const SHELVES: [(&str, &str, CardShape); 9] = [
+    ("featured-albums", "Album essenziali", CardShape::Cover),
+    ("full-albums", "Album", CardShape::Cover),
+    ("singles", "Singoli e EP", CardShape::Cover),
+    ("top-music-videos", "Top video", CardShape::Video),
+    ("featured-playlists", "Playlist", CardShape::Cover),
+    ("live-albums", "Album live", CardShape::Cover),
+    ("compilation-albums", "Compilation", CardShape::Cover),
+    ("appears-on-albums", "Collaborazioni", CardShape::Cover),
+    ("similar-artists", "Artisti simili", CardShape::Circle),
 ];
 
 #[derive(Debug, Clone, Default)]
 pub struct ArtistPage {
+    pub id: String,
     pub name: String,
-    /// The wide photo behind the name, twice as wide as it is tall.
-    pub hero: Option<Artwork>,
+    /// The square portrait behind the name.
+    pub portrait: Option<Artwork>,
+    /// Apple has an animation of the portrait.
+    pub animated: bool,
+    /// Whether it is among the favourites, if there is an account to tell.
+    pub favourite: Option<bool>,
+    /// Its page on the web, to share.
+    pub url: Option<String>,
     pub bio: Option<String>,
     pub born: Option<String>,
     pub origin: Option<String>,
     pub genre: Option<String>,
     /// The release shown beside the top songs.
     pub featured: Option<Featured>,
-    pub top_title: String,
     pub top: Vec<Track>,
     /// Release year of each top song.
     pub top_years: Vec<String>,
@@ -45,7 +53,6 @@ pub struct ArtistPage {
 
 #[derive(Debug, Clone)]
 pub struct Featured {
-    pub heading: String,
     pub card: ArtistCard,
     pub date: String,
     pub tracks: String,
@@ -179,39 +186,37 @@ fn plain(text: &str) -> String {
     out.replace("&amp;", "&")
 }
 
-fn view<'a>(artist: &'a Value, name: &str) -> (&'a str, &'a [Value]) {
-    let pointer = format!("/views/{name}");
-    let Some(view) = artist.pointer(&pointer) else {
-        return ("", &[]);
-    };
-    (
-        text(view, "/attributes/title").unwrap_or_default(),
-        view.pointer("/data")
-            .and_then(Value::as_array)
-            .map_or(&[], Vec::as_slice),
-    )
+fn view<'a>(artist: &'a Value, name: &str) -> &'a [Value] {
+    artist
+        .pointer(&format!("/views/{name}/data"))
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
 }
 
 fn parse(body: &Value) -> Option<ArtistPage> {
     let artist = body.pointer("/data/0")?;
     let attribute = |name: &str| text(artist, &format!("/attributes/{name}")).map(plain);
-    let hero = text(
-        artist,
-        "/attributes/editorialArtwork/centeredFullscreenBackground/url",
-    )
-    .or_else(|| text(artist, "/attributes/artwork/url"))
-    .map(|url| sized(url, 1600, 800));
+    let portrait = text(artist, "/attributes/artwork/url").map(|url| Artwork {
+        url_template: url
+            .replace("{w}x{h}bb", "{w}x{h}cc")
+            .replace("{c}", "cc")
+            .replace("{f}", "jpg"),
+        width: None,
+        height: None,
+    });
+    let animated = artist
+        .pointer("/attributes/editorialVideo")
+        .and_then(crate::motion::square_of)
+        .is_some();
 
     let featured = ["featured-release", "latest-release"]
         .iter()
         .find_map(|name| {
-            let (heading, data) = view(artist, name);
-            let release = data.first()?;
+            let release = view(artist, name).first()?;
             let count = release
                 .pointer("/attributes/trackCount")
                 .and_then(Value::as_u64);
             Some(Featured {
-                heading: heading.to_string(),
                 card: card(release, CardShape::Cover, name)?,
                 date: text(release, "/attributes/releaseDate")
                     .map(italian_date)
@@ -224,7 +229,7 @@ fn parse(body: &Value) -> Option<ArtistPage> {
             })
         });
 
-    let (top_title, songs) = view(artist, "top-songs");
+    let songs = view(artist, "top-songs");
     let songs: ResourceList<SongResource> =
         serde_json::from_value(serde_json::json!({ "data": songs }))
             .map_err(|error| tracing::warn!(%error, "top songs unreadable"))
@@ -232,9 +237,8 @@ fn parse(body: &Value) -> Option<ArtistPage> {
 
     let shelves = SHELVES
         .iter()
-        .filter_map(|&(name, shape)| {
-            let (title, data) = view(artist, name);
-            let cards: Vec<ArtistCard> = data
+        .filter_map(|&(name, title, shape)| {
+            let cards: Vec<ArtistCard> = view(artist, name)
                 .iter()
                 .filter_map(|resource| card(resource, shape, name))
                 .collect();
@@ -247,14 +251,19 @@ fn parse(body: &Value) -> Option<ArtistPage> {
         .collect();
 
     Some(ArtistPage {
+        id: text(artist, "/id").unwrap_or_default().to_string(),
         name: attribute("name")?,
-        hero,
+        portrait,
+        animated,
+        favourite: artist
+            .pointer("/attributes/inFavorites")
+            .and_then(Value::as_bool),
+        url: text(artist, "/attributes/url").map(str::to_string),
         bio: attribute("artistBio"),
         born: attribute("bornOrFormed"),
         origin: attribute("origin"),
         genre: text(artist, "/attributes/genreNames/0").map(str::to_string),
         featured,
-        top_title: top_title.to_string(),
         top_years: songs
             .data
             .iter()
@@ -273,18 +282,39 @@ fn parse(body: &Value) -> Option<ArtistPage> {
 impl AppleClient {
     pub async fn artist_page(&self, id: &str) -> Result<ArtistPage> {
         let path = format!("/v1/catalog/{}/artists/{id}", self.config().storefront.0);
-        let query = [
-            ("views", VIEWS.to_string()),
-            (
-                "extend",
-                "artistBio,bornOrFormed,editorialArtwork,origin".to_string(),
-            ),
-            ("l", self.config().language.clone()),
-        ];
-        let body: Value = self
-            .request(Method::GET, &path, &query, false, None)
-            .await?;
+        let query = |extend: &str| {
+            [
+                ("views", VIEWS.to_string()),
+                ("extend", extend.to_string()),
+                ("l", self.language()),
+            ]
+        };
+        const EXTEND: &str = "artistBio,bornOrFormed,editorialVideo,origin";
+        // Only an account has favourites. Without one, or when Apple does not
+        // take it, the page is the public one.
+        let own = query(&format!("{EXTEND},inFavorites"));
+        let own = self.request(Method::GET, &path, &own, true, None).await;
+        let body: Value = match own {
+            Ok(body) => body,
+            Err(_) => {
+                self.request(Method::GET, &path, &query(EXTEND), false, None)
+                    .await?
+            }
+        };
         parse(&body).ok_or_else(|| crate::AppleError::NoRendition(id.to_string()))
+    }
+
+    /// Puts an artist among the favourites of the account, or takes it out.
+    pub async fn set_favourite_artist(&self, id: &str, favourite: bool) -> Result<()> {
+        let method = if favourite {
+            Method::POST
+        } else {
+            Method::DELETE
+        };
+        let query = [("ids[artists]", id.to_string())];
+        self.request::<Value>(method, "/v1/me/favorites", &query, true, None)
+            .await?;
+        Ok(())
     }
 }
 
@@ -300,9 +330,14 @@ mod tests {
             "name": "Uno", "releaseDate": "2026-09-24", "trackCount": 16 } });
         let artist = json!({ "id": "9", "type": "artists", "attributes": { "name": "Altro" } });
         let body = json!({ "data": [{
-            "attributes": { "name": "Nome", "artistBio": "Pop <i>vero</i>" },
+            "id": "7",
+            "attributes": {
+                "name": "Nome", "artistBio": "Pop <i>vero</i>", "inFavorites": true,
+                "artwork": { "url": "https://a/{w}x{h}bb.jpg" },
+                "editorialVideo": { "motionArtistSquare1x1": { "video": "https://v/a.m3u8" } },
+            },
             "views": {
-                "similar-artists": { "attributes": { "title": "Simili" }, "data": [artist] },
+                "similar-artists": { "attributes": { "title": "Similar Artists" }, "data": [artist] },
                 "latest-release": { "attributes": { "title": "Ultima uscita" }, "data": [album] },
                 "singles": { "attributes": { "title": "Singoli" }, "data": [] },
                 "full-albums": { "attributes": { "title": "Album" }, "data": [album] },
@@ -311,7 +346,12 @@ mod tests {
         let page = parse(&body).expect("page");
         assert_eq!(page.bio.as_deref(), Some("Pop vero"));
         let titles: Vec<&str> = page.shelves.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["Album", "Simili"]);
+        assert_eq!(titles, ["Album", "Artisti simili"]);
+        assert_eq!((page.id.as_str(), page.favourite), ("7", Some(true)));
+        assert!(page.animated);
+        // Never the wide shape: Apple answers with a square all the same.
+        let portrait = page.portrait.expect("portrait");
+        assert_eq!(portrait.sized(600), "https://a/600x600cc.jpg");
         let featured = page.featured.expect("featured");
         assert_eq!(featured.date, "24 set 2026");
         assert_eq!(featured.tracks, "16 brani");
@@ -343,8 +383,14 @@ mod live {
             .expect("token");
         let page = client.artist_page(&id).await.expect("artist");
         println!("{}: {} brani", page.name, page.top.len());
+        println!("animato {}, preferito {:?}", page.animated, page.favourite);
+        if page.animated {
+            let key = format!("artists/{id}");
+            let video = client.cover_motion(&key, 480).await.expect("motion");
+            println!("video: {} byte", video.map_or(0, |video| video.len()));
+        }
         if let Some(featured) = &page.featured {
-            println!("{}: {}", featured.heading, featured.card.title);
+            println!("Uscita: {}", featured.card.title);
         }
         for shelf in &page.shelves {
             println!("{}: {}", shelf.title, shelf.cards.len());

@@ -3,9 +3,14 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use rust_glass::Waker;
+
+/// Wait before an interrupted cover is started again, doubled up to the last.
+const FIRST_RETRY: Duration = Duration::from_millis(250);
+const LAST_RETRY: Duration = Duration::from_secs(10);
 
 pub(super) struct Frame {
     pub width: u32,
@@ -17,7 +22,6 @@ pub(super) struct Frame {
 pub(super) struct MotionPlayer {
     frame: Arc<Mutex<Option<Frame>>>,
     stop: Arc<AtomicBool>,
-    pause: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -25,8 +29,7 @@ impl MotionPlayer {
     pub fn start(video: Vec<u8>, waker: Option<Waker>) -> Self {
         let frame = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
-        let pause = Arc::new(AtomicBool::new(false));
-        let (out, stopped, paused) = (frame.clone(), stop.clone(), pause.clone());
+        let (out, stopped) = (frame.clone(), stop.clone());
         let thread = std::thread::spawn(move || {
             let publish = |next: Frame| {
                 *out.lock() = Some(next);
@@ -34,21 +37,42 @@ impl MotionPlayer {
                     waker.wake();
                 }
             };
-            if let Err(error) = platform::play(&video, &stopped, &paused, publish) {
-                tracing::warn!(%error, "animated cover not played");
+            // The decoder is shared with the rest of the system and may be taken
+            // away: a cover on screen never stays still because of it.
+            let mut wait = FIRST_RETRY;
+            while !stopped.load(Ordering::Acquire) {
+                let since = Instant::now();
+                match platform::play(&video, &stopped, &publish) {
+                    Ok(()) => {}
+                    Err(error) => tracing::warn!(%error, "animated cover interrupted"),
+                }
+                if since.elapsed() > LAST_RETRY {
+                    wait = FIRST_RETRY;
+                }
+                let again = Instant::now() + wait;
+                while !stopped.load(Ordering::Acquire) && Instant::now() < again {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                wait = (wait * 2).min(LAST_RETRY);
             }
         });
         Self {
             frame,
             stop,
-            pause,
             thread: Some(thread),
         }
     }
 
-    /// Holds the picture still: nothing is decoded until it is let go.
-    pub fn set_paused(&self, paused: bool) {
-        self.pause.store(paused, Ordering::Release);
+    /// Asks the decoder to end, without waiting for it.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    /// Whether the decoder has ended, so that dropping this takes no time.
+    pub fn is_finished(&self) -> bool {
+        self.thread
+            .as_ref()
+            .is_none_or(|thread| thread.is_finished())
     }
 
     /// The frame decoded since the last call, if any.
@@ -59,7 +83,7 @@ impl MotionPlayer {
 
 impl Drop for MotionPlayer {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
+        self.stop();
         if let Some(thread) = self.thread.take() {
             // Do not leave COM/Media Foundation threads and their allocations
             // alive after a card has scrolled out of view.
@@ -94,8 +118,7 @@ mod platform {
     pub(super) fn play(
         video: &[u8],
         stop: &AtomicBool,
-        pause: &AtomicBool,
-        publish: impl Fn(Frame),
+        publish: &impl Fn(Frame),
     ) -> std::result::Result<(), String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let name = format!(
@@ -114,7 +137,7 @@ mod platform {
                 CoUninitialize();
                 return Err(error.to_string());
             }
-            let result = decode(&file.0, stop, pause, publish).map_err(|e| e.to_string());
+            let result = decode(&file.0, stop, publish).map_err(|e| e.to_string());
             let _ = MFShutdown();
             CoUninitialize();
             result
@@ -140,19 +163,15 @@ mod platform {
     unsafe fn decode(
         path: &std::path::Path,
         stop: &AtomicBool,
-        pause: &AtomicBool,
-        publish: impl Fn(Frame),
+        publish: &impl Fn(Frame),
     ) -> Result<()> {
         let (reader, width, height) = open(path)?;
+        // The films of Apple start at ten seconds rather than at zero: times
+        // are counted from the first picture, or it would stand still so long.
+        let mut first = None;
         let mut start = Instant::now();
         let mut decoded = false;
         while !stop.load(Ordering::Acquire) {
-            if pause.load(Ordering::Acquire) {
-                let since = Instant::now();
-                std::thread::sleep(Duration::from_millis(50));
-                start += since.elapsed();
-                continue;
-            }
             let (mut flags, mut time, mut sample) = (0u32, 0i64, None);
             reader.ReadSample(
                 VIDEO,
@@ -174,6 +193,7 @@ mod platform {
             let Some(sample) = sample else { continue };
             decoded = true;
             // Times are in units of 100 ns.
+            let time = time - *first.get_or_insert(time);
             let due = start + Duration::from_nanos(time.max(0) as u64 * 100);
             while !stop.load(Ordering::Acquire) {
                 let now = Instant::now();
@@ -253,7 +273,7 @@ mod platform {
             let video = std::fs::read(path).expect("video");
             let stop = AtomicBool::new(false);
             let frames = std::cell::RefCell::new(Vec::new());
-            play(&video, &stop, &AtomicBool::new(false), |frame| {
+            play(&video, &stop, &|frame: Frame| {
                 let mut frames = frames.borrow_mut();
                 frames.push((frame.width, frame.height));
                 if frames.len() == 30 {
@@ -274,12 +294,57 @@ mod platform {
 
     use super::Frame;
 
-    pub(super) fn play(
-        _: &[u8],
-        _: &AtomicBool,
-        _: &AtomicBool,
-        _: impl Fn(Frame),
-    ) -> Result<(), String> {
+    pub(super) fn play(_: &[u8], _: &AtomicBool, _: &impl Fn(Frame)) -> Result<(), String> {
         Err("animated covers need Media Foundation".into())
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    /// Twelve at once, as many as a full page, for longer than the video.
+    /// Needs a real cover video: set AM_COVER_MP4 to one.
+    #[test]
+    #[ignore = "needs a cover video in AM_COVER_MP4"]
+    fn many_covers_keep_moving_past_their_end() {
+        let path = std::env::var("AM_COVER_MP4").expect("AM_COVER_MP4");
+        let video = std::fs::read(path).expect("video");
+        let players: Vec<_> = (0..12)
+            .map(|_| MotionPlayer::start(video.clone(), None))
+            .collect();
+        let start = Instant::now();
+        let mut last = vec![start; players.len()];
+        let mut longest = vec![Duration::ZERO; players.len()];
+        let mut frames = vec![0u32; players.len()];
+        while start.elapsed() < Duration::from_secs(40) {
+            for (index, player) in players.iter().enumerate() {
+                if player.take_frame().is_some() {
+                    // The first picture takes the time to open the file.
+                    if frames[index] > 0 {
+                        longest[index] = longest[index].max(last[index].elapsed());
+                    }
+                    last[index] = Instant::now();
+                    frames[index] += 1;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        println!("frames {frames:?}\nlongest stop {longest:?}");
+        assert!(last.iter().all(|at| at.elapsed() < Duration::from_secs(1)));
+        assert!(longest.iter().all(|stop| *stop < Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_stopped_player_ends_even_while_it_waits_to_try_again() {
+        let player = MotionPlayer::start(b"not a video".to_vec(), None);
+        std::thread::sleep(Duration::from_millis(400));
+        assert!(!player.is_finished(), "it goes on trying");
+        player.stop();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !player.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(player.is_finished());
     }
 }

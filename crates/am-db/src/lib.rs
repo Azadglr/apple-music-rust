@@ -385,6 +385,35 @@ impl Db {
         Ok((row.get::<i64, _>("n"), row.get::<Option<String>, _>("last")))
     }
 
+    /// How many times anything of a kind was played.
+    pub async fn play_count(&self, entity_kind: &str) -> Result<i64, DbError> {
+        let row = sqlx::query("SELECT COUNT(*) AS n FROM plays WHERE entity_kind = ?1")
+            .bind(entity_kind)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(row.get("n"))
+    }
+
+    /// The most played ids of a kind with their plays, the most played first.
+    pub async fn most_played(
+        &self,
+        entity_kind: &str,
+        limit: u32,
+    ) -> Result<Vec<(String, i64)>, DbError> {
+        let rows = sqlx::query(
+            "SELECT entity_id, COUNT(*) AS n FROM plays WHERE entity_kind = ?1
+             GROUP BY entity_id ORDER BY n DESC, MAX(played_at) DESC LIMIT ?2",
+        )
+        .bind(entity_kind)
+        .bind(i64::from(limit))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.get("entity_id"), r.get("n")))
+            .collect())
+    }
+
     /// Cover image path of every track that has one, by file path.
     pub async fn custom_covers(&self) -> Result<HashMap<String, String>, DbError> {
         let rows = sqlx::query("SELECT path, cover FROM local_custom WHERE cover IS NOT NULL")
