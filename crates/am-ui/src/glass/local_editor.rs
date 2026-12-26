@@ -107,6 +107,9 @@ impl GlassApp {
                 if form::cover(ui, area, image, app.dark) {
                     self.send(Message::Editor(EditorMessage::BrowseCover));
                 }
+                if form::link(ui, tr("Incolla dagli appunti")) {
+                    self.send(Message::Editor(EditorMessage::PasteCover));
+                }
                 if !editor.cover.is_empty() && form::link(ui, tr("Annulla copertina")) {
                     self.send(Message::Editor(EditorMessage::CoverReady(Some(Ok(
                         String::new(),

@@ -1,19 +1,23 @@
 //! Watching the videos of songs and albums. The window plays them (see
 //! `glass/video.rs`); here is what it plays and what happens to the music.
 
+use std::collections::{HashMap, HashSet};
+
 use am_applemusic::home::HomeItem;
 use am_applemusic::link::{AppleLink, Video};
 use am_core::Track;
-use am_output::OpenMode;
 
 use crate::lang::tr;
 use crate::{App, Message, Task};
 
+/// Songs whose video, or lack of one, is remembered.
+const KEPT: usize = 2000;
+
 #[derive(Debug, Clone)]
 pub enum VideoMsg {
     Open(Video),
-    /// Looks for the video of a song and opens it.
-    OfSong(Box<Track>),
+    /// Finds out whether a song has a video, for its menu.
+    LookUp(Box<Track>),
     Found {
         song: String,
         result: Result<Option<HomeItem>, String>,
@@ -40,11 +44,15 @@ pub struct VideoState {
     pub(crate) artist: String,
     /// Asked for with the space bar, the keys of the keyboard or the taskbar.
     pub(crate) toggles: u32,
-    looking_for: Option<String>,
+    /// The video of each song asked about, `None` for one without.
+    known: HashMap<String, Option<Video>>,
+    looking_for: HashSet<String>,
+    /// The one offered by the menu opened last, which the player gets ready.
+    pub(crate) expected: Option<Video>,
+    /// How many times a menu asked for that.
+    pub(crate) hopes: u32,
     /// The videos of the album on screen.
     pub(crate) album: Option<(String, Vec<HomeItem>)>,
-    /// The output was left to the video: the music had it all for itself.
-    lent_output: bool,
 }
 
 pub(crate) fn of_item(item: &HomeItem) -> Option<Video> {
@@ -60,24 +68,30 @@ impl App {
         self.video.open.as_ref().map(|video| video.id.as_str())
     }
 
+    /// The video of a song, once it is known to have one.
+    pub(crate) fn song_video(&self, song: &str) -> Option<&Video> {
+        self.video.known.get(song)?.as_ref()
+    }
+
     pub(crate) fn update_video(&mut self, message: VideoMsg) -> Task<Message> {
         match message {
             VideoMsg::Open(video) => {
                 self.cancel_restore();
                 self.services.engine.pause();
-                if self.exclusive && !self.video.lent_output {
-                    self.video.lent_output = true;
-                    self.lend_output(OpenMode::Shared);
-                }
-                self.video.looking_for = None;
                 self.video.title.clear();
                 self.video.artist.clear();
                 self.video.open = Some(video);
             }
-            VideoMsg::OfSong(track) => {
+            VideoMsg::LookUp(track) => {
                 let song = track.id.0.clone();
-                self.video.looking_for = Some(song.clone());
-                self.status = Some(tr("Cerco il video…").into());
+                self.video.expected = self.song_video(&song).cloned();
+                self.video.hopes = self.video.hopes.wrapping_add(1);
+                if self.services.apple.read().is_none()
+                    || self.video.known.contains_key(&song)
+                    || !self.video.looking_for.insert(song.clone())
+                {
+                    return Task::none();
+                }
                 let catalog = self.services.catalog.clone_refs();
                 return Task::perform(
                     async move { catalog.song_video(&track).await.map_err(|e| e.to_string()) },
@@ -85,21 +99,20 @@ impl App {
                 );
             }
             VideoMsg::Found { song, result } => {
-                if self.video.looking_for.as_ref() != Some(&song) {
-                    return Task::none();
-                }
-                self.video.looking_for = None;
-                self.status = None;
+                self.video.looking_for.remove(&song);
                 match result {
-                    Ok(Some(item)) => {
-                        if let Some(video) = of_item(&item) {
-                            return self.update_video(VideoMsg::Open(video));
+                    Ok(found) => {
+                        if self.video.known.len() >= KEPT {
+                            self.video.known.clear();
                         }
+                        let video = found.as_ref().and_then(of_item);
+                        if video.is_some() {
+                            self.video.expected = video.clone();
+                        }
+                        self.video.known.insert(song, video);
                     }
-                    Ok(None) => {
-                        self.error = Some(tr("Questa canzone non ha un video.").into());
-                    }
-                    Err(error) => self.error = Some(error),
+                    // Asked again the next time the menu opens.
+                    Err(error) => tracing::warn!(%error, "video of the song unavailable"),
                 }
             }
             VideoMsg::OfAlbum { album, videos } => self.video.album = Some((album, videos)),
@@ -117,17 +130,10 @@ impl App {
             }
             VideoMsg::Close => {
                 self.video.open = None;
-                if std::mem::take(&mut self.video.lent_output) && self.exclusive {
-                    self.lend_output(OpenMode::Exclusive);
-                }
+                self.video.expected = None;
             }
         }
         Task::none()
-    }
-
-    fn lend_output(&self, mode: OpenMode) {
-        let device = self.services.config.lock().audio.device.clone();
-        self.services.engine.reconfigure(mode, device);
     }
 
     pub(crate) fn load_album_videos(&self, id: &str) -> Task<Message> {
@@ -154,5 +160,41 @@ impl App {
             Some((album, videos)) if album == id => videos,
             _ => &[],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_a_song_with_a_video_offers_it() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+        let found = |song: &str, result| VideoMsg::Found {
+            song: song.into(),
+            result,
+        };
+        let item = HomeItem {
+            id: "https://music.apple.com/it/music-video/x/1445892385".into(),
+            kind: am_applemusic::home::ItemKind::Link,
+            title: String::new(),
+            subtitle: String::new(),
+            artwork: None,
+            motion: None,
+        };
+        assert!(app.song_video("1").is_none(), "nothing is known yet");
+        let _ = app.update_video(found("1", Ok(Some(item))));
+        let _ = app.update_video(found("2", Ok(None)));
+        let _ = app.update_video(found("3", Err("offline".into())));
+        assert_eq!(
+            app.song_video("1").map(|v| v.id.as_str()),
+            Some("1445892385")
+        );
+        assert!(app.song_video("2").is_none());
+        assert!(app.song_video("3").is_none());
+        // No answer is not an answer: it is asked again.
+        assert!(!app.video.known.contains_key("3"));
+        services.engine.shutdown();
     }
 }

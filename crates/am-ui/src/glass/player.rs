@@ -127,18 +127,25 @@ impl GlassApp {
 
         let side = well.height() - 8.0;
         let art = rect(well.min.x + 4.0, well.min.y + 4.0, side, side);
-        self.player_art(ui, app, art);
+        let turn = self.follow_turn(ui.ctx, app);
+        self.player_art(ui, app, art, turn);
 
         let left = art.max.x + 12.0;
         let right = well.max.x - 12.0;
         // The titles are centred between the cover and the heart, mirrored so
         // that they stay in the middle of the panel.
-        let width = (right - left - 2.0 * CONTROL).max(40.0);
+        let side = if right - left >= 400.0 { 86.0 } else { CONTROL };
+        let width = (right - left - 2.0 * side).max(40.0);
         let centre = (left + right) * 0.5;
         let title = rect(centre - width * 0.5, well.min.y + 4.0, width, 16.0);
         let credits = rect(title.min.x, well.min.y + 21.0, width, 15.0);
-        self.title_line(ui, app, title, 13.5, true);
-        self.credits_line(ui, app, "player-credits", credits, 12.0, true);
+        let lines = [(title, 13.5), (credits, 12.0)];
+        self.turning_titles(ui, lines, true, turn, |me, ui, [title, credits]| {
+            me.title_line(ui, app, title, 13.5, true);
+            me.credits_line(ui, app, "player-credits", credits, 12.0, true);
+        });
+        let sound = rect(left, well.min.y + 4.0, side - 6.0, CONTROL);
+        self.sound_badge(ui, app, sound);
 
         let heart = rect(right - CONTROL + 4.0, well.min.y + 4.0, CONTROL, CONTROL);
         self.favourite_button(ui, app, heart);
@@ -149,20 +156,22 @@ impl GlassApp {
 
     fn player_narrow(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
         let art = rect(inner.min.x + 6.0, inner.center().y - 20.0, 40.0, 40.0);
-        self.player_art(ui, app, art);
+        let turn = self.follow_turn(ui.ctx, app);
+        self.player_art(ui, app, art, turn);
         // Previous and queue give way first when the window gets narrow.
         let full = inner.width() >= 430.0;
         let modes = inner.width() >= 520.0;
         let buttons = if modes {
-            9.0
+            10.0
         } else if full {
-            7.0
+            8.0
         } else {
             4.0
         };
         let controls = buttons * (CONTROL + 4.0);
         let text_width = (inner.width() - controls - 62.0).max(40.0);
-        self.player_titles(ui, app, vec2(art.max.x + 8.0, art.min.y + 2.0), text_width);
+        let titles = vec2(art.max.x + 8.0, art.min.y + 2.0);
+        self.player_titles(ui, app, titles, text_width, turn);
         let row = rect(
             inner.max.x - controls,
             inner.center().y - CONTROL * 0.5,
@@ -170,6 +179,10 @@ impl GlassApp {
             CONTROL,
         );
         ui.row_in_rect("player-compact", row, |ui| {
+            if full {
+                let sound = ui.allocate(vec2(CONTROL, CONTROL));
+                self.sound_badge(ui, app, sound);
+            }
             let heart = ui.allocate(vec2(CONTROL, CONTROL));
             self.favourite_button(ui, app, heart);
             if modes {
@@ -200,7 +213,7 @@ impl GlassApp {
         widgets::playback_progress(ui, progress, app.position_ms() as f32 / duration, app.dark);
     }
 
-    fn player_art(&mut self, ui: &mut Ui, app: &App, area: Rect) {
+    fn player_art(&mut self, ui: &mut Ui, app: &App, area: Rect, turn: f32) {
         let artwork = app.now.as_ref().and_then(|track| track.artwork.as_ref());
         let still = self.artwork(artwork);
         let moving = app
@@ -208,15 +221,18 @@ impl GlassApp {
             .as_ref()
             .and_then(motion_key)
             .and_then(|key| self.motion_cover(ui.ctx, &key, area.width()));
-        widgets::cover(ui, area, moving.or(still), 8.0, app.dark);
+        self.turning_cover(ui, app, area, turn, moving.or(still));
         self.cover_arrow(ui, app, area);
     }
 
-    fn player_titles(&mut self, ui: &mut Ui, app: &App, position: Vec2, width: f32) {
+    fn player_titles(&mut self, ui: &mut Ui, app: &App, position: Vec2, width: f32, turn: f32) {
         let title = rect(position.x, position.y, width, 17.0);
         let credits = rect(position.x, position.y + 20.0, width, 16.0);
-        self.title_line(ui, app, title, 14.0, false);
-        self.credits_line(ui, app, "player-compact-credits", credits, 13.0, false);
+        let lines = [(title, 14.0), (credits, 13.0)];
+        self.turning_titles(ui, lines, false, turn, |me, ui, [title, credits]| {
+            me.title_line(ui, app, title, 14.0, false);
+            me.credits_line(ui, app, "player-compact-credits", credits, 13.0, false);
+        });
     }
 
     pub(super) fn title_line(

@@ -368,21 +368,21 @@ impl GlassApp {
                                     }
                                     // Reordering the pins is shared with the
                                     // other clients through Apple's servers.
-                                    if pinned && pin_index.is_some_and(|i| i > 0) {
-                                        if ui
+                                    if pinned
+                                        && pin_index.is_some_and(|i| i > 0)
+                                        && ui
                                             .add(
                                                 MenuItem::new(tr("Sposta in cima")).icon(Icon::Pin),
                                             )
                                             .clicked()
-                                        {
-                                            self.send(Message::PlaylistEdit(
-                                                crate::playlist_edit::PlaylistEdit::MovePin {
-                                                    playlist: pid.clone(),
-                                                    after: "top".to_string(),
-                                                },
-                                            ));
-                                            ui.ctx.set_popup(menu, false);
-                                        }
+                                    {
+                                        self.send(Message::PlaylistEdit(
+                                            crate::playlist_edit::PlaylistEdit::MovePin {
+                                                playlist: pid.clone(),
+                                                after: "top".to_string(),
+                                            },
+                                        ));
+                                        ui.ctx.set_popup(menu, false);
                                     }
                                     // Move the previous pin after this one: the
                                     // two swap their places.

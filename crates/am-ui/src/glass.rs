@@ -15,7 +15,7 @@ use crate::collections::local_playlist_row;
 use crate::theme::{self, colors, rounded, spacing, typography, Metrics};
 use crate::widgets;
 use crate::{
-    artwork_cache_key, App, Message, Screen, Services, Task, ARTWORK_DETAIL_SIZE,
+    artwork_cache_key, App, CoverMessage, Message, Screen, Services, Task, ARTWORK_DETAIL_SIZE,
     ARTWORK_THUMBNAIL_SIZE,
 };
 use rust_glass::Waker;
@@ -130,6 +130,7 @@ mod queue;
 mod search;
 mod settings;
 mod shell;
+mod sound;
 mod video;
 mod welcome;
 
@@ -363,6 +364,8 @@ struct GlassApp {
     app: SharedApp,
     input: UnboundedSender<Message>,
     video: video::VideoView,
+    sound: sound::Sound,
+    turn: sound::Turn,
     waker: SharedWaker,
     pending_artwork: PendingArtwork,
     lyrics_view: lyrics::LyricsView,
@@ -1341,6 +1344,26 @@ impl GlassApp {
         choice.is_none() && open
     }
 
+    /// Ctrl+V where a cover can be chosen takes the picture that was copied.
+    /// `words` were copied too, or instead: a field being written in gets them.
+    fn paste_cover(&self, app: &App, words: bool) {
+        if words && self.text_editing {
+            return;
+        }
+        if let Some(window) = &self.properties {
+            let id = window.track.id.0.clone();
+            self.send(Message::TrackMenu(
+                crate::track_menu::TrackMenuMessage::PastePicture(id),
+            ));
+        } else if app.screen == Screen::NewPlaylist {
+            self.send(Message::PlaylistCover(CoverMessage::Paste));
+        } else if app.screen == Screen::ImportTrack && !app.local_editor.audio.is_empty() {
+            self.send(Message::Editor(
+                crate::local_editor::EditorMessage::PasteCover,
+            ));
+        }
+    }
+
     fn handle_keyboard(&self, ctx: &mut Context) {
         if self.text_editing || ctx.input.preedit.is_some() {
             return;
@@ -1410,6 +1433,13 @@ impl AppTrait for GlassApp {
             }
             return;
         }
+        let on_new_playlist = self.app.lock().screen == Screen::NewPlaylist;
+        if on_new_playlist && crate::local_editor::has_extension(path, &crate::pictures::IMAGES) {
+            self.send(Message::PlaylistCover(CoverMessage::Dropped(
+                path.to_path_buf(),
+            )));
+            return;
+        }
         let dropped = crate::local_editor::EditorMessage::Dropped(path.to_path_buf());
         self.send(Message::Editor(dropped));
     }
@@ -1439,6 +1469,21 @@ impl AppTrait for GlassApp {
         ctx.theme.control_height = 44.0;
         ctx.theme.spacing = spacing::MD;
         ctx.theme.glass_tint = 0.35;
+        // The player bar goes over the covers and the lyrics, dark even in the
+        // light appearance: its icons have to stay readable there.
+        ctx.theme.adaptive = true;
+    }
+
+    /// The graphics driver was reset: every picture has to be sent again.
+    fn images_lost(&mut self, _: &mut Context) {
+        tracing::warn!("graphics device reset: uploading the pictures again");
+        crate::glyphs::forget_images();
+        let urls = self.covers.clear();
+        self.artwork_requested.get_mut().clear();
+        self.card_motion.forget_images();
+        self.big_player.motion.forget_image();
+        self.welcome.forget_images();
+        self.send(Message::ArtworksEvicted(urls));
     }
 
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
@@ -1474,6 +1519,10 @@ impl AppTrait for GlassApp {
             return;
         }
         let app = shared.lock();
+        // Read before a text field takes the words.
+        let words = !ctx.input.text.is_empty();
+        let pasted =
+            ctx.input.modifiers.command && ctx.input.take_key(rust_glass::input::Key::Char('v'));
         let playing = app.transport == am_audio::Transport::Playing;
         widgets::follow_music(ctx, playing.then(|| app.services.engine.levels()));
         self.prepare_pictures(&app);
@@ -1497,7 +1546,7 @@ impl AppTrait for GlassApp {
         ctx.theme.caption_size = typography::META;
         ctx.theme.control_height = 44.0;
         ctx.theme.spacing = spacing::MD;
-        ctx.theme.regular = theme::regular(app.dark);
+        ctx.theme.regular = theme::button(app.dark);
         ctx.theme.thick = theme::raised(app.dark);
         ctx.theme.clear = theme::control();
         ctx.theme.lens = theme::lens();
@@ -1592,6 +1641,9 @@ impl AppTrait for GlassApp {
             self.draw_confirmation(ctx) | self.draw_playlist_deletion_confirmation(ctx);
         let confirming_track_delete = self.draw_track_deletion_confirmation(ctx);
         let showing_properties = self.draw_properties(ctx);
+        if pasted && !confirming_playlist_delete && !confirming_track_delete {
+            self.paste_cover(&shared.lock(), words);
+        }
         if !confirming_playlist_delete && !confirming_track_delete && !showing_properties {
             self.handle_keyboard(ctx);
         }
@@ -1654,7 +1706,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         size: window_size,
         decorations: !cfg!(any(target_os = "windows", target_os = "linux")),
         shrink_to_fit,
-        min_size,
+        min_size: Some(min_size),
         icon: crate::app_icon::load(),
         // On Linux use the high-performance adapter and a 60 FPS delivery cap.
         low_power: !cfg!(target_os = "linux"),
@@ -1694,6 +1746,8 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             properties: None,
             welcome: Default::default(),
             video: Default::default(),
+            sound: Default::default(),
+            turn: Default::default(),
         },
     );
     tracing::info!(?result, "native event loop returned");
@@ -1954,6 +2008,8 @@ pub(crate) mod preview_tests {
             input,
             waker: Arc::new(Mutex::new(None)),
             video: Default::default(),
+            sound: Default::default(),
+            turn: Default::default(),
             pending_artwork: Arc::new(Mutex::new(Vec::new())),
             lyrics_view: Default::default(),
             glow: Default::default(),
@@ -2781,6 +2837,81 @@ pub(crate) mod preview_tests {
         services.engine.shutdown();
     }
 
+    /// The format beside the titles, what opens on it, and a song that gives its
+    /// place to the next.
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn render_sound_previews() {
+        use rust_glass::input::Event;
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        for (width, dark) in [(1280u32, true), (1280, false), (620, true)] {
+            app.app.lock().dark = dark;
+            let mut headless = Headless::new(width, 800, 1.0).expect("GPU headless renderer");
+            app.setup(&mut headless.ctx);
+            app.covers = Default::default();
+            let cover = headless.ctx.add_image(256, 256, cover_pixels());
+            app.covers
+                .insert("preview://cover/800/800".into(), cover, None);
+            let mut quality = am_core::SourceQuality::new(
+                am_core::Codec::Alac,
+                am_core::SampleKind::S24,
+                96_000,
+                am_core::ChannelLayout::Stereo,
+            );
+            {
+                let mut state = app.app.lock();
+                state.now = Some(track(1));
+                state.path.source = Some(quality);
+                state.path.sink_format = Some(am_output::DeviceFormat::new(
+                    am_core::SampleKind::F32,
+                    48_000,
+                    2,
+                ));
+            }
+            app.sound = Default::default();
+            app.turn = Default::default();
+            let mut step = |app: &mut GlassApp, events: &[Event], frames: usize| {
+                headless.step(app, 1.0 / 60.0, events);
+                for _ in 0..frames {
+                    headless.step(app, 1.0 / 60.0, &[]);
+                }
+                headless.pixels()
+            };
+            let name = format!("sound-{width}-{}", if dark { "dark" } else { "light" });
+            let save = |pixels: Vec<u8>, moment: &str| {
+                let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/ui-previews");
+                let image = image::RgbaImage::from_raw(width, 800, pixels).expect("picture");
+                let player = image::imageops::crop_imm(&image, 0, 520, width, 280).to_image();
+                player
+                    .save(directory.join(format!("{name}-{moment}.png")))
+                    .expect("save UI preview");
+            };
+            save(step(&mut app, &[], 60), "still");
+            app.app.lock().now = Some(track(2));
+            save(step(&mut app, &[], 7), "turn");
+            let pill = step(&mut app, &[], 60);
+            drop(pill);
+            quality = am_core::SourceQuality::new(
+                am_core::Codec::Aac,
+                am_core::SampleKind::S16,
+                48_000,
+                am_core::ChannelLayout::Stereo,
+            );
+            quality.dolby = true;
+            quality.bitrate = Some(256_000);
+            app.app.lock().path.source = Some(quality);
+            step(&mut app, &[], 60);
+            let at = app.sound.place.center();
+            step(&mut app, &[Event::PointerMoved(at)], 2);
+            step(&mut app, &[Event::PointerDown], 1);
+            save(step(&mut app, &[Event::PointerUp], 60), "details");
+            assert!(app.turn.old.is_none(), "the passage has ended");
+        }
+        services.engine.shutdown();
+    }
+
     /// The immersive player in its moments and sizes. `AM_FRAME` may name a
     /// picture to stand in for the music video.
     #[tokio::test]
@@ -3100,6 +3231,8 @@ pub(crate) mod preview_tests {
             input,
             waker: Arc::new(Mutex::new(None)),
             video: Default::default(),
+            sound: Default::default(),
+            turn: Default::default(),
             pending_artwork: Arc::new(Mutex::new(Vec::new())),
             lyrics_view: Default::default(),
             glow: Default::default(),
@@ -3308,6 +3441,43 @@ pub(crate) mod preview_tests {
         services.engine.shutdown();
     }
 
+    /// Ctrl+V asks for the copied picture, unless a field takes copied words.
+    #[tokio::test]
+    #[ignore = "requires a GPU"]
+    async fn paste_takes_a_picture_where_a_cover_is_chosen() {
+        use rust_glass::input::{Event, Key, Modifiers};
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        let (input, mut sent) = tokio::sync::mpsc::unbounded_channel();
+        app.input = input;
+        let mut headless = Headless::new(1280, 900, 1.0).expect("GPU headless renderer");
+        app.setup(&mut headless.ctx);
+        let command = Event::Modifiers(Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        });
+        for (screen, wanted) in [(Screen::NewPlaylist, true), (Screen::Home, false)] {
+            app.app.lock().screen = screen;
+            headless.step(&mut app, 1.0 / 60.0, &[]);
+            while sent.try_recv().is_ok() {}
+            let paste = [command.clone(), Event::Key(Key::Char('v'))];
+            headless.step(&mut app, 1.0 / 60.0, &paste);
+            let mut asked = 0;
+            while let Ok(message) = sent.try_recv() {
+                if matches!(message, Message::PlaylistCover(CoverMessage::Paste)) {
+                    asked += 1;
+                }
+            }
+            assert_eq!(asked, usize::from(wanted));
+        }
+        app.app.lock().screen = Screen::NewPlaylist;
+        app.text_editing = true;
+        app.paste_cover(&app.app.lock(), true);
+        assert!(sent.try_recv().is_err(), "the words go to the field");
+        services.engine.shutdown();
+    }
+
     /// Settings, account and the page that creates a playlist.
     #[tokio::test]
     #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
@@ -3379,6 +3549,13 @@ pub(crate) mod preview_tests {
             state.played = (0..8).map(track).collect();
         }
         render(&mut app, 1280, 900, "new-playlist-empty");
+        {
+            let mut state = app.app.lock();
+            let _ = state.dispatch(Message::NewPlaylist(Change::Toggle(Box::new(track(1)))));
+            state.new_playlist.cover = "preview".into();
+        }
+        render(&mut app, 1280, 900, "new-playlist-cover");
+        app.app.lock().new_playlist = Default::default();
         {
             let mut state = app.app.lock();
             for change in [

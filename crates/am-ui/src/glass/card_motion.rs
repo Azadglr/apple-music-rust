@@ -130,6 +130,13 @@ impl GlassApp {
 }
 
 impl CardMotion {
+    /// The frames shown are gone; the films go on with the next one.
+    pub(super) fn forget_images(&mut self) {
+        for cover in self.covers.values_mut() {
+            cover.image = None;
+        }
+    }
+
     /// Stands in for a film: `image` is its current frame.
     #[cfg(test)]
     pub(super) fn show_frame(&mut self, key: &str, image: ImageId) {

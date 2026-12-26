@@ -177,13 +177,12 @@ pub(crate) async fn ensure_enabled(
         response = account::perform_dialog_goto(&connection.http, &goto_url, &goto_headers).await?;
     }
     CloudAccountInfo::from_response(&response)
-        .map(|info| {
+        .inspect(|info| {
             tracing::info!(
                 cuid_len = info.cuid.len(),
                 troveid_present = info.troveid.is_some(),
                 "cloud-info ottenuto dall'enable"
             );
-            info
         })
         .ok_or_else(|| {
             let preview = plist_preview(&response);
@@ -635,7 +634,7 @@ pub async fn flow_probe(
 ",
                 );
                 report.push_str(&dump_plist(&value, 2000));
-                report.push_str("\n");
+                report.push('\n');
             }
             Err(e) => report.push_str(&format!("accepting-requests: errore {e}\n")),
         }

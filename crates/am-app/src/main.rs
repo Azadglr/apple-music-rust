@@ -281,15 +281,22 @@ fn main() -> Result<()> {
         .unwrap_or_default();
     config.apple_music.storefront = Some(storefront.0.clone());
 
+    // The window plays through the system, beside the other sounds. Who had it take
+    // the device for itself chose that device by a key only that way knows.
+    if std::mem::take(&mut config.audio.output_mode) == OutputMode::Exclusive {
+        let taken = am_output::enumerate_for(am_output::OpenMode::Exclusive).unwrap_or_default();
+        let chosen = config.audio.device.take();
+        config.audio.device = chosen.map(|key| {
+            let device = taken.iter().find(|device| device.key == key);
+            device.map_or(key, |device| device.name.clone())
+        });
+    }
+
     // Restore the saved session, refreshing the token if it is close to expiry.
     // Drop a device key that the current backend no longer knows (shared and exclusive use
     // different key spaces).
     if let Some(key) = config.audio.device.clone() {
-        let mode = if config.audio.output_mode == OutputMode::Exclusive {
-            am_output::OpenMode::Exclusive
-        } else {
-            am_output::OpenMode::Shared
-        };
+        let mode = am_output::OpenMode::Shared;
         // Accept the stored value whether it is the key of this mode or the name of the
         // device (the two modes use different key spaces, the name bridges them).
         let known = [
@@ -349,11 +356,7 @@ fn main() -> Result<()> {
     let key_source = build_key_source(&session_store)?;
 
     let engine_config = EngineConfig {
-        mode: if config.audio.output_mode == OutputMode::Exclusive {
-            am_output::OpenMode::Exclusive
-        } else {
-            am_output::OpenMode::Shared
-        },
+        mode: am_output::OpenMode::Shared,
         device: config.audio.device.clone(),
         buffer_frames: config.audio.buffer_frames,
         volume: config.audio.volume,

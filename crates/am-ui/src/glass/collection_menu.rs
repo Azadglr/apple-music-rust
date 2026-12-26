@@ -186,8 +186,21 @@ impl GlassApp {
                 close(ui);
             }
         });
-        // The destructive action stays last.
         let local = !album && local_playlist_row(id).is_some();
+        let editable = owned && app.playlists.iter().any(|p| p.id.0 == id && p.editable);
+        if (local || editable) && item(ui, tr("Cambia copertina…"), Icon::Camera) {
+            self.send(Message::PlaylistCover(crate::CoverMessage::Change(
+                id.to_string(),
+            )));
+            close(ui);
+        }
+        if (local || editable) && item(ui, tr("Incolla copertina"), Icon::Photo) {
+            self.send(Message::PlaylistCover(crate::CoverMessage::PasteTo(
+                id.to_string(),
+            )));
+            close(ui);
+        }
+        // The destructive action stays last.
         if (local || owned)
             && ui
                 .add(

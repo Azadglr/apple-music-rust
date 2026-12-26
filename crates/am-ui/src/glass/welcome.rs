@@ -120,6 +120,11 @@ impl Welcome {
         };
     }
 
+    /// The wallpaper is made again at the next frame that shows it.
+    pub(super) fn forget_images(&mut self) {
+        self.wallpaper = None;
+    }
+
     fn texts(&self) -> &'static Language {
         &LANGUAGES[self.language.min(LANGUAGES.len() - 1)]
     }

@@ -11,7 +11,7 @@ use am_core::{Artwork, Track};
 use am_db::Db;
 use rust_glass::icon::Icon;
 
-use crate::{App, Message, Screen, Task};
+use crate::{playlist_cover, App, Message, Screen, Task};
 
 pub(crate) const KIND: &str = "track";
 const PLAYLIST_PREFIX: &str = "db:";
@@ -34,6 +34,8 @@ pub struct NewPlaylist {
     pub name: String,
     pub description: String,
     pub only_here: bool,
+    /// The picture chosen for it; without one it shows those of its songs.
+    pub cover: String,
     /// What the list of songs to choose from is narrowed to.
     pub search: String,
     pub songs: Vec<Track>,
@@ -78,6 +80,8 @@ pub struct CreatedPlaylist {
     /// `None` when it stays here; else whether it has songs to send, or why it
     /// is not on the account.
     pub apple: Option<Result<bool, String>>,
+    /// Its id on the account and the picture to send there.
+    pub cover: Option<(String, String)>,
 }
 
 /// The playlist id used by the interface for a local playlist row.
@@ -125,6 +129,10 @@ pub(crate) async fn load(db: Db) -> Result<Box<Collections>, String> {
     let playlists = db.playlists().await.map_err(error)?;
     let mut covers = HashMap::new();
     for playlist in &playlists {
+        if let Some(cover) = playlist_cover::stored(&db, playlist.id).await {
+            covers.insert(playlist.id, cover);
+            continue;
+        }
         let ids: Vec<String> = playlist.items.iter().map(|item| item.1.clone()).collect();
         if let Some(cover) = resolve(&db, ids)
             .await?
@@ -330,12 +338,14 @@ impl App {
                     || (tr("Playlist").to_string(), None),
                     |p| (p.name, p.description),
                 );
+                let cover = playlist_cover::stored(&db, row).await;
                 Ok((
                     am_core::Playlist {
                         id: am_core::Id::new(local_playlist_id(row)),
                         name,
                         description,
-                        artwork: tracks.first().and_then(|t: &Track| t.artwork.clone()),
+                        artwork: cover
+                            .or_else(|| tracks.first().and_then(|t: &Track| t.artwork.clone())),
                         track_count: u32::try_from(tracks.len()).ok(),
                         curator: None,
                         modified: None,
@@ -538,6 +548,7 @@ impl App {
                     .filter(|song| !share || self.can_travel(&song.id.0))
                     .collect();
                 let description = form.description.trim().to_string();
+                let cover = form.cover;
                 let db = self.db();
                 let catalog = self.services.catalog.clone_refs();
                 return Task::perform(
@@ -548,6 +559,9 @@ impl App {
                             .create_playlist(&name, description)
                             .await
                             .map_err(error)?;
+                        // Written even when empty: the row may have belonged
+                        // to a deleted playlist that had one.
+                        playlist_cover::store(&db, row, &cover).await?;
                         for song in &songs {
                             remember(&db, song).await?;
                             db.append_playlist_item(row, KIND, &song.id.0)
@@ -559,6 +573,7 @@ impl App {
                                 row,
                                 name,
                                 apple: None,
+                                cover: None,
                             });
                         }
                         // The local playlist is safe: creating it on Apple's
@@ -580,18 +595,36 @@ impl App {
                                 tracing::warn!(%error, "non riesco a collegare la playlist al catalog");
                             }
                         }
+                        let cover = apple
+                            .as_ref()
+                            .ok()
+                            .filter(|_| !cover.is_empty())
+                            .map(|id| (id.clone(), cover));
                         let apple = Some(apple.map(|_| !songs.is_empty()));
-                        Ok(CreatedPlaylist { row, name, apple })
+                        Ok(CreatedPlaylist {
+                            row,
+                            name,
+                            apple,
+                            cover,
+                        })
                     },
                     Message::PlaylistCreated,
                 );
             }
-            Message::PlaylistCreated(Ok(CreatedPlaylist { row, name, apple })) => {
+            Message::PlaylistCreated(Ok(CreatedPlaylist {
+                row,
+                name,
+                apple,
+                cover,
+            })) => {
                 let mut tasks = vec![
                     Task::done(Message::LoadCollections),
                     Task::done(Message::OpenPlaylist(local_playlist_id(row))),
                     Task::done(Message::LoadPlaylists),
                 ];
+                if let Some((id, picture)) = cover {
+                    tasks.push(self.send_playlist_cover(id, name.clone(), picture, None));
+                }
                 match apple {
                     None => self.notify(Icon::Check, fill("Playlist «{0}» creata", &[&name])),
                     Some(Ok(has_songs)) => {

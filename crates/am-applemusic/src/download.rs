@@ -79,7 +79,7 @@ pub async fn download_track(
 fn plain_file_extension(url: &str) -> String {
     let extension = url::Url::parse(url).ok().and_then(|url| {
         url.path_segments()
-            .and_then(|segments| segments.last().map(str::to_string))
+            .and_then(|mut segments| segments.next_back().map(str::to_string))
             .and_then(|name| {
                 name.rsplit_once('.')
                     .map(|(_, extension)| extension.to_ascii_lowercase())

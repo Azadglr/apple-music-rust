@@ -301,6 +301,10 @@ impl GlassApp {
             let id = data.track.id.0.clone();
             self.send(Message::TrackMenu(TrackMenuMessage::ChoosePicture(id)));
         }
+        if form::link(ui, tr("Incolla dagli appunti")) {
+            let id = data.track.id.0.clone();
+            self.send(Message::TrackMenu(TrackMenuMessage::PastePicture(id)));
+        }
         let cloud = match &data.cloud {
             CloudState::Ready(tags) => Some(tags.as_ref()),
             _ => None,

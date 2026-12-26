@@ -119,6 +119,15 @@ pub fn regular(dark: bool) -> Material {
     }
 }
 
+/// `regular` for buttons and the other controls, in the color of the song.
+pub fn button(dark: bool) -> Material {
+    let glass = regular(dark);
+    Material {
+        tint: glass.tint.map(|tint| crate::song_tone::button(tint, dark)),
+        ..glass
+    }
+}
+
 pub fn raised(dark: bool) -> Material {
     Material {
         blur: 30.0,

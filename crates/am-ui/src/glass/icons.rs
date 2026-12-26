@@ -106,7 +106,7 @@ impl Icon {
     pub(super) fn draw(&self, ui: &mut Ui, center: Vec2, color: Color) {
         let density = ui.ctx.pixels_per_point.max(0.5);
         let wanted = (self.width * density).round().max(1.0) as u32;
-        let key = Id::new(("player-icon", self.name, wanted));
+        let key = crate::glyphs::image_key(("player-icon", self.name, wanted));
         let (image, height) = match ui.ctx.try_get::<(ImageId, u32)>(key) {
             Some(stored) => stored,
             None => {

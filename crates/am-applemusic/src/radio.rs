@@ -31,6 +31,7 @@ const RADIO_AAC: SourceQuality = SourceQuality {
     sample_rate: 44_100,
     channels: ChannelLayout::Stereo,
     bitrate: Some(256_000),
+    dolby: false,
 };
 /// Segments between the one played first and the newest one.
 const BEHIND: u64 = 3;

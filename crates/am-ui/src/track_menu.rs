@@ -227,7 +227,7 @@ pub(crate) fn parse_time(value: &str) -> Result<u64, ()> {
 mod optional_u32_string {
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub fn serialize<S>(value: &String, serializer: S) -> Result<S::Ok, S::Error>
+    pub fn serialize<S>(value: &str, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
@@ -321,6 +321,7 @@ pub enum TrackMenuMessage {
     AppleLyrics(String, String),
     /// Asks for a new cover for the song with this id.
     ChoosePicture(String),
+    PastePicture(String),
     DropPicture(String, std::path::PathBuf),
     PictureReady(String, Option<Result<String, String>>),
     SaveProperties {
@@ -501,6 +502,11 @@ impl App {
             }
             TrackMenuMessage::ChoosePicture(id) => {
                 return Task::perform(self.choose_picture(), |picture| {
+                    Message::TrackMenu(TrackMenuMessage::PictureReady(id, picture))
+                });
+            }
+            TrackMenuMessage::PastePicture(id) => {
+                return Task::perform(self.pasted_picture(), |picture| {
                     Message::TrackMenu(TrackMenuMessage::PictureReady(id, picture))
                 });
             }

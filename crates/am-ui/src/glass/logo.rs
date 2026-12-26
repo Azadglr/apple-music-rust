@@ -42,7 +42,7 @@ fn rasterize(path: &str, view: (f32, f32), size: f32) -> (u32, u32, Vec<u8>) {
 
 /// Draws the logo with its top left corner at `position`.
 pub(super) fn draw(ui: &mut Ui, position: Vec2, color: Color) {
-    let key = Id::new("sidebar-logo");
+    let key = crate::glyphs::image_key("sidebar-logo");
     let image = match ui.ctx.try_get::<ImageId>(key) {
         Some(image) => image,
         None => {
@@ -68,7 +68,7 @@ pub(super) fn draw(ui: &mut Ui, position: Vec2, color: Color) {
 
 /// Draws the apple `width` points wide, centered on `center`.
 pub(super) fn draw_apple(ui: &mut Ui, center: Vec2, width: f32, color: Color) {
-    let key = Id::new("apple-mark");
+    let key = crate::glyphs::image_key("apple-mark");
     let (image, height) = match ui.ctx.try_get::<(ImageId, f32)>(key) {
         Some(mark) => mark,
         None => {

@@ -67,6 +67,11 @@ pub(super) fn columns(ui: &mut Ui, key: &str, shares: &[f32], mut f: impl FnMut(
 
 /// The cover of the song, which opens the choice of another when clicked.
 pub(super) fn cover(ui: &mut Ui, area: Rect, image: Option<ImageId>, dark: bool) -> bool {
+    cover_of(ui, area, image.as_slice(), dark)
+}
+
+/// `cover` made of several pictures: four of them share the square.
+pub(super) fn cover_of(ui: &mut Ui, area: Rect, images: &[ImageId], dark: bool) -> bool {
     let id = ui.make_id("form-cover");
     let response = ui.interact(id, area, Sense::Click);
     ui.ctx.focusable(id);
@@ -80,14 +85,23 @@ pub(super) fn cover(ui: &mut Ui, area: Rect, image: Option<ImageId>, dark: bool)
     let hover = hover.clamp(0.0, 1.0);
     let corner = Corner::Radius(14.0);
     let center = area.center();
-    if image.is_some() {
+    if !images.is_empty() {
         ui.painter().shadow(
             area.translate(vec2(0.0, 6.0)),
             corner,
             14.0,
             Color::black(0.22),
         );
-        widgets::cover(ui, area, image, 14.0, dark);
+        if images.len() < 4 {
+            widgets::cover(ui, area, Some(images[0]), 14.0, dark);
+        } else {
+            let half = area.width() * 0.5;
+            for (index, image) in images.iter().take(4).enumerate() {
+                let at = vec2((index % 2) as f32 * half, (index / 2) as f32 * half);
+                let place = Rect::from_min_size(area.min + at, vec2(half - 1.0, half - 1.0));
+                widgets::cover(ui, place, Some(*image), 8.0, dark);
+            }
+        }
         ui.painter().fill(area, corner, Color::black(0.45 * hover));
         let light = Color::white(hover);
         ui.painter()
@@ -224,7 +238,7 @@ pub(super) fn stars(ui: &mut Ui, rating: &mut u8) {
         let id = ui.make_id(("form-star", star));
         let response = ui.interact(id, place, Sense::Click);
         ui.ctx.focusable(id);
-        ui.ctx.access_label(id, &fill("{0} stelle", &[&star]));
+        ui.ctx.access_label(id, fill("{0} stelle", &[&star]));
         if response.hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
         }

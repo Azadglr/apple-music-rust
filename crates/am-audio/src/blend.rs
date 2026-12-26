@@ -53,8 +53,11 @@ pub fn blend(request: BlendRequest) -> Result<Option<Blend>> {
         mut mix,
         mut score,
     } = request;
-    let format = current.quality();
     let quality = next.quality();
+    // The better of the two: the song that comes in goes on in this format.
+    let mut format = current.quality();
+    format.sample_kind = am_core::SampleKind::S24;
+    format.sample_rate = format.sample_rate.max(quality.sample_rate);
     let [old, new] = score.parts(&mix);
     let begin = |source: &mut dyn TrackSource, from: f64| {
         let from = (from - BEFORE).max(0.0);
@@ -64,6 +67,7 @@ pub fn blend(request: BlendRequest) -> Result<Option<Blend>> {
         Ok::<_, crate::EngineError>(from)
     };
     let first = begin(current.as_mut(), old.0)?;
+    let mut current = matched(current, format);
     let ending = listen(current.as_mut(), old.1 - first + 1.0)?;
     let second = begin(next.as_mut(), new.0)?;
     let mut next = matched(next, format);

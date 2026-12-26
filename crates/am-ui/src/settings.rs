@@ -3,11 +3,13 @@
 
 use crate::lang::{fill, tr};
 use std::path::PathBuf;
+use std::time::Duration;
 
+use am_audio::Transport;
 use am_core::Track;
 
 use crate::collections::{resolve, KIND};
-use crate::{artwork_disk, App, Message, Screen, Task};
+use crate::{artwork_disk, App, Message, Screen, SourceSlot, Task};
 
 /// Songs shown among the most played.
 const MOST_PLAYED: u32 = 5;
@@ -26,11 +28,85 @@ pub struct Listening {
 }
 
 impl App {
+    /// Opens the song of now again, to go on with it in another format. What
+    /// is on this computer stays in the one it has.
+    fn reopen_in(&mut self, format: am_core::AudioFormat) -> Task<Message> {
+        self.forget_transition();
+        let Some(id) = self.now.as_ref().map(|track| track.id.0.clone()) else {
+            return Task::none();
+        };
+        let here = am_catalog::is_local(&id) || self.is_downloaded(&id) || self.on_radio();
+        if here || !matches!(self.transport, Transport::Playing | Transport::Paused) {
+            return Task::none();
+        }
+        let Some(apple) = self.services.apple.read().clone() else {
+            return Task::none();
+        };
+        let keys = self.services.key_source.clone();
+        let cache = self.services.ram_cache.clone();
+        Task::perform(
+            async move {
+                let opened = am_applemusic::AppleTrackSource::open(
+                    &apple,
+                    &id,
+                    keys,
+                    None,
+                    format,
+                    None,
+                    Some(cache),
+                );
+                let source = SourceSlot::new();
+                let error = match opened.await {
+                    Ok(opened) => {
+                        source.put(Box::new(opened));
+                        None
+                    }
+                    Err(error) => Some(error.to_string()),
+                };
+                Message::FormatOpened {
+                    id,
+                    format,
+                    source,
+                    error,
+                }
+            },
+            |message| message,
+        )
+    }
+
+    pub(crate) fn format_opened(
+        &mut self,
+        id: &str,
+        format: am_core::AudioFormat,
+        source: &SourceSlot,
+        error: Option<String>,
+    ) {
+        if let Some(error) = error {
+            // The song goes on as it was; the next one will be in the new format.
+            tracing::warn!(%error, "the song was not opened in another format");
+            return;
+        }
+        let still = self.now.as_ref().is_some_and(|now| now.id.0 == id)
+            && self.config().apple_music.format == format
+            && matches!(self.transport, Transport::Playing | Transport::Paused);
+        if let Some(source) = source.take().filter(|_| still) {
+            let position = Duration::from_millis(self.position_ms);
+            self.services
+                .engine
+                .resume(source, position, self.transport);
+        }
+    }
+
     pub(crate) fn update_settings(&mut self, message: Message) -> Task<Message> {
         match message {
             // Taken by the next song: the one playing is not interrupted.
             Message::SetFormat(format) => {
-                self.services.config.lock().apple_music.format = format;
+                let before =
+                    std::mem::replace(&mut self.services.config.lock().apple_music.format, format);
+                if before == format {
+                    return Task::none();
+                }
+                return self.reopen_in(format);
             }
             Message::SetTransition(transition) => {
                 self.services.config.lock().audio.transition = transition;

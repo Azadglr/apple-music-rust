@@ -5,8 +5,8 @@ use rust_glass::prelude::*;
 
 use super::{form, GlassApp};
 use crate::collections::NewPlaylistMessage as Change;
-use crate::theme::{colors, spacing};
-use crate::{widgets, App, Message};
+use crate::theme::spacing;
+use crate::{widgets, App, CoverMessage, Message};
 
 const COVER: f32 = 216.0;
 /// Width from which the cover stands beside the fields.
@@ -42,37 +42,30 @@ impl GlassApp {
         });
     }
 
-    /// The covers of the songs chosen so far, as the playlist will look.
+    /// The picture of the playlist: the chosen one, or the covers of its songs.
     fn new_cover(&mut self, ui: &mut Ui, app: &App) {
         let area = ui.allocate(vec2(COVER, COVER));
-        let corner = Corner::Radius(14.0);
-        let ink = colors::label(app.dark);
+        let chosen = crate::track_edits::chosen_artwork(&app.new_playlist.cover);
         let mut covers: Vec<ImageId> = Vec::new();
-        for song in &app.new_playlist.songs {
-            if let Some(image) = self.artwork(song.artwork.as_ref()) {
-                if !covers.contains(&image) {
-                    covers.push(image);
+        if chosen.is_some() {
+            covers.extend(self.large_artwork(chosen.as_ref()));
+        } else {
+            for song in &app.new_playlist.songs {
+                if let Some(image) = self.artwork(song.artwork.as_ref()) {
+                    if !covers.contains(&image) {
+                        covers.push(image);
+                    }
                 }
             }
         }
-        if covers.is_empty() {
-            ui.painter().fill(area, corner, ink.alpha(0.07));
-            let soft = colors::secondary(app.dark);
-            ui.painter().icon(area.center(), 64.0, Icon::Music, soft);
-            return;
+        if form::cover_of(ui, area, &covers, app.dark) {
+            self.send(Message::PlaylistCover(CoverMessage::Browse));
         }
-        let shadow = area.translate(vec2(0.0, 6.0));
-        ui.painter()
-            .shadow(shadow, corner, 14.0, Color::black(0.22));
-        if covers.len() < 4 {
-            widgets::cover(ui, area, Some(covers[0]), 14.0, app.dark);
-            return;
+        if form::link(ui, tr("Incolla dagli appunti")) {
+            self.send(Message::PlaylistCover(CoverMessage::Paste));
         }
-        let half = COVER * 0.5;
-        for (index, image) in covers.iter().take(4).enumerate() {
-            let at = vec2((index % 2) as f32 * half, (index / 2) as f32 * half);
-            let place = Rect::from_min_size(area.min + at, vec2(half - 1.0, half - 1.0));
-            widgets::cover(ui, place, Some(*image), 8.0, app.dark);
+        if chosen.is_some() && form::link(ui, tr("Togli copertina")) {
+            self.send(Message::PlaylistCover(CoverMessage::Remove));
         }
     }
 

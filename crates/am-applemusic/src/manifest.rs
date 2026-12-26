@@ -121,6 +121,7 @@ pub fn quality_from_group(group_id: &str) -> Option<SourceQuality> {
         let bitrate: u32 = caps[2].parse().ok()?;
         let mut q = SourceQuality::new(Codec::Aac, SampleKind::S16, 48_000, channels);
         q.bitrate = Some(bitrate * 1000);
+        q.dolby = caps.get(4).is_some();
         return Some(q);
     }
     None

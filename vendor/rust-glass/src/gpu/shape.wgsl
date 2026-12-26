@@ -12,7 +12,7 @@ struct Shape {
     kind: u32,
     mask: u32,
     power: f32,
-    pad: f32,
+    corners: u32,
     tilt: vec4f,        // axis x, horizon y, depth, squeeze (0: flat)
 };
 
@@ -47,7 +47,7 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
         let r = s.stroke + 1.0;
         lo = min(s.rect.xy, s.rect.zw) - r;
         hi = max(s.rect.xy, s.rect.zw) + r;
-    } else if (s.kind == RRECT || s.kind == ARC) {
+    } else if (s.kind == RRECT || s.kind == ARC || (s.kind == GLYPH && s.soft > 0.0)) {
         let e = s.soft * 2.5 + 1.0;
         lo -= e;
         hi += e;
@@ -55,6 +55,12 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
     var o: VOut;
     o.p = mix(lo, hi, c);
     o.t = mix(s.uv.xy, s.uv.zw, c);
+    if (s.kind == GLYPH) {
+        // A blurred glyph covers more than its cell; the texture coordinates
+        // follow the position past the edges of the cell.
+        let size = max(s.rect.zw - s.rect.xy, vec2f(1e-3));
+        o.t = s.uv.xy + (o.p - s.rect.xy) / size * (s.uv.zw - s.uv.xy);
+    }
     o.pos = to_ndc(o.p);
     if (s.tilt.w > 0.0) {
         // Turned around a vertical axis. The fragment shader goes on in flat
@@ -66,6 +72,30 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VOut 
     }
     o.i = ii;
     return o;
+}
+
+// Coverage of a glyph blurred by a gaussian of `soft` pixels: 7 by 7 taps
+// two thirds of a sigma apart, read only inside the glyph's own cell of the
+// atlas so neighbours never bleed in.
+fn blurred_glyph(s: Shape, t: vec2f) -> f32 {
+    let size = max(s.rect.zw - s.rect.xy, vec2f(1e-3));
+    let per_px = (s.uv.zw - s.uv.xy) / size;
+    let step = s.soft * 0.67;
+    var sum = 0.0;
+    var total = 0.0;
+    for (var j = -3; j <= 3; j++) {
+        for (var i = -3; i <= 3; i++) {
+            let o = vec2f(f32(i), f32(j)) * step;
+            let w = exp(-dot(o, o) / (2.0 * s.soft * s.soft));
+            let q = t + o * per_px;
+            let inside = all(q >= s.uv.xy) && all(q <= s.uv.zw);
+            if (inside) {
+                sum += w * textureSampleLevel(glyphs, samp, q, 0.0).r;
+            }
+            total += w;
+        }
+    }
+    return sum / total;
 }
 
 @fragment
@@ -85,7 +115,9 @@ fn fs(in: VOut) -> @location(0) vec4f {
         return t * clip_coverage(s.clip, p) * mask_coverage(s.mask, p);
     }
     if (s.kind == GLYPH) {
-        if (s.tilt.w > 0.0) {
+        if (s.soft > 0.0) {
+            cov = blurred_glyph(s, in.t);
+        } else if (s.tilt.w > 0.0) {
             // The average over the pixel, since the letters are drawn smaller
             // than they were rasterized.
             cov = 0.0;
@@ -131,7 +163,7 @@ fn fs(in: VOut) -> @location(0) vec4f {
         }
         color = mix(s.color, s.color2, at);
     } else {
-        let d = sd_squircle(p - center, half, s.radius, s.power).x;
+        let d = sd_squircle(p - center, half, s.radius, s.power, s.corners).x;
         if (s.stroke > 0.0) {
             cov = edge_aa(abs(d + s.stroke * 0.5) - s.stroke * 0.5);
         } else if (s.soft > 0.0) {

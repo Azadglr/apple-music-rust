@@ -14,10 +14,15 @@ use am_core::SampleKind;
 /// Taps per side of the kernel.
 const HALF: usize = 24;
 const TAPS: usize = HALF * 2;
+/// Fractional positions the kernel is worked out for. Between two of them it is
+/// interpolated, with an error below that of 16 bit samples.
+const PHASES: usize = 1024;
 
 /// Streaming resampler over interleaved `f32` samples.
 pub struct Resampler {
     ratio: f64,
+    /// The kernel at each fractional position, one after the other.
+    kernel: Vec<[f32; TAPS]>,
     channels: usize,
     /// Interleaved history, in source frames.
     history: Vec<f32>,
@@ -34,8 +39,10 @@ const INPUT_LOOKAHEAD: usize = HALF * 2 + 16;
 impl Resampler {
     pub fn new(src_rate: u32, dst_rate: u32, channels: u8) -> Self {
         let channels = usize::from(channels.max(1));
+        let ratio = f64::from(src_rate) / f64::from(dst_rate.max(1));
         Self {
-            ratio: f64::from(src_rate) / f64::from(dst_rate.max(1)),
+            ratio,
+            kernel: kernel(ratio),
             channels,
             // Reserve enough for the kernel context and ordinary device callbacks so
             // the realtime callback does not grow this Vec during playback.
@@ -93,37 +100,19 @@ impl Resampler {
             if base + HALF + 1 > available {
                 break;
             }
-            let frac = (self.position - base as f64) as f32;
-            // Cutoff is relative to the source Nyquist: full band when upsampling, and
-            // src/dst when downsampling so the extra band is filtered instead of aliased.
-            let scale = (1.0 / self.ratio as f32).min(1.0);
+            let phase = (self.position - base as f64) * PHASES as f64;
+            let row = (phase as usize).min(PHASES - 1);
+            let part = (phase - row as f64) as f32;
+            let (low, high) = (&self.kernel[row], &self.kernel[row + 1]);
+            let start = (base + 1 - HALF) * self.channels;
+            let around = &self.history[start..start + TAPS * self.channels];
 
             for channel in 0..self.channels {
-                let mut acc = 0f32;
-                let mut weight_sum = 0f32;
-                for tap in 0..TAPS {
-                    let index = base + tap - (HALF - 1);
-                    // Distance of this tap from the fractional read point.
-                    let offset = tap as f32 - (HALF as f32 - 1.0) - frac;
-                    let z = offset * scale;
-                    let sinc = if z.abs() < 1e-6 {
-                        1.0
-                    } else {
-                        (std::f32::consts::PI * z).sin() / (std::f32::consts::PI * z)
-                    };
-                    let t = tap as f32 / (TAPS - 1) as f32;
-                    let window = 0.42 - 0.5 * (2.0 * std::f32::consts::PI * t).cos()
-                        + 0.08 * (4.0 * std::f32::consts::PI * t).cos();
-                    let w = sinc * window;
-                    let sample = self.history[index * self.channels + channel];
-                    acc += sample * w;
-                    weight_sum += w;
-                }
-                let value = if weight_sum.abs() > 1e-6 {
-                    acc / weight_sum
-                } else {
-                    0.0
-                };
+                let samples = around[channel..].iter().step_by(self.channels);
+                let value = samples
+                    .zip(low.iter().zip(high))
+                    .map(|(sample, (low, high))| sample * (low + (high - low) * part))
+                    .sum::<f32>();
                 let (encoded, _) = am_output::fmt::encode_f32(value, kind);
                 let at = (produced * self.channels + channel) * width;
                 out[at..at + width].copy_from_slice(&encoded[..width]);
@@ -143,6 +132,32 @@ impl Resampler {
         }
         produced
     }
+}
+
+/// The weights of the samples around each fractional position, which add up to
+/// one.
+fn kernel(ratio: f64) -> Vec<[f32; TAPS]> {
+    use std::f64::consts::PI;
+    // Cutoff is relative to the source Nyquist: full band when upsampling, and
+    // src/dst when downsampling so the extra band is filtered instead of aliased.
+    let scale = (1.0 / ratio).min(1.0);
+    let weights = |phase: usize| {
+        let frac = phase as f64 / PHASES as f64;
+        let row: [f64; TAPS] = std::array::from_fn(|tap| {
+            // Distance of this tap from the fractional read point.
+            let z = (tap as f64 - (HALF as f64 - 1.0) - frac) * scale;
+            let sinc = if z.abs() < 1e-9 {
+                1.0
+            } else {
+                (PI * z).sin() / (PI * z)
+            };
+            let t = tap as f64 / (TAPS - 1) as f64;
+            sinc * (0.42 - 0.5 * (2.0 * PI * t).cos() + 0.08 * (4.0 * PI * t).cos())
+        });
+        let sum: f64 = row.iter().sum();
+        row.map(|weight| (weight / sum) as f32)
+    };
+    (0..=PHASES).map(weights).collect()
 }
 
 /// Frames that can be discarded while keeping `HALF` frames of context.

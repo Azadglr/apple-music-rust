@@ -5860,18 +5860,6 @@ ru Воспроизведение
 pt Reprodução
 ko 재생
 
-{0} Se una canzone non ce l'ha, suona nel migliore disponibile. Vale dalla prossima canzone e per i nuovi download.
-en {0} If a song doesn’t have it, the best available plays. It applies from the next song and to new downloads.
-zh-Hans {0}如果歌曲没有此格式，则播放可用的最佳格式。从下一首歌曲和新下载项起生效。
-zh-Hant {0}如果歌曲沒有此格式，則播放可用的最佳格式。從下一首歌曲和新下載項目起生效。
-ja {0}この形式がない曲は、利用できる最良の形式で再生します。次の曲と新しいダウンロードから適用されます。
-es {0} Si una canción no lo tiene, suena en el mejor disponible. Se aplica desde la próxima canción y a las nuevas descargas.
-fr {0} Si un morceau ne l’a pas, le meilleur format disponible est lu. S’applique dès le prochain morceau et aux nouveaux téléchargements.
-de {0} Hat ein Titel es nicht, wird das beste verfügbare gespielt. Gilt ab dem nächsten Titel und für neue Downloads.
-ru {0} Если у песни его нет, играет лучший доступный. Действует со следующей песни и для новых загрузок.
-pt {0} Se uma música não tiver, toca o melhor disponível. Vale a partir da próxima música e para novos downloads.
-ko {0} 노래에 이 포맷이 없으면 가장 좋은 포맷으로 재생합니다. 다음 노래와 새 다운로드부터 적용됩니다.
-
 Formato delle canzoni
 en Song Format
 zh-Hans 歌曲格式
@@ -6051,42 +6039,6 @@ de Systemstandard
 ru По умолчанию
 pt Padrão do sistema
 ko 시스템 기본값
-
-L'app usa la scheda audio da sola. Con il volume al 100% il suono arriva intatto.
-en The app uses the sound card alone. With the volume at 100% the sound arrives intact.
-zh-Hans App 独占声卡。音量为 100% 时，声音完整输出。
-zh-Hant App 獨佔音效卡。音量為 100% 時，聲音完整輸出。
-ja アプリがサウンドカードを占有します。音量100%で音がそのまま届きます。
-es La app usa la tarjeta de sonido en exclusiva. Con el volumen al 100 % el sonido llega intacto.
-fr L’app utilise seule la carte son. Avec le volume à 100 %, le son arrive intact.
-de Die App nutzt die Soundkarte allein. Bei 100 % Lautstärke kommt der Ton unverändert an.
-ru Приложение занимает звуковую карту. При громкости 100% звук не изменяется.
-pt O app usa a placa de som sozinho. Com o volume em 100%, o som chega intacto.
-ko 앱이 사운드 카드를 단독으로 사용합니다. 음량이 100%이면 소리가 그대로 전달됩니다.
-
-L'app usa la scheda audio da sola, senza il mixer di Windows. Le altre app restano mute.
-en The app uses the sound card alone, without the Windows mixer. The other apps stay silent.
-zh-Hans App 独占声卡，不经过 Windows 混音器。其他 App 将静音。
-zh-Hant App 獨佔音效卡，不經過 Windows 混音器。其他 App 將靜音。
-ja Windowsのミキサーを通さず、アプリがサウンドカードを占有します。ほかのアプリは無音になります。
-es La app usa la tarjeta de sonido en exclusiva, sin el mezclador de Windows. Las demás apps quedan en silencio.
-fr L’app utilise seule la carte son, sans le mélangeur de Windows. Les autres apps restent muettes.
-de Die App nutzt die Soundkarte allein, ohne den Windows-Mixer. Andere Apps bleiben stumm.
-ru Приложение занимает звуковую карту без микшера Windows. Другие приложения молчат.
-pt O app usa a placa de som sozinho, sem o mixer do Windows. Os outros apps ficam mudos.
-ko Windows 믹서 없이 앱이 사운드 카드를 단독으로 사용합니다. 다른 앱은 소리가 나지 않습니다.
-
-Modalità esclusiva
-en Exclusive Mode
-zh-Hans 独占模式
-zh-Hant 獨佔模式
-ja 排他モード
-es Modo exclusivo
-fr Mode exclusif
-de Exklusiver Modus
-ru Монопольный режим
-pt Modo exclusivo
-ko 단독 모드
 
 Quanto cambia con la rotellina e con i tasti + e −.
 en How much it changes with the wheel and with the + and − keys.
@@ -6796,30 +6748,6 @@ ru Эта ссылка не ведёт ни к чему в Apple Music.
 pt Este link não leva a nada do Apple Music.
 ko 이 링크는 Apple Music의 항목으로 연결되지 않습니다.
 
-Cerco il video…
-en Looking for the video…
-zh-Hans 正在查找视频…
-zh-Hant 正在尋找影片…
-ja ビデオを検索中…
-es Buscando el vídeo…
-fr Recherche du clip…
-de Video wird gesucht …
-ru Поиск клипа…
-pt Procurando o vídeo…
-ko 비디오를 찾는 중…
-
-Questa canzone non ha un video.
-en This song has no video.
-zh-Hans 这首歌没有视频。
-zh-Hant 這首歌沒有影片。
-ja この曲にはビデオがありません。
-es Esta canción no tiene vídeo.
-fr Ce morceau n’a pas de clip.
-de Zu diesem Titel gibt es kein Video.
-ru У этой песни нет клипа.
-pt Esta música não tem vídeo.
-ko 이 노래에는 비디오가 없습니다.
-
 Per vedere i video serve WebView2 di Microsoft, che manca su questo PC.
 en Videos need Microsoft WebView2, which is missing on this PC.
 zh-Hans 观看视频需要 Microsoft WebView2，但此电脑上没有安装。
@@ -7131,3 +7059,159 @@ de Etwa 30 Sekunden: beide Titel laufen länger zusammen.
 ru Около 30 секунд: две песни дольше звучат вместе.
 pt Cerca de 30 segundos: as duas músicas ficam juntas por mais tempo.
 ko 약 30초: 두 곡이 더 오래 함께 재생됩니다.
+
+Copertina di «{0}» su tutti i dispositivi
+en Cover of “{0}” on all your devices
+zh-Hans “{0}”的封面已在所有设备上显示
+zh-Hant 「{0}」的封面已在所有裝置上顯示
+ja 「{0}」のカバーをすべてのデバイスに反映しました
+es Portada de «{0}» en todos tus dispositivos
+fr Pochette de « {0} » sur tous vos appareils
+de Cover von „{0}“ auf allen Geräten
+ru Обложка «{0}» на всех устройствах
+pt Capa de “{0}” em todos os dispositivos
+ko ‘{0}’의 커버가 모든 기기에 표시됩니다
+
+La copertina di «{0}» non è arrivata su Apple Music: {1}
+en The cover of “{0}” did not reach Apple Music: {1}
+zh-Hans “{0}”的封面未能上传到 Apple Music：{1}
+zh-Hant 「{0}」的封面未能上傳到 Apple Music：{1}
+ja 「{0}」のカバーを Apple Music に送れませんでした: {1}
+es La portada de «{0}» no ha llegado a Apple Music: {1}
+fr La pochette de « {0} » n’est pas arrivée sur Apple Music : {1}
+de Das Cover von „{0}“ ist nicht bei Apple Music angekommen: {1}
+ru Обложка «{0}» не дошла до Apple Music: {1}
+pt A capa de “{0}” não chegou ao Apple Music: {1}
+ko ‘{0}’의 커버를 Apple Music에 보내지 못했습니다: {1}
+
+Togli copertina
+en Remove cover
+zh-Hans 移除封面
+zh-Hant 移除封面
+ja カバーを外す
+es Quitar portada
+fr Retirer la pochette
+de Cover entfernen
+ru Убрать обложку
+pt Remover capa
+ko 커버 제거
+
+Cambia copertina…
+en Change cover…
+zh-Hans 更换封面…
+zh-Hant 更換封面…
+ja カバーを変更…
+es Cambiar portada…
+fr Changer la pochette…
+de Cover ändern …
+ru Сменить обложку…
+pt Alterar capa…
+ko 커버 변경…
+
+Negli appunti non c'è un'immagine: copiane una e riprova
+en There is no picture on the clipboard: copy one and try again
+zh-Hans 剪贴板中没有图片：请先复制一张再试
+zh-Hant 剪貼簿中沒有圖片：請先複製一張再試
+ja クリップボードに画像がありません。コピーしてからもう一度お試しください
+es No hay ninguna imagen en el portapapeles: copia una e inténtalo de nuevo
+fr Il n’y a pas d’image dans le presse-papiers : copiez-en une et réessayez
+de In der Zwischenablage ist kein Bild: Kopiere eins und versuche es erneut
+ru В буфере обмена нет изображения: скопируйте его и попробуйте ещё раз
+pt Não há imagem na área de transferência: copie uma e tente novamente
+ko 클립보드에 이미지가 없습니다. 이미지를 복사한 후 다시 시도하세요
+
+Incolla dagli appunti
+en Paste from clipboard
+zh-Hans 从剪贴板粘贴
+zh-Hant 從剪貼簿貼上
+ja クリップボードから貼り付け
+es Pegar del portapapeles
+fr Coller depuis le presse-papiers
+de Aus Zwischenablage einfügen
+ru Вставить из буфера обмена
+pt Colar da área de transferência
+ko 클립보드에서 붙여넣기
+
+Incolla copertina
+en Paste cover
+zh-Hans 粘贴封面
+zh-Hant 貼上封面
+ja カバーを貼り付け
+es Pegar portada
+fr Coller la pochette
+de Cover einfügen
+ru Вставить обложку
+pt Colar capa
+ko 커버 붙여넣기
+
+{0} Se una canzone non ce l'ha, suona nel migliore disponibile. Vale subito; le canzoni già scaricate restano nel loro formato.
+en {0} If a song doesn't have it, it plays in the best one available. It applies right away; songs already downloaded keep their format.
+zh-Hans {0}如果歌曲没有该格式，将以可用的最佳格式播放。立即生效；已下载的歌曲保持原有格式。
+zh-Hant {0}如果歌曲沒有該格式，將以可用的最佳格式播放。立即生效；已下載的歌曲會維持原有格式。
+ja {0}曲にその形式がない場合は、利用できる最良の形式で再生します。すぐに反映され、ダウンロード済みの曲は元の形式のままです。
+es {0} Si una canción no lo tiene, suena en el mejor disponible. Se aplica al momento; las canciones ya descargadas conservan su formato.
+fr {0} Si un morceau ne l'a pas, il est lu dans le meilleur disponible. S'applique tout de suite ; les morceaux déjà téléchargés gardent leur format.
+de {0} Hat ein Titel es nicht, wird er im besten verfügbaren abgespielt. Gilt sofort; bereits geladene Titel behalten ihr Format.
+ru {0} Если у песни его нет, она звучит в лучшем из доступных. Действует сразу; уже загруженные песни остаются в своём формате.
+pt {0} Se uma música não o tiver, toca no melhor disponível. Vale imediatamente; as músicas já baixadas mantêm seu formato.
+ko {0} 노래에 이 형식이 없으면 사용 가능한 최상의 형식으로 재생됩니다. 바로 적용되며, 이미 다운로드한 노래는 기존 형식을 유지합니다.
+
+Uscita a {0} kHz
+en Output at {0} kHz
+zh-Hans 输出 {0} kHz
+zh-Hant 輸出 {0} kHz
+ja 出力 {0} kHz
+es Salida a {0} kHz
+fr Sortie à {0} kHz
+de Ausgabe mit {0} kHz
+ru Вывод {0} кГц
+pt Saída a {0} kHz
+ko 출력 {0} kHz
+
+Windows abbassa il suono: per sentirlo intero alza la frequenza del dispositivo nelle sue impostazioni audio.
+en Windows lowers the sound: to hear all of it, raise the device's sample rate in its sound settings.
+zh-Hans Windows 降低了音质：要完整聆听，请在其声音设置中提高设备的采样率。
+zh-Hant Windows 降低了音質：若要完整聆聽，請在其音效設定中提高裝置的取樣率。
+ja Windowsが音質を下げています。そのまま聴くには、サウンド設定でデバイスのサンプルレートを上げてください。
+es Windows reduce el sonido: para oírlo entero, sube la frecuencia del dispositivo en su configuración de sonido.
+fr Windows réduit le son : pour l'entendre en entier, augmentez la fréquence de l'appareil dans ses réglages audio.
+de Windows verringert den Klang: Um alles zu hören, erhöhe die Abtastrate des Geräts in den Soundeinstellungen.
+ru Windows понижает качество звука: чтобы слышать его целиком, повысьте частоту устройства в настройках звука.
+pt O Windows reduz o som: para ouvi-lo por inteiro, aumente a frequência do dispositivo nas configurações de som.
+ko Windows가 음질을 낮추고 있습니다. 그대로 들으려면 소리 설정에서 기기의 샘플 속도를 높이세요.
+
+È scaricata in questo formato.
+en It was downloaded in this format.
+zh-Hans 已以此格式下载。
+zh-Hant 已以此格式下載。
+ja この形式でダウンロードされています。
+es Está descargada en este formato.
+fr Ce morceau est téléchargé dans ce format.
+de Der Titel wurde in diesem Format geladen.
+ru Песня загружена в этом формате.
+pt Foi baixada neste formato.
+ko 이 형식으로 다운로드되었습니다.
+
+Questa canzone non c'è nel formato che hai scelto: ascolti il migliore che ha.
+en This song isn't available in the format you chose: you're hearing the best one it has.
+zh-Hans 这首歌没有你选择的格式：正在播放它的最佳格式。
+zh-Hant 這首歌沒有你選擇的格式：正在播放它的最佳格式。
+ja この曲には選んだ形式がないため、最良の形式で再生しています。
+es Esta canción no está en el formato que elegiste: escuchas el mejor que tiene.
+fr Ce morceau n'existe pas dans le format choisi : vous écoutez le meilleur qu'il a.
+de Diesen Titel gibt es nicht im gewählten Format: Du hörst das beste vorhandene.
+ru Этой песни нет в выбранном формате: звучит лучший из имеющихся.
+pt Esta música não existe no formato escolhido: você ouve o melhor que ela tem.
+ko 이 노래는 선택한 형식을 지원하지 않아 가장 좋은 형식으로 재생 중입니다.
+
+Cambia formato
+en Change format
+zh-Hans 更改格式
+zh-Hant 更改格式
+ja 形式を変更
+es Cambiar formato
+fr Changer de format
+de Format ändern
+ru Изменить формат
+pt Mudar formato
+ko 형식 변경

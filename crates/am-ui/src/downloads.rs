@@ -569,6 +569,7 @@ fn send_playlist_progress(
 /// Fetches the complete playlist through `Catalog::apple_playlist`, then uses
 /// one `download_with_progress` call per track. No detail-page prefix is used,
 /// and no second playlist task can overlap this sequential loop.
+#[allow(clippy::too_many_arguments)]
 async fn run_playlist_download(
     catalog: Catalog,
     manager: DownloadManager,

@@ -30,6 +30,7 @@ pub mod link_handler;
 mod links;
 mod local_editor;
 mod pictures;
+mod playlist_cover;
 mod playlist_edit;
 mod playlist_view;
 mod queue;
@@ -53,6 +54,7 @@ mod widgets;
 pub(crate) use collections::{
     local_playlist_id, Collections, CreatedPlaylist, NewPlaylist, NewPlaylistMessage,
 };
+pub(crate) use playlist_cover::CoverMessage;
 pub use settings::{Listening, Storage};
 
 pub use task::Task;
@@ -464,15 +466,7 @@ pub enum Message {
     /// The account's playlists and, alongside, the ids of the pinned ones
     /// in pin order, as saved on Apple's servers.
     /// `None` pins means that both pin readers failed; keep the old pins.
-    PlaylistsLoaded(
-        Result<
-            (
-                Vec<am_core::Playlist>,
-                Option<Vec<(String, Option<String>)>>,
-            ),
-            String,
-        >,
-    ),
+    PlaylistsLoaded(Result<(Vec<am_core::Playlist>, Option<Pins>), String>),
     SyncAccount,
     /// One step of the DAAP change listener has finished.
     DaapWatchStep {
@@ -627,7 +621,6 @@ pub enum Message {
         from: usize,
         to: usize,
     },
-    ToggleExclusive,
     SetAppearance(Appearance),
     LoadDevices,
     DevicesLoaded(Result<Vec<DeviceInfo>, String>),
@@ -643,6 +636,13 @@ pub enum Message {
     Engine(Event),
     ScrubberMoved(f32),
     SetFormat(am_core::AudioFormat),
+    /// The song of now, open in the format just chosen.
+    FormatOpened {
+        id: String,
+        format: am_core::AudioFormat,
+        source: SourceSlot,
+        error: Option<String>,
+    },
     /// Whether the queue of the last time is there again at the next start.
     ToggleResume,
     /// Asks the system for a folder of songs to add.
@@ -714,6 +714,7 @@ pub enum Message {
     OpenTrackAlbum(String),
     AlbumNotFound(Option<String>),
     NewPlaylist(NewPlaylistMessage),
+    PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     SetPlayerStyle(am_config::PlayerStyle),
     /// Jumps to a place of the queue, which stays as it is.
@@ -878,16 +879,16 @@ struct WatchFailure {
 /// Hands the change listener (not `Clone`) from a background task back to the
 /// app through a `Message`.
 #[derive(Clone)]
-pub struct WatchHandoff(
-    Arc<
-        parking_lot::Mutex<
-            Option<(
-                am_cloudsync::daap::DaapWatcher,
-                Result<am_cloudsync::daap::WatchOutcome, WatchFailure>,
-            )>,
-        >,
-    >,
+pub struct WatchHandoff(Arc<parking_lot::Mutex<Option<Watched>>>);
+
+/// The listener and what it heard.
+type Watched = (
+    am_cloudsync::daap::DaapWatcher,
+    Result<am_cloudsync::daap::WatchOutcome, WatchFailure>,
 );
+
+/// Ids of the pinned playlists in pin order, as Apple's servers save them.
+type Pins = Vec<(String, Option<String>)>;
 
 impl std::fmt::Debug for WatchHandoff {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1134,7 +1135,9 @@ pub struct App {
     /// The queue in its own order, while shuffle is on.
     unshuffled: Option<Vec<Track>>,
     repeat: Repeat,
-    exclusive: bool,
+    /// The song of now was gone back to: the player turns the other way.
+    pub(crate) turned_back: bool,
+    turning_back: bool,
     dark: bool,
     /// When the theme of the system was last looked up.
     theme_checked: Instant,
@@ -1381,7 +1384,8 @@ impl App {
                 None
             },
             repeat: if resume { session.repeat } else { Repeat::Off },
-            exclusive: config.audio.output_mode == am_config::OutputMode::Exclusive,
+            turned_back: false,
+            turning_back: false,
             dark: system_theme::prefers_dark()
                 .filter(|_| config.ui.follow_system_theme)
                 .unwrap_or(config.ui.dark),
@@ -1811,7 +1815,7 @@ impl App {
         let include_pins = self.last_account_sync.is_none()
             || self
                 .last_pins_sync
-                .map_or(true, |last| last.elapsed() >= PINS_SYNC_INTERVAL);
+                .is_none_or(|last| last.elapsed() >= PINS_SYNC_INTERVAL);
         if include_pins {
             self.last_pins_sync = Some(std::time::Instant::now());
         }
@@ -2237,6 +2241,7 @@ impl App {
             | Message::PlaylistCreated(_)
             | Message::AddToPlaylistRandom { .. }
             | Message::AddToPlaylist { .. }) => return self.update_collections(message),
+            Message::PlaylistCover(message) => return self.update_playlist_cover(message),
             Message::DismissStatus => {
                 self.status = None;
                 self.error = None;
@@ -3122,6 +3127,7 @@ impl App {
                 self.cancel_restore();
                 self.skipped = 0;
                 self.queue_index = self.queue_index.saturating_sub(1);
+                self.turning_back = true;
                 if let Some(previous) = self.queue.get(self.queue_index).cloned() {
                     return self.play_with_end_reason(previous, 14);
                 }
@@ -3180,28 +3186,6 @@ impl App {
                 }
             }
             Message::MoveQueued { from, to } => self.move_upcoming(from, to),
-            Message::ToggleExclusive => {
-                self.exclusive = !self.exclusive;
-                let mode = if self.exclusive {
-                    am_config::OutputMode::Exclusive
-                } else {
-                    am_config::OutputMode::Shared
-                };
-                let device = {
-                    let mut config = self.services.config.lock();
-                    config.audio.output_mode = mode;
-                    config.audio.device.clone()
-                };
-                // Apply on the running engine: no restart needed.
-                let open_mode = if self.exclusive {
-                    am_output::OpenMode::Exclusive
-                } else {
-                    am_output::OpenMode::Shared
-                };
-                self.services.engine.reconfigure(open_mode, device);
-                self.devices.clear();
-                return Task::done(Message::LoadDevices);
-            }
             Message::SetPlaylistSort(id, sort) => self.set_playlist_sort(id, sort),
             Message::PlayQueued(index) => {
                 let Some(track) = self.queue.get(index).cloned() else {
@@ -3209,6 +3193,7 @@ impl App {
                 };
                 self.cancel_restore();
                 self.skipped = 0;
+                self.turning_back = index < self.queue_index;
                 self.queue_index = index;
                 if let Some(station) = self.station.as_mut() {
                     station.play_when_loaded = false;
@@ -3229,11 +3214,7 @@ impl App {
                 config.ui.follow_system_theme = appearance == Appearance::System;
             }
             Message::LoadDevices => {
-                let mode = if self.exclusive {
-                    am_output::OpenMode::Exclusive
-                } else {
-                    am_output::OpenMode::Shared
-                };
+                let mode = am_output::OpenMode::Shared;
                 return Task::perform(
                     async move { am_output::enumerate_for(mode).map_err(|e| e.to_string()) },
                     Message::DevicesLoaded,
@@ -3249,12 +3230,8 @@ impl App {
                     config.audio.device = key;
                     config.audio.device.clone()
                 };
-                let open_mode = if self.exclusive {
-                    am_output::OpenMode::Exclusive
-                } else {
-                    am_output::OpenMode::Shared
-                };
-                self.services.engine.reconfigure(open_mode, device);
+                let mode = am_output::OpenMode::Shared;
+                self.services.engine.reconfigure(mode, device);
             }
             Message::LoadLyrics(id) => {
                 if am_applemusic::radio::is_radio(&id) {
@@ -3371,7 +3348,7 @@ impl App {
                 };
                 if self
                     .last_account_sync
-                    .map_or(true, |last| last.elapsed() >= sync_interval)
+                    .is_none_or(|last| last.elapsed() >= sync_interval)
                 {
                     if let Some(task) = self.start_account_sync() {
                         tasks.push(task);
@@ -3392,6 +3369,12 @@ impl App {
                 result,
                 choice,
             } => return self.mix_chosen(&from, &id, result, &choice),
+            Message::FormatOpened {
+                id,
+                format,
+                source,
+                error,
+            } => self.format_opened(&id, format, &source, error),
             message @ (Message::SetFormat(_)
             | Message::SetTransition(_)
             | Message::SetFade(_)
@@ -4078,6 +4061,7 @@ impl App {
     /// Makes `track` the current one, with its picture and its words.
     fn show_song(&mut self, track: &Track) -> Task<Message> {
         self.now = Some(track.clone());
+        self.turned_back = std::mem::take(&mut self.turning_back);
         self.position_ms = 0;
         self.duration_ms = track.duration_ms;
         self.path = PathReport::empty();
@@ -4670,10 +4654,6 @@ impl App {
         self.repeat
     }
 
-    pub(crate) fn exclusive(&self) -> bool {
-        self.exclusive
-    }
-
     pub(crate) fn appearance(&self) -> Appearance {
         if self.services.config.lock().ui.follow_system_theme {
             Appearance::System
@@ -4883,7 +4863,7 @@ mod account_sync_tests {
     fn different_durations_are_not_treated_as_the_same_song() {
         let local = track("local:1", "Song", 1_000);
         let different = track("i.other", "Song", 5_000);
-        let merged = merge_library_tracks(&[local], &[different.clone()]);
+        let merged = merge_library_tracks(&[local], std::slice::from_ref(&different));
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[1].id, different.id);
     }

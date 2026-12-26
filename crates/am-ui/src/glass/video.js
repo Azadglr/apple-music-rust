@@ -3,6 +3,10 @@
 (() => {
   if (window !== window.top || location.hostname !== "music.apple.com" || window.__watch) return;
   const words = __WORDS__;
+  const keys = __KEYS__;
+  // The page of a video takes seconds to load, only to be covered. An almost
+  // empty one of the same site with the player alone is ready at once.
+  const LIGHT = "/robots.txt";
   // Apple protects the videos in two ways. The page prefers Widevine, which a
   // PC may only use up to 480p; PlayReady, the one of Windows, checks the
   // screen itself and gets 1080p. Where it does not work the other one is left.
@@ -76,8 +80,8 @@
 #watch.failed .note{display:block}#watch.failed .bar,#watch.failed .wheel{display:none}
 @media (max-width:520px){#watch .level,#watch .mute{display:none}}`;
 
-  let kit, player, screen, bar, note, toggle, mute, level, seek, now, end, sharp, menu, late, current;
-  let asked = 0, dragging = false, resting = 0;
+  let kit, loading, awake, queued, member, stopping, asked_at = 0, player, screen, bar, note, toggle, mute, level, seek, now, end, sharp, menu, late, current;
+  let playing = false, asked = 0, dragging = false, resting = 0;
   const video = () => player.querySelector("video");
   const clock = (s) => {
     s = Math.max(0, Math.floor(s || 0));
@@ -208,6 +212,8 @@
       player.classList.toggle("busy", busy);
       if (v.currentTime > 0) {
         player.classList.remove("new");
+        if (asked_at) say("seen", { after: Math.round(performance.now() - asked_at) });
+        asked_at = 0;
         clearTimeout(late);
       }
       // Wide films have fewer lines than their name says: the width tells.
@@ -239,7 +245,23 @@
     say("failed", { why: String(why).slice(0, 200) });
   };
 
+  const load = async () => {
+    const script = document.createElement("script");
+    script.src = "https://js-cdn.music.apple.com/musickit/v3/amp/musickit.js";
+    await new Promise((done, failed) => {
+      script.onload = done;
+      script.onerror = () => failed(new Error("no player"));
+      (document.head || document.documentElement).appendChild(script);
+    });
+    await window.MusicKit.configure({
+      developerToken: keys.token, app: { name: "Apple Music", build: "1" }, storefrontId: keys.storefront,
+    });
+    const listener = (document.cookie.match(/(?:^|; )media-user-token=([^;]+)/) || [])[1];
+    if (listener) window.MusicKit.getInstance().musicUserToken = decodeURIComponent(listener);
+  };
+
   const ready = async () => {
+    if (location.pathname === LIGHT) await (loading ||= load());
     for (let tries = 0; tries < 200 && !kit; tries++) {
       try { kit = window.MusicKit && window.MusicKit.getInstance(); } catch {}
       if (!kit) await wait(100);
@@ -250,6 +272,9 @@
       // The page would take the picture back into its own player.
       Object.defineProperty(kit, "videoContainerElement", { get: () => screen, set: () => {}, configurable: true });
     }
+    // The page offers previews to who has not signed in on it; this listener
+    // has, through the app, and Apple says whether the subscription is there.
+    member ||= kit.isAuthorized ? Promise.resolve(kit.hasMusicSubscription()).catch(() => false) : Promise.resolve(false);
     return kit;
   };
 
@@ -261,6 +286,13 @@
   };
   // Starts again with the other protection, once.
   const spare = (wanted) => {
+    if (location.pathname === LIGHT && !kit) {
+      // Without its player the light page is of no use: Apple's own is left.
+      asked++;
+      sessionStorage.setItem(AGAIN, JSON.stringify(wanted));
+      location.replace(keys.page + (wanted.post ? "post/" : "music-video/") + wanted.id);
+      return true;
+    }
     if (!ours) return false;
     say("spare");
     sessionStorage.setItem(FAILED, "1");
@@ -268,30 +300,72 @@
     return true;
   };
 
+  // Windows takes seconds to start its protection after a while without it. A
+  // request about no video at all, whose answer goes nowhere, starts it.
+  const wake = async () => {
+    await prefer;
+    if (!ours) return;
+    const access = await ask("com.microsoft.playready.recommendation", [{ initDataTypes: ["cenc"],
+      videoCapabilities: [{ contentType: 'video/mp4;codecs="avc1.640028"' }] }]);
+    const session = (await access.createMediaKeys()).createSession();
+    const id = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+    const xml = '<WRMHEADER xmlns="http://schemas.microsoft.com/DRM/2007/03/PlayReadyHeader" version="4.0.0.0">' +
+      "<DATA><PROTECTINFO><KEYLEN>16</KEYLEN><ALGID>AESCTR</ALGID></PROTECTINFO><KID>" + id + "</KID></DATA></WRMHEADER>";
+    const header = xml.length * 2, object = header + 10, box = new DataView(new ArrayBuffer(object + 32));
+    box.setUint32(0, object + 32);
+    box.setUint32(4, 0x70737368);
+    [0x9a04f079, 0x98404286, 0xab92e65b, 0xe0885f95].forEach((part, at) => box.setUint32(12 + at * 4, part));
+    box.setUint32(28, object);
+    box.setUint32(32, object, true);
+    box.setUint16(36, 1, true);
+    box.setUint16(38, 1, true);
+    box.setUint16(40, header, true);
+    [...xml].forEach((letter, at) => box.setUint16(42 + at * 2, letter.charCodeAt(0), true));
+    awake = session;
+    await session.generateRequest("cenc", box.buffer);
+  };
+
+  // Finds the video before it is asked for, without playing anything.
+  const queue = async ({ id, post }) => {
+    const name = (post ? "post/" : "") + id;
+    if (queued && queued.name === name) return queued.found;
+    const mine = { name };
+    queued = mine;
+    mine.found = (async () => {
+      await ready();
+      await stopping;
+      if (queued === mine) await kit.setQueue({ [post ? "uploadedVideo" : "musicVideo"]: id });
+    })();
+    mine.found.catch(() => { if (queued === mine) queued = null; });
+    return mine.found;
+  };
+  const stop = () => {
+    queued = null;
+    if (kit) stopping = Promise.resolve(kit.stop()).catch(() => {});
+  };
+
   const open = async (wanted) => {
     const { id, post, volume, at } = wanted;
     current = { id, post, volume };
+    asked_at = performance.now();
+    if (playing) stop();
+    playing = true;
     const turn = ++asked;
     clearTimeout(late);
     player.className = "new busy";
     player.focus();
     try {
-      await ready();
+      await queue(wanted);
+      const subscribed = await member;
       if (turn !== asked) return;
-      await kit.stop().catch(() => {});
-      // The page offers previews to who has not signed in on it; this listener
-      // has, through the app, and Apple says whether the subscription is there.
-      const subscribed = kit.isAuthorized && (await Promise.resolve(kit.hasMusicSubscription()).catch(() => false));
       kit.previewOnly = !subscribed;
-      await kit.setQueue({ [post ? "uploadedVideo" : "musicVideo"]: id });
-      if (turn !== asked) return;
       const item = kit.queue.items[0];
       const about = (item && item.attributes) || {};
       say("named", { title: about.name || "", artist: about.artistName || "" });
       loud(volume);
-      late = setTimeout(() => turn === asked && spare(wanted), 30000);
+      late = setTimeout(() => turn === asked && spare(wanted), 20000);
       await kit.play();
-      if (turn !== asked) return kit.stop();
+      if (turn !== asked) return stop();
       if (at > 1) await kit.seekToTime(at);
       say("playing", { whole: subscribed });
       setTimeout(() => {
@@ -309,16 +383,26 @@
 
   window.__watch = {
     open, flip,
+    expect: (wanted) => {
+      if (playing) return;
+      queue(wanted).catch(() => {});
+      if (!awake) wake().catch((error) => say("asleep", { why: String(error) }));
+    },
     close: () => {
       asked++;
+      asked_at = 0;
       clearTimeout(late);
-      if (kit) kit.stop().catch(() => {});
+      stop();
+      playing = false;
       player.className = "new busy";
     },
   };
   const start = () => {
     build();
-    open(kept ? JSON.parse(kept) : __FIRST__);
+    say("here");
+    const first = kept ? JSON.parse(kept) : __FIRST__;
+    if (first.ahead) window.__watch.expect(first);
+    else open(first);
   };
   if (document.documentElement) start();
   else new MutationObserver((_, seen) => { if (document.documentElement) { seen.disconnect(); start(); } })

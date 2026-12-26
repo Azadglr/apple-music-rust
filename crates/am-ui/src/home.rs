@@ -949,9 +949,10 @@ impl App {
         result: Result<StationPage, String>,
     ) -> Task<Message> {
         if self.station_generation != generation
-            || self.station.as_ref().map_or(true, |station| {
-                station.id != id || station.generation != generation
-            })
+            || self
+                .station
+                .as_ref()
+                .is_none_or(|station| station.id != id || station.generation != generation)
         {
             return Task::none();
         }

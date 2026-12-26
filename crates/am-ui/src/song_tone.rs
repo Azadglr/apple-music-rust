@@ -147,6 +147,18 @@ pub fn glass(default: Color, dark: bool) -> Color {
     mix(default, target, 0.85 * tone.strength)
 }
 
+/// For the glass of buttons: the song shows clearly, and a white label on dark
+/// glass or a black one on light glass stays readable.
+pub fn button(default: Color, dark: bool) -> Color {
+    let tone = TONE.get();
+    let target = if dark {
+        within(tone.color, 0.2, 0.32)
+    } else {
+        within(tone.color, 0.7, 0.8)
+    };
+    default.lerp(target.alpha(0.72), tone.strength)
+}
+
 /// For backgrounds, separators and highlights: a faint wash of the song.
 pub fn surface(default: Color) -> Color {
     let tone = TONE.get();
@@ -170,6 +182,24 @@ mod tests {
         assert_eq!(light.a, default.a);
         let dark = glass(default, true);
         assert!(dark.b > dark.r && dark.luma() < 0.4);
+    }
+
+    #[test]
+    fn buttons_show_the_song_and_carry_their_label() {
+        for rgb in [[0, 0, 255], [255, 255, 0], [255, 255, 255], [150, 60, 200]] {
+            set(dominant(&cover(rgb)), 1.0, true);
+            assert!(button(Color::WHITE, true).luma() <= 0.33);
+            assert!(button(Color::BLACK, false).luma() >= 0.68);
+        }
+        set(Color::rgb(0.0, 0.0, 1.0), 1.0, true);
+        let blue = button(Color::gray(0.1), true);
+        assert!(blue.b > blue.r + 0.2);
+        set(Color::rgb(0.0, 0.0, 1.0), 0.0, true);
+        assert_eq!(
+            button(Color::WHITE, true).to_hex(),
+            Color::WHITE.to_hex(),
+            "without a song"
+        );
     }
 
     #[test]

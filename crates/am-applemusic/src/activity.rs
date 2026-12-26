@@ -121,6 +121,7 @@ fn track_ids(track: &Track, container: Option<&ActivityContainer>) -> Map<String
     ids
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_event(
     track: &Track,
     event: PlayEvent,

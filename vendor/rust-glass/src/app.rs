@@ -17,7 +17,7 @@ use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::color::Color;
 use crate::context::{Context, Cursor, HostCommand, Waker};
-use crate::geometry::{Rect, vec2};
+use crate::geometry::{Rect, Vec2, vec2};
 pub use crate::gpu::{FrameStats, Quality};
 use crate::gpu::{Gpu, Renderer};
 use crate::input::{Event, Key, Modifiers};
@@ -90,6 +90,10 @@ impl Peaks {
 pub trait App {
     /// Called once, before the first frame. Load images here.
     fn setup(&mut self, _ctx: &mut Context) {}
+    /// Called when the GPU was reset, for example by a driver update. The
+    /// window goes on by itself, but images added with
+    /// [`Context::add_image`] are gone: add them again and use the new ids.
+    fn images_lost(&mut self, _ctx: &mut Context) {}
     /// Describes the whole interface for this frame. Runs only when something
     /// changed or an animation is running.
     fn update(&mut self, ctx: &mut Context, info: &FrameInfo);
@@ -136,8 +140,10 @@ pub struct Options {
     /// Reduce the initial size when it does not fit the current monitor.
     /// The window is centered either way.
     pub shrink_to_fit: bool,
-    /// Smallest size in points.
-    pub min_size: (f32, f32),
+    /// Smallest size in points. `None`, the default, takes it from the
+    /// content: the smallest window that keeps every panel and region at
+    /// the size its content needs, see [`Context::min_window_size`].
+    pub min_size: Option<(f32, f32)>,
     /// Wait for the display refresh before showing a frame.
     pub vsync: bool,
     /// Optional upper bound on delivered frames per second.
@@ -164,7 +170,7 @@ impl Default for Options {
             size: (1180.0, 780.0),
             decorations: true,
             shrink_to_fit: true,
-            min_size: (480.0, 360.0),
+            min_size: None,
             vsync: true,
             max_fps: None,
             low_power: true,
@@ -236,14 +242,61 @@ pub(crate) fn run_ui(
 
 struct Live {
     window: Arc<Window>,
-    gpu: Gpu,
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
-    renderer: Renderer,
+    /// `None` only while a lost device is replaced.
+    graphics: Option<Graphics>,
+    /// How often in a row a new device could not be made.
+    failed: u32,
     cursor: Cursor,
     access: accesskit_winit::Adapter,
     /// Caret rectangle given to the input method, `None` while no field has focus.
     ime: Option<Rect>,
+    /// The touch that moves the pointer. Other fingers do nothing.
+    finger: Option<u64>,
+}
+
+/// What is drawn with: gone as a whole when the graphics device is lost.
+struct Graphics {
+    gpu: Gpu,
+    surface: wgpu::Surface<'static>,
+    config: wgpu::SurfaceConfiguration,
+    renderer: Renderer,
+}
+
+impl Graphics {
+    fn new(window: &Arc<Window>, o: &Options) -> Result<Self, String> {
+        let instance = Gpu::instance();
+        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
+        let gpu = Gpu::new(instance, Some(&surface), o.low_power)?;
+        let caps = surface.get_capabilities(&gpu.adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
+            .or(caps.formats.first().copied())
+            .ok_or("the surface is not supported by the adapter")?;
+        let size = window.inner_size();
+        let mut config = surface
+            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
+            .ok_or("the surface is not supported by the adapter")?;
+        config.format = format;
+        config.present_mode = if o.vsync {
+            if cfg!(target_os = "linux")
+                && caps.present_modes.contains(&wgpu::PresentMode::Mailbox)
+            {
+                wgpu::PresentMode::Mailbox
+            } else {
+                wgpu::PresentMode::AutoVsync
+            }
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        config.desired_maximum_frame_latency = 1;
+        surface.configure(&gpu.device, &config);
+        let renderer = Renderer::new(&gpu, format);
+        log::info!("rendering on {}", gpu.describe());
+        Ok(Self { gpu, surface, config, renderer })
+    }
 }
 
 struct Host<A: App> {
@@ -275,6 +328,8 @@ struct Host<A: App> {
     initial_window_size: Option<(PhysicalSize<u32>, PhysicalSize<u32>)>,
     /// Keep the native window hidden until that initial resize has arrived.
     show_pending: bool,
+    /// The minimum size last given to the window, from the content.
+    min_applied: Option<Vec2>,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -310,6 +365,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         suspended: false,
         initial_window_size: None,
         show_pending: false,
+        min_applied: None,
     };
     el.run_app(&mut host).map_err(|e| e.to_string())?;
     match host.error {
@@ -380,10 +436,13 @@ impl<A: App> Host<A> {
         let attrs = Window::default_attributes()
             .with_title(&o.title)
             .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
-            .with_min_inner_size(LogicalSize::new(o.min_size.0, o.min_size.1))
             .with_decorations(o.decorations)
             // Shown after the first frame, so there is no flash.
             .with_visible(false);
+        let attrs = match o.min_size {
+            Some((w, h)) => attrs.with_min_inner_size(LogicalSize::new(w, h)),
+            None => attrs,
+        };
         let attrs = match &o.icon {
             Some(i) => match winit::window::Icon::from_rgba(i.rgba.clone(), i.width, i.height) {
                 Ok(icon) => attrs.with_window_icon(Some(icon)),
@@ -405,39 +464,41 @@ impl<A: App> Host<A> {
         let target_size = fit_on_screen(&window, o.shrink_to_fit, o.size);
         self.initial_window_size = Some((original_size, target_size));
         self.show_pending = o.visible;
-        let instance = Gpu::instance();
-        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
-        let gpu = Gpu::new(instance, Some(&surface), o.low_power)?;
-        let caps = surface.get_capabilities(&gpu.adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
-            .unwrap_or(caps.formats[0]);
-        // SetWindowPos uses SWP_ASYNCWINDOWPOS on Windows. Configure for the
-        // requested target instead of the temporary CW_USEDEFAULT size.
-        let size = target_size;
-        let mut config = surface
-            .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
-            .ok_or("the surface is not supported by the adapter")?;
-        config.format = format;
-        config.present_mode = if o.vsync {
-            if cfg!(target_os = "linux")
-                && caps.present_modes.contains(&wgpu::PresentMode::Mailbox)
-            {
-                wgpu::PresentMode::Mailbox
-            } else {
-                wgpu::PresentMode::AutoVsync
+        let graphics = Some(Graphics::new(&window, o)?);
+        let cursor = Cursor::Default;
+        Ok(Live { window, graphics, failed: 0, cursor, access, ime: None, finger: None })
+    }
+
+    /// Replaces a lost graphics device and everything made with it. A driver
+    /// that restarts may take a while, so it tries again for some seconds
+    /// before it gives up. Returns `false` while there is nothing to draw
+    /// with.
+    fn restore_graphics(&mut self) -> bool {
+        let Some(live) = &mut self.live else { return false };
+        if live.graphics.as_ref().is_some_and(|g| !g.gpu.lost()) {
+            return true;
+        }
+        // The old surface has to go before the window can have a new one.
+        live.graphics = None;
+        match Graphics::new(&live.window, &self.options) {
+            Ok(g) => {
+                live.graphics = Some(g);
+                live.failed = 0;
+                self.ctx.graphics_lost();
+                self.app.images_lost(&mut self.ctx);
+                true
             }
-        } else {
-            wgpu::PresentMode::AutoNoVsync
-        };
-        config.desired_maximum_frame_latency = 1;
-        surface.configure(&gpu.device, &config);
-        let renderer = Renderer::new(&gpu, format);
-        log::info!("rendering on {}", gpu.describe());
-        Ok(Live { window, gpu, surface, config, renderer, cursor: Cursor::Default, access, ime: None })
+            Err(e) if live.failed < 20 => {
+                log::warn!("no new graphics device yet: {e}");
+                live.failed += 1;
+                self.wake_at = Some(Instant::now() + Duration::from_millis(500));
+                false
+            }
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
     }
 
     fn frame(&mut self) {
@@ -449,15 +510,17 @@ impl<A: App> Host<A> {
         if self.show_pending && !self.initial_size_ready() {
             return;
         }
-        let Some(live) = &mut self.live else { return };
+        let Some(live) = &self.live else { return };
         let PhysicalSize { width, height } = live.window.inner_size();
-        if width == 0 || height == 0 {
+        if width == 0 || height == 0 || !self.restore_graphics() {
             return;
         }
-        if (width, height) != (live.config.width, live.config.height) {
-            live.config.width = width;
-            live.config.height = height;
-            live.surface.configure(&live.gpu.device, &live.config);
+        let Some(live) = &mut self.live else { return };
+        let Some(g) = &mut live.graphics else { return };
+        if (width, height) != (g.config.width, g.config.height) {
+            g.config.width = width;
+            g.config.height = height;
+            g.surface.configure(&g.gpu.device, &g.config);
         }
         let now = Instant::now();
         self.next_frame = self.options.max_fps.map(|fps| {
@@ -475,13 +538,34 @@ impl<A: App> Host<A> {
         self.last = now;
         self.wake_at = None;
 
-        let stats = live.renderer.poll_stats();
+        let stats = g.renderer.poll_stats();
         self.ctx.apply_stats(stats);
+        if g.gpu.lost() {
+            self.redraw = true;
+            return;
+        }
         let ppp = live.window.scale_factor() as f32 * self.ctx.zoom;
         let size = vec2(width as f32, height as f32) / ppp;
         let events = std::mem::take(&mut self.events);
         let time = (now - self.start).as_secs_f64();
         run_ui(&mut self.ctx, &mut self.app, &self.info, size, ppp, time, &events);
+        if self.options.min_size.is_none()
+            && let Some(min) = self.ctx.min_window_size()
+            && self.min_applied.is_none_or(|old| (old - min).length() > 0.5)
+        {
+            // Never larger than the screen, so the window still fits.
+            let screen = live.window.current_monitor().map(|m| m.size().to_logical::<f32>(m.scale_factor()));
+            let min = match screen {
+                Some(s) => vec2(min.x.min(s.width * 0.9), min.y.min(s.height * 0.9)),
+                None => min,
+            };
+            live.window.set_min_inner_size(Some(LogicalSize::new(min.x, min.y)));
+            if size.x < min.x - 0.5 || size.y < min.y - 0.5 {
+                let _ =
+                    live.window.request_inner_size(LogicalSize::new(size.x.max(min.x), size.y.max(min.y)));
+            }
+            self.min_applied = Some(min);
+        }
         if self.ctx.accessibility() {
             let (ctx, title) = (&self.ctx, &self.options.title);
             live.access.update_if_active(|| ctx.access_update(title));
@@ -507,40 +591,47 @@ impl<A: App> Host<A> {
         self.info.ui_ms = smooth(self.info.ui_ms, ui_ms);
 
         for u in self.ctx.uploads.drain(..) {
-            let id = live.renderer.add_image(u.w, u.h, &u.rgba);
-            debug_assert_eq!(id, u.id);
+            g.renderer.add_image(u.id, u.w, u.h, &u.rgba);
         }
         for id in self.ctx.removed_images.drain(..) {
-            live.renderer.remove_image(id);
+            g.renderer.remove_image(id);
         }
-        live.renderer.upload_atlas(&mut self.ctx.text);
+        g.renderer.upload_atlas(&mut self.ctx.text);
 
         use wgpu::CurrentSurfaceTexture as C;
-        let frame = match live.surface.get_current_texture() {
+        let frame = match g.surface.get_current_texture() {
             C::Success(t) => t,
             C::Suboptimal(t) => {
                 // Use it now, reconfigure on the next frame.
-                live.config.width = 0;
+                g.config.width = 0;
                 t
             }
-            C::Outdated | C::Lost => {
-                live.surface.configure(&live.gpu.device, &live.config);
+            lost @ (C::Outdated | C::Lost) => {
+                if matches!(lost, C::Lost) && !g.gpu.lost() {
+                    match g.gpu.instance.create_surface(live.window.clone()) {
+                        Ok(surface) => g.surface = surface,
+                        Err(e) => self.error = Some(e.to_string()),
+                    }
+                }
+                g.surface.configure(&g.gpu.device, &g.config);
                 self.redraw = true;
                 return;
             }
+            // The window is covered, or the display takes no frames right
+            // now. Look again soon instead of spinning.
             _ => {
-                self.redraw = !live.window.is_minimized().unwrap_or(false);
+                self.wake_at = Some(now + Duration::from_millis(100));
                 return;
             }
         };
         let enc = Instant::now();
         let view = frame.texture.create_view(&Default::default());
-        live.renderer.render(&self.ctx.paint.data, &view, width, height);
+        g.renderer.render(&self.ctx.paint.data, &view, width, height);
         live.window.pre_present_notify();
-        live.gpu.queue.present(frame);
+        g.gpu.queue.present(frame);
         let encode_ms = enc.elapsed().as_secs_f32() * 1000.0;
         self.info.encode_ms = smooth(self.info.encode_ms, encode_ms);
-        self.info.gpu = live.renderer.frame_stats;
+        self.info.gpu = g.renderer.frame_stats;
         let last = FrameTimes { ui_ms, encode_ms, gpu_ms: self.info.gpu.gpu_ms_last, interval_ms: interval };
         self.info.last = last;
         self.info.peak = self.peaks.add(time, last);
@@ -550,10 +641,11 @@ impl<A: App> Host<A> {
             let _ = write!(
                 t.out,
                 "t={time:.3} frame ui {ui_ms:.2} encode {encode_ms:.2} gpu {gpu} interval {interval:.1} ms, \
-                 {} passes, {} kpx redrawn, {} kpx captured",
+                 {} passes, {} kpx redrawn, {} kpx captured, quality {:?}",
                 g.passes,
                 g.redrawn_px / 1000,
                 g.captured_px / 1000,
+                g.quality,
             );
             if let Some((at, what)) = t.input.take() {
                 let _ = write!(t.out, ", {what} to present {:.1} ms", at.elapsed().as_secs_f32() * 1000.0);
@@ -794,13 +886,22 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 _ => dirty = false,
             },
             WindowEvent::Touch(t) => {
-                let p = t.location.to_logical::<f32>(ppp);
-                self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
-                match t.phase {
-                    winit::event::TouchPhase::Started => self.events.push(Event::PointerDown),
-                    winit::event::TouchPhase::Moved => {}
-                    _ => {
-                        self.events.push(Event::PointerUp);
+                use winit::event::TouchPhase as P;
+                let Some(live) = &mut self.live else { return };
+                if t.phase == P::Started && live.finger.is_none() {
+                    live.finger = Some(t.id);
+                }
+                if live.finger == Some(t.id) {
+                    let p = t.location.to_logical::<f32>(ppp);
+                    self.events.push(Event::PointerMoved(vec2(p.x, p.y)));
+                    match t.phase {
+                        P::Started => self.events.push(Event::TouchDown),
+                        P::Moved => {}
+                        P::Ended => self.events.push(Event::PointerUp),
+                        P::Cancelled => self.events.push(Event::PointerCancel),
+                    }
+                    if matches!(t.phase, P::Ended | P::Cancelled) {
+                        live.finger = None;
                         self.events.push(Event::PointerLeft);
                     }
                 }
@@ -834,6 +935,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                         if let Some(t) = self.clipboard.as_mut().and_then(|c| c.get_text().ok()) {
                             self.events.push(Event::Paste(t));
                         }
+                        // The app may take a picture that was copied.
+                        if !event.repeat {
+                            self.events.push(Event::Key(k));
+                        }
+                    } else if event.repeat {
+                        self.events.push(Event::KeyRepeat(k));
                     } else {
                         self.events.push(Event::Key(k));
                     }
@@ -889,6 +996,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_commands(el);
+        if self.error.is_some() {
+            el.exit();
+            return;
+        }
         self.update_suspension();
         if self.is_suspended() {
             self.suspend_frame();
@@ -911,8 +1022,10 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             self.redraw = true;
         }
         let mut until = self.wake_at;
-        if live.renderer.stats_pending() {
-            let stats = live.renderer.poll_stats();
+        if let Some(g) = &mut live.graphics
+            && g.renderer.stats_pending()
+        {
+            let stats = g.renderer.poll_stats();
             if self.ctx.apply_stats(stats) {
                 self.redraw = true;
             }
@@ -972,17 +1085,63 @@ fn fit_on_screen(
     target
 }
 
-fn open_url(u: &str) {
-    if !(u.starts_with("https://") || u.starts_with("http://")) {
-        return;
+/// The web address `url` as it is handed to the system: `None` for anything
+/// that is not `http` or `https`, such as a path or a program, and with every
+/// character that an address cannot hold percent encoded.
+fn web_address(url: &str) -> Option<String> {
+    let scheme = ["https://", "http://"].into_iter().find(|s| {
+        url.get(..s.len()).is_some_and(|start| start.eq_ignore_ascii_case(s)) && url.len() > s.len()
+    })?;
+    let mut out = String::from(scheme);
+    for b in url[scheme.len()..].bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=%".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
     }
+    Some(out)
+}
+
+fn open_url(url: &str) {
+    let Some(u) = web_address(url) else {
+        log::warn!("not a web address: {url}");
+        return;
+    };
+    // Explorer would read a comma as the end of the address.
     #[cfg(target_os = "windows")]
-    let r = std::process::Command::new("explorer").arg(u).spawn();
+    let r = std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", &u]).spawn();
     #[cfg(target_os = "macos")]
-    let r = std::process::Command::new("open").arg(u).spawn();
+    let r = std::process::Command::new("open").arg(&u).spawn();
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let r = std::process::Command::new("xdg-open").arg(u).spawn();
-    if let Err(e) = r {
-        log::warn!("could not open {u}: {e}");
+    let r = std::process::Command::new("xdg-open").arg(&u).spawn();
+    match r {
+        // Waiting for it keeps no finished process around on Linux.
+        Ok(mut child) => {
+            std::thread::spawn(move || child.wait());
+        }
+        Err(e) => log::warn!("could not open {u}: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::web_address;
+
+    #[test]
+    fn only_web_addresses_are_opened() {
+        for bad in
+            ["", "https://", "file:///c:/x.exe", "calc.exe", "javascript:alert(1)", " https://a.b", "é"]
+        {
+            assert_eq!(web_address(bad), None, "{bad}");
+        }
+        for (url, opened) in [
+            ("https://a.b/c?d=e,f&g=%20#h", "https://a.b/c?d=e,f&g=%20#h"),
+            ("HTTPS://a.b", "https://a.b"),
+            ("http://a.b/\" & calc |^<x>", "http://a.b/%22%20&%20calc%20%7C%5E%3Cx%3E"),
+            ("https://a.b/é\n", "https://a.b/%C3%A9%0A"),
+        ] {
+            assert_eq!(web_address(url).as_deref(), Some(opened));
+        }
     }
 }

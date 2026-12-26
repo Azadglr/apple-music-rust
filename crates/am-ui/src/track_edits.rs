@@ -128,7 +128,7 @@ impl TrackEdit {
 }
 
 /// The picture of a file chosen in the window, as the artwork loader reads it.
-fn chosen_artwork(path: &str) -> Option<Artwork> {
+pub(crate) fn chosen_artwork(path: &str) -> Option<Artwork> {
     let path = path.trim();
     let path = path.strip_prefix("file:").unwrap_or(path).trim_matches('"');
     (!path.is_empty()).then(|| Artwork {
@@ -140,7 +140,7 @@ fn chosen_artwork(path: &str) -> Option<Artwork> {
 
 /// What a refused save has to put back.
 #[derive(Debug, Clone)]
-pub(crate) struct Undo {
+pub struct Undo {
     track: Track,
     edit: Option<TrackEdit>,
 }

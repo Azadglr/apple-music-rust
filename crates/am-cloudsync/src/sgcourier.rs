@@ -91,13 +91,10 @@ use std::path::Path;
 use std::time::Duration;
 
 /// Coda costante dell'envelope X-Apple-ActionSignature del client Windows
-
 /// (presente identica su tutte le firme catturate, dopo i 501B di SAP).
-
 const SAP_ACTION_TAIL: [u8; 9] = [0x01, 0x04, 0x04, 0x02, 0x01, 0x00, 0x0d, 0xab, 0x5e];
 
 /// Log di debug: stampa solo se AM_DEBUG è impostato.
-
 macro_rules! dbg {
 
     ($($arg:tt)*) => {
@@ -113,26 +110,21 @@ macro_rules! dbg {
 }
 
 /// Host dei servizi genius (pattern UCGovernor/SGCourier del client reale).
-
 pub const GENIUS_BASE: &str = "https://genius-3.itunes.apple.com";
 
 /// User-Agent ESATTO dell'agent del client ufficiale (dalle catture).
-
 pub const AGENT_USER_AGENT: &str =
     "AMPLibraryAgent/1.7.3 (Windows 10.0.26200 x64; x64) Chromium/159.0.4402.55 build/57 (dt:2)";
 
 /// Codec audio dichiarato per gli mp3 (dalla cattura: 0x6D703327).
-
 const AUDIO_CODEC_MP3: i64 = 1_836_082_535;
 
 /// Accesso a una chiave di un dizionario plist (Value non ha `.get`).
-
 pub(crate) fn vget<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.as_dictionary().and_then(|d| d.get(key))
 }
 
 /// Copia di una chiave stringa.
-
 pub(crate) fn vstr(value: &Value, key: &str) -> Option<String> {
     vget(value, key)
         .and_then(Value::as_string)
@@ -140,7 +132,6 @@ pub(crate) fn vstr(value: &Value, key: &str) -> Option<String> {
 }
 
 /// Copia di una chiave intera.
-
 pub(crate) fn vint(value: &Value, key: &str) -> Option<i64> {
     // Nelle azioni di `updateAssets` i numeri arrivano come stringhe.
     let value = vget(value, key)?;
@@ -150,7 +141,6 @@ pub(crate) fn vint(value: &Value, key: &str) -> Option<i64> {
 }
 
 /// Fase di lavoro, per l'interfaccia (spinner, percentuali, esito).
-
 #[derive(Debug, Clone)]
 
 pub enum UploadStage {
@@ -174,7 +164,6 @@ pub enum UploadStage {
 }
 
 /// Contesto autenticato per le richieste genius.
-
 pub(crate) struct SgContext {
     pub(crate) http: reqwest::Client,
 
@@ -206,7 +195,6 @@ pub(crate) struct SgContext {
 
 impl SgContext {
     /// Header di una richiesta genius (ordine e nomi dalla cattura).
-
     pub(crate) fn headers(&self, cuid_override: bool) -> Vec<(String, String)> {
         let now = std::time::SystemTime::now();
 
@@ -246,14 +234,12 @@ impl SgContext {
     }
 
     /// Copia dei body base (ogni richiesta ha il suo dict).
-
     fn body_base(&self) -> Value {
         Value::Dictionary(self.base.clone())
     }
 }
 
 /// Apre il contesto: sessione store, CUID/TID dal cloud-info, base body.
-
 pub(crate) async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSyncError> {
     let session_store = am_applemusic::SessionStore::new(data_dir.join("session.json"));
 
@@ -441,7 +427,6 @@ pub(crate) async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSync
 }
 
 /// POST plist gzip â†’ risposta plist.
-
 pub(crate) async fn post_gzip(
     context: &SgContext,
     url: &str,
@@ -593,7 +578,6 @@ fn query_param(url: &str, key: &str) -> Option<String> {
 }
 
 /// 1+2: shouldPreFingerprint (restituisce l'URL di updateLibrary della sessione).
-
 async fn should_pre_fingerprint(context: &SgContext) -> Option<String> {
     let url = format!(
         "{GENIUS_BASE}/SGCourier/shouldPreFingerprint/?dsid={}",
@@ -657,7 +641,6 @@ async fn should_pre_fingerprint(context: &SgContext) -> Option<String> {
 }
 
 /// 3: requestCloudLibraryUpdate â†’ (url di upload, update-id corto).
-
 async fn request_cloud_library_update(
     context: &SgContext,
 
@@ -696,7 +679,6 @@ async fn request_cloud_library_update(
 }
 
 /// 4: updateLibrary con il dict completo del brano.
-
 async fn send_library_update(
     context: &SgContext,
 
@@ -751,7 +733,6 @@ async fn send_library_update(
 }
 
 /// 5: checkCloudUpdateStatus in polling â†’ sessione SGCourier.
-
 async fn wait_for_session(
     context: &SgContext,
 
@@ -827,7 +808,6 @@ async fn wait_for_session(
 }
 
 /// 6: getLibraryUpdateResponse â†’ cloud-id del brano (per l'interfaccia).
-
 async fn fetch_cloud_ids_checked(
     context: &SgContext,
     additional_fields_url: &str,
@@ -1002,7 +982,6 @@ fn next_work_in_progress(action: &str, current: bool) -> bool {
 }
 
 /// 7: ciclo di lavoro SGCourier finchÃ© il server non ha piÃ¹ azioni.
-
 async fn run_work_loop(
     context: &SgContext,
 
@@ -1159,7 +1138,7 @@ async fn run_work_loop(
                             tracing::info!(len = b.len(), "fingerprint override da AM_FP_FILE");
                             b
                         }
-                        _ => synthetic_fingerprint(track.duration_ms as u64),
+                        _ => synthetic_fingerprint(track.duration_ms),
                     };
 
                     let mut r = echo_action(&action);
@@ -1641,9 +1620,7 @@ pub(crate) async fn execute_presigned_asset(
 }
 
 /// Estrae le azioni dal payload di una risposta (downloadRequests o
-
 /// uploadResponses): [(cloud-id, azione)].
-
 pub(crate) fn extract_actions(response: &Value) -> Vec<(i64, Value)> {
     let mut out = Vec::new();
 
@@ -1665,7 +1642,6 @@ pub(crate) fn extract_actions(response: &Value) -> Vec<(i64, Value)> {
 }
 
 /// Copia `response-data` (e altri metadati) dall'azione del server nel report.
-
 fn echo_action(action: &Value) -> plist::Dictionary {
     let mut report = plist::Dictionary::new();
 
@@ -1685,11 +1661,8 @@ fn echo_action(action: &Value) -> plist::Dictionary {
 }
 
 /// Blob fingerprint sintetico: header reale catturato (magic 0xCAFE2580,
-
 /// versione, payload-len) + payload nullo proporzionale alla durata
-
 /// (un'entry da 12 byte ogni 64 ms, come nel campione reale).
-
 fn synthetic_fingerprint(duration_ms: u64) -> Vec<u8> {
     let entries = (duration_ms / 64).max(1) as usize;
 
@@ -1719,7 +1692,6 @@ fn synthetic_fingerprint(duration_ms: u64) -> Vec<u8> {
 }
 
 /// Content-MD5 base64 del payload.
-
 fn base64_md5(data: &[u8]) -> String {
     use base64::Engine as _;
 
@@ -1729,7 +1701,6 @@ fn base64_md5(data: &[u8]) -> String {
 }
 
 /// Compressione gzip del body.
-
 fn gzip(data: &[u8]) -> Result<Vec<u8>, CloudSyncError> {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
 
@@ -1743,7 +1714,6 @@ fn gzip(data: &[u8]) -> Result<Vec<u8>, CloudSyncError> {
 }
 
 /// Data HTTP (RFC 1123) per gli header Date.
-
 fn http_date(time: std::time::SystemTime) -> Result<String, CloudSyncError> {
     let seconds = time
         .duration_since(std::time::UNIX_EPOCH)
@@ -1757,7 +1727,6 @@ fn http_date(time: std::time::SystemTime) -> Result<String, CloudSyncError> {
 }
 
 /// Data plist da SystemTime.
-
 fn plist_date(time: std::time::SystemTime) -> Value {
     // Il formato plist standard (come il client reale) NON ammette fractions of
 
@@ -1776,9 +1745,7 @@ fn plist_date(time: std::time::SystemTime) -> Value {
 }
 
 /// persistent-library-id: 16 hex uppercase stabili dal CUID (come il client:
-
 /// 321A6C8AAFDAB01B).
-
 fn persistent_library_id(cuid: &str) -> String {
     // Il client reale usa il `db-persistent-id` della libreria iTunes locale
 
@@ -1828,7 +1795,6 @@ fn persistent_library_id(cuid: &str) -> String {
 }
 
 /// persistent-id del brano: 16 hex uppercase stabili.
-
 pub fn track_persistent_id(local_id: &str) -> String {
     let mut hasher = Sha256::new();
 
@@ -1840,7 +1806,6 @@ pub fn track_persistent_id(local_id: &str) -> String {
 }
 
 /// album-id: u64 stabile dal nome album (il client usa 4795262492326605547).
-
 fn album_id(album: &str) -> u64 {
     let mut hasher = Sha256::new();
 
@@ -1852,9 +1817,7 @@ fn album_id(album: &str) -> u64 {
 }
 
 /// Dict della traccia per updateLibrary: campi ESATTI dalla cattura del
-
 /// client ufficiale (updateLibrary_body_FULL.xml).
-
 fn track_dictionary(track: &TrackUpload) -> Result<Value, CloudSyncError> {
     let file = std::fs::metadata(&track.path)
         .map_err(|e| CloudSyncError::Bag(format!("file non accessibile: {e}")))?;
@@ -2055,7 +2018,6 @@ fn track_dictionary(track: &TrackUpload) -> Result<Value, CloudSyncError> {
 }
 
 /// Nome libreria (il client: "<nome utente minuscolo>â€™s Library" con U+2019).
-
 fn library_name() -> String {
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
         if let Some(name) = std::path::PathBuf::from(home)
@@ -2091,7 +2053,6 @@ pub(crate) fn preview(value: &Value) -> String {
 }
 
 /// Upload COMPLETO di un brano con il protocollo SGCourier reale.
-
 pub async fn upload_track(
     data_dir: &Path,
 

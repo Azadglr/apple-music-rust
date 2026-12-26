@@ -273,7 +273,7 @@ impl GlassApp {
             let response = ui.interact(id, area, Sense::Click);
             ui.ctx.focusable(id);
             ui.ctx
-                .access_label(id, &format!("{}, {}", track.title, track.artist));
+                .access_label(id, format!("{}, {}", track.title, track.artist));
             let carried = self
                 .track_drag
                 .as_ref()

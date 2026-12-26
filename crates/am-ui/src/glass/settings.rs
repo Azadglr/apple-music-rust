@@ -302,7 +302,7 @@ impl GlassApp {
             let on = on.unwrap_or(0);
             let labels = FORMATS.map(|entry| tr(entry.1));
             let text = fill(
-                "{0} Se una canzone non ce l'ha, suona nel migliore disponibile. Vale dalla prossima canzone e per i nuovi download.", &[
+                "{0} Se una canzone non ce l'ha, suona nel migliore disponibile. Vale subito; le canzoni già scaricate restano nel loro formato.", &[
                 &tr(FORMATS[on].2)
             ]);
             if let Some(index) = choice(ui, tr("Formato delle canzoni"), &text, on, &labels) {
@@ -426,17 +426,6 @@ impl GlassApp {
                 }
             }
             ui.space(6.0);
-            let text = if app.exclusive && app.volume < 1.0 {
-                tr("L'app usa la scheda audio da sola. Con il volume al 100% il suono arriva intatto.")
-            } else {
-                tr(
-                    "L'app usa la scheda audio da sola, senza il mixer di Windows. \
-                 Le altre app restano mute.",
-                )
-            };
-            if switch(ui, tr("Modalità esclusiva"), text, app.exclusive) {
-                self.send(Message::ToggleExclusive);
-            }
             let step = config.audio.volume_step;
             let on = (0..STEPS.len())
                 .min_by(|a, b| {

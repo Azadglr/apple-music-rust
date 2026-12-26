@@ -538,7 +538,7 @@ pub async fn sign_in(
             break;
         }
         let body = lookup.text().await.unwrap_or_default();
-        if matches!(lookup_status, 502 | 503 | 504) && attempt < 4 {
+        if matches!(lookup_status, 502..=504) && attempt < 4 {
             attempt += 1;
             tracing::warn!(
                 lookup_status,

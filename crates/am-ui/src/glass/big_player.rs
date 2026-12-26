@@ -53,6 +53,13 @@ pub(super) struct Motion {
     pub(super) bands: Option<f32>,
 }
 
+impl Motion {
+    /// The frame shown is gone; the film goes on with the next one.
+    pub(super) fn forget_image(&mut self) {
+        self.image = None;
+    }
+}
+
 impl Drop for Motion {
     fn drop(&mut self) {
         self.slot.cancel();

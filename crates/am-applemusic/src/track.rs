@@ -72,7 +72,13 @@ impl TrackSource for AppleTrackSource {
     }
 
     fn quality(&self) -> SourceQuality {
-        self.file.quality()
+        // Measured, but for what only the manifest says.
+        let declared = &self.plan.quality;
+        SourceQuality {
+            bitrate: declared.bitrate,
+            dolby: declared.dolby,
+            ..self.file.quality()
+        }
     }
 
     fn duration(&self) -> Option<Duration> {

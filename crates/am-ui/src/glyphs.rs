@@ -1,11 +1,26 @@
 //! Small marks Apple Music puts beside a track, rasterized from SVG paths.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use rust_glass::prelude::*;
 use zeno::{Fill, Mask, Transform};
 
 /// Empty pixels around a rasterized mark, so that no edge of it is softened
 /// away with the edge of the image.
 const MARGIN: u32 = 1;
+
+/// Counts the resets of the graphics device, each of which loses every image.
+static RESETS: AtomicU32 = AtomicU32::new(0);
+
+/// Makes every small image kept under an [`image_key`] be drawn again.
+pub fn forget_images() {
+    RESETS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Where to keep the id of an image drawn once.
+pub fn image_key(name: impl std::hash::Hash) -> Id {
+    Id::new((RESETS.load(Ordering::Relaxed), name))
+}
 
 /// A path and the size of its `viewBox`.
 pub struct Glyph {
@@ -50,7 +65,7 @@ impl Glyph {
             (height * density).round().max(1.0),
         );
         let pixels = (mark.0 as u32 + 2 * MARGIN, mark.1 as u32 + 2 * MARGIN);
-        let key = Id::new(("glyph", self.name, pixels));
+        let key = image_key(("glyph", self.name, pixels));
         let image = match ui.ctx.try_get::<ImageId>(key) {
             Some(image) => image,
             None => {

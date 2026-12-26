@@ -335,7 +335,10 @@ pub struct Deck {
     /// Where the song is at each moment, when it began inside a mix.
     path: Mutex<Option<Path>>,
     seek_request: Arc<Mutex<Option<Duration>>>,
+    /// The samples in the ring.
     quality: SourceQuality,
+    /// The song as it was before any conversion.
+    origin: SourceQuality,
     duration: Option<Duration>,
     handle: Mutex<Option<JoinHandle<()>>>,
     label: String,
@@ -346,8 +349,23 @@ pub struct Deck {
 }
 
 impl Deck {
-    pub fn start(mut source: Box<dyn TrackSource>, capacity: usize) -> Arc<Deck> {
+    pub fn start(source: Box<dyn TrackSource>, capacity: usize) -> Arc<Deck> {
+        let origin = source.quality();
+        Self::converted(source, origin, capacity)
+    }
+
+    /// A deck of `source`, made from a song that was of the quality `origin`.
+    fn converted(
+        mut source: Box<dyn TrackSource>,
+        origin: SourceQuality,
+        capacity: usize,
+    ) -> Arc<Deck> {
         let quality = source.quality();
+        // At least a second of sound, whatever its rate.
+        let second = quality.sample_rate as usize
+            * quality.sample_kind.bytes()
+            * usize::from(quality.channels.count());
+        let capacity = capacity.max(second);
         let duration = source.duration();
         let label = source.describe();
         let ring = RingBuffer::with_capacity(capacity);
@@ -422,6 +440,7 @@ impl Deck {
             path: Mutex::new(None),
             seek_request,
             quality,
+            origin,
             duration,
             handle: Mutex::new(handle),
             label,
@@ -1016,12 +1035,12 @@ fn control_loop(
                 // Rebuild for whatever is loaded, so the change is audible at once.
                 let deck = ctl.mixer.lock().a.clone();
                 if let Some(deck) = deck {
-                    let quality = deck.quality;
+                    let quality = deck.origin;
                     let mut path = match ctl.device.as_ref() {
                         Some(dev) => plan(&quality, dev, mode, ctl.config.volume, false),
                         None => PathReport::empty(),
                     };
-                    ensure_sink(&mut ctl, &quality, &events);
+                    ensure_sink(&mut ctl, &deck.quality, &events);
                     if let Some(sink) = ctl.sink.as_ref() {
                         path.sink = Some(sink.describe());
                         path.sink_format = Some(sink.format());
@@ -1140,7 +1159,8 @@ fn control_loop(
                 if let Some(current) = current.filter(|_| m.fade.is_none()) {
                     let quality = source.quality();
                     let source = crate::matched::matched(source, current);
-                    m.b = Some(Deck::start(source, buffer_capacity(&ctl.config)));
+                    let capacity = buffer_capacity(&ctl.config);
+                    m.b = Some(Deck::converted(source, quality, capacity));
                     drop(m);
                     ctl.next = Some(Next {
                         id,
@@ -1159,7 +1179,8 @@ fn control_loop(
                     if at > current.popped.load(Ordering::Relaxed) {
                         let path = blend.path();
                         let source = crate::matched::matched(blend.source, current.quality);
-                        let deck = Deck::start(source, buffer_capacity(&ctl.config));
+                        let capacity = buffer_capacity(&ctl.config);
+                        let deck = Deck::converted(source, blend.quality, capacity);
                         *deck.path.lock() = Some(path);
                         m.b = Some(deck);
                         m.splice = Some(at);
@@ -1449,7 +1470,7 @@ fn report_position(ctl: &mut Control, events: &Sender<Event>) {
     });
     if ctl.config.debug {
         let _ = events.send(Event::Stats {
-            quality: deck.quality,
+            quality: deck.origin,
             sink_format: ctl.sink.as_ref().map(|sink| sink.format()),
             bit_perfect: ctl
                 .sink
@@ -1478,6 +1499,29 @@ fn apply_initial_seek(ctl: &mut Control, to: Duration) {
     }
 }
 
+/// The format songs are played in when the system mixes them with the other
+/// sounds: the one of the device, where they would end up anyway. The songs that
+/// follow in a passage are converted to the format of the one before, so it must
+/// not depend on that: after an AAC song a Hi-Res one would lose what makes it so.
+fn carrier(ctl: &Control, quality: &SourceQuality) -> Option<SourceQuality> {
+    if ctl.config.mode != OpenMode::Shared || quality.channels.count() > 2 {
+        return None;
+    }
+    let device = ctl.device.as_ref()?;
+    let own = |format: &DeviceFormat| format.sample_rate == quality.sample_rate;
+    let rate = if device.formats.iter().any(own) {
+        quality.sample_rate
+    } else {
+        device.best_format()?.sample_rate
+    };
+    Some(SourceQuality::new(
+        quality.codec,
+        am_core::SampleKind::S24,
+        rate,
+        am_core::ChannelLayout::Stereo,
+    ))
+}
+
 fn load_deck(
     source: Box<dyn TrackSource>,
     ctl: &mut Control,
@@ -1491,8 +1535,12 @@ fn load_deck(
         None => PathReport::empty(),
     };
 
+    let source = match carrier(ctl, &quality) {
+        Some(format) => crate::matched::matched(source, format),
+        None => source,
+    };
     // Re-open the sink for this source's format, so a matching one can be exact.
-    ensure_sink(ctl, &quality, events);
+    ensure_sink(ctl, &source.quality(), events);
     if let Some(sink) = ctl.sink.as_ref() {
         path.sink = Some(sink.describe());
         path.sink_format = Some(sink.format());
@@ -1510,7 +1558,7 @@ fn load_deck(
         }
     }
 
-    let deck = Deck::start(source, buffer_capacity(&ctl.config));
+    let deck = Deck::converted(source, quality, buffer_capacity(&ctl.config));
     ctl.next = None;
     if let Some(mixing) = ctl.mixing.as_ref() {
         mixing.old.finished.store(true, Ordering::Release);
@@ -1872,6 +1920,43 @@ mod tests {
         let length = Duration::from_secs_f64(48_000.0 / f64::from(rate));
         Arc::get_mut(&mut deck).expect("only one").duration = Some(length);
         deck
+    }
+
+    /// A Hi-Res song after an AAC one, on a device of 192 kHz.
+    #[test]
+    fn the_format_of_the_output_does_not_depend_on_the_first_song() {
+        let mut ctl = control(second(1), second(2), Duration::ZERO);
+        ctl.config.mode = OpenMode::Shared;
+        let formats = |rates: &[u32]| {
+            let kinds = [SampleKind::S16, SampleKind::F32];
+            let all = rates
+                .iter()
+                .flat_map(|rate| kinds.map(|kind| DeviceFormat::new(kind, *rate, 2)));
+            all.collect::<Vec<_>>()
+        };
+        ctl.device = Some(DeviceInfo {
+            key: "dac".into(),
+            name: "dac".into(),
+            is_default: true,
+            max_channels: 2,
+            formats: formats(&[192_000]),
+            exclusive_capable: false,
+            open_modes: vec![OpenMode::Shared],
+        });
+        let song =
+            |rate| SourceQuality::new(Codec::Aac, SampleKind::S16, rate, ChannelLayout::Stereo);
+        let format = |ctl: &Control, rate| {
+            carrier(ctl, &song(rate)).map(|format| (format.sample_kind, format.sample_rate))
+        };
+        assert_eq!(format(&ctl, 44_100), Some((SampleKind::S24, 192_000)));
+        assert_eq!(format(&ctl, 96_000), Some((SampleKind::S24, 192_000)));
+        // Nothing is converted where the device takes the song as it is.
+        if let Some(device) = ctl.device.as_mut() {
+            device.formats = formats(&[44_100, 192_000]);
+        }
+        assert_eq!(format(&ctl, 44_100), Some((SampleKind::S24, 44_100)));
+        ctl.config.mode = OpenMode::Exclusive;
+        assert_eq!(format(&ctl, 44_100), None);
     }
 
     #[test]

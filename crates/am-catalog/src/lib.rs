@@ -1343,6 +1343,32 @@ impl Catalog {
         }
     }
 
+    /// Carica la copertina di una playlist dell'account (`p.…`), che compare su
+    /// tutti i dispositivi. Una playlist appena creata arriva nella libreria
+    /// cloud dopo qualche secondo: la si aspetta.
+    pub async fn upload_playlist_cover(
+        &self,
+        data_dir: &std::path::Path,
+        playlist: &str,
+        image: Vec<u8>,
+    ) -> Result<(), CatalogError> {
+        let client = am_cloudsync::daap::DaapClient::connect(data_dir).await?;
+        let mut waits = [2, 4, 6, 10, 15, 20, 30].into_iter();
+        let cloud_id = loop {
+            let snapshot = client.snapshot().await?;
+            match (native_playlist(&snapshot, playlist), waits.next()) {
+                (Ok(found), _) => break found.cloud_id,
+                (Err(error), None) => return Err(error),
+                (Err(_), Some(wait)) => {
+                    tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                }
+            }
+        };
+        track_assets::upload_playlist_artwork(data_dir, cloud_id, image).await?;
+        tracing::info!(playlist, cloud_id, "copertina della playlist caricata");
+        Ok(())
+    }
+
     /// Toglie il testo personalizzato: torna quello di Apple Music.
     pub async fn remove_cloud_track_lyrics(
         &self,
@@ -1727,7 +1753,7 @@ fn daap_station_page_from_ids(
     }
     let count = DAAP_STATION_PAGE_SIZE.min(ids.len());
     let step = if count == ids.len() { 1 } else { count };
-    let windows = (ids.len() + step - 1) / step;
+    let windows = ids.len().div_ceil(step);
     for _ in 0..windows {
         let start = cursor % ids.len();
         let tracks: Vec<_> = (0..count)

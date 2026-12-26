@@ -1316,7 +1316,7 @@ pub fn build_add_genius_playlist_edit_body(
     if edit.seed_cloud_ids.is_empty() {
         return Err(dmap_error("nessun seed Genius"));
     }
-    if edit.seed_cloud_ids.iter().any(|id| *id == 0) {
+    if edit.seed_cloud_ids.contains(&0) {
         return Err(dmap_error("seed Genius con cloud ID zero"));
     }
 
@@ -1831,7 +1831,7 @@ fn value_preview(node: &DmapNode) -> String {
         .collect::<String>();
     if hex.len() > 360 {
         hex.truncate(360);
-        hex.push_str("…");
+        hex.push('…');
     }
     hex
 }

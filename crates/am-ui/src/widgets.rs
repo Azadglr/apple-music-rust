@@ -12,18 +12,40 @@ pub fn text(ui: &mut Ui, position: Vec2, value: &str, size: f32, weight: Weight,
     ui.painter().text(position, &layout, color);
 }
 
+/// `value` cut with an ellipsis where it would pass `width`, in letters of
+/// `size` points.
 pub fn fitted(value: &str, width: f32, size: f32) -> String {
-    let max = (width / (size * 0.52)).max(2.0) as usize;
-    let count = value.chars().count();
-    if count <= max {
-        return value.to_string();
+    let room = width / size.max(1.0);
+    let mut used = 0.0;
+    // Where to cut if the rest does not fit beside an ellipsis.
+    let mut cut = 0;
+    for (index, letter) in value.char_indices() {
+        if used + advance('…') <= room {
+            cut = index;
+        }
+        used += advance(letter);
+        if used > room {
+            return format!("{}…", value[..cut].trim_end());
+        }
     }
-    let mut result = value
-        .chars()
-        .take(max.saturating_sub(1))
-        .collect::<String>();
-    result.push('…');
-    result
+    value.to_string()
+}
+
+/// Width of a letter as a share of its size, rounded up to the bold weights.
+fn advance(letter: char) -> f32 {
+    match letter {
+        'i' | 'j' | 'l' | 'I' | '\'' | '’' | '.' | ',' | ':' | ';' | '|' | '!' | ' ' => 0.3,
+        'f' | 't' | 'r' | '(' | ')' | '[' | ']' | '-' | '/' | '·' => 0.4,
+        'm' | 'M' | 'W' | '…' | '—' | '@' | '%' => 0.95,
+        'w' => 0.8,
+        'A'..='Z' | '&' => 0.72,
+        // Combining marks take no room of their own.
+        '\u{300}'..='\u{36f}' | '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}' => 0.0,
+        // Chinese, Japanese, Korean and emoji fill a square.
+        '\u{1100}'..='\u{11ff}' | '\u{2e80}'..='\u{d7ff}' | '\u{f900}'..='\u{faff}' => 1.05,
+        '\u{ff00}'..='\u{ffef}' | '\u{1f000}'..='\u{3ffff}' => 1.3,
+        _ => 0.6,
+    }
 }
 
 pub fn cover(ui: &mut Ui, area: Rect, image: Option<ImageId>, radius: f32, dark: bool) {
@@ -713,5 +735,16 @@ mod tests {
         assert!(plain.abs_diff(rest) < plain / 20, "{plain} {rest}");
         assert!(still < half && half < full, "{still} {half} {full}");
         assert!(mute < still / 20, "{mute} {still}");
+    }
+
+    #[test]
+    fn a_name_is_cut_only_when_it_does_not_fit() {
+        let fitted = super::fitted;
+        assert_eq!(fitted("Illinois", 50.0, 15.0), "Illinois");
+        assert!(fitted("WWWWWWWW", 45.0, 15.0).ends_with('…'));
+        // Wide letters take their room, and no letter is split.
+        assert!(fitted("夜に駆ける夜に駆ける", 80.0, 15.0).chars().count() <= 6);
+        assert_eq!(fitted("", 0.0, 15.0), "");
+        assert_eq!(fitted("Titolo", 0.0, 15.0), "…");
     }
 }

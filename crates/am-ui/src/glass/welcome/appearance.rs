@@ -92,7 +92,7 @@ fn wallpaper(dark: bool) -> Vec<u8> {
 }
 
 fn image(ctx: &mut Context, dark: bool) -> ImageId {
-    let key = Id::new(("welcome-macbook", dark));
+    let key = crate::glyphs::image_key(("welcome-macbook", dark));
     let image = match ctx.try_get(key) {
         Some(image) => image,
         None => ctx.add_image(PIXELS.0, PIXELS.1, wallpaper(dark)),

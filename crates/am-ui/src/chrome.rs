@@ -25,10 +25,9 @@ mod native {
     use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowRect, IsIconic, IsZoomed, PostMessageW, SetForegroundWindow, ShowWindow, HTBOTTOM,
-        HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
-        HTTOPRIGHT, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, WM_CLOSE, WM_NCDESTROY, WM_NCHITTEST,
-        WM_SIZE,
+        GetWindowRect, IsIconic, IsZoomed, SetForegroundWindow, ShowWindow, HTBOTTOM, HTBOTTOMLEFT,
+        HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+        SW_RESTORE, WM_NCDESTROY, WM_NCHITTEST, WM_SIZE,
     };
 
     const SUBCLASS_ID: usize = 0x414D;
@@ -38,9 +37,9 @@ mod native {
     /// on the right.
     static CLIENT_LEFT: AtomicU32 = AtomicU32::new(84);
     static CLIENT_RIGHT: AtomicU32 = AtomicU32::new(0);
-    /// The window fills the monitor: square, and not to be moved or resized.
     /// The window of the app, for the links that come from other programs.
     static MAIN: AtomicIsize = AtomicIsize::new(0);
+    /// The window fills the monitor: square, and not to be moved or resized.
     static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 
     #[derive(Clone, Copy)]
@@ -79,26 +78,6 @@ mod native {
             apply_region(self.raw());
         }
 
-        pub fn minimize(self) {
-            // SAFETY: the handle belongs to the live window of this thread.
-            unsafe { ShowWindow(self.raw(), SW_MINIMIZE) };
-        }
-
-        pub fn is_maximized(self) -> bool {
-            // SAFETY: the handle belongs to the live window of this thread.
-            unsafe { IsZoomed(self.raw()) != 0 }
-        }
-
-        pub fn toggle_maximize(self) {
-            let command = if self.is_maximized() {
-                SW_RESTORE
-            } else {
-                SW_MAXIMIZE
-            };
-            // SAFETY: the handle belongs to the live window of this thread.
-            unsafe { ShowWindow(self.raw(), command) };
-        }
-
         /// For what is put inside the window.
         pub fn borrowed(
             &self,
@@ -111,12 +90,6 @@ mod native {
             let handle = RawWindowHandle::Win32(raw::Win32WindowHandle::new(id));
             // SAFETY: it is the window of the app, open for as long as its pages.
             Ok(unsafe { raw::WindowHandle::borrow_raw(handle) })
-        }
-
-        /// Asks the window to close, through the same path as Alt+F4.
-        pub fn close(self) {
-            // SAFETY: posting a message never re-enters the current event.
-            unsafe { PostMessageW(self.raw(), WM_CLOSE, 0, 0) };
         }
     }
 
@@ -269,12 +242,6 @@ mod native {
         }
         pub fn install(self, _window: &Window) {}
         pub fn set_fullscreen(self, _on: bool) {}
-        pub fn minimize(self) {}
-        pub fn is_maximized(self) -> bool {
-            false
-        }
-        pub fn toggle_maximize(self) {}
-        pub fn close(self) {}
     }
 
     pub fn raise() {}

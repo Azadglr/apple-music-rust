@@ -150,6 +150,8 @@ pub enum EditorMessage {
     Changed(Field, String),
     BrowseAudio,
     BrowseCover,
+    /// Takes the picture that was copied.
+    PasteCover,
     PickedAudio(Option<PathBuf>),
     /// The chosen cover, ready to be used; an empty path takes it away.
     CoverReady(Option<Result<String, String>>),
@@ -176,6 +178,11 @@ impl App {
             }
             EditorMessage::BrowseCover => {
                 return Task::perform(self.choose_picture(), |picture| {
+                    Message::Editor(EditorMessage::CoverReady(picture))
+                });
+            }
+            EditorMessage::PasteCover => {
+                return Task::perform(self.pasted_picture(), |picture| {
                     Message::Editor(EditorMessage::CoverReady(picture))
                 });
             }
@@ -328,6 +335,14 @@ impl App {
         self.services.paths.data_dir.join("covers")
     }
 
+    /// Makes a cover of the picture that was copied.
+    pub(crate) fn pasted_picture(
+        &self,
+    ) -> impl std::future::Future<Output = Option<Result<String, String>>> + Send + 'static {
+        let covers = self.covers_dir();
+        async move { Some(pictures::pasted(covers).await) }
+    }
+
     /// Asks for an image and makes a cover of it. `None` if none was chosen.
     pub(crate) fn choose_picture(
         &self,
@@ -341,7 +356,10 @@ impl App {
 }
 
 /// Asks the system for a file, away from the interface thread.
-async fn open(title: &'static str, extensions: &'static [&'static str]) -> Option<PathBuf> {
+pub(crate) async fn open(
+    title: &'static str,
+    extensions: &'static [&'static str],
+) -> Option<PathBuf> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
         let _ = sender.send(open_dialog(title, extensions));

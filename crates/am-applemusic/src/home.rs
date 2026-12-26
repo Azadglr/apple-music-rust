@@ -995,7 +995,10 @@ mod live {
                 .find_map(|item| item.track.clone())
                 .expect("song");
             println!("SEED {} {} - {}", song.id, song.title, song.artist);
-            match client.create_autoplay_station(&[song.id.0.clone()]).await {
+            match client
+                .create_autoplay_station(std::slice::from_ref(&song.id.0))
+                .await
+            {
                 Ok(station) => {
                     println!("autoplay {} {:?}", station.id, names(&station.tracks));
                     for next in [None, Some("x")] {

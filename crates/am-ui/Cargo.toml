@@ -20,6 +20,8 @@ am-cloudsync.workspace = true
 am-auth.workspace = true
 am-platform.workspace = true
 am-output.workspace = true
+# The one rust-glass already uses for text, here for copied pictures.
+arboard = { version = "3", default-features = false, features = ["image-data"] }
 chrono.workspace = true
 image.workspace = true
 rand.workspace = true
@@ -58,3 +60,6 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+
+[dev-dependencies]
+tempfile.workspace = true

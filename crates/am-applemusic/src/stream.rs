@@ -42,6 +42,7 @@ const LIBRARY_AAC: SourceQuality = SourceQuality {
     sample_rate: 44_100,
     channels: ChannelLayout::Stereo,
     bitrate: Some(256_000),
+    dolby: false,
 };
 
 /// Whether the current app instance keeps downloaded segments in RAM.
@@ -228,7 +229,7 @@ pub struct StreamPlan {
     segments: Vec<Segment>,
     init: Vec<u8>,
     tencs: HashMap<u32, crate::fmp4::Tenc>,
-    quality: SourceQuality,
+    pub(crate) quality: SourceQuality,
     /// `None` for a live channel, which never ends.
     duration: Option<Duration>,
     live: Option<Live>,

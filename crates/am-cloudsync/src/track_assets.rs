@@ -40,6 +40,23 @@ pub struct TrackAssets {
     pub artwork: Option<Vec<u8>>,
 }
 
+/// A chi appartengono i file: cambia solo il nome dell'azione da riportare,
+/// verificato nel client ufficiale (`upload-track` / `upload-playlist`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Track,
+    Playlist,
+}
+
+impl Owner {
+    fn action(self) -> &'static str {
+        match self {
+            Self::Track => "upload-track",
+            Self::Playlist => "upload-playlist",
+        }
+    }
+}
+
 /// Campi comuni a ogni richiesta della conversazione.
 fn request(context: &SgContext) -> Dictionary {
     let mut body = Dictionary::new();
@@ -112,13 +129,13 @@ fn update_payload(cloud_id: u32, files: &[(&str, WorkAsset)]) -> Value {
 }
 
 /// Esito dei PUT di un'azione, nel formato di `uploadResponses`.
-fn report(cloud_id: i64, action: &Value, codes: &[(&str, i64)]) -> Value {
+fn report(owner: Owner, cloud_id: i64, action: &Value, codes: &[(&str, i64)]) -> Value {
     let mut assets = Dictionary::new();
     for (name, code) in codes {
         assets.insert((*name).into(), Value::Dictionary(response_asset(*code)));
     }
     let mut done = Dictionary::new();
-    done.insert("action".into(), Value::String("upload-track".into()));
+    done.insert("action".into(), Value::String(owner.action().into()));
     done.insert("assets".into(), Value::Dictionary(assets));
     if let Some(data) = vget(action, "response-data") {
         done.insert("response-data".into(), data.clone());
@@ -224,8 +241,29 @@ pub async fn upload(
     if files.is_empty() {
         return Ok(());
     }
+    send(data_dir, Owner::Track, cloud_id, &files).await
+}
+
+/// Carica la copertina di una playlist della libreria (`miid`).
+///
+/// MODIFICA L'ACCOUNT: la copertina compare su tutti i dispositivi.
+pub async fn upload_playlist_artwork(
+    data_dir: &Path,
+    cloud_id: u32,
+    image: Vec<u8>,
+) -> Result<(), CloudSyncError> {
+    let files = [("artwork", WorkAsset::new(image))];
+    send(data_dir, Owner::Playlist, cloud_id, &files).await
+}
+
+async fn send(
+    data_dir: &Path,
+    owner: Owner,
+    cloud_id: u32,
+    files: &[(&str, WorkAsset)],
+) -> Result<(), CloudSyncError> {
     let context = open_context(data_dir).await?;
-    match tokio::time::timeout(DEADLINE, converse(&context, cloud_id, &files)).await {
+    match tokio::time::timeout(DEADLINE, converse(&context, owner, cloud_id, files)).await {
         Ok(result) => result,
         Err(_) => Err(CloudSyncError::Bag(
             "il server Apple non ha completato il caricamento in tempo".into(),
@@ -235,6 +273,7 @@ pub async fn upload(
 
 async fn converse(
     context: &SgContext,
+    owner: Owner,
     cloud_id: u32,
     files: &[(&str, WorkAsset)],
 ) -> Result<(), CloudSyncError> {
@@ -266,7 +305,9 @@ async fn converse(
         }
         let mut reports = Vec::new();
         for (id, action) in extract_actions(&work) {
-            if vstr(&action, "action").as_deref() != Some("upload-track") {
+            // Il client ufficiale accetta entrambi i nomi per qualunque file.
+            let known = [Owner::Track, Owner::Playlist].map(Owner::action);
+            if !vstr(&action, "action").is_some_and(|name| known.contains(&name.as_str())) {
                 continue;
             }
             let mut codes = Vec::new();
@@ -279,7 +320,7 @@ async fn converse(
                 }
             }
             if !codes.is_empty() {
-                reports.push(report(id, &action, &codes));
+                reports.push(report(owner, id, &action, &codes));
             }
         }
         if reports.is_empty() {
@@ -326,7 +367,16 @@ mod tests {
     fn the_report_echoes_the_data_of_the_server() {
         let mut action = Dictionary::new();
         action.insert("response-data".into(), Value::String("opaco".into()));
-        let item = report(42, &Value::Dictionary(action), &[("artwork", 200)]);
+        let action = Value::Dictionary(action);
+        let playlist = report(Owner::Playlist, 7, &action, &[("artwork", 200)]);
+        let actions = vget(&playlist, "actions")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert_eq!(
+            vstr(&actions[0], "action").as_deref(),
+            Some("upload-playlist")
+        );
+        let item = report(Owner::Track, 42, &action, &[("artwork", 200)]);
         assert_eq!(vint(&item, "cloud-id"), Some(42));
         let actions = vget(&item, "actions").and_then(Value::as_array).unwrap();
         assert_eq!(vstr(&actions[0], "action").as_deref(), Some("upload-track"));

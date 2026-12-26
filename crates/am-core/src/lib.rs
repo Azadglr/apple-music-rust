@@ -189,6 +189,9 @@ pub struct SourceQuality {
     pub channels: ChannelLayout,
     /// Declared average bitrate in bits per second, when the manifest states one.
     pub bitrate: Option<u32>,
+    /// Whether this is the Dolby Atmos mix, which Apple renders to two channels.
+    #[serde(default)]
+    pub dolby: bool,
 }
 
 impl SourceQuality {
@@ -204,6 +207,7 @@ impl SourceQuality {
             sample_rate,
             channels,
             bitrate: None,
+            dolby: false,
         }
     }
 

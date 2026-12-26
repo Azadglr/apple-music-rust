@@ -8,6 +8,7 @@ use super::GlassApp;
 use crate::playlist_edit::PlaylistEdit;
 use crate::theme::{colors, spacing, Metrics};
 use crate::track_menu::TrackMenuMessage;
+use crate::video::VideoMsg;
 use crate::widgets;
 use crate::{App, Message, Screen};
 
@@ -184,6 +185,7 @@ impl GlassApp {
             ui.ctx.set(position, 0u8);
             // Needed by "Mostra autore" and "Mostra album".
             self.request_links(app, track);
+            self.send(Message::Video(VideoMsg::LookUp(Box::new(track.clone()))));
         }
         let limit = (ui.ctx.screen.height() - 90.0).max(240.0);
         context_menu(ui.ctx, target, 340.0, |ui| {
@@ -336,15 +338,6 @@ impl GlassApp {
             self.send(Message::CreateStation(Box::new(track.clone())));
             close(ui);
         }
-        if app.services.apple.read().is_some()
-            && ui
-                .add(MenuItem::new(tr("Guarda il video")).icon(Icon::Play))
-                .clicked()
-        {
-            let song = Box::new(track.clone());
-            self.send(Message::Video(crate::video::VideoMsg::OfSong(song)));
-            close(ui);
-        }
         let favourite = app.favourite_ids.contains(&track.id.0);
         let label = if favourite {
             tr("Rimuovi dai preferiti")
@@ -408,23 +401,33 @@ impl GlassApp {
                 close(ui);
             }
         }
-        if catalog_song {
-            if ui
+        if catalog_song
+            && ui
                 .add(MenuItem::new(tr("Condividi")).icon(Icon::Share))
                 .clicked()
+        {
+            let link = app
+                .links_for(track)
+                .and_then(|links| links.url.clone())
+                .unwrap_or_else(|| {
+                    let storefront = app.services.storefront.lock().0.clone();
+                    format!("https://music.apple.com/{storefront}/song/{}", track.id.0)
+                });
+            ui.ctx.copy_text(link);
+            ui.ctx.toast(
+                Some(Icon::Check),
+                tr("Link del brano copiato negli appunti"),
+            );
+            close(ui);
+        }
+        // It may arrive while the menu is open: down here it moves away only
+        // the actions that delete something.
+        if let Some(video) = app.song_video(&track.id.0) {
+            if ui
+                .add(MenuItem::new(tr("Guarda il video")).icon(Icon::Play))
+                .clicked()
             {
-                let link = app
-                    .links_for(track)
-                    .and_then(|links| links.url.clone())
-                    .unwrap_or_else(|| {
-                        let storefront = app.services.storefront.lock().0.clone();
-                        format!("https://music.apple.com/{storefront}/song/{}", track.id.0)
-                    });
-                ui.ctx.copy_text(link);
-                ui.ctx.toast(
-                    Some(Icon::Check),
-                    tr("Link del brano copiato negli appunti"),
-                );
+                self.send(Message::Video(VideoMsg::Open(video.clone())));
                 close(ui);
             }
         }

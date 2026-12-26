@@ -22,6 +22,9 @@ use crate::{App, Message};
 /// Kept for the next video, which then starts at once, but not for ever: it
 /// takes the memory of a browser.
 const KEPT: Duration = Duration::from_secs(180);
+/// How long a menu with a video in it has been open when the page is made ready:
+/// making it stops the window for a moment, which its opening would show.
+const SETTLED: Duration = Duration::from_millis(450);
 /// Left free at the sides, where the window is resized from.
 const EDGE: f32 = 5.0;
 
@@ -33,21 +36,34 @@ pub(super) struct Request {
     volume: f32,
     toggles: u32,
     token: Option<String>,
+    /// What the player of Apple's site introduces itself with.
+    developer: String,
+    /// Only to be made ready.
+    ahead: bool,
+    hopes: u32,
     storefront: String,
     data: std::path::PathBuf,
 }
 
 impl Request {
     pub(super) fn of(app: &App) -> Option<Self> {
-        let video = app.video.open.clone()?;
-        let client = app.services.apple.read().clone();
+        let open = app.video.open.clone();
+        let ahead = open.is_none();
+        let video = open.or_else(|| app.video.expected.clone())?;
+        let credentials = app.services.apple.read().as_ref().map(|c| c.credentials());
         Some(Self {
             video,
             title: app.video.title.clone(),
             artist: app.video.artist.clone(),
             volume: app.volume.clamp(0.0, 1.0),
             toggles: app.video.toggles,
-            token: client.and_then(|client| client.credentials().user_token.clone()),
+            developer: credentials
+                .as_ref()
+                .map(|known| known.developer_token.clone())
+                .unwrap_or_default(),
+            token: credentials.and_then(|known| known.user_token.clone()),
+            ahead,
+            hopes: app.video.hopes,
             storefront: app.services.storefront.lock().0.clone(),
             data: app.services.paths.cache_dir.join("video"),
         })
@@ -55,6 +71,13 @@ impl Request {
 }
 
 type Events = Arc<Mutex<Vec<serde_json::Value>>>;
+
+struct Expected {
+    video: Video,
+    hopes: u32,
+    since: Instant,
+    ready: bool,
+}
 
 #[derive(Default)]
 pub(super) struct VideoView {
@@ -64,6 +87,12 @@ pub(super) struct VideoView {
     shown: Option<Video>,
     toggles: u32,
     closed_at: Option<Instant>,
+    /// The one made ready, and since when it could be asked for.
+    expected: Option<Expected>,
+    /// The page has started and can be told what to open.
+    here: bool,
+    /// What it has to open was not told to it yet.
+    waiting: bool,
     pub(super) full: bool,
     /// Only the first seconds: the account has no subscription.
     preview: bool,
@@ -78,7 +107,13 @@ impl VideoView {
 impl GlassApp {
     /// Draws the video that is open, if any, instead of everything else.
     pub(super) fn draw_video(&mut self, ctx: &mut Context, request: Option<Request>) -> bool {
-        let Some(request) = request else {
+        let Some(request) = request.filter(|request| {
+            if request.ahead {
+                self.put_video_away(ctx);
+                self.expect_video(ctx, request);
+            }
+            !request.ahead
+        }) else {
             self.put_video_away(ctx);
             return false;
         };
@@ -89,12 +124,13 @@ impl GlassApp {
 
         let screen = rect(0.0, 0.0, ctx.screen.width(), ctx.screen.height());
         let layer = ctx.layer(Id::new("video"), Order::Content);
-        let mut ui = Ui::new(ctx, layer, Id::new("video"), screen);
-        ui.painter().fill(screen, 0.0, Color::BLACK);
-        if !self.video.full {
-            self.video_title(&mut ui, &request);
+        {
+            let mut ui = Ui::new(ctx, layer, Id::new("video"), screen);
+            ui.painter().fill(screen, 0.0, Color::BLACK);
+            if !self.video.full {
+                self.video_title(&mut ui, &request);
+            }
         }
-        drop(ui);
 
         let top = if self.video.full { 0.0 } else { TITLE_BAR };
         let edge = if self.video.full || self.window_maximized {
@@ -144,10 +180,65 @@ impl GlassApp {
         ui.painter().text(at, &layout, colors::LABEL_ON_COLOR);
     }
 
-    fn show_page(&mut self, ctx: &Context, request: &Request, place: Rect) {
-        let Some(window) = self.window else {
-            return;
+    /// Loads the player, out of sight, and has it find a video that may be asked
+    /// for in a moment.
+    fn expect_video(&mut self, ctx: &mut Context, request: &Request) {
+        let now = Instant::now();
+        let expected = &mut self.video.expected;
+        let expected = match expected {
+            Some(old) if old.video == request.video && old.hopes == request.hopes => old,
+            _ => expected.insert(Expected {
+                video: request.video.clone(),
+                hopes: request.hopes,
+                since: now,
+                ready: false,
+            }),
         };
+        if expected.ready {
+            return;
+        }
+        if now.duration_since(expected.since) < SETTLED {
+            ctx.request_repaint_after(SETTLED);
+            return;
+        }
+        expected.ready = true;
+        match &mut self.video.page {
+            Some(page) => page.expect(request),
+            None => {
+                let bounds = [0, 0, 960, 540];
+                if let Err(error) = self.make_page(bounds, request) {
+                    tracing::warn!(%error, "no web view for the videos");
+                    return;
+                }
+            }
+        }
+        self.video.closed_at = Some(now);
+        ctx.request_repaint_after(KEPT + Duration::from_secs(1));
+    }
+
+    fn make_page(&mut self, bounds: [i32; 4], request: &Request) -> Result<(), String> {
+        let Some(window) = self.window else {
+            return Err("no window".into());
+        };
+        self.video.here = false;
+        self.video.events.lock().clear();
+        let events = self.video.events.clone();
+        let waker = self.waker.clone();
+        let tell = move |event| {
+            events.lock().push(event);
+            if let Some(waker) = waker.lock().as_ref() {
+                waker.wake();
+            }
+        };
+        let page = page::Page::new(window, bounds, request, tell);
+        self.video.page = Some(page.map_err(|error| error.to_string())?);
+        Ok(())
+    }
+
+    fn show_page(&mut self, ctx: &Context, request: &Request, place: Rect) {
+        if self.window.is_none() {
+            return;
+        }
         let scale = ctx.pixels_per_point;
         let bounds = [
             (place.min.x * scale).round() as i32,
@@ -157,21 +248,10 @@ impl GlassApp {
         ];
         let first = self.video.page.is_none();
         if first {
-            let events = self.video.events.clone();
-            let waker = self.waker.clone();
-            let tell = move |event| {
-                events.lock().push(event);
-                if let Some(waker) = waker.lock().as_ref() {
-                    waker.wake();
-                }
-            };
-            match page::Page::new(window, bounds, request, tell) {
-                Ok(page) => self.video.page = Some(page),
-                Err(error) => {
-                    tracing::warn!(%error, "no web view for the videos");
-                    self.send(Message::Video(VideoMsg::Unavailable));
-                    return;
-                }
+            if let Err(error) = self.make_page(bounds, request) {
+                tracing::warn!(%error, "no web view for the videos");
+                self.send(Message::Video(VideoMsg::Unavailable));
+                return;
             }
         }
         let video = &mut self.video;
@@ -183,9 +263,11 @@ impl GlassApp {
             video.shown = Some(request.video.clone());
             video.toggles = request.toggles;
             video.preview = false;
-            if !first {
-                page.open(request);
-            }
+            video.waiting = !first;
+        }
+        if video.waiting && video.here {
+            video.waiting = false;
+            page.open(request);
         }
         if video.toggles != request.toggles {
             video.toggles = request.toggles;
@@ -198,6 +280,7 @@ impl GlassApp {
         for event in events {
             let text = |key: &str| event[key].as_str().unwrap_or_default().to_string();
             match event["kind"].as_str() {
+                Some("here") => self.video.here = true,
                 Some("named") => self.send(Message::Video(VideoMsg::Named {
                     title: text("title"),
                     artist: text("artist"),
@@ -215,6 +298,8 @@ impl GlassApp {
                     dropped = event["dropped"].as_u64(),
                     "video picture"
                 ),
+                Some("seen") => tracing::info!(after = event["after"].as_u64(), "video seen"),
+                Some("asleep") => tracing::info!(why = text("why"), "video protection not started"),
                 Some("spare") => tracing::info!("video started again without PlayReady"),
                 Some("failed") => tracing::warn!(why = text("why"), "video not played"),
                 _ => {}
@@ -243,12 +328,14 @@ impl GlassApp {
         };
         if video.shown.take().is_some() {
             page.hide();
-            video.events.lock().clear();
+            let events = std::mem::take(&mut *video.events.lock());
+            video.here |= events.iter().any(|event| event["kind"] == "here");
             video.closed_at = Some(Instant::now());
             ctx.request_repaint_after(KEPT + Duration::from_secs(1));
         }
         if video.closed_at.is_some_and(|at| at.elapsed() >= KEPT) {
             video.page = None;
+            video.closed_at = None;
         }
     }
 
@@ -257,6 +344,7 @@ impl GlassApp {
         if let Some(page) = self.video.page.take() {
             page.forget();
         }
+        self.video.expected = None;
         self.video.shown = None;
     }
 }
@@ -270,6 +358,7 @@ fn asked(request: &Request) -> String {
         "id": request.video.id,
         "post": request.video.post,
         "volume": request.volume,
+        "ahead": request.ahead,
     })
     .to_string()
 }
@@ -287,7 +376,13 @@ fn script(request: &Request) -> String {
         "low": tr("Compatibile · fino a 480p"),
         "failed": tr("Questo video non si può vedere ora."),
     });
+    let keys = serde_json::json!({
+        "token": request.developer,
+        "storefront": request.storefront,
+        "page": format!("https://music.apple.com/{}/", request.storefront),
+    });
     include_str!("video.js")
+        .replacen("__KEYS__", &keys.to_string(), 1)
         .replacen("__WORDS__", &words.to_string(), 1)
         .replacen("__FIRST__", &asked(request), 1)
 }
@@ -339,6 +434,8 @@ mod page {
                 .with_bounds(area(bounds))
                 .with_background_color((0, 0, 0, 255))
                 .with_autoplay(true)
+                .with_visible(!request.ahead)
+                .with_focused(!request.ahead)
                 .with_devtools(false)
                 .with_browser_accelerator_keys(false)
                 .with_default_context_menus(false)
@@ -355,19 +452,14 @@ mod page {
                 view,
                 _context: context,
                 bounds,
-                visible: true,
+                visible: !request.ahead,
             };
             page.sign_in(request);
-            let kind = if request.video.post {
-                "post"
-            } else {
-                "music-video"
-            };
-            page.view.load_url(&format!(
-                "https://music.apple.com/{}/{kind}/{}",
-                request.storefront, request.video.id
-            ))?;
-            page.focus();
+            // The script brings the player to it: see there.
+            page.view.load_url("https://music.apple.com/robots.txt")?;
+            if page.visible {
+                page.focus();
+            }
             Ok(page)
         }
 
@@ -393,6 +485,13 @@ mod page {
                 asked(request)
             ));
             self.focus();
+        }
+
+        pub fn expect(&self, request: &Request) {
+            self.run(&format!(
+                "window.__watch && window.__watch.expect({})",
+                asked(request)
+            ));
         }
 
         pub fn run(&self, script: &str) {
@@ -442,11 +541,12 @@ mod page {
             _: impl Fn(serde_json::Value) + 'static,
         ) -> Result<Self, String> {
             let _ = (super::script(request), &request.token, &request.data);
-            let _ = &request.storefront;
+            let _ = (&request.storefront, &request.developer);
             Err("not supported on this system".into())
         }
 
         pub fn open(&mut self, _: &super::Request) {}
+        pub fn expect(&self, _: &super::Request) {}
         pub fn run(&self, _: &str) {}
         pub fn place(&mut self, _: [i32; 4]) {}
         pub fn hide(&mut self) {}

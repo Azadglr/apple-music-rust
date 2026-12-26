@@ -122,6 +122,8 @@ impl TrackSource for Matched {
     fn quality(&self) -> SourceQuality {
         SourceQuality {
             codec: self.from.codec,
+            bitrate: self.from.bitrate,
+            dolby: self.from.dolby,
             ..self.to
         }
     }

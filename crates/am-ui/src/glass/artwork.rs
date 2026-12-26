@@ -64,6 +64,12 @@ impl ArtworkCache {
         }
     }
 
+    /// Forgets every cover, whose images are already gone, and returns their
+    /// addresses.
+    pub fn clear(&mut self) -> Vec<String> {
+        self.covers.drain().map(|(url, _)| url).collect()
+    }
+
     /// The cover of `url`, marked as drawn in this frame.
     pub fn get(&self, url: &str) -> Option<&Cover> {
         let cover = self.covers.get(url)?;
