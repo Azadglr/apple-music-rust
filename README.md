@@ -94,6 +94,8 @@ credited in [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md).
 |---|---|---|
 | Covers move, lyrics are sung word by word, and the glass takes the colours of what is playing. | Free-form equalizer, transitions like a DJ's, speed and reverb while the song plays. | Native Rust, no browser running the interface, no tracking of ours, and every line can be read. |
 
+<sub>AI provided a tremendous amount of help in the creation of this splendid program.</sub>
+
 ## See it
 
 From the first start to the last page, in order.
