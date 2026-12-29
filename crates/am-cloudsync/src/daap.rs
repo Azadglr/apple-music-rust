@@ -670,6 +670,24 @@ impl DaapClient {
             .and_then(TrackTags::from_item))
     }
 
+    /// I tag di tutti i brani, ognuno con gli ID con cui le liste lo chiamano:
+    /// quello di libreria (`i.*`) e quelli del catalogo. Sola lettura.
+    pub async fn library_tags(&self) -> Result<Vec<(Vec<String>, TrackTags)>, CloudSyncError> {
+        let root = one_root(self.library_items_raw().await?, "adbs")?;
+        let named = |item: &DmapNode| {
+            let mut ids: Vec<String> = item.child("ulid").map(DmapNode::text).into_iter().collect();
+            for tag in ["ajra", "ajsa", "ajaa"] {
+                let id = item.child(tag).and_then(DmapNode::u64);
+                ids.extend(id.filter(|id| *id != 0).map(|id| id.to_string()));
+            }
+            ids.retain(|id| !id.is_empty());
+            ids.sort();
+            ids.dedup();
+            Some((ids, TrackTags::from_item(item)?))
+        };
+        Ok(list_items(&root)?.into_iter().filter_map(named).collect())
+    }
+
     /// Tutti i brani della libreria con ogni tag che il server conosce, come
     /// nodi DMAP grezzi. Sola lettura.
     pub async fn library_items_raw(&self) -> Result<Vec<DmapNode>, CloudSyncError> {

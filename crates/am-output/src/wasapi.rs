@@ -369,7 +369,7 @@ pub fn open(
     }
 
     let gain = request.volume.clone();
-    let request_source_kind = request.format.sample_kind;
+    let request_source_kind = request.samples;
     let state = Arc::new(SinkState::default());
     let worker_state = state.clone();
     let mut packer = packer;

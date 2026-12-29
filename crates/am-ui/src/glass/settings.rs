@@ -142,7 +142,13 @@ pub(super) fn row<R>(
 }
 
 /// A row with one of a few choices; returns the one just made.
-fn choice(ui: &mut Ui, title: &str, text: &str, on: usize, labels: &[&str]) -> Option<usize> {
+pub(super) fn choice(
+    ui: &mut Ui,
+    title: &str,
+    text: &str,
+    on: usize,
+    labels: &[&str],
+) -> Option<usize> {
     let wide = labels.len() as f32 * 100.0;
     row(ui, title, text, wide, |ui, width| {
         let mut selected = on;
@@ -152,7 +158,7 @@ fn choice(ui: &mut Ui, title: &str, text: &str, on: usize, labels: &[&str]) -> O
     })
 }
 
-fn switch(ui: &mut Ui, title: &str, text: &str, on: bool) -> bool {
+pub(super) fn switch(ui: &mut Ui, title: &str, text: &str, on: bool) -> bool {
     row(ui, title, text, 60.0, |ui, _| {
         let mut value = on;
         ui.add(Toggle::new(&mut value)).changed()
@@ -223,6 +229,7 @@ impl GlassApp {
             let config = app.services.config.lock().clone();
             self.look_settings(ui, app, &config);
             self.playback_settings(ui, &config);
+            self.sound_settings(ui, &config, app.services.engine.held());
             self.output_settings(ui, app, &config);
             self.local_settings(ui, app);
             self.storage_settings(ui, app);
@@ -235,9 +242,16 @@ impl GlassApp {
                     let at = place + vec2(width - layout.size.x, (CONTROL - layout.size.y) * 0.5);
                     ui.painter().text(at, &layout, soft);
                 });
-                let text = tr("Spazio: play e pausa. N e P: canzone dopo e prima. \
-                            + e −: volume. Frecce: avanti e indietro di 5 secondi.");
-                row(ui, tr("Scorciatoie da tastiera"), text, 0.0, |_, _| ());
+                let text = [
+                    tr("Spazio: play e pausa. N e P: canzone dopo e prima. \
+                        + e −: volume. Frecce: avanti e indietro di 5 secondi."),
+                    tr(
+                        "M: muto. S: casuale. R: ripeti. Ctrl+F: cerca. Funzionano anche i tasti \
+                        multimediali della tastiera e delle cuffie.",
+                    ),
+                ];
+                let text = text.join("\n");
+                row(ui, tr("Scorciatoie da tastiera"), &text, 0.0, |_, _| ());
                 let text = tr("Cosa sta facendo il motore audio, in tempo reale.");
                 if button(ui, tr("Diagnostica audio"), text, tr("Apri")) {
                     self.send(Message::Navigate(Screen::Diagnostics));

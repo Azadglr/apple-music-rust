@@ -8,6 +8,8 @@
 //! source (see [`SourceQuality`]) or negotiated on the device (see `am-output`).
 //! A path that silently upgrades or downgrades one of the two is a bug.
 
+pub mod equalizer;
+
 use std::fmt;
 
 use serde::{Deserialize, Serialize};

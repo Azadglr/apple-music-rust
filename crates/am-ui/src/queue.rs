@@ -22,10 +22,17 @@ impl Repeat {
 const STATION_HISTORY: usize = 32;
 
 /// `tracks` in random order, beginning with the one at `start`.
-fn shuffled_from(mut tracks: Vec<Track>, start: usize) -> Vec<Track> {
+/// Those `skipped` tells of are left out.
+fn shuffled_from(
+    mut tracks: Vec<Track>,
+    start: usize,
+    skipped: impl Fn(&Track) -> bool,
+) -> Vec<Track> {
     if start < tracks.len() {
         tracks.swap(0, start);
         tracks[1..].shuffle(&mut rand::thread_rng());
+        let mut first = true;
+        tracks.retain(|track| std::mem::take(&mut first) || !skipped(track));
     }
     tracks
 }
@@ -54,7 +61,7 @@ impl App {
         self.queue_source = None;
         if self.shuffle {
             self.unshuffled = Some(tracks.clone());
-            self.queue = shuffled_from(tracks, start);
+            self.queue = shuffled_from(tracks, start, |track| self.left_out_of_shuffle(track));
             self.queue_index = 0;
         } else {
             self.unshuffled = None;
@@ -71,7 +78,11 @@ impl App {
             return Task::none();
         }
         self.shuffle = true;
-        let start = rand::thread_rng().gen_range(0..tracks.len());
+        let wanted: Vec<usize> = (0..tracks.len())
+            .filter(|index| !self.left_out_of_shuffle(&tracks[*index]))
+            .collect();
+        let wanted = wanted.choose(&mut rand::thread_rng());
+        let start = wanted.copied().unwrap_or(0);
         self.play_tracks(tracks, start)
     }
 
@@ -267,7 +278,10 @@ impl App {
             if !self.queue.is_empty() {
                 self.unshuffled = Some(self.queue.clone());
                 let upcoming = (self.queue_index + 1).min(self.queue.len());
-                self.queue[upcoming..].shuffle(&mut rand::thread_rng());
+                let mut rest = self.queue.split_off(upcoming);
+                rest.shuffle(&mut rand::thread_rng());
+                rest.retain(|track| !self.left_out_of_shuffle(track));
+                self.queue.extend(rest);
             }
         } else if let Some(original) = self.unshuffled.take() {
             let current = self.queue.get(self.queue_index).map(|track| &track.id);
@@ -343,7 +357,7 @@ mod tests {
     #[test]
     fn shuffle_starts_at_the_chosen_track_and_keeps_every_track() {
         let tracks: Vec<_> = (0..20).map(track).collect();
-        let shuffled = shuffled_from(tracks.clone(), 7);
+        let shuffled = shuffled_from(tracks.clone(), 7, |_| false);
         assert_eq!(shuffled[0], tracks[7]);
         assert_ne!(shuffled, tracks);
         let mut ids: Vec<usize> = shuffled

@@ -112,6 +112,7 @@ mod clock;
 mod collection_menu;
 mod collections;
 mod downloads;
+mod equalizer;
 mod form;
 mod glow;
 mod home;
@@ -244,6 +245,7 @@ fn dispatch_message(
     let task = app.lock().update(message);
     let changed = {
         let mut app = app.lock();
+        app.hush_missing_account();
         if app.error.as_ref() != before.3.as_ref() {
             if let Some(text) = app.error.clone() {
                 app.notify(Icon::Warning, text);
@@ -327,6 +329,7 @@ async fn dispatch_loop(
             app.now.is_some(),
             app.transport == am_audio::Transport::Playing,
         );
+        crate::media_session::sync(&app);
     }
     // A change made right before closing has not seen a tick yet.
     {
@@ -1365,7 +1368,11 @@ impl GlassApp {
     }
 
     fn handle_keyboard(&self, ctx: &mut Context) {
-        if self.text_editing || ctx.input.preedit.is_some() {
+        let held = ctx.input.modifiers;
+        if held.command && ctx.input.take_key(rust_glass::input::Key::Char('f')) {
+            self.send(Message::KeysPressed(vec!["find".to_string()]));
+        }
+        if self.text_editing || held.command || ctx.input.preedit.is_some() {
             return;
         }
         let shortcuts = [
@@ -1375,6 +1382,9 @@ impl GlassApp {
             (rust_glass::input::Key::Right, "right"),
             (rust_glass::input::Key::Char('n'), "n"),
             (rust_glass::input::Key::Char('p'), "p"),
+            (rust_glass::input::Key::Char('m'), "m"),
+            (rust_glass::input::Key::Char('s'), "s"),
+            (rust_glass::input::Key::Char('r'), "r"),
             (rust_glass::input::Key::Char('+'), "+"),
             (rust_glass::input::Key::Char('-'), "-"),
         ];
@@ -1400,6 +1410,10 @@ impl AppTrait for GlassApp {
         }
         self.capture_window_size(window);
         let input = self.input.clone();
+        let commands = self.input.clone();
+        crate::media_session::install(window, move |message| {
+            let _ = commands.send(message);
+        });
         crate::taskbar::install(window, move |button| {
             let _ = input.send(match button {
                 crate::taskbar::Button::Previous => Message::Previous,
@@ -3374,7 +3388,9 @@ pub(crate) mod preview_tests {
         for (tab, size, dark, name) in [
             (0, (1280, 800), false, "properties-details"),
             (0, (1280, 800), true, "properties-dark"),
-            (1, (1280, 800), true, "properties-lyrics"),
+            (1, (1280, 800), true, "properties-listening"),
+            (2, (1280, 800), true, "properties-lyrics"),
+            (1, (390, 844), true, "properties-listening-compact"),
             (0, (390, 844), true, "properties-compact"),
         ] {
             app.app.lock().dark = dark;
@@ -3409,7 +3425,7 @@ pub(crate) mod preview_tests {
             window.tab = tab;
             app.properties = Some(window);
             render(&mut app, size.0, size.1, name);
-            if tab == 1 {
+            if tab == 2 {
                 // Long lyrics move with the wheel, and stay where it left them.
                 use rust_glass::input::Event;
                 let mut headless = Headless::new(1280, 800, 1.0).expect("GPU headless renderer");
@@ -3493,6 +3509,8 @@ pub(crate) mod preview_tests {
             state.screen = Screen::Settings;
             state.library.local_folders = vec!["C:/Musica".into(), "D:/Vinili".into()];
             state.storage = Some(crate::Storage { covers: 236 << 20 });
+            state.services.config.lock().audio.equalizer_on = true;
+            state.services.config.lock().audio.equalizer = am_audio::tone::PRESETS[16].1;
             let format = Message::SetFormat(am_core::AudioFormat::Dolby);
             let _ = state.dispatch(format);
             let mixes = Message::SetTransition(am_config::Transition::AutoMix);
@@ -3516,7 +3534,33 @@ pub(crate) mod preview_tests {
             ];
         }
         render(&mut app, 1280, 2000, "settings");
-        app.app.lock().dark = false;
+        {
+            use am_core::equalizer::{Point, PointKind};
+            let point = |kind, frequency, gain, q| Point {
+                on: true,
+                kind,
+                frequency,
+                gain,
+                q,
+            };
+            let state = app.app.lock();
+            let audio = &mut state.services.config.lock().audio;
+            audio.equalizer_expert = true;
+            audio.preamp = -3.0;
+            audio.equalizer_points = vec![
+                point(PointKind::LowShelf, 105.0, 7.0, 0.7),
+                point(PointKind::Peak, 420.0, -4.0, 1.2),
+                point(PointKind::Peak, 3_100.0, 5.0, 3.0),
+                point(PointKind::HighShelf, 9_000.0, -3.0, 0.7),
+            ];
+        }
+        render(&mut app, 1280, 2400, "settings-expert");
+        render(&mut app, 390, 2800, "settings-expert-compact");
+        {
+            let mut state = app.app.lock();
+            state.dark = false;
+            state.services.config.lock().audio.equalizer_expert = false;
+        }
         render(&mut app, 1280, 2000, "settings-light");
         render(&mut app, 390, 2400, "settings-compact");
         {

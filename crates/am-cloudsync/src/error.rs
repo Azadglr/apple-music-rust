@@ -40,6 +40,16 @@ impl CloudSyncError {
         matches!(self, CloudSyncError::SignIn(_))
     }
 
+    /// true se i server di Apple sono sovraccarichi: tra poco risponderanno.
+    pub fn is_busy(&self) -> bool {
+        let status = match self {
+            Self::Unexpected { status, .. } => *status,
+            Self::Auth(am_auth::AuthError::Unexpected(status, _)) => *status,
+            _ => return false,
+        };
+        status == 429 || (500..600).contains(&status)
+    }
+
     /// Costruttore rapido per errori di trasporto.
     pub fn transport<E: std::fmt::Display>(err: &E) -> Self {
         CloudSyncError::Transport(err.to_string())

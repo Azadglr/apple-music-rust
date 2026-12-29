@@ -29,6 +29,7 @@ mod lang;
 pub mod link_handler;
 mod links;
 mod local_editor;
+mod media_session;
 mod pictures;
 mod playlist_cover;
 mod playlist_edit;
@@ -37,6 +38,7 @@ mod queue;
 mod search;
 mod session;
 mod settings;
+mod song_sound;
 mod song_tone;
 mod stations;
 mod system_theme;
@@ -522,6 +524,7 @@ pub enum Message {
         result: Result<String, String>,
     },
     Video(video::VideoMsg),
+    Sound(song_sound::SoundMsg),
     OpenArtistPage {
         id: String,
         name: String,
@@ -836,6 +839,9 @@ const WATCH_RETRY_DELAY: Duration = Duration::from_secs(60);
 
 /// Pause before trying again while the app is closed off for lack of a library.
 const LINK_RETRY_DELAY: Duration = Duration::from_secs(15);
+/// How many times an overloaded library is tried before the app closes: more
+/// than a minute.
+const LINK_TRIES: u32 = 9;
 /// Longest wait for the first connection, and for a later step of the listener.
 const LINK_TIMEOUT: Duration = Duration::from_secs(45);
 const WATCH_TIMEOUT: Duration = Duration::from_secs(90);
@@ -850,6 +856,9 @@ pub(crate) enum LibraryLink {
     Ready,
     /// Apple refuses the saved credentials: only the user can help.
     SignInNeeded,
+    /// Apple's servers are overloaded, as they can be right after a sign-in.
+    /// The app opens anyway while it is tried again: so many times until now.
+    Delayed(u32),
     /// It has not answered since the app started.
     Unreachable,
 }
@@ -861,10 +870,12 @@ impl LibraryLink {
 
     /// The state after a failed connection. A library that has answered once
     /// may drop for a while without closing the app.
-    fn failed(self, needs_sign_in: bool) -> Self {
+    fn failed(self, needs_sign_in: bool, busy: bool) -> Self {
         match self {
             _ if needs_sign_in => Self::SignInNeeded,
             Self::Ready => Self::Ready,
+            Self::Checking if busy => Self::Delayed(1),
+            Self::Delayed(tries) if busy && tries < LINK_TRIES => Self::Delayed(tries + 1),
             _ => Self::Unreachable,
         }
     }
@@ -874,6 +885,7 @@ impl LibraryLink {
 struct WatchFailure {
     reason: String,
     needs_sign_in: bool,
+    busy: bool,
 }
 
 /// Hands the change listener (not `Clone`) from a background task back to the
@@ -1121,6 +1133,7 @@ pub struct App {
     /// Failed tracks skipped since one last played to its end or was chosen by hand.
     skipped: u32,
     now: Option<Track>,
+    pub(crate) sound: song_sound::SongSound,
     /// Start timestamp and container of the current remote play activity.
     activity_started_at_ms: Option<u64>,
     activity_container: Option<am_applemusic::activity::ActivityContainer>,
@@ -1129,6 +1142,8 @@ pub struct App {
     duration_ms: Option<u64>,
     scrubbing: Option<f32>,
     volume: f32,
+    /// The volume before the sound was turned off.
+    unmuted: f32,
     debug: bool,
     stats: Option<LiveStats>,
     shuffle: bool,
@@ -1281,6 +1296,7 @@ impl App {
             mix: None,
             heard: Default::default(),
             video: Default::default(),
+            sound: Default::default(),
             linked_song: None,
             upcoming_song: None,
             download_progress: HashMap::new(),
@@ -1375,6 +1391,7 @@ impl App {
             },
             scrubbing: None,
             volume: config.audio.volume,
+            unmuted: config.audio.volume,
             debug: config.ui.debug,
             stats: None,
             shuffle: if resume { session.shuffle } else { false },
@@ -1430,9 +1447,11 @@ impl App {
             listening: None,
             saved_config: format!("{config:?}"),
         };
+        let saved = app.load_song_sound();
         (
             app,
             Task::batch([
+                saved,
                 Task::done(Message::RefreshLibrary),
                 Task::done(Message::LoadDownloads),
                 Task::done(Message::LoadDevices),
@@ -1743,6 +1762,7 @@ impl App {
                         outcome.map_err(|error| WatchFailure {
                             reason: error.to_string(),
                             needs_sign_in: error.needs_sign_in(),
+                            busy: error.is_busy(),
                         }),
                     ),
                     Err(_) => (
@@ -1750,6 +1770,7 @@ impl App {
                         Err(WatchFailure {
                             reason: tr("nessuna risposta in tempo").into(),
                             needs_sign_in: false,
+                            busy: false,
                         }),
                     ),
                 };
@@ -2275,6 +2296,7 @@ impl App {
                 Err(error) => self.error = Some(error),
             },
             Message::Video(message) => return self.update_video(message),
+            Message::Sound(message) => return self.update_sound(message),
             Message::HomePage { index, first } => {
                 self.home.pages.insert(index, first);
             }
@@ -2337,11 +2359,19 @@ impl App {
                 self.daap_watcher = Some(watcher);
                 // The user may be signing in again right now: only a new
                 // account ends that.
+                let mut late = Task::none();
                 if outcome.is_ok() && self.library_link != LibraryLink::SignInNeeded {
+                    // What only the library knows could not be read before.
+                    if matches!(self.library_link, LibraryLink::Delayed(_)) {
+                        self.last_account_sync = None;
+                        self.last_pins_sync = None;
+                        late = Task::done(Message::LoadNativeStations);
+                    }
                     self.library_link = LibraryLink::Ready;
                 }
                 match outcome {
                     Ok(am_cloudsync::daap::WatchOutcome::Baseline(_)) => {
+                        self.sound.stale = true;
                         self.daap_watch_healthy = true;
                     }
                     Ok(am_cloudsync::daap::WatchOutcome::Changed {
@@ -2364,6 +2394,7 @@ impl App {
                                 }
                             }
                             _ => {
+                                self.sound.stale = true;
                                 self.pending_full_sync = true;
                                 self.pending_changed_playlists = None;
                             }
@@ -2378,11 +2409,14 @@ impl App {
                     Err(WatchFailure {
                         reason,
                         needs_sign_in,
+                        busy,
                     }) => {
                         tracing::warn!(%reason, needs_sign_in, "DAAP non risponde");
                         self.daap_watch_healthy = false;
-                        self.library_link = self.library_link.failed(needs_sign_in);
-                        let delay = if self.library_link.blocked() {
+                        self.library_link = self.library_link.failed(needs_sign_in, busy);
+                        let delay = if let LibraryLink::Delayed(tries) = self.library_link {
+                            Duration::from_secs(u64::from(tries) * 2 + 1).min(LINK_RETRY_DELAY)
+                        } else if self.library_link.blocked() {
                             if self.transport == Transport::Playing {
                                 self.services.engine.pause();
                             }
@@ -2393,10 +2427,8 @@ impl App {
                         self.daap_watch_retry_at = Some(std::time::Instant::now() + delay);
                     }
                 }
-                return match self.start_daap_watch() {
-                    Some(task) => task,
-                    None => Task::none(),
-                };
+                let next = self.start_daap_watch().unwrap_or_else(Task::none);
+                return Task::batch([next, late]);
             }
             Message::AccountSyncLoaded { generation, result } => {
                 self.account_sync_changed = false;
@@ -3019,6 +3051,7 @@ impl App {
                     .clone()
                     .filter(|pending| pending.track_id == track.id.0);
                 if let Some(decoded) = source.take() {
+                    let decoded = self.ruled(&track.id.0, decoded);
                     if let Some(pending) = restoring.clone() {
                         self.services.engine.resume(
                             decoded,
@@ -3051,14 +3084,16 @@ impl App {
                     .pending_restore
                     .clone()
                     .filter(|pending| pending.track_id == track.id.0);
+                let rules = self.engine_rules(&track.id.0);
                 if let Some(pending) = restoring.clone() {
                     self.services.engine.resume_file(
                         path,
                         Duration::from_millis(pending.position_ms),
                         pending.transport.into(),
+                        rules,
                     );
                 } else {
-                    self.services.engine.load_file(path, true);
+                    self.services.engine.load_file_with(path, true, rules);
                 }
                 // The player says what plays: older notices end here.
                 self.status = None;
@@ -3338,6 +3373,9 @@ impl App {
                     tasks.push(self.apply_engine_event(event));
                 }
                 self.follow_diagnostics();
+                tasks.extend(self.follow_library_rules());
+                tasks.extend(self.keep_reached());
+                tasks.extend(self.follow_timer());
                 if let Some(task) = self.start_daap_watch() {
                     tasks.push(task);
                 }
@@ -3814,6 +3852,15 @@ impl App {
                         "n" => return Task::done(Message::Next),
                         "p" => return Task::done(Message::Previous),
                         "escape" => return Task::done(Message::Back),
+                        "find" => return Task::done(Message::Navigate(Screen::Search)),
+                        "s" => return Task::done(Message::ToggleShuffle),
+                        "r" => return Task::done(Message::CycleRepeat),
+                        "m" => {
+                            let silent = self.volume <= 0.0;
+                            let before = std::mem::replace(&mut self.unmuted, self.volume);
+                            let volume = if silent { before.max(volume_step) } else { 0.0 };
+                            return Task::done(Message::SetVolume(volume));
+                        }
                         "+" => {
                             let volume = (self.volume + volume_step).min(1.0);
                             return Task::done(Message::SetVolume(volume));
@@ -3903,6 +3950,9 @@ impl App {
                 }
                 self.transport = transport;
                 self.suppress_track_end = false;
+                if transport == Transport::Paused {
+                    self.stay_awake();
+                }
             }
             Event::SeekCompleted {
                 position_ms,
@@ -3921,6 +3971,7 @@ impl App {
                     self.position_ms = position_ms;
                 }
                 self.duration_ms = duration_ms;
+                self.follow_position();
                 return self.prepare_transition();
             }
             Event::NextStarted { id } => return self.next_song_started(&id),
@@ -3958,6 +4009,13 @@ impl App {
                 }
                 self.skipped = 0;
                 let end = self.finish_activity(7);
+                if self.ends_with_song() {
+                    // Play begins the next one.
+                    let next = self.advance();
+                    let shown = next.map_or_else(Task::none, |next| self.show_song(&next));
+                    self.transport = Transport::Ended;
+                    return Task::batch([end, shown]);
+                }
                 match self.repeat {
                     Repeat::One => match self.now.clone() {
                         Some(track) => {
@@ -4029,6 +4087,7 @@ impl App {
     fn cancel_restore(&mut self) {
         self.pending_restore = None;
         self.suppress_track_end = false;
+        self.stay_awake();
     }
 
     /// Stops the engine and leaves the queue where it is.
@@ -4567,6 +4626,22 @@ impl App {
         }
     }
 
+    /// Without an account the sign-in is on screen: what could not be loaded
+    /// behind it for that reason is not worth a notice.
+    pub(crate) fn hush_missing_account(&mut self) {
+        if self.services.apple.read().is_some() {
+            return;
+        }
+        let reasons = [
+            am_catalog::CatalogError::NotConnected.to_string(),
+            tr("Apple Music non è connesso").to_string(),
+        ];
+        let expected = |text: &str| reasons.iter().any(|reason| text.contains(reason));
+        self.error.take_if(|error| expected(error));
+        self.status.take_if(|status| expected(status));
+        self.notifications.retain(|(_, text)| !expected(text));
+    }
+
     pub(crate) fn take_notifications(&mut self) -> Vec<Notification> {
         std::mem::take(&mut self.notifications)
     }
@@ -4920,13 +4995,20 @@ mod artwork_cache_tests {
         use crate::LibraryLink;
         assert!(!LibraryLink::Checking.blocked() && !LibraryLink::Ready.blocked());
         assert_eq!(
-            LibraryLink::Checking.failed(false),
+            LibraryLink::Checking.failed(false, false),
             LibraryLink::Unreachable
         );
-        assert_eq!(LibraryLink::Ready.failed(false), LibraryLink::Ready);
+        assert_eq!(LibraryLink::Ready.failed(false, true), LibraryLink::Ready);
+        // Overloaded servers are waited for with the app open, but not forever.
+        let mut link = LibraryLink::Checking;
+        for _ in 0..crate::LINK_TRIES {
+            link = link.failed(false, true);
+            assert!(!link.blocked());
+        }
+        assert_eq!(link.failed(false, true), LibraryLink::Unreachable);
         for link in [LibraryLink::Checking, LibraryLink::Ready] {
-            assert_eq!(link.failed(true), LibraryLink::SignInNeeded);
-            assert!(link.failed(true).blocked());
+            assert_eq!(link.failed(true, false), LibraryLink::SignInNeeded);
+            assert!(link.failed(true, false).blocked());
         }
     }
 

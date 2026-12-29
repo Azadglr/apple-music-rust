@@ -27,8 +27,10 @@ use parking_lot::Mutex;
 use crate::blend::Blend;
 use crate::diagnostics::{plan, PathReport};
 use crate::error::{EngineError, Result};
+use crate::limiter::Limiter;
 use crate::ring::RingBuffer;
 use crate::source::{FileTrackSource, TrackSource};
+use crate::tone::{Ruled, Rules, Tone, Voice};
 
 /// How often the control loop emits a position event.
 const TICK: Duration = Duration::from_millis(100);
@@ -121,15 +123,18 @@ impl Default for EngineConfig {
 }
 
 enum Command {
-    LoadFile(std::path::PathBuf, bool),
+    LoadFile(std::path::PathBuf, bool, Rules),
     LoadSource(Box<dyn TrackSource>, bool),
-    ResumeFile(std::path::PathBuf, Duration, Transport),
+    ResumeFile(std::path::PathBuf, Duration, Transport, Rules),
     ResumeSource(Box<dyn TrackSource>, Duration, Transport),
     Play,
     Pause,
     Stop,
     Seek(Duration),
     SetVolume(f32),
+    SetTone(Tone),
+    SetRules(Rules),
+    Rest(Duration),
     SetDebug(bool),
     Reconfigure {
         mode: OpenMode,
@@ -211,8 +216,40 @@ impl Engine {
         self.levels.get()
     }
 
+    /// How much the limiter is lowering the sound, in dB.
+    pub fn held(&self) -> f32 {
+        self.levels.held()
+    }
+
     pub fn load_file(&self, path: impl Into<std::path::PathBuf>, autoplay: bool) {
-        let _ = self.tx.send(Command::LoadFile(path.into(), autoplay));
+        self.load_file_with(path, autoplay, Rules::default());
+    }
+
+    /// Loads a file that is played following `rules`.
+    pub fn load_file_with(
+        &self,
+        path: impl Into<std::path::PathBuf>,
+        autoplay: bool,
+        rules: Rules,
+    ) {
+        let _ = self
+            .tx
+            .send(Command::LoadFile(path.into(), autoplay, rules));
+    }
+
+    /// The equalizer and the even loudness, heard at once.
+    pub fn set_tone(&self, tone: Tone) {
+        let _ = self.tx.send(Command::SetTone(tone));
+    }
+
+    /// Changes the volume and the equalizer the current song asks for.
+    pub fn set_rules(&self, rules: Rules) {
+        let _ = self.tx.send(Command::SetRules(rules));
+    }
+
+    /// Fades to silence, then pauses. Any other command wakes it up.
+    pub fn rest(&self, fade: Duration) {
+        let _ = self.tx.send(Command::Rest(fade));
     }
 
     /// Loads an arbitrary decoded source (used for streaming tracks).
@@ -228,10 +265,11 @@ impl Engine {
         path: impl Into<std::path::PathBuf>,
         position: Duration,
         transport: Transport,
+        rules: Rules,
     ) {
         let _ = self
             .tx
-            .send(Command::ResumeFile(path.into(), position, transport));
+            .send(Command::ResumeFile(path.into(), position, transport, rules));
     }
 
     /// Streaming equivalent of [`Engine::resume_file`].
@@ -346,6 +384,7 @@ pub struct Deck {
     reported: AtomicBool,
     /// Why decoding stopped early, when it did.
     failure: Arc<Mutex<Option<String>>>,
+    voice: Mutex<Voice>,
 }
 
 impl Deck {
@@ -361,6 +400,7 @@ impl Deck {
         capacity: usize,
     ) -> Arc<Deck> {
         let quality = source.quality();
+        let voice = Voice::new(source.rules(), source.loudness());
         // At least a second of sound, whatever its rate.
         let second = quality.sample_rate as usize
             * quality.sample_kind.bytes()
@@ -446,6 +486,7 @@ impl Deck {
             label,
             reported: AtomicBool::new(false),
             failure,
+            voice: Mutex::new(voice),
         })
     }
 
@@ -503,14 +544,33 @@ impl Deck {
         *request = Some(to);
     }
 
-    /// Takes whole frames from the ring, returning the bytes.
-    fn take(&self, out: &mut [u8]) -> usize {
+    /// Goes to the point the song asks to begin from.
+    fn begin(&self) {
+        let start = self.voice.lock().rules.start;
+        if let Some(start) = start {
+            self.jump(start);
+        }
+    }
+
+    /// Bytes of a frame once taken.
+    fn taken_bytes(&self) -> usize {
+        MIXED.bytes() * usize::from(self.quality.channels.count()).max(1)
+    }
+
+    /// Takes whole frames from the ring with their tone, as [`MIXED`] samples;
+    /// returns the bytes written.
+    fn take(&self, out: &mut [u8], tone: &Tone) -> usize {
         let width = self.frame_bytes().max(1);
-        let got = self.ring.pop_frames(out, width);
-        let frames = (got / width) as u64;
-        self.consumed.fetch_add(frames, Ordering::Relaxed);
-        self.popped.fetch_add(frames, Ordering::Relaxed);
-        got
+        let taken = self.taken_bytes();
+        let mut voice = self.voice.lock();
+        let mut sound = voice.room(out.len() / taken * width);
+        let got = self.ring.pop_frames(&mut sound, width);
+        let frames = got / width;
+        self.consumed.fetch_add(frames as u64, Ordering::Relaxed);
+        self.popped.fetch_add(frames as u64, Ordering::Relaxed);
+        let out = &mut out[..frames * taken];
+        voice.apply(sound, got, out, &self.quality, tone);
+        out.len()
     }
 
     fn join(&self) {
@@ -539,6 +599,10 @@ struct Fade {
 /// Length of the passage from a song to its mix with the next one.
 const SPLICE_MS: u64 = 10;
 
+/// What the samples are from the decks to the device. Floats have room above
+/// the most a device takes, and hold whole numbers of 24 bits exactly.
+const MIXED: SampleKind = SampleKind::F32;
+
 /// Two-deck mixer; the [`Packer`] handed to the sink.
 pub struct Mixer {
     pub a: Option<Arc<Deck>>,
@@ -554,6 +618,9 @@ pub struct Mixer {
     seek_target: f32,
     seek_hold: bool,
     levels: Arc<Levels>,
+    tone: Tone,
+    /// The volume the sink applies after everything else.
+    after: Arc<AtomicU32>,
 }
 
 impl Mixer {
@@ -571,7 +638,15 @@ impl Mixer {
             seek_target: 1.0,
             seek_hold: false,
             levels: Arc::default(),
+            tone: Tone::default(),
+            after: Arc::new(AtomicU32::new(1.0f32.to_bits())),
         }
+    }
+
+    /// Whether the sound may be louder than what the device takes.
+    fn may_exceed(&self) -> bool {
+        let shaping = |deck: &Arc<Deck>| deck.voice.lock().is_shaping();
+        self.fade.is_some() || self.a.as_ref().is_some_and(shaping)
     }
 
     /// Starts a short fade to silence before the queued audio is dropped for a seek.
@@ -673,7 +748,7 @@ impl Mixer {
         if left > frames as u64 && !over {
             return self.pull(out, frames);
         }
-        let width = a.frame_bytes().max(1);
+        let width = a.taken_bytes();
         let rate = u64::from(a.quality.sample_rate);
         let first = if over { 0 } else { left as usize };
         let got = self.pull(&mut out[..first * width], first);
@@ -692,20 +767,16 @@ impl Mixer {
 
     /// Pops frames from the single active deck, applying the current volume.
     fn pull(&mut self, out: &mut [u8], frames: usize) -> usize {
-        let (got, fb, kind) = {
-            let Some(deck) = self.a.as_ref() else {
-                return 0;
-            };
-            let fb = deck.frame_bytes().max(1);
-            let want = frames * fb;
-            let got = deck.take(&mut out[..want]);
-            (got, fb, deck.quality.sample_kind)
+        let Some(deck) = self.a.as_ref() else {
+            return 0;
         };
+        let fb = deck.taken_bytes();
+        let got = deck.take(&mut out[..frames * fb], &self.tone);
         if got > 0 {
             if (self.volume - 1.0).abs() > f32::EPSILON {
-                crate::gain::apply(&mut out[..got], kind, self.volume);
+                crate::gain::apply(&mut out[..got], MIXED, self.volume);
             }
-            self.apply_seek_gain(&mut out[..got], got / fb, kind, fb);
+            self.apply_seek_gain(&mut out[..got], got / fb, MIXED, fb);
         }
         got / fb
     }
@@ -715,21 +786,20 @@ impl Mixer {
         let (Some(a), Some(b)) = (self.a.clone(), self.b.clone()) else {
             return self.pull(out, frames);
         };
-        if a.quality.sample_kind != b.quality.sample_kind
-            || a.quality.sample_rate != b.quality.sample_rate
+        if a.quality.sample_rate != b.quality.sample_rate
             || a.quality.channels != b.quality.channels
         {
             // A format change during the fade cannot be summed sample by sample.
             return self.pull(out, frames);
         }
-        let fb = a.frame_bytes().max(1);
+        let fb = a.taken_bytes();
         let want = frames * fb;
         let mut sa = std::mem::take(&mut self.scratch_a);
         let mut sb = std::mem::take(&mut self.scratch_b);
         sa.resize(want, 0);
         sb.resize(want, 0);
-        let got_a = a.take(&mut sa);
-        let got_b = b.take(&mut sb);
+        let got_a = a.take(&mut sa, &self.tone);
+        let got_b = b.take(&mut sb, &self.tone);
         // A frame that did not come is silence, not what was there before.
         sa[got_a..].fill(0);
         sb[got_b..].fill(0);
@@ -754,7 +824,7 @@ impl Mixer {
             crate::gain::mix_frame(
                 &sa[pos..pos + fb],
                 &sb[pos..pos + fb],
-                a.quality.sample_kind,
+                MIXED,
                 g_out,
                 g_in,
                 &mut out[pos..pos + fb],
@@ -769,12 +839,7 @@ impl Mixer {
         self.scratch_a = sa;
         self.scratch_b = sb;
         if frames_out > 0 {
-            self.apply_seek_gain(
-                &mut out[..frames_out * fb],
-                frames_out,
-                a.quality.sample_kind,
-                fb,
-            );
+            self.apply_seek_gain(&mut out[..frames_out * fb], frames_out, MIXED, fb);
         }
         frames_out
     }
@@ -790,6 +855,7 @@ pub struct MixerPacker {
     scratch: Vec<u8>,
     converted: Vec<u8>,
     meter: Meter,
+    limiter: Limiter,
 }
 
 impl MixerPacker {
@@ -808,6 +874,7 @@ impl MixerPacker {
                 scratch: Vec::new(),
                 converted: Vec::new(),
                 meter,
+                limiter: Limiter::default(),
             },
             sink,
         )
@@ -819,25 +886,32 @@ struct Bridge {
     resampler: crate::resample::Resampler,
     src_rate: u32,
     dst_rate: u32,
-    src_kind: am_core::SampleKind,
     src_channels: usize,
     dst_channels: usize,
 }
 
 impl Packer for MixerPacker {
     fn fill(&mut self, out: &mut [u8], frames: usize) -> usize {
-        // The kind of the samples is that of the deck playing before the mix: a
-        // fade that ends within it only joins decks of the same kind.
-        let deck = self.mixer.lock().a.clone();
         let filled = self.mix(out, frames);
-        if let Some(deck) = deck {
-            let kind = deck.quality.sample_kind;
-            let sink = *self.sink.lock();
-            let channels = usize::from(sink.channels);
-            let end = (filled * channels * kind.bytes()).min(out.len());
-            self.meter
-                .follow(&out[..end], kind, channels, sink.sample_rate);
-        }
+        let sink = *self.sink.lock();
+        let channels = usize::from(sink.channels);
+        let width = channels * MIXED.bytes();
+        let (wanted, volume, levels) = {
+            let mixer = self.mixer.lock();
+            let volume = f32::from_bits(mixer.after.load(Ordering::Relaxed));
+            (mixer.may_exceed(), volume, mixer.levels.clone())
+        };
+        let end = (frames * width).min(out.len());
+        let format = (channels, sink.sample_rate);
+        self.limiter.lowest = 1.0;
+        let filled = self
+            .limiter
+            .apply(&mut out[..end], filled, format, volume, wanted);
+        let seconds = frames as f32 / sink.sample_rate.max(1) as f32;
+        levels.hold(self.limiter.lowest, seconds);
+        let end = (filled * width).min(end);
+        self.meter
+            .follow(&out[..end], MIXED, channels, sink.sample_rate);
         filled
     }
 }
@@ -865,7 +939,6 @@ impl MixerPacker {
         let stale = self.bridge.as_ref().is_none_or(|b| {
             b.src_rate != src_rate
                 || b.dst_rate != sink.sample_rate.max(1)
-                || b.src_kind != deck.quality.sample_kind
                 || b.src_channels != src_channels
                 || b.dst_channels != dst_channels
         });
@@ -878,7 +951,6 @@ impl MixerPacker {
                 ),
                 src_rate,
                 dst_rate: sink.sample_rate.max(1),
-                src_kind: deck.quality.sample_kind,
                 src_channels,
                 dst_channels,
             });
@@ -892,7 +964,7 @@ impl MixerPacker {
         // remainder and the kernel's initial look-ahead, so the history stays bounded
         // instead of growing by a fixed pad on every callback.
         let needed = bridge.resampler.input_frames_to_pull(frames);
-        let fb = deck.frame_bytes();
+        let fb = deck.taken_bytes();
         self.scratch.clear();
         self.scratch.resize(needed * fb, 0);
         let got = mixer.hear(&mut self.scratch, needed);
@@ -901,16 +973,12 @@ impl MixerPacker {
         if got < needed {
             bridge.resampler.refund_input(needed.saturating_sub(got));
         }
-        bridge
-            .resampler
-            .push(&self.scratch[..got * fb], bridge.src_kind);
+        bridge.resampler.push(&self.scratch[..got * fb], MIXED);
 
-        let width = bridge.src_kind.bytes();
+        let width = MIXED.bytes();
         self.converted.clear();
         self.converted.resize(frames * src_channels * width, 0);
-        let produced = bridge
-            .resampler
-            .produce(&mut self.converted, frames, bridge.src_kind);
+        let produced = bridge.resampler.produce(&mut self.converted, frames, MIXED);
 
         // `pull` counted input frames; what actually plays is the output. Re-account so the
         // position tracks the audio instead of the resampler's backlog.
@@ -925,7 +993,7 @@ impl MixerPacker {
         map_channels(
             &self.converted,
             produced,
-            bridge.src_kind,
+            MIXED,
             src_channels,
             dst_channels,
             out,
@@ -982,6 +1050,8 @@ struct Control {
     last_sink_error: Option<String>,
     next: Option<Next>,
     mixing: Option<Mixing>,
+    /// The sound is fading out, to pause.
+    resting: bool,
 }
 
 fn control_loop(
@@ -995,6 +1065,7 @@ fn control_loop(
     // unity and no buffered audio keeps the old level.
     let mut mixer = Mixer::new(1.0);
     mixer.levels = levels;
+    mixer.after = volume.clone();
     let mixer = Arc::new(Mutex::new(mixer));
     let mut ctl = Control {
         sink: None,
@@ -1008,13 +1079,17 @@ fn control_loop(
         last_sink_error: None,
         next: None,
         mixing: None,
+        resting: false,
     };
     ctl.device = resolve_device(&ctl.config);
 
     loop {
-        match rx.recv_timeout(TICK) {
+        let received = rx.recv_timeout(TICK);
+        wake(&mut ctl, received.as_ref().ok());
+        match received {
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
+                fall_asleep(&mut ctl, &events);
                 begin_next(&mut ctl, &events);
                 follow_mix(&mut ctl, &events);
                 report_position(&mut ctl, &events);
@@ -1025,6 +1100,25 @@ fn control_loop(
                 let v = v.clamp(0.0, 4.0);
                 ctl.mixer.lock().volume = v.min(1.0) * 0.0 + 1.0;
                 ctl.config.volume = v;
+            }
+            Ok(Command::SetTone(tone)) => ctl.mixer.lock().tone = tone,
+            Ok(Command::SetRules(rules)) => {
+                let deck = ctl.mixer.lock().heard().cloned();
+                if let Some(deck) = deck {
+                    let mut voice = deck.voice.lock();
+                    voice.rules.volume = rules.volume;
+                    voice.rules.equalizer = rules.equalizer;
+                }
+            }
+            Ok(Command::Rest(fade)) => {
+                let mut m = ctl.mixer.lock();
+                let rate = m.a.as_ref().map(|deck| deck.quality.sample_rate);
+                if let Some(rate) = rate.filter(|_| ctl.transport == Transport::Playing) {
+                    let frames = (fade.as_secs_f64() * f64::from(rate)) as u64;
+                    m.begin_seek_fade_out(frames);
+                    drop(m);
+                    ctl.resting = true;
+                }
             }
             Ok(Command::SetDebug(on)) => ctl.config.debug = on,
             Ok(Command::Reconfigure { mode, device }) => {
@@ -1093,8 +1187,11 @@ fn control_loop(
                 ctl.ended_reported = false;
                 set_transport(&mut ctl, Transport::Idle, &events);
             }
-            Ok(Command::LoadFile(path, autoplay)) => match FileTrackSource::open(&path) {
-                Ok(src) => load_deck(Box::new(src), &mut ctl, &events, autoplay, None),
+            Ok(Command::LoadFile(path, autoplay, rules)) => match FileTrackSource::open(&path) {
+                Ok(src) => {
+                    let song = Ruled::over(Box::new(src), rules);
+                    load_deck(song, &mut ctl, &events, autoplay, None)
+                }
                 Err(e) => {
                     let _ = events.send(Event::TrackFailed(e.to_string()));
                 }
@@ -1102,10 +1199,10 @@ fn control_loop(
             Ok(Command::LoadSource(source, autoplay)) => {
                 load_deck(source, &mut ctl, &events, autoplay, None)
             }
-            Ok(Command::ResumeFile(path, position, transport)) => {
+            Ok(Command::ResumeFile(path, position, transport, rules)) => {
                 match FileTrackSource::open(&path) {
                     Ok(src) => load_deck(
-                        Box::new(src),
+                        Ruled::over(Box::new(src), rules),
                         &mut ctl,
                         &events,
                         false,
@@ -1160,7 +1257,9 @@ fn control_loop(
                     let quality = source.quality();
                     let source = crate::matched::matched(source, current);
                     let capacity = buffer_capacity(&ctl.config);
-                    m.b = Some(Deck::converted(source, quality, capacity));
+                    let deck = Deck::converted(source, quality, capacity);
+                    deck.begin();
+                    m.b = Some(deck);
                     drop(m);
                     ctl.next = Some(Next {
                         id,
@@ -1182,6 +1281,12 @@ fn control_loop(
                         let capacity = buffer_capacity(&ctl.config);
                         let deck = Deck::converted(source, blend.quality, capacity);
                         *deck.path.lock() = Some(path);
+                        // It begins with the sound of the song it comes out of.
+                        {
+                            let mut voice = deck.voice.lock();
+                            let own = Voice::new(voice.rules, blend.loudness);
+                            *voice = own.coming_from(&current.voice.lock(), blend.mix.length);
+                        }
                         m.b = Some(deck);
                         m.splice = Some(at);
                         drop(m);
@@ -1489,14 +1594,45 @@ fn buffer_capacity(config: &EngineConfig) -> usize {
     usize::try_from(config.buffer_frames).unwrap_or(2048) * 64
 }
 
-fn apply_initial_seek(ctl: &mut Control, to: Duration) {
-    let target = {
-        let m = ctl.mixer.lock();
-        m.a.clone()
-    };
-    if let Some(deck) = target {
-        deck.jump(to);
+/// Whatever is asked while the sound fades out brings it back.
+fn wake(ctl: &mut Control, command: Option<&Command>) {
+    let silent = matches!(
+        command,
+        None | Some(
+            Command::SetVolume(_)
+                | Command::SetTone(_)
+                | Command::SetRules(_)
+                | Command::SetDebug(_)
+                | Command::QueueNext { .. }
+                | Command::QueueBlend { .. }
+                | Command::DropNext
+        )
+    );
+    if ctl.resting && !silent {
+        ctl.resting = false;
+        bring_back(&mut ctl.mixer.lock());
     }
+}
+
+fn bring_back(mixer: &mut Mixer) {
+    let rate = mixer
+        .a
+        .as_ref()
+        .map_or(48_000, |deck| deck.quality.sample_rate);
+    mixer.begin_seek_fade_in((u64::from(rate) * SEEK_FADE_MS / 1000).max(1));
+}
+
+/// Pauses once the sound has faded out.
+fn fall_asleep(ctl: &mut Control, events: &Sender<Event>) {
+    if !ctl.resting || !ctl.mixer.lock().seek_faded_out() {
+        return;
+    }
+    ctl.resting = false;
+    if let Some(sink) = ctl.sink.as_mut() {
+        let _ = sink.stop();
+    }
+    bring_back(&mut ctl.mixer.lock());
+    set_transport(ctl, Transport::Paused, events);
 }
 
 /// The format songs are played in when the system mixes them with the other
@@ -1576,8 +1712,11 @@ fn load_deck(
         m.a = Some(deck);
     }
     ctl.ended_reported = false;
-    if let Some((to, _)) = resume {
-        apply_initial_seek(ctl, to);
+    let deck = ctl.mixer.lock().a.clone();
+    match (resume, deck) {
+        (Some((to, _)), Some(deck)) => deck.jump(to),
+        (None, Some(deck)) => deck.begin(),
+        _ => {}
     }
     if autoplay {
         if let Some(sink) = ctl.sink.as_mut() {
@@ -1657,6 +1796,7 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
         buffer_frames: ctl.config.buffer_frames,
         fallback: ctl.device.as_ref().and_then(|d| d.best_format()),
         volume: ctl.volume.clone(),
+        samples: MIXED,
     };
     let (packer, sink_format) = MixerPacker::new(ctl.mixer.clone(), wanted);
     let packer = Box::new(packer);
@@ -1765,6 +1905,14 @@ mod tests {
         }
     }
 
+    /// What the mixer gives out, as whole numbers of 16 bits.
+    fn shorts(out: &[u8]) -> Vec<i16> {
+        out.chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .map(|x| (x * 32_768.0).round() as i16)
+            .collect()
+    }
+
     fn wait_for_fill(deck: &Arc<Deck>, bytes: usize) {
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while deck.ring.len() < bytes && std::time::Instant::now() < deadline {
@@ -1786,14 +1934,21 @@ mod tests {
         let mut mixer = Mixer::new(1.0);
         mixer.a = Some(deck.clone());
 
-        let mut out = vec![0u8; 12];
+        let mut out = vec![0u8; 16];
+        let whole = |out: &[u8]| -> Vec<u8> {
+            let samples = out[..8].chunks_exact(4).flat_map(|b| {
+                let value = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                am_output::fmt::encode_f32(value, SampleKind::S24).0[..3].to_vec()
+            });
+            samples.collect()
+        };
         deck.ring.push(&data[..8]);
         assert_eq!(mixer.pull(&mut out, 2), 1);
-        assert_eq!(out[..6], data[..6]);
+        assert_eq!(whole(&out), data[..6]);
 
         deck.ring.push(&data[8..]);
         assert_eq!(mixer.pull(&mut out, 2), 1);
-        assert_eq!(out[..6], data[6..]);
+        assert_eq!(whole(&out), data[6..]);
     }
 
     #[test]
@@ -1805,10 +1960,11 @@ mod tests {
 
         let mut mixer = Mixer::new(1.0);
         mixer.a = Some(deck);
-        let mut out = vec![0u8; data.len()];
+        let mut out = vec![0u8; data.len() * 2];
         let frames = mixer.pull(&mut out, 16);
 
         assert_eq!(frames, 16);
+        let out: Vec<u8> = shorts(&out).iter().flat_map(|x| x.to_le_bytes()).collect();
         assert_eq!(out, data, "the pure path must not touch a single sample");
     }
 
@@ -1824,19 +1980,19 @@ mod tests {
 
         let mut mixer = Mixer::new(1.0);
         mixer.a = Some(deck);
-        let mut out = vec![0u8; 2 * 4];
-        let left = |bytes: &[u8]| i16::from_le_bytes([bytes[0], bytes[1]]);
+        let mut out = vec![0u8; 2 * 8];
+        let left = |bytes: &[u8]| shorts(bytes)[0];
 
         mixer.begin_seek_fade_out(2);
         assert_eq!(mixer.pull(&mut out, 2), 2);
-        assert_eq!(left(&out[0..2]), 4000);
-        assert_eq!(left(&out[4..6]), 2000);
+        assert_eq!(left(&out[0..4]), 4000);
+        assert_eq!(left(&out[8..12]), 2000);
         assert!(mixer.seek_faded_out());
 
         mixer.begin_seek_fade_in(2);
         assert_eq!(mixer.pull(&mut out, 2), 2);
-        assert_eq!(left(&out[0..2]), 0);
-        assert_eq!(left(&out[4..6]), 2000);
+        assert_eq!(left(&out[0..4]), 0);
+        assert_eq!(left(&out[8..12]), 2000);
     }
 
     #[test]
@@ -1847,12 +2003,11 @@ mod tests {
 
         let mut mixer = Mixer::new(0.5);
         mixer.a = Some(deck);
-        let mut out = vec![0u8; data.len()];
+        let mut out = vec![0u8; data.len() * 2];
         // Two frames of stereo 16-bit audio.
         mixer.pull(&mut out, 2);
 
-        assert_ne!(out, data);
-        assert_eq!(i16::from_le_bytes([out[0], out[1]]), 0x20);
+        assert_eq!(shorts(&out), [0x20; 4]);
     }
 
     #[test]
@@ -1874,11 +2029,11 @@ mod tests {
             done: 1,
             same: false,
         });
-        let mut out = vec![0u8; 4];
+        let mut out = vec![0u8; 8];
         let frames = mixer.pull_mixed(&mut out, 1);
 
         assert_eq!(frames, 1);
-        let value = i16::from_le_bytes([out[0], out[1]]);
+        let value = shorts(&out)[0];
         // Equal-power midpoint of 1000 and 2000 is about 2121.
         assert!((value as i32 - 2121).abs() < 40, "mixed {value}");
     }
@@ -1899,6 +2054,7 @@ mod tests {
             ended_reported: false,
             last_sink_error: None,
             mixing: None,
+            resting: false,
             next: Some(Next {
                 id: "2".into(),
                 quality,
@@ -1967,7 +2123,7 @@ mod tests {
         let rate = f64::from(b.quality.sample_rate);
         let mixer = ctl.mixer.clone();
         let hear = |frames: usize| {
-            let mut out = vec![0u8; frames * 4];
+            let mut out = vec![0u8; frames * 8];
             let mut mixer = mixer.lock();
             let got = if mixer.fade.is_some() {
                 mixer.pull_mixed(&mut out, frames)
@@ -1975,7 +2131,7 @@ mod tests {
                 mixer.pull(&mut out, frames)
             };
             assert_eq!(got, frames);
-            i16::from_le_bytes([out[frames * 4 - 4], out[frames * 4 - 3]])
+            shorts(&out)[frames * 2 - 2]
         };
 
         // Too early: the first song goes on alone.
@@ -2016,11 +2172,9 @@ mod tests {
     }
 
     fn hear(ctl: &Control, frames: usize) -> Vec<i16> {
-        let mut out = vec![0u8; frames * 4];
+        let mut out = vec![0u8; frames * 8];
         assert_eq!(ctl.mixer.lock().hear(&mut out, frames), frames);
-        let left = out.chunks_exact(4);
-        left.map(|frame| i16::from_le_bytes([frame[0], frame[1]]))
-            .collect()
+        shorts(&out).into_iter().step_by(2).collect()
     }
 
     fn position(events: &Receiver<Event>) -> u64 {
@@ -2106,6 +2260,46 @@ mod tests {
     }
 
     #[test]
+    fn the_music_rests_and_wakes_up() {
+        let (events, seen) = std::sync::mpsc::channel();
+        let mut ctl = control(second(1_000), second(2_000), Duration::ZERO);
+        ctl.mixer.lock().begin_seek_fade_out(1_000);
+        ctl.resting = true;
+        let heard = hear(&ctl, 500);
+        assert!(heard[499] < 600, "{}", heard[499]);
+        // The volume does not wake it, going on does.
+        wake(&mut ctl, Some(&Command::SetVolume(0.5)));
+        fall_asleep(&mut ctl, &events);
+        assert!(ctl.resting && seen.try_recv().is_err());
+        wake(&mut ctl, Some(&Command::Play));
+        assert!(!ctl.resting);
+        assert_eq!(hear(&ctl, 5_000)[4_999], 1_000);
+
+        ctl.mixer.lock().begin_seek_fade_out(1_000);
+        ctl.resting = true;
+        assert_eq!(hear(&ctl, 1_500)[1_499], 0);
+        fall_asleep(&mut ctl, &events);
+        let paused = Event::TransportChanged(Transport::Paused);
+        assert_eq!(seen.try_iter().last(), Some(paused));
+        assert_eq!(ctl.transport, Transport::Paused);
+    }
+
+    #[test]
+    fn a_song_begins_where_it_was_asked_to() {
+        let bytes = vec![0u8; 44_100 * 4 * 3];
+        let source = Ruled::over(
+            Box::new(PatternSource::new(bytes)),
+            Rules {
+                start: Some(Duration::from_secs(1)),
+                ..Rules::default()
+            },
+        );
+        let deck = Deck::start(source, 1 << 16);
+        deck.begin();
+        assert_eq!(deck.position_frames(), 44_100);
+    }
+
+    #[test]
     fn seeking_clears_the_queue() {
         let data: Vec<u8> = (0..64u8).collect();
         let deck = Deck::start(Box::new(PatternSource::new(data)), 8192);
@@ -2136,20 +2330,13 @@ mod tests {
         let (mut packer, _slot) = MixerPacker::new(mixer, sink);
 
         // Ask for 4000 device frames: at a 4x ratio that consumes ~1000 source frames.
-        let mut out = vec![0u8; 4000 * 4];
+        let mut out = vec![0u8; 4000 * 8];
         let produced = packer.fill(&mut out, 4000);
 
         assert!(produced >= 3900, "produced {produced} of 4000");
-        let frames: Vec<(i16, i16)> = out[..produced * 4]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|f| {
-                (
-                    i16::from_le_bytes([f[0], f[1]]),
-                    i16::from_le_bytes([f[2], f[3]]),
-                )
-            })
+        let frames: Vec<(i16, i16)> = shorts(&out[..produced * 8])
+            .chunks_exact(2)
+            .map(|frame| (frame[0], frame[1]))
             .collect();
         let left_ok = frames
             .iter()
@@ -2171,6 +2358,72 @@ mod tests {
         );
     }
 
+    /// The whole way of a loud song with the bass raised by 12 dB.
+    #[test]
+    fn more_bass_is_heard_without_losing_the_rest() {
+        use crate::tone::{Curve, BANDS};
+        // Bass at 64 Hz and a voice at 2 kHz, together near the top.
+        let wave = |i: usize, hertz: f64, height: f64| {
+            (std::f64::consts::TAU * hertz * i as f64 / 44_100.0).sin() * height
+        };
+        let data: Vec<u8> = (0..48_000)
+            .flat_map(|i| {
+                let x = wave(i, 64.0, 0.45) + wave(i, 2_000.0, 0.45);
+                let [low, high] = ((x * 32_767.0) as i16).to_le_bytes();
+                [low, high, low, high]
+            })
+            .collect();
+        // How much of each is there, and the highest point.
+        let heard = |volume: f32, bass: f32| {
+            let deck = Deck::start(Box::new(PatternSource::new(data.clone())), 1 << 19);
+            wait_for_fill(&deck, data.len());
+            let mut mixer = Mixer::new(1.0);
+            mixer.a = Some(deck);
+            mixer.after = Arc::new(AtomicU32::new(volume.to_bits()));
+            let mut bands = [0.0; BANDS];
+            bands[1] = bass;
+            mixer.tone.equalizer = Some(Curve::Bands(bands));
+            let format = am_output::DeviceFormat::new(SampleKind::S16, 44_100, 2);
+            let (mut packer, _slot) = MixerPacker::new(Arc::new(Mutex::new(mixer)), format);
+            let mut left = Vec::new();
+            let mut out = vec![0u8; 441 * 8];
+            for _ in 0..100 {
+                assert_eq!(packer.fill(&mut out, 441), 441);
+                left.extend(
+                    out.chunks_exact(8)
+                        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]) * volume),
+                );
+            }
+            let part = &left[22_050..];
+            let most = part.iter().fold(0f32, |most, x| most.max(x.abs()));
+            let level = |hertz: f64| {
+                let sum = |quarter: f64| -> f64 {
+                    let turn =
+                        |i: usize| std::f64::consts::TAU * (hertz * i as f64 / 44_100.0 + quarter);
+                    let all = part.iter().enumerate();
+                    all.map(|(i, x)| f64::from(*x) * turn(i).sin()).sum()
+                };
+                20.0 * sum(0.0).hypot(sum(0.25)).log10()
+            };
+            (level(64.0), level(2_000.0), most)
+        };
+        for volume in [1.0, 0.25] {
+            let (before, after) = (heard(volume, 0.0), heard(volume, 12.0));
+            let (bass, voice) = (after.0 - before.0, after.1 - before.1);
+            println!(
+                "volume {volume}: bass {bass:+.1} dB, voice {voice:+.1} dB, {}",
+                after.2
+            );
+            assert!(after.2 <= 1.0, "{}", after.2);
+            assert!((bass - voice - 12.0).abs() < 1.0, "{bass} {voice}");
+            if volume < 1.0 {
+                assert!(bass > 11.5 && voice > -0.5, "{bass} {voice}");
+            } else {
+                assert!(bass > 3.0, "{bass}");
+            }
+        }
+    }
+
     #[test]
     fn bridge_rebuilds_when_the_source_rate_changes() {
         let data = vec![0u8; 4_000 * 4]; // 4000 stereo S16 frames
@@ -2180,7 +2433,7 @@ mod tests {
         mixer.lock().a = Some(first);
         let sink = am_output::DeviceFormat::new(am_core::SampleKind::S16, 48_000, 2);
         let (mut packer, _slot) = MixerPacker::new(mixer.clone(), sink);
-        let mut out = vec![0u8; 480 * 4];
+        let mut out = vec![0u8; 480 * 8];
         packer.fill(&mut out, 480);
         assert_eq!(
             packer.bridge.as_ref().map(|bridge| bridge.src_rate),
@@ -2214,7 +2467,7 @@ mod tests {
         mixer.lock().a = Some(deck);
         let sink = am_output::DeviceFormat::new(am_core::SampleKind::S16, 192_000, 2);
         let (mut packer, _slot) = MixerPacker::new(mixer, sink);
-        let mut out = vec![0u8; 480 * 4];
+        let mut out = vec![0u8; 480 * 8];
         for index in 0..400 {
             let produced = packer.fill(&mut out, 480);
             assert_eq!(produced, 480, "callback {index} produced {produced}");

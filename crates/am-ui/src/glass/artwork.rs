@@ -10,7 +10,7 @@ use rust_glass::prelude::{Color, ImageId};
 /// without downloading again.
 pub(super) const CAPACITY: usize = 200;
 /// Memory the kept covers may take, as the large ones weigh far more than rows.
-const BUDGET: usize = 256 * 1024 * 1024;
+const BUDGET: usize = 128 * 1024 * 1024;
 
 pub(super) struct Cover {
     pub image: ImageId,

@@ -2,6 +2,7 @@
 //! the song on one side, the play modes and the songs to come on the other.
 
 use crate::lang::{fill, tr};
+use crate::song_sound::{Sleep, SoundMsg};
 use rust_glass::prelude::*;
 
 use super::{icons, GlassApp};
@@ -197,8 +198,13 @@ impl GlassApp {
     fn queue_modes(&mut self, ui: &mut Ui, app: &App) {
         let area = ui.allocate(vec2(ui.available_width(), PILL));
         let gap = 10.0;
-        let wide = (area.width() - gap * 2.0) / 3.0;
+        let wide = (area.width() - gap * 3.0) / 4.0;
         let autoplay = app.goes_on();
+        let timer = match app.sleeps_in() {
+            Some(minutes) => fill("La musica si ferma tra {0} minuti", &[&minutes]),
+            None if app.sleeps() => tr("La musica si ferma alla fine di questa canzone").into(),
+            None => tr("Timer di spegnimento").to_string(),
+        };
         let modes = [
             (
                 if app.shuffle {
@@ -207,12 +213,12 @@ impl GlassApp {
                     tr("Casuale")
                 },
                 app.shuffle,
-                Message::ToggleShuffle,
+                Some(Message::ToggleShuffle),
             ),
             (
                 app.repeat.label(),
                 app.repeat != Repeat::Off,
-                Message::CycleRepeat,
+                Some(Message::CycleRepeat),
             ),
             (
                 if autoplay {
@@ -221,9 +227,11 @@ impl GlassApp {
                     tr("Brani simili a fine coda: spenti")
                 },
                 autoplay,
-                Message::ToggleAutoplay,
+                Some(Message::ToggleAutoplay),
             ),
+            (&timer, app.sleeps(), None),
         ];
+        let menu = Id::new("sleep-timer");
         let ink = colors::label(app.dark);
         for (index, (name, active, message)) in modes.into_iter().enumerate() {
             let x = area.min.x + (wide + gap) * index as f32;
@@ -250,11 +258,37 @@ impl GlassApp {
                 0 => icons::SHUFFLE.draw(ui, center, color),
                 1 if app.repeat == Repeat::One => icons::REPEAT_ONE.draw(ui, center, color),
                 1 => icons::REPEAT.draw(ui, center, color),
-                _ => ui.painter().icon(center, 24.0, Icon::Infinity, color),
+                2 => ui.painter().icon(center, 24.0, Icon::Infinity, color),
+                _ => ui.painter().icon(center, 21.0, Icon::Clock, color),
             }
             ui.focus_ring(id, pill, Corner::Capsule);
-            if response.clicked() {
-                self.send(message);
+            match message {
+                Some(message) if response.clicked() => self.send(message),
+                None => {
+                    if response.clicked() {
+                        ui.ctx.toggle_popup(menu);
+                    }
+                    popup(ui.ctx, menu, pill, 250.0, |ui| {
+                        self.timer_menu(ui, app, menu)
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn timer_menu(&mut self, ui: &mut Ui, app: &App, menu: Id) {
+        let minutes = [15, 30, 45, 60, 90].map(|minutes| {
+            let name = fill("{0} minuti", &[&minutes]);
+            (name, Some(Sleep::After(minutes)))
+        });
+        let end = (tr("Fine della canzone").into(), Some(Sleep::EndOfSong));
+        let off = (tr("Spegni il timer").into(), None);
+        let entries = minutes.into_iter().chain([end]);
+        for (name, sleep) in entries.chain(app.sleeps().then_some(off)) {
+            if ui.add(MenuItem::new(&name)).clicked() {
+                self.send(Message::Sound(SoundMsg::Sleep(sleep)));
+                ui.ctx.set_popup(menu, false);
             }
         }
     }

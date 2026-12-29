@@ -132,7 +132,12 @@ fn resume_reports_the_saved_position_and_transport_atomically() {
     write_wav(&path, 96_000);
 
     let (engine, events) = Engine::spawn(EngineConfig::default()).expect("engine");
-    engine.resume_file(&path, Duration::from_millis(250), Transport::Paused);
+    engine.resume_file(
+        &path,
+        Duration::from_millis(250),
+        Transport::Paused,
+        Default::default(),
+    );
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     let mut confirmed = None;
     let mut saw_paused = false;

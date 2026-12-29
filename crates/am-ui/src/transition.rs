@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use am_audio::source::FileTrackSource;
-use am_audio::{Mix, MixLength, MixRequest, Score, Shape, TrackSource, Transport};
+use am_audio::{Mix, MixLength, MixRequest, Ruled, Rules, Score, Shape, TrackSource, Transport};
 use am_config::Transition;
 use am_core::Track;
 
@@ -136,6 +136,16 @@ impl Opener {
         })
     }
 
+    /// Opens a song to be heard as `rules` say.
+    async fn open_with(
+        &self,
+        id: &str,
+        downloaded: bool,
+        rules: Rules,
+    ) -> Result<Box<dyn TrackSource>, String> {
+        Ok(Ruled::over(self.open(id, downloaded).await?, rules))
+    }
+
     async fn open(&self, id: &str, downloaded: bool) -> Result<Box<dyn TrackSource>, String> {
         let path = if let Some(row) = am_catalog::local_row(id) {
             let path = self.catalog.local_path(row).await;
@@ -250,7 +260,7 @@ impl App {
     /// The song to pass to, when the current one is of the kind that ends.
     fn passes_to(&self) -> Option<&Track> {
         let now = self.now.as_ref()?;
-        if self.repeat == Repeat::One || self.on_radio() {
+        if self.repeat == Repeat::One || self.on_radio() || self.stops_after_song() {
             return None;
         }
         let next = self.queue.get(self.following_index()?)?;
@@ -285,6 +295,9 @@ impl App {
             return Task::none();
         }
         let position = self.position_ms;
+        // A mix knows nothing of the points chosen by the user.
+        let now = self.now.as_ref().map_or("", |now| now.id.as_str());
+        let points = self.has_points(now, &next.id.0);
         let left = duration.saturating_sub(position);
         let nears = |fade: Duration| left <= fade.as_millis() as u64 + LEAD_MS;
         let Some(song) = self.upcoming_song.as_mut() else {
@@ -296,7 +309,7 @@ impl App {
                 Passage::Fade(_) => Stage::Preparing,
                 Passage::AutoMix(_) => {
                     let long = |ms: Option<u64>| ms.is_some_and(|ms| ms > LONGEST_MS);
-                    if long(Some(duration)) || long(next.duration_ms) {
+                    if points || long(Some(duration)) || long(next.duration_ms) {
                         Stage::Plain
                     } else {
                         Stage::Listening
@@ -374,9 +387,10 @@ impl App {
         let slot = SourceSlot::new();
         let source = slot.clone();
         let song = id.clone();
+        let rules = self.engine_rules(&id);
         Task::perform(
             async move {
-                source.put(opener.open(&song, downloaded).await?);
+                source.put(opener.open_with(&song, downloaded, rules).await?);
                 Ok(())
             },
             move |result| Message::NextSongOpened {
@@ -520,12 +534,13 @@ impl App {
         let opener = self.opener();
         let downloaded = (self.is_downloaded(&current), self.is_downloaded(&id));
         let made = MixSlot::default();
+        let rules = self.engine_rules(&id);
         let (slot, from, to) = (made.clone(), current.clone(), id.clone());
         Task::perform(
             async move {
                 let (old, new) = tokio::join!(
                     opener.open(&from, downloaded.0),
-                    opener.open(&to, downloaded.1),
+                    opener.open_with(&to, downloaded.1, rules),
                 );
                 let Chosen { mix, score, shapes } = chosen;
                 let request = am_audio::BlendRequest {

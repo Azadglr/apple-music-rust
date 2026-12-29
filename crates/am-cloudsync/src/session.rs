@@ -16,9 +16,23 @@ use am_auth::adi::State;
 use am_auth::store::StoreSession;
 use am_auth::AuthError;
 
-/// Impronta delle ultime credenziali rifiutate. Il lucchetto fa anche in modo
-/// che due rinnovi non consumino la stessa credenziale.
-static REFUSED: tokio::sync::Mutex<Option<u64>> = tokio::sync::Mutex::const_new(None);
+/// Com'è andato l'ultimo rinnovo. Il lucchetto fa anche in modo che due rinnovi
+/// non consumino la stessa credenziale.
+static LAST: tokio::sync::Mutex<Last> = tokio::sync::Mutex::const_new(Last {
+    refused: None,
+    busy: None,
+});
+
+struct Last {
+    /// Impronta delle ultime credenziali rifiutate.
+    refused: Option<u64>,
+    /// Quando Apple ha risposto di essere sovraccarica.
+    busy: Option<std::time::Instant>,
+}
+
+/// Per quanto non si insiste con un server sovraccarico: più parti dell'app
+/// chiedono la stessa sessione insieme, e ogni richiesta peggiora le cose.
+const REST: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// true se la sessione porta i cookie che il canale MZFinance richiede.
 pub fn is_usable(session: &StoreSession) -> bool {
@@ -148,7 +162,7 @@ async fn renew(
     data_dir: &Path,
     rejected: Option<&StoreSession>,
 ) -> Result<Option<StoreSession>, CloudSyncError> {
-    let mut refused = REFUSED.lock().await;
+    let mut last = LAST.lock().await;
     let session_store = am_applemusic::SessionStore::new(data_dir.join("session.json"));
     let Some(loaded) = session_store.load() else {
         return Ok(None);
@@ -163,7 +177,13 @@ async fn renew(
         }
     }
     let tried = fingerprint(&credentials(windows, store));
-    if *refused == Some(tried) {
+    if last.busy.is_some_and(|at| at.elapsed() < REST) {
+        return Err(CloudSyncError::Unexpected {
+            status: 503,
+            body: "i server di Apple sono sovraccarichi".into(),
+        });
+    }
+    if last.refused == Some(tried) {
         return Err(CloudSyncError::SignIn(
             "Apple ha già rifiutato le credenziali salvate".into(),
         ));
@@ -180,7 +200,9 @@ async fn renew(
         Ok(fresh) => fresh,
         Err(error) => {
             if error.needs_sign_in() {
-                *refused = Some(tried);
+                last.refused = Some(tried);
+            } else if error.is_busy() {
+                last.busy = Some(std::time::Instant::now());
             }
             return Err(error);
         }
@@ -206,6 +228,14 @@ async fn renew(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_overloaded_server_is_told_from_a_refusal() {
+        let answer = |status| CloudSyncError::from(AuthError::Unexpected(status, String::new()));
+        assert!(answer(503).is_busy() && answer(429).is_busy());
+        assert!(!answer(200).is_busy() && !answer(403).is_busy());
+        assert!(!CloudSyncError::SignIn(String::new()).is_busy());
+    }
 
     #[test]
     fn can_refresh_requires_pet_and_email() {

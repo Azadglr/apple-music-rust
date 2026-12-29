@@ -101,8 +101,9 @@ fn main() -> Result<()> {
         .position(|arg| arg == "--open")
         .and_then(|at| args.get(at + 1))
         .cloned();
-    // The window already open takes the link.
-    if link.as_deref().is_some_and(am_ui::link_handler::hand_over) {
+    // The window already open takes the link, or just comes to the front.
+    let shown = link.as_deref().or(args.is_empty().then_some(""));
+    if shown.is_some_and(am_ui::link_handler::hand_over) {
         return Ok(());
     }
     if !args.is_empty() && link.is_none() {

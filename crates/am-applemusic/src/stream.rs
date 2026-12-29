@@ -311,6 +311,11 @@ impl StreamPlan {
         self.live.is_some()
     }
 
+    /// How loud Apple says the song is.
+    pub(crate) fn loudness(&self) -> Option<am_audio::Loudness> {
+        am_audio::Loudness::in_header(&self.init)
+    }
+
     async fn clear(&self, segment: &Segment) -> Result<Arc<Vec<u8>>> {
         let raw = fetch::get_segment(&self.http, segment, &self.media_base).await?;
         let key = match &segment.key {

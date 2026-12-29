@@ -24,12 +24,24 @@ const QUIETEST_PEAK: f32 = -48.0;
 
 /// The latest levels, shared between the audio callback and the interface.
 #[derive(Debug, Default)]
-pub struct Levels([AtomicU32; BANDS]);
+pub struct Levels([AtomicU32; BANDS], AtomicU32);
 
 impl Levels {
     /// From 0, at rest, to 1, as loud as the band has been lately.
     pub fn get(&self) -> [f32; BANDS] {
         std::array::from_fn(|band| f32::from_bits(self.0[band].load(Ordering::Relaxed)))
+    }
+
+    /// How much the limiter is lowering the sound, in dB.
+    pub fn held(&self) -> f32 {
+        f32::from_bits(self.1.load(Ordering::Relaxed))
+    }
+
+    /// Notes the lowest gain of a piece that lasts so many seconds.
+    pub(crate) fn hold(&self, gain: f32, seconds: f32) {
+        let down = -20.0 * gain.clamp(1e-3, 1.0).log10();
+        let held = (self.held() - 12.0 * seconds).max(down).max(0.0);
+        self.1.store(held.to_bits(), Ordering::Relaxed);
     }
 }
 

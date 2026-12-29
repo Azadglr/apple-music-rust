@@ -103,6 +103,9 @@ pub fn open(
     let mut packer = packer;
     let frame_bytes = format.frame_bytes();
     // Reuse the write buffer instead of allocating on every ALSA write.
+    let samples = request.samples;
+    let channels = usize::from(format.channels);
+    let mut sound = vec![0u8; samples.bytes() * channels * 1024];
     let mut buf = vec![0u8; frame_bytes * 1024];
 
     let handle = std::thread::Builder::new()
@@ -115,10 +118,17 @@ pub fn open(
                 std::thread::sleep(std::time::Duration::from_millis(2));
                 continue;
             }
-            let got = packer.fill(&mut buf, 1024);
+            let got = packer.fill(&mut sound, 1024);
             if got == 0 {
                 std::thread::sleep(std::time::Duration::from_millis(1));
                 continue;
+            }
+            let from = sound.chunks_exact(samples.bytes());
+            let to = buf.chunks_exact_mut(format.sample_kind.bytes());
+            for (from, to) in from.zip(to).take(got * channels) {
+                let value = super::fmt::to_f32(from, samples);
+                let (bytes, length) = super::fmt::encode_f32(value, format.sample_kind);
+                to.copy_from_slice(&bytes[..length]);
             }
             match pcm.io_bytes().writei(&buf[..got * frame_bytes]) {
                 Ok(frames) => {

@@ -1806,6 +1806,14 @@ async fn library_song_id(apple: &AppleClient, track_id: &str) -> Option<String> 
     apple.library_id_for_catalog(track_id).await
 }
 
+/// The tags of every song of the account's library, with the ids it has.
+pub async fn library_tags(
+    data_dir: &std::path::Path,
+) -> Result<Vec<(Vec<String>, TrackTags)>, CatalogError> {
+    let client = am_cloudsync::daap::DaapClient::connect(data_dir).await?;
+    Ok(client.library_tags().await?)
+}
+
 async fn native_snapshot(
     data_dir: &std::path::Path,
 ) -> Result<

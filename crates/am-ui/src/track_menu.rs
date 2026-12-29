@@ -166,8 +166,7 @@ impl TrackProps {
         self.validate_options()
     }
 
-    /// Validates only the optional playback range. The engine does not apply
-    /// these values yet; validation merely prevents saving a malformed range.
+    /// Validates only the optional playback range.
     pub(crate) fn validate_options(&self) -> Result<(), String> {
         let start = if self.start_on && !self.start.trim().is_empty() {
             Some(
@@ -333,6 +332,8 @@ pub enum TrackMenuMessage {
         result: Result<String, track_sync::SaveError>,
         /// Puts the lists back if the account refuses the values.
         undo: Box<crate::track_edits::Undo>,
+        /// What the song asked for before.
+        rules: Box<(String, crate::song_sound::SongRules)>,
         /// Set only when the saved track is the one currently playing.
         reload_lyrics: Option<String>,
     },
@@ -526,6 +527,8 @@ impl App {
             } => {
                 let undo = Box::new(self.show_track_edit(&track, &props, &cloud));
                 let track_id = track.id.0.clone();
+                let rules = crate::song_sound::SongRules::from_props(&props);
+                let rules = Box::new((track_id.clone(), self.set_song_rules(&track_id, rules)));
                 let artwork = if props.artwork_path.trim().is_empty() {
                     Task::none()
                 } else {
@@ -554,6 +557,7 @@ impl App {
                         Message::TrackMenu(TrackMenuMessage::PropertiesSaved {
                             result,
                             undo,
+                            rules,
                             reload_lyrics: completed_reload,
                         })
                     },
@@ -563,6 +567,7 @@ impl App {
             TrackMenuMessage::PropertiesSaved {
                 result,
                 undo,
+                rules,
                 reload_lyrics,
             } => {
                 let reload_lyrics = reload_lyrics_after_save(&result, reload_lyrics);
@@ -577,6 +582,9 @@ impl App {
                         }
                     }
                     Err(error) => {
+                        if error.tags {
+                            self.set_song_rules(&rules.0, rules.1);
+                        }
                         if error.tags || error.artwork {
                             self.undo_track_edit(*undo, error.tags, error.artwork);
                         }

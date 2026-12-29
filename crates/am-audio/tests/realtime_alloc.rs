@@ -86,7 +86,7 @@ fn bridge_callback_does_not_allocate_after_warmup() {
     let sink = am_output::DeviceFormat::new(SampleKind::S24, 192_000, 2);
     let (mut packer, _slot) = MixerPacker::new(mixer, sink);
     let frames = 480;
-    let mut out = vec![0u8; frames * 6];
+    let mut out = vec![0u8; frames * 8];
     for _ in 0..200 {
         packer.fill(&mut out, frames);
     }

@@ -122,8 +122,8 @@ pub fn open(
         }
     };
 
-    let source_kind = request.format.sample_kind;
-    let chosen_kind = container_kind(source_kind);
+    let source_kind = request.samples;
+    let chosen_kind = container_kind(request.format.sample_kind);
 
     let wanted = cpal::StreamConfig {
         channels: u16::from(request.format.channels),

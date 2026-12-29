@@ -143,6 +143,8 @@ pub struct OpenRequest {
     pub fallback: Option<DeviceFormat>,
     /// Live gain, applied on the very frames handed to the device.
     pub volume: Arc<std::sync::atomic::AtomicU32>,
+    /// What the packer writes, whatever the format of the song is.
+    pub samples: am_core::SampleKind,
 }
 
 impl OpenRequest {
@@ -154,6 +156,7 @@ impl OpenRequest {
             buffer_frames,
             fallback: None,
             volume: Arc::new(std::sync::atomic::AtomicU32::new(1.0f32.to_bits())),
+            samples: format.sample_kind,
         }
     }
 }

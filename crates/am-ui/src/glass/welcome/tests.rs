@@ -277,7 +277,8 @@ async fn the_app_stays_closed_without_the_library() {
     stage.app.app.lock().library_link = LibraryLink::Checking;
     stage.wait(1.0);
     assert!(stage.app.welcome.covers);
-    stage.app.app.lock().library_link = LibraryLink::Ready;
+    // Overloaded, it does not keep the user out.
+    stage.app.app.lock().library_link = LibraryLink::Delayed(1);
     stage.wait(2.0);
     assert!(!stage.app.welcome.shown);
     stage.finish();

@@ -90,6 +90,7 @@ impl App {
             && self.config().apple_music.format == format
             && matches!(self.transport, Transport::Playing | Transport::Paused);
         if let Some(source) = source.take().filter(|_| still) {
+            let source = self.ruled(id, source);
             let position = Duration::from_millis(self.position_ms);
             self.services
                 .engine

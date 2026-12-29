@@ -7215,3 +7215,855 @@ de Format ändern
 ru Изменить формат
 pt Mudar formato
 ko 형식 변경
+
+Suono
+en Sound
+zh-Hans 声音
+zh-Hant 聲音
+ja サウンド
+es Sonido
+fr Son
+de Klang
+ru Звук
+pt Som
+ko 사운드
+
+Volume uniforme
+en Even volume
+zh-Hans 音量均衡
+zh-Hant 音量平衡
+ja 音量を自動調整
+es Volumen uniforme
+fr Volume homogène
+de Gleichmäßige Lautstärke
+ru Ровная громкость
+pt Volume uniforme
+ko 균일한 음량
+
+Le canzoni forti si abbassano e quelle piano si alzano, così non devi toccare il volume. Usa la misura fatta da Apple per ogni canzone.
+en Loud songs are turned down and quiet ones up, so you can leave the volume alone. It uses Apple's own measure of each song.
+zh-Hans 响亮的歌曲会调低，安静的歌曲会调高，无需再动音量。使用 Apple 对每首歌曲的测量值。
+zh-Hant 大聲的歌曲會調低，小聲的歌曲會調高，不必再動音量。使用 Apple 對每首歌曲的測量值。
+ja 大きい曲は下げ、小さい曲は上げるので、音量を触る必要がありません。Appleが曲ごとに測定した値を使います。
+es Las canciones fuertes bajan y las suaves suben, así no tienes que tocar el volumen. Usa la medida que Apple hizo de cada canción.
+fr Les morceaux forts baissent et les plus doux montent : inutile de toucher au volume. Utilise la mesure faite par Apple pour chaque morceau.
+de Laute Titel werden leiser, leise lauter – die Lautstärke kann so bleiben. Verwendet Apples Messung für jeden Titel.
+ru Громкие песни становятся тише, а тихие громче, и громкость не нужно трогать. Используется измерение Apple для каждой песни.
+pt As músicas altas baixam e as baixas sobem, sem você precisar mexer no volume. Usa a medição da Apple para cada música.
+ko 큰 소리의 노래는 낮추고 작은 소리의 노래는 높여 음량을 조절할 필요가 없습니다. Apple이 노래마다 측정한 값을 사용합니다.
+
+Si sente subito. Le canzoni con un equalizzatore proprio tengono il loro.
+en Heard at once. Songs with an equalizer of their own keep it.
+zh-Hans 立即生效。自带均衡器设置的歌曲保持不变。
+zh-Hant 立即生效。自帶等化器設定的歌曲維持不變。
+ja すぐに反映されます。独自のイコライザが設定された曲はそのままです。
+es Se oye al instante. Las canciones con su propio ecualizador lo conservan.
+fr Effet immédiat. Les morceaux qui ont leur propre égaliseur le gardent.
+de Sofort hörbar. Titel mit eigenem Equalizer behalten ihren.
+ru Слышно сразу. Песни со своим эквалайзером сохраняют его.
+pt O efeito é imediato. As músicas com equalizador próprio mantêm o seu.
+ko 바로 적용됩니다. 자체 이퀄라이저가 있는 노래는 그대로 유지됩니다.
+
+Preimpostazione
+en Preset
+zh-Hans 预设
+zh-Hant 預設
+ja プリセット
+es Preajuste
+fr Préréglage
+de Voreinstellung
+ru Пресет
+pt Predefinição
+ko 프리셋
+
+Personalizzato
+en Custom
+zh-Hans 自定义
+zh-Hant 自訂
+ja カスタム
+es Personalizado
+fr Personnalisé
+de Eigene
+ru Свой
+pt Personalizado
+ko 사용자 설정
+
+La musica si ferma tra {0} minuti
+en Music stops in {0} minutes
+zh-Hans 音乐将在 {0} 分钟后停止
+zh-Hant 音樂將在 {0} 分鐘後停止
+ja {0}分後に音楽が止まります
+es La música se detiene en {0} minutos
+fr La musique s'arrête dans {0} minutes
+de Die Musik stoppt in {0} Minuten
+ru Музыка остановится через {0} мин.
+pt A música para em {0} minutos
+ko {0}분 후 음악이 멈춥니다
+
+La musica si ferma alla fine di questa canzone
+en Music stops at the end of this song
+zh-Hans 音乐将在这首歌结束后停止
+zh-Hant 音樂將在這首歌結束後停止
+ja この曲の終わりで音楽が止まります
+es La música se detiene al final de esta canción
+fr La musique s'arrête à la fin de ce morceau
+de Die Musik stoppt am Ende dieses Titels
+ru Музыка остановится в конце этой песни
+pt A música para no fim desta música
+ko 이 노래가 끝나면 음악이 멈춥니다
+
+Timer spento
+en Timer off
+zh-Hans 定时器已关闭
+zh-Hant 計時器已關閉
+ja タイマーをオフにしました
+es Temporizador desactivado
+fr Minuteur désactivé
+de Timer aus
+ru Таймер выключен
+pt Temporizador desligado
+ko 타이머 꺼짐
+
+Timer di spegnimento
+en Sleep timer
+zh-Hans 睡眠定时器
+zh-Hant 睡眠計時器
+ja スリープタイマー
+es Temporizador de apagado
+fr Minuteur de veille
+de Sleeptimer
+ru Таймер сна
+pt Temporizador para dormir
+ko 취침 타이머
+
+Fine della canzone
+en End of the song
+zh-Hans 歌曲结束时
+zh-Hant 歌曲結束時
+ja 曲の終わり
+es Final de la canción
+fr Fin du morceau
+de Ende des Titels
+ru Конец песни
+pt Fim da música
+ko 노래가 끝날 때
+
+Spegni il timer
+en Turn off the timer
+zh-Hans 关闭定时器
+zh-Hant 關閉計時器
+ja タイマーをオフにする
+es Desactivar el temporizador
+fr Désactiver le minuteur
+de Timer ausschalten
+ru Выключить таймер
+pt Desligar o temporizador
+ko 타이머 끄기
+
+M: muto. S: casuale. R: ripeti. Ctrl+F: cerca. Funzionano anche i tasti multimediali della tastiera e delle cuffie.
+en M: mute. S: shuffle. R: repeat. Ctrl+F: search. The media keys of keyboards and headphones work too.
+zh-Hans M：静音。S：随机播放。R：重复。Ctrl+F：搜索。键盘和耳机的媒体键也可使用。
+zh-Hant M：靜音。S：隨機播放。R：重複。Ctrl+F：搜尋。鍵盤和耳機的媒體鍵也可使用。
+ja M：消音。S：シャッフル。R：リピート。Ctrl+F：検索。キーボードやヘッドフォンのメディアキーも使えます。
+es M: silencio. S: aleatorio. R: repetir. Ctrl+F: buscar. También funcionan las teclas multimedia del teclado y de los auriculares.
+fr M : muet. S : aléatoire. R : répéter. Ctrl+F : rechercher. Les touches multimédias du clavier et du casque fonctionnent aussi.
+de M: stumm. S: Zufall. R: wiederholen. Strg+F: suchen. Auch die Medientasten von Tastatur und Kopfhörern funktionieren.
+ru M: без звука. S: случайный порядок. R: повтор. Ctrl+F: поиск. Работают и мультимедийные клавиши клавиатуры и наушников.
+pt M: mudo. S: aleatório. R: repetir. Ctrl+F: buscar. As teclas multimídia do teclado e dos fones também funcionam.
+ko M: 음소거. S: 셔플. R: 반복. Ctrl+F: 검색. 키보드와 헤드폰의 미디어 키도 작동합니다.
+
+Equalizzatore
+en Equalizer
+zh-Hans 均衡器
+zh-Hant 等化器
+ja イコライザ
+es Ecualizador
+fr Égaliseur
+de Equalizer
+ru Эквалайзер
+pt Equalizador
+ko 이퀄라이저
+
+Nessuno
+en None
+zh-Hans 无
+zh-Hant 無
+ja なし
+es Ninguno
+fr Aucun
+de Keiner
+ru Нет
+pt Nenhum
+ko 없음
+
+Acustico
+en Acoustic
+zh-Hans 原声
+zh-Hant 原聲
+ja アコースティック
+es Acústico
+fr Acoustique
+de Akustisch
+ru Акустика
+pt Acústico
+ko 어쿠스틱
+
+Aumenta bassi
+en Bass booster
+zh-Hans 低音增强
+zh-Hant 低音增強
+ja 低音を強調
+es Más graves
+fr Plus de graves
+de Mehr Bass
+ru Больше басов
+pt Mais graves
+ko 저음 강화
+
+Riduci bassi
+en Bass reducer
+zh-Hans 低音减弱
+zh-Hant 低音減弱
+ja 低音を弱める
+es Menos graves
+fr Moins de graves
+de Weniger Bass
+ru Меньше басов
+pt Menos graves
+ko 저음 감소
+
+Dance
+en Dance
+zh-Hans 舞曲
+zh-Hant 舞曲
+ja ダンス
+es Dance
+fr Dance
+de Dance
+ru Танцевальная
+pt Dance
+ko 댄스
+
+Hip-hop
+en Hip-hop
+zh-Hans 嘻哈
+zh-Hant 嘻哈
+ja ヒップホップ
+es Hip-hop
+fr Hip-hop
+de Hip-Hop
+ru Хип-хоп
+pt Hip-hop
+ko 힙합
+
+Jazz
+en Jazz
+zh-Hans 爵士
+zh-Hant 爵士
+ja ジャズ
+es Jazz
+fr Jazz
+de Jazz
+ru Джаз
+pt Jazz
+ko 재즈
+
+Lounge
+en Lounge
+zh-Hans 沙发音乐
+zh-Hant 沙發音樂
+ja ラウンジ
+es Lounge
+fr Lounge
+de Lounge
+ru Лаундж
+pt Lounge
+ko 라운지
+
+Pianoforte
+en Piano
+zh-Hans 钢琴
+zh-Hant 鋼琴
+ja ピアノ
+es Piano
+fr Piano
+de Klavier
+ru Фортепиано
+pt Piano
+ko 피아노
+
+Pop
+en Pop
+zh-Hans 流行
+zh-Hant 流行
+ja ポップ
+es Pop
+fr Pop
+de Pop
+ru Поп
+pt Pop
+ko 팝
+
+R&B
+en R&B
+zh-Hans R&B
+zh-Hant R&B
+ja R&B
+es R&B
+fr R&B
+de R&B
+ru R&B
+pt R&B
+ko R&B
+
+Rock
+en Rock
+zh-Hans 摇滚
+zh-Hant 搖滾
+ja ロック
+es Rock
+fr Rock
+de Rock
+ru Рок
+pt Rock
+ko 록
+
+Profondo
+en Deep
+zh-Hans 深沉
+zh-Hant 深沉
+ja ディープ
+es Profundo
+fr Profond
+de Tief
+ru Глубокий
+pt Profundo
+ko 딥
+
+Piatto
+en Flat
+zh-Hans 平直
+zh-Hant 平直
+ja フラット
+es Plano
+fr Neutre
+de Neutral
+ru Ровный
+pt Plano
+ko 플랫
+
+Loudness
+en Loudness
+zh-Hans 响度
+zh-Hant 響度
+ja ラウドネス
+es Loudness
+fr Loudness
+de Loudness
+ru Тонкомпенсация
+pt Loudness
+ko 라우드니스
+
+Altoparlanti piccoli
+en Small speakers
+zh-Hans 小型扬声器
+zh-Hant 小型喇叭
+ja 小型スピーカー
+es Altavoces pequeños
+fr Petites enceintes
+de Kleine Lautsprecher
+ru Маленькие колонки
+pt Alto-falantes pequenos
+ko 소형 스피커
+
+Parlato
+en Spoken word
+zh-Hans 语音
+zh-Hant 語音
+ja 話し声
+es Voz hablada
+fr Voix parlée
+de Gesprochenes
+ru Речь
+pt Voz falada
+ko 음성
+
+Aumenta alti
+en Treble booster
+zh-Hans 高音增强
+zh-Hant 高音增強
+ja 高音を強調
+es Más agudos
+fr Plus d'aigus
+de Mehr Höhen
+ru Больше высоких
+pt Mais agudos
+ko 고음 강화
+
+Riduci alti
+en Treble reducer
+zh-Hans 高音减弱
+zh-Hant 高音減弱
+ja 高音を弱める
+es Menos agudos
+fr Moins d'aigus
+de Weniger Höhen
+ru Меньше высоких
+pt Menos agudos
+ko 고음 감소
+
+Aumenta voce
+en Vocal booster
+zh-Hans 人声增强
+zh-Hant 人聲增強
+ja ボーカルを強調
+es Realzar la voz
+fr Voix en avant
+de Stimme betonen
+ru Больше голоса
+pt Realçar a voz
+ko 보컬 강화
+
+Ascolto
+en Listening
+zh-Hans 聆听
+zh-Hant 聆聽
+ja 再生
+es Escucha
+fr Écoute
+de Wiedergabe
+ru Звучание
+pt Audição
+ko 듣기
+
+Volume di questa canzone: {0}%
+en Volume of this song: {0}%
+zh-Hans 这首歌的音量：{0}%
+zh-Hant 這首歌的音量：{0}%
+ja この曲の音量：{0}%
+es Volumen de esta canción: {0}%
+fr Volume de ce morceau : {0} %
+de Lautstärke dieses Titels: {0} %
+ru Громкость этой песни: {0} %
+pt Volume desta música: {0}%
+ko 이 노래의 음량: {0}%
+
+Inizia a
+en Starts at
+zh-Hans 开始于
+zh-Hant 開始於
+ja 開始位置
+es Empieza en
+fr Commence à
+de Beginnt bei
+ru Начало
+pt Começa em
+ko 시작 지점
+
+Finisce a
+en Ends at
+zh-Hans 结束于
+zh-Hant 結束於
+ja 終了位置
+es Termina en
+fr Finit à
+de Endet bei
+ru Конец
+pt Termina em
+ko 끝 지점
+
+Riprendi da dove l'avevi lasciata
+en Resume where you left it
+zh-Hans 从上次停止处继续
+zh-Hant 從上次停止處繼續
+ja 前回の続きから再生
+es Reanudar donde la dejaste
+fr Reprendre où vous l'aviez laissé
+de Dort fortsetzen, wo du aufgehört hast
+ru Продолжать с места остановки
+pt Continuar de onde você parou
+ko 마지막 위치부터 이어서 재생
+
+Saltala nella riproduzione casuale
+en Skip it when shuffling
+zh-Hans 随机播放时跳过
+zh-Hant 隨機播放時略過
+ja シャッフル時はスキップ
+es Omitirla en modo aleatorio
+fr L'ignorer en lecture aléatoire
+de Bei Zufallswiedergabe überspringen
+ru Пропускать при случайном порядке
+pt Pular na reprodução aleatória
+ko 셔플 재생 시 건너뛰기
+
+Tipo di equalizzatore
+en Equalizer type
+zh-Hans 均衡器类型
+zh-Hant 等化器類型
+ja イコライザの種類
+es Tipo de ecualizador
+fr Type d'égaliseur
+de Equalizer-Typ
+ru Тип эквалайзера
+pt Tipo de equalizador
+ko 이퀄라이저 종류
+
+Le bande sono semplici. Il professionale ha filtri liberi, come quello degli studi.
+en The bands are simple. Professional has free filters, like the one in studios.
+zh-Hans 频段模式更简单。专业模式可自由设置滤波器，如录音室所用。
+zh-Hant 頻段模式較簡單。專業模式可自由設定濾波器，如錄音室所用。
+ja バンドは簡単です。プロはスタジオのようにフィルタを自由に設定できます。
+es Las bandas son sencillas. El profesional tiene filtros libres, como en los estudios.
+fr Les bandes sont simples. Le mode professionnel a des filtres libres, comme en studio.
+de Die Bänder sind einfach. Professionell hat freie Filter wie im Studio.
+ru Полосы проще. В профессиональном режиме фильтры настраиваются свободно, как в студии.
+pt As bandas são simples. O profissional tem filtros livres, como nos estúdios.
+ko 밴드는 간단합니다. 프로는 스튜디오처럼 필터를 자유롭게 설정합니다.
+
+10 bande
+en 10 bands
+zh-Hans 10 频段
+zh-Hant 10 頻段
+ja 10バンド
+es 10 bandas
+fr 10 bandes
+de 10 Bänder
+ru 10 полос
+pt 10 bandas
+ko 10밴드
+
+Professionale
+en Professional
+zh-Hans 专业
+zh-Hant 專業
+ja プロ
+es Profesional
+fr Professionnel
+de Professionell
+ru Профи
+pt Profissional
+ko 프로
+
+Trascina i punti. Doppio clic per aggiungerne uno, rotellina per allargarlo o stringerlo.
+en Drag the points. Double-click to add one, scroll to make it wider or narrower.
+zh-Hans 拖动控制点。双击可添加，滚轮可调整宽窄。
+zh-Hant 拖移控制點。按兩下可加入，滾輪可調整寬窄。
+ja ポイントをドラッグします。ダブルクリックで追加、ホイールで幅を調整します。
+es Arrastra los puntos. Doble clic para añadir uno, rueda para ensancharlo o estrecharlo.
+fr Faites glisser les points. Double-clic pour en ajouter un, molette pour l'élargir ou le resserrer.
+de Zieh die Punkte. Doppelklick fügt einen hinzu, das Mausrad macht ihn breiter oder schmaler.
+ru Перетаскивайте точки. Двойной щелчок добавляет точку, колесо меняет ширину.
+pt Arraste os pontos. Clique duplo para adicionar, roda para alargar ou estreitar.
+ko 점을 드래그하세요. 두 번 클릭하면 추가되고, 휠로 폭을 조절합니다.
+
+Campana
+en Bell
+zh-Hans 钟形
+zh-Hant 鐘形
+ja ベル
+es Campana
+fr Cloche
+de Glocke
+ru Колокол
+pt Sino
+ko 벨
+
+Scaffale bassi
+en Low shelf
+zh-Hans 低架
+zh-Hant 低架
+ja ローシェルフ
+es Estante de graves
+fr Plateau grave
+de Tiefen-Shelf
+ru Полка НЧ
+pt Prateleira de graves
+ko 로우 셸프
+
+Scaffale alti
+en High shelf
+zh-Hans 高架
+zh-Hant 高架
+ja ハイシェルフ
+es Estante de agudos
+fr Plateau aigu
+de Höhen-Shelf
+ru Полка ВЧ
+pt Prateleira de agudos
+ko 하이 셸프
+
+Taglia alti
+en Low pass
+zh-Hans 低通
+zh-Hant 低通
+ja ローパス
+es Corta agudos
+fr Passe-bas
+de Tiefpass
+ru Срез ВЧ
+pt Corta agudos
+ko 로우 패스
+
+Taglia bassi
+en High pass
+zh-Hans 高通
+zh-Hant 高通
+ja ハイパス
+es Corta graves
+fr Passe-haut
+de Hochpass
+ru Срез НЧ
+pt Corta graves
+ko 하이 패스
+
+Notch
+en Notch
+zh-Hans 陷波
+zh-Hant 陷波
+ja ノッチ
+es Quitar una frecuencia
+fr Coupe-bande
+de Kerbfilter
+ru Режекторный
+pt Remover uma frequência
+ko 노치
+
+Filtro {0}
+en Filter {0}
+zh-Hans 滤波器 {0}
+zh-Hant 濾波器 {0}
+ja フィルタ {0}
+es Filtro {0}
+fr Filtre {0}
+de Filter {0}
+ru Фильтр {0}
+pt Filtro {0}
+ko 필터 {0}
+
+Frequenza, forza e larghezza
+en Frequency, gain and width
+zh-Hans 频率、增益和宽度
+zh-Hant 頻率、增益和寬度
+ja 周波数、ゲイン、幅
+es Frecuencia, ganancia y anchura
+fr Fréquence, gain et largeur
+de Frequenz, Verstärkung und Breite
+ru Частота, усиление и ширина
+pt Frequência, ganho e largura
+ko 주파수, 게인, 폭
+
+Trascina i numeri per cambiarli.
+en Drag the numbers to change them.
+zh-Hans 拖动数字即可更改。
+zh-Hant 拖移數字即可更改。
+ja 数字をドラッグして変更します。
+es Arrastra los números para cambiarlos.
+fr Faites glisser les nombres pour les modifier.
+de Zieh die Zahlen, um sie zu ändern.
+ru Перетаскивайте числа, чтобы изменить их.
+pt Arraste os números para alterá-los.
+ko 숫자를 드래그해 변경하세요.
+
+Filtro attivo
+en Filter on
+zh-Hans 启用滤波器
+zh-Hant 啟用濾波器
+ja フィルタを有効にする
+es Filtro activo
+fr Filtre actif
+de Filter aktiv
+ru Фильтр включён
+pt Filtro ativo
+ko 필터 켜기
+
+Preamplificatore
+en Preamp
+zh-Hans 前置放大
+zh-Hant 前置放大
+ja プリアンプ
+es Preamplificador
+fr Préampli
+de Vorverstärker
+ru Предусилитель
+pt Pré-amplificador
+ko 프리앰프
+
+Alza o abbassa tutto prima dell'equalizzatore.
+en Raises or lowers everything before the equalizer.
+zh-Hans 在均衡器之前整体调高或调低。
+zh-Hant 在等化器之前整體調高或調低。
+ja イコライザの前に全体を上げ下げします。
+es Sube o baja todo antes del ecualizador.
+fr Augmente ou baisse tout avant l'égaliseur.
+de Hebt oder senkt alles vor dem Equalizer.
+ru Повышает или понижает всё до эквалайзера.
+pt Aumenta ou diminui tudo antes do equalizador.
+ko 이퀄라이저 앞에서 전체를 높이거나 낮춥니다.
+
+Fai spazio ai picchi
+en Make room for peaks
+zh-Hans 为峰值留出空间
+zh-Hant 為峰值留出空間
+ja ピークの余裕を作る
+es Dejar margen a los picos
+fr Laisser de la marge aux pics
+de Platz für Spitzen lassen
+ru Запас для пиков
+pt Dar espaço aos picos
+ko 피크 여유 확보
+
+Abbassa tutta la musica quanto l'equalizzatore la alza. Spento, la musica resta forte e un limitatore ferma solo i picchi di troppo.
+en Lowers all the music by as much as the equalizer raises it. When off, the music stays loud and a limiter holds only the peaks that go too far.
+zh-Hans 按均衡器提升的幅度降低整体音量。关闭时，音乐保持响亮，限制器只压住过高的峰值。
+zh-Hant 依等化器提升的幅度降低整體音量。關閉時，音樂保持響亮，限制器只壓住過高的峰值。
+ja イコライザが上げた分だけ全体を下げます。オフの場合は音量を保ち、行き過ぎたピークだけをリミッターが抑えます。
+es Baja toda la música tanto como la sube el ecualizador. Desactivado, la música sigue fuerte y un limitador frena solo los picos excesivos.
+fr Baisse toute la musique d'autant que l'égaliseur l'augmente. Désactivé, la musique reste forte et un limiteur retient seulement les pics excessifs.
+de Senkt die ganze Musik so weit, wie der Equalizer sie anhebt. Aus bleibt die Musik laut und ein Limiter hält nur zu hohe Spitzen zurück.
+ru Понижает всю музыку настолько, насколько её поднимает эквалайзер. Если выключено, музыка остаётся громкой, а лимитер сдерживает только лишние пики.
+pt Diminui toda a música tanto quanto o equalizador a aumenta. Desativado, a música continua alta e um limitador segura só os picos excessivos.
+ko 이퀄라이저가 높인 만큼 전체 음량을 낮춥니다. 끄면 음량은 그대로이고 리미터가 지나친 피크만 막습니다.
+
+Profili
+en Profiles
+zh-Hans 配置文件
+zh-Hant 設定檔
+ja プロファイル
+es Perfiles
+fr Profils
+de Profile
+ru Профили
+pt Perfis
+ko 프로필
+
+Usa i profili di Equalizer APO, AutoEq e Peace: ne trovi uno per quasi ogni cuffia.
+en Uses the profiles of Equalizer APO, AutoEq and Peace: there is one for almost every headphone.
+zh-Hans 支持 Equalizer APO、AutoEq 和 Peace 的配置文件：几乎每款耳机都有。
+zh-Hant 支援 Equalizer APO、AutoEq 和 Peace 的設定檔：幾乎每款耳機都有。
+ja Equalizer APO、AutoEq、Peaceのプロファイルを使えます。ほとんどのヘッドフォン用があります。
+es Usa los perfiles de Equalizer APO, AutoEq y Peace: hay uno para casi todos los auriculares.
+fr Utilise les profils d'Equalizer APO, AutoEq et Peace : il en existe pour presque tous les casques.
+de Nutzt die Profile von Equalizer APO, AutoEq und Peace: Es gibt eins für fast jeden Kopfhörer.
+ru Поддерживает профили Equalizer APO, AutoEq и Peace: они есть почти для любых наушников.
+pt Usa os perfis do Equalizer APO, AutoEq e Peace: há um para quase todos os fones.
+ko Equalizer APO, AutoEq, Peace 프로필을 사용합니다. 거의 모든 헤드폰용 프로필이 있습니다.
+
+Importa
+en Import
+zh-Hans 导入
+zh-Hant 輸入
+ja 読み込む
+es Importar
+fr Importer
+de Importieren
+ru Импорт
+pt Importar
+ko 가져오기
+
+Incolla
+en Paste
+zh-Hans 粘贴
+zh-Hant 貼上
+ja ペースト
+es Pegar
+fr Coller
+de Einsetzen
+ru Вставить
+pt Colar
+ko 붙여넣기
+
+Copia
+en Copy
+zh-Hans 拷贝
+zh-Hant 拷貝
+ja コピー
+es Copiar
+fr Copier
+de Kopieren
+ru Копировать
+pt Copiar
+ko 복사
+
+Limitatore −{0} dB
+en Limiter −{0} dB
+zh-Hans 限制器 −{0} dB
+zh-Hant 限制器 −{0} dB
+ja リミッター −{0} dB
+es Limitador −{0} dB
+fr Limiteur −{0} dB
+de Limiter −{0} dB
+ru Лимитер −{0} дБ
+pt Limitador −{0} dB
+ko 리미터 −{0} dB
+
+Scegli il profilo dell'equalizzatore
+en Choose the equalizer profile
+zh-Hans 选择均衡器配置文件
+zh-Hant 選擇等化器設定檔
+ja イコライザのプロファイルを選択
+es Elige el perfil del ecualizador
+fr Choisissez le profil d'égaliseur
+de Equalizer-Profil auswählen
+ru Выберите профиль эквалайзера
+pt Escolha o perfil do equalizador
+ko 이퀄라이저 프로필 선택
+
+Profilo caricato: {0} filtri
+en Profile loaded: {0} filters
+zh-Hans 已载入配置文件：{0} 个滤波器
+zh-Hant 已載入設定檔：{0} 個濾波器
+ja プロファイルを読み込みました：フィルタ{0}個
+es Perfil cargado: {0} filtros
+fr Profil chargé : {0} filtres
+de Profil geladen: {0} Filter
+ru Профиль загружен, фильтров: {0}
+pt Perfil carregado: {0} filtros
+ko 프로필을 불러왔습니다: 필터 {0}개
+
+Profilo caricato: {0} filtri. Righe non riconosciute: {1}
+en Profile loaded: {0} filters. Lines not recognized: {1}
+zh-Hans 已载入配置文件：{0} 个滤波器。无法识别的行：{1}
+zh-Hant 已載入設定檔：{0} 個濾波器。無法識別的行：{1}
+ja プロファイルを読み込みました：フィルタ{0}個。認識できない行：{1}
+es Perfil cargado: {0} filtros. Líneas no reconocidas: {1}
+fr Profil chargé : {0} filtres. Lignes non reconnues : {1}
+de Profil geladen: {0} Filter. Nicht erkannte Zeilen: {1}
+ru Профиль загружен, фильтров: {0}. Нераспознанных строк: {1}
+pt Perfil carregado: {0} filtros. Linhas não reconhecidas: {1}
+ko 프로필을 불러왔습니다: 필터 {0}개. 인식하지 못한 줄: {1}
+
+Non è un profilo di Equalizer APO o AutoEq
+en This is not an Equalizer APO or AutoEq profile
+zh-Hans 这不是 Equalizer APO 或 AutoEq 配置文件
+zh-Hant 這不是 Equalizer APO 或 AutoEq 設定檔
+ja Equalizer APOまたはAutoEqのプロファイルではありません
+es No es un perfil de Equalizer APO ni de AutoEq
+fr Ce n'est pas un profil Equalizer APO ou AutoEq
+de Das ist kein Profil von Equalizer APO oder AutoEq
+ru Это не профиль Equalizer APO или AutoEq
+pt Não é um perfil do Equalizer APO ou do AutoEq
+ko Equalizer APO 또는 AutoEq 프로필이 아닙니다
+
+Profilo copiato
+en Profile copied
+zh-Hans 已拷贝配置文件
+zh-Hant 已拷貝設定檔
+ja プロファイルをコピーしました
+es Perfil copiado
+fr Profil copié
+de Profil kopiert
+ru Профиль скопирован
+pt Perfil copiado
+ko 프로필이 복사되었습니다
+
+Togli questo filtro
+en Remove this filter
+zh-Hans 移除此滤波器
+zh-Hant 移除此濾波器
+ja このフィルタを削除
+es Quitar este filtro
+fr Retirer ce filtre
+de Diesen Filter entfernen
+ru Удалить этот фильтр
+pt Remover este filtro
+ko 이 필터 제거

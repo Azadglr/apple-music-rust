@@ -40,6 +40,7 @@ pub struct BlendRequest {
 pub struct Blend {
     pub(crate) source: Box<dyn TrackSource>,
     pub(crate) quality: SourceQuality,
+    pub(crate) loudness: Option<crate::Loudness>,
     pub mix: Mix,
 }
 
@@ -54,6 +55,7 @@ pub fn blend(request: BlendRequest) -> Result<Option<Blend>> {
         mut score,
     } = request;
     let quality = next.quality();
+    let loudness = next.loudness();
     // The better of the two: the song that comes in goes on in this format.
     let mut format = current.quality();
     format.sample_kind = am_core::SampleKind::S24;
@@ -117,6 +119,7 @@ pub fn blend(request: BlendRequest) -> Result<Option<Blend>> {
             rest: next,
         }),
         quality,
+        loudness,
         mix,
     }))
 }
@@ -233,5 +236,13 @@ impl TrackSource for Begun {
 
     fn is_exhausted(&self) -> bool {
         self.head.is_empty() && self.rest.is_exhausted()
+    }
+
+    fn loudness(&self) -> Option<crate::Loudness> {
+        self.rest.loudness()
+    }
+
+    fn rules(&self) -> crate::Rules {
+        self.rest.rules()
     }
 }

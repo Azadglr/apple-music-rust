@@ -9,6 +9,7 @@ use crate::engine::map_channels;
 use crate::error::Result;
 use crate::resample::Resampler;
 use crate::source::TrackSource;
+use crate::tone::{Loudness, Rules};
 
 /// Frames of silence that push the last ones out of the resampler.
 const FLUSH: usize = 64;
@@ -157,6 +158,14 @@ impl TrackSource for Matched {
 
     fn is_exhausted(&self) -> bool {
         self.ended && self.sent == self.ready.len()
+    }
+
+    fn loudness(&self) -> Option<Loudness> {
+        self.source.loudness()
+    }
+
+    fn rules(&self) -> Rules {
+        self.source.rules()
     }
 }
 

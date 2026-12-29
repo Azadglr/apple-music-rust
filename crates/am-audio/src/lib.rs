@@ -7,6 +7,7 @@
 //! | [`ring`] | lock-free byte ring between decoder and output callback |
 //! | [`source`] | decoders (today: files; Apple Music lives in `am-applemusic`) |
 //! | [`gain`] | volume and crossfade arithmetic |
+//! | [`tone`] | equalizer, even loudness and the rules of a song |
 //! | [`levels`] | how loud each band is, for the interface |
 //! | [`blend`] | the mix of two songs, made before it is heard |
 //! | [`diagnostics`] | why a path is or is not bit-perfect |
@@ -21,10 +22,12 @@ pub mod engine;
 pub mod error;
 pub mod gain;
 pub mod levels;
+mod limiter;
 mod matched;
 pub mod resample;
 pub mod ring;
 pub mod source;
+pub mod tone;
 
 pub use am_analysis::Shape;
 pub use am_automix::{
@@ -35,6 +38,7 @@ pub use diagnostics::{Limitation, PathReport};
 pub use engine::{Engine, EngineConfig, Event, Transport};
 pub use error::{EngineError, Result};
 pub use source::TrackSource;
+pub use tone::{Loudness, Ruled, Rules, Tone};
 
 /// Parses a `mm:ss` or `h:mm:ss` timestamp into a duration.
 pub fn parse_timestamp(text: &str) -> Option<std::time::Duration> {

@@ -82,6 +82,37 @@ pub struct AudioConfig {
     /// How long the passages of AutoMix are.
     #[serde(skip_serializing_if = "MixLength::is_default")]
     pub mix_length: MixLength,
+    #[serde(skip_serializing_if = "is_off")]
+    pub equalizer_on: bool,
+    /// Decibels for each of its bands, from the lowest.
+    #[serde(skip_serializing_if = "is_flat")]
+    pub equalizer: [f32; 10],
+    /// Every song as loud as the others.
+    #[serde(skip_serializing_if = "is_off")]
+    pub even_volume: bool,
+    /// Gain before the equalizer, in dB.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub preamp: f32,
+    /// Lower the music as much as the equalizer raises it.
+    #[serde(skip_serializing_if = "is_off")]
+    pub preamp_fit: bool,
+    /// The filters below are used instead of the bands.
+    #[serde(skip_serializing_if = "is_off")]
+    pub equalizer_expert: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub equalizer_points: Vec<am_core::equalizer::Point>,
+}
+
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
+fn is_off(on: &bool) -> bool {
+    !on
+}
+
+fn is_flat(gains: &[f32; 10]) -> bool {
+    *gains == [0.0; 10]
 }
 
 /// Passage from a song to the next one.
@@ -142,6 +173,13 @@ impl Default for AudioConfig {
             transition: Transition::None,
             fade_secs: FADE_SECS,
             mix_length: MixLength::Medium,
+            equalizer_on: false,
+            equalizer: [0.0; 10],
+            even_volume: false,
+            preamp: 0.0,
+            preamp_fit: false,
+            equalizer_expert: false,
+            equalizer_points: Vec::new(),
         }
     }
 }

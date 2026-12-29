@@ -10,6 +10,7 @@
 //! later whether the path stays bit-exact or not.
 
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
 
@@ -19,12 +20,13 @@ use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::{MediaSource, MediaSourceStream, MediaSourceStreamOptions};
-use symphonia::core::meta::MetadataOptions;
+use symphonia::core::meta::{MetadataOptions, MetadataRevision, StandardTagKey};
 use symphonia::core::probe::Hint;
 use symphonia::core::sample::SampleFormat;
 use symphonia::core::units::Time;
 
 use crate::error::{EngineError, Result};
+use crate::tone::{Loudness, Rules};
 
 /// A playable, decodable stream.
 pub trait TrackSource: Send + 'static {
@@ -40,6 +42,14 @@ pub trait TrackSource: Send + 'static {
     fn seek(&mut self, to: Duration) -> Result<()>;
     /// Whether the source can be decoded at all (false after a fatal error).
     fn is_exhausted(&self) -> bool;
+    /// How loud the song is, when who published it says so.
+    fn loudness(&self) -> Option<Loudness> {
+        None
+    }
+    /// What the song asks for itself.
+    fn rules(&self) -> Rules {
+        Rules::default()
+    }
 }
 
 /// Format detail the container does not always state (`ALAC` leaves the width implicit).
@@ -81,6 +91,22 @@ pub struct FileTrackSource {
     sent: usize,
     /// Frames before the point asked by the last seek, still to be dropped.
     skip: u64,
+    loudness: Option<Loudness>,
+}
+
+/// As much of a file as is searched for its loudness.
+const HEAD: u64 = 64 * 1024;
+
+fn tagged_loudness(metadata: &MetadataRevision) -> Option<Loudness> {
+    let find = |key| {
+        let tag = metadata
+            .tags()
+            .iter()
+            .find(|tag| tag.std_key == Some(key))?;
+        Some(tag.value.to_string())
+    };
+    let peak = find(StandardTagKey::ReplayGainTrackPeak);
+    Loudness::from_replay_gain(&find(StandardTagKey::ReplayGainTrackGain)?, peak.as_deref())
 }
 
 /// Packets in a row after which a source is given up as unreadable.
@@ -99,15 +125,22 @@ impl FileTrackSource {
     /// when the probed codec matches, so real header data always wins.
     pub fn open_with_hint(path: impl AsRef<Path>, source_hint: Option<SourceHint>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
-        let file = File::open(&path)
-            .map_err(|e| EngineError::Source(format!("{}: {e}", path.display())))?;
+        let unreadable = |e| EngineError::Source(format!("{}: {e}", path.display()));
+        let mut file = File::open(&path).map_err(unreadable)?;
+        let mut head = Vec::new();
+        let read = file.by_ref().take(HEAD).read_to_end(&mut head);
+        read.and_then(|_| file.seek(SeekFrom::Start(0)))
+            .map_err(unreadable)?;
         let stream = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
 
         let mut hint = Hint::new();
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
         }
-        Self::from_stream(stream, hint, path.display().to_string(), source_hint, None)
+        let mut source =
+            Self::from_stream(stream, hint, path.display().to_string(), source_hint, None)?;
+        source.loudness = Loudness::in_header(&head).or(source.loudness);
+        Ok(source)
     }
 
     /// Probes a progressive byte stream (an HLS fragment stream) and prepares a decoder.
@@ -130,7 +163,7 @@ impl FileTrackSource {
         source_hint: Option<SourceHint>,
         duration: Option<Duration>,
     ) -> Result<Self> {
-        let probed = symphonia::default::get_probe()
+        let mut probed = symphonia::default::get_probe()
             .format(
                 &hint,
                 stream,
@@ -138,7 +171,13 @@ impl FileTrackSource {
                 &MetadataOptions::default(),
             )
             .map_err(|e| EngineError::Source(describe_probe(e)))?;
-        let format = probed.format;
+        let mut format = probed.format;
+        let outside = probed.metadata.get();
+        let loudness = outside
+            .as_ref()
+            .and_then(|metadata| metadata.current())
+            .and_then(tagged_loudness)
+            .or_else(|| format.metadata().current().and_then(tagged_loudness));
 
         let track = format
             .tracks()
@@ -200,6 +239,7 @@ impl FileTrackSource {
             scratch: Vec::new(),
             sent: 0,
             skip: 0,
+            loudness,
         })
     }
 }
@@ -315,6 +355,10 @@ impl TrackSource for FileTrackSource {
 
     fn is_exhausted(&self) -> bool {
         self.exhausted
+    }
+
+    fn loudness(&self) -> Option<Loudness> {
+        self.loudness
     }
 }
 

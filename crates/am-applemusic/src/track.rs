@@ -133,6 +133,10 @@ impl TrackSource for AppleTrackSource {
     fn is_exhausted(&self) -> bool {
         self.file.is_exhausted()
     }
+
+    fn loudness(&self) -> Option<am_audio::Loudness> {
+        self.plan.loudness()
+    }
 }
 
 /// The codec an Apple rendition decodes to.

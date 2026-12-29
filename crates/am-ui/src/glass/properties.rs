@@ -17,7 +17,8 @@ use crate::track_menu::{PropertiesData, TrackMenuMessage, TrackProps};
 use crate::track_sync::{self, CloudState};
 use crate::{App, Message};
 
-const TABS: [&str; 2] = ["Dettagli", "Testo"];
+const TABS: [&str; 3] = ["Dettagli", "Ascolto", "Testo"];
+const LYRICS: usize = 2;
 const WIDTH: f32 = 660.0;
 /// Width from which the cover stands beside the names.
 const BESIDE: f32 = 460.0;
@@ -133,7 +134,7 @@ impl GlassApp {
         // What is left once the title and the buttons have their place.
         let body = (ctx.screen.height() - 240.0).clamp(160.0, 520.0);
         modal(ctx, id, &mut open, width, |ui| {
-            let tabs = 172.0;
+            let tabs = 258.0_f32.min(ui.available_width() * 0.68);
             let title = ui.available_width() - form::GAP - tabs;
             form::columns(ui, "properties-head", &[title, tabs], |ui, column| {
                 if column == 0 {
@@ -153,12 +154,13 @@ impl GlassApp {
                 .max_height(body)
                 .show(ui, |ui| match window.tab {
                     0 => editing |= self.information(ui, &data, &mut window.props, &app),
-                    _ => editing |= lyrics(ui, &mut window.lyrics),
+                    LYRICS => editing |= lyrics(ui, &mut window.lyrics),
+                    _ => editing |= listening(ui, &mut window.props),
                 });
             ui.space(spacing::SM);
             match &window.error {
                 Some(error) => ui.label(error),
-                None if window.tab == 1 && window.lyrics.corrects_apple() => ui.caption(tr(
+                None if window.tab == LYRICS && window.lyrics.corrects_apple() => ui.caption(tr(
                     "La correzione resta su questo computer: sugli altri dispositivi c'è il \
                      testo animato di Apple Music.",
                 )),
@@ -329,6 +331,53 @@ impl GlassApp {
             props.artwork_reset = true;
         }
     }
+}
+
+/// How the song is heard: here, on the phone and on the other computers.
+fn listening(ui: &mut Ui, props: &mut TrackProps) -> bool {
+    let mut focused = false;
+    let level = props.volume_adjust.round();
+    let sign = if level > 0.0 { "+" } else { "" };
+    ui.caption(&fill(
+        "Volume di questa canzone: {0}%",
+        &[&format!("{sign}{level}")],
+    ));
+    let mut volume = level;
+    let width = ui.available_width();
+    let slider = Slider::new(&mut volume, -100.0..=100.0).width(width);
+    if ui.add(slider).changed() {
+        // The middle is easy to find again.
+        props.volume_adjust = if volume.abs() < 6.0 {
+            0.0
+        } else {
+            volume.round()
+        };
+    }
+    ui.space(spacing::SM);
+    ui.caption(tr("Equalizzatore"));
+    let names = track_sync::EQUALIZERS.map(|entry| tr(entry.0));
+    ComboBox::new(&mut props.equalizer, &names)
+        .width(width.min(260.0))
+        .show(ui);
+    ui.space(spacing::SM);
+    form::columns(ui, "properties-points", &[1.0, 1.0], |ui, column| {
+        let (label, on, value) = match column {
+            0 => (tr("Inizia a"), &mut props.start_on, &mut props.start),
+            _ => (tr("Finisce a"), &mut props.stop_on, &mut props.stop),
+        };
+        focused |= form::field(ui, label, value, "0:00").focused;
+        *on = !value.trim().is_empty();
+    });
+    ui.space(spacing::SM);
+    ui.checkbox(
+        &mut props.remember_position,
+        tr("Riprendi da dove l'avevi lasciata"),
+    );
+    ui.checkbox(
+        &mut props.skip_when_shuffling,
+        tr("Saltala nella riproduzione casuale"),
+    );
+    focused
 }
 
 /// Where the values go when they are saved.

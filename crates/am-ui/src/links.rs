@@ -26,6 +26,10 @@ pub fn open_from_outside(link: &str) -> bool {
         return false;
     };
     crate::chrome::raise();
+    // Opened again without anything to open: showing it is all there is to do.
+    if link.is_empty() {
+        return true;
+    }
     input.send(Message::OutsideLink(link.to_string())).is_ok()
 }
 

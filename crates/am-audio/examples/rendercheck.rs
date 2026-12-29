@@ -38,13 +38,7 @@ fn main() -> anyhow::Result<()> {
         FileTrackSource::open(&input)?
     };
     let source_quality = am_audio::TrackSource::quality(&source);
-    let frame_bytes =
-        usize::from(source_quality.channels.count()) * source_quality.sample_kind.bytes();
-    let bits = u16::from(source_quality.sample_kind.bytes() as u8) * 8;
-    let float = matches!(
-        source_quality.sample_kind,
-        am_core::SampleKind::F32 | am_core::SampleKind::F64
-    );
+    let frame_bytes = usize::from(source_quality.channels.count()) * 4;
     let deck = Deck::start(Box::new(source), 1 << 20);
     // Let the decoder prefill so the first reads are not empty.
     for _ in 0..600 {
@@ -63,12 +57,8 @@ fn main() -> anyhow::Result<()> {
     let spec = hound::WavSpec {
         channels: u16::from(source_quality.channels.count()),
         sample_rate: rate,
-        bits_per_sample: bits,
-        sample_format: if float {
-            hound::SampleFormat::Float
-        } else {
-            hound::SampleFormat::Int
-        },
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
     };
     let mut writer = hound::WavWriter::create(&output, spec)?;
     let mut buffer = vec![0u8; 1920 * 8];
@@ -76,28 +66,9 @@ fn main() -> anyhow::Result<()> {
     while total < frames {
         let want = (frames - total).min(1920);
         let produced = packer.fill(&mut buffer, want);
-        // The packer emits the source sample kind, frame by frame.
-        for frame in buffer[..produced * frame_bytes].chunks_exact(frame_bytes) {
-            for sample in frame.chunks_exact(source_quality.sample_kind.bytes()) {
-                match source_quality.sample_kind {
-                    am_core::SampleKind::S16 => {
-                        writer.write_sample(i16::from_le_bytes(sample.try_into()?))?
-                    }
-                    am_core::SampleKind::S24 => {
-                        let raw = i32::from(sample[0])
-                            | (i32::from(sample[1]) << 8)
-                            | (i32::from(sample[2]) << 16);
-                        writer.write_sample((raw << 8) >> 8)?
-                    }
-                    am_core::SampleKind::S32 => {
-                        writer.write_sample(i32::from_le_bytes(sample.try_into()?))?
-                    }
-                    am_core::SampleKind::F32 => {
-                        writer.write_sample(f32::from_le_bytes(sample.try_into()?))?
-                    }
-                    _ => writer.write_sample(i16::from(sample[0]))?,
-                }
-            }
+        // The packer emits 32 bit floats, frame by frame.
+        for sample in buffer[..produced * frame_bytes].chunks_exact(4) {
+            writer.write_sample(f32::from_le_bytes(sample.try_into()?))?;
         }
         total += produced;
         if produced < want {

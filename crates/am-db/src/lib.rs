@@ -365,6 +365,15 @@ impl Db {
         Ok(row.map(|r| r.get("json")))
     }
 
+    /// The properties of every track that has some, by its id.
+    pub async fn all_track_props(&self) -> Result<Vec<(String, String)>, DbError> {
+        let rows = sqlx::query("SELECT track_id, json FROM track_props")
+            .fetch_all(&self.pool)
+            .await?;
+        let pair = |r: sqlx::sqlite::SqliteRow| (r.get("track_id"), r.get("json"));
+        Ok(rows.into_iter().map(pair).collect())
+    }
+
     pub async fn set_track_props(&self, track_id: &str, json: &str) -> Result<(), DbError> {
         sqlx::query("INSERT OR REPLACE INTO track_props (track_id, json) VALUES (?1, ?2)")
             .bind(track_id)
