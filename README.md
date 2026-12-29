@@ -228,7 +228,7 @@ Take the file for your system from the [latest release](https://github.com/chedi
 
 | System | File | How to start it |
 |---|---|---|
-| **Windows 10 and 11**, 64-bit | `apple-music-rust-windows-x64.exe` | Double-click it. The program isn't signed, so Windows may show a warning the first time |
+| **Windows 10 and 11**, 64-bit | `apple-music-rust-windows-x64.exe` | Double-click it. If it doesn't open from Downloads, copy it to another folder and open the copy. The program isn't signed, so Windows may show a warning the first time |
 | **Linux**, 64-bit | `apple-music-rust-linux-x64.tar.gz` | `tar -xzf apple-music-rust-linux-x64.tar.gz && ./apple-music-rust` |
 
 The Linux file needs glibc 2.35 or newer, as in Ubuntu 22.04, Debian 12 and any recent Fedora or Arch, with ALSA and a Vulkan driver, which desktop systems normally have. To have the app in your menu, build it as follows.

@@ -188,6 +188,21 @@ async fn logout_removes_the_session_file() {
 
     assert!(store.load().is_none(), "the session stayed on disk");
 }
+
+/// When the session can't be deleted the app must say so, not claim to be signed out.
+#[tokio::test]
+async fn a_failed_logout_is_reported() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let services = services(dir.path()).await;
+    // A folder in place of the file: deleting it as a file fails on every system.
+    std::fs::create_dir_all(services.session.path()).expect("folder");
+
+    let (mut app, _task) = App::new(services);
+    let _ = app.dispatch(Message::DisconnectAccount);
+
+    assert!(app.error_message().is_some(), "the failure was hidden");
+}
+
 #[tokio::test]
 async fn slow_network_toggle_updates_the_live_cache_policy() {
     let dir = tempfile::tempdir().expect("tempdir");

@@ -93,6 +93,68 @@ fn tune_allocator() {}
 const TOKEN_SKEW: Duration = Duration::from_secs(600);
 
 fn main() -> Result<()> {
+    let result = run();
+    #[cfg(windows)]
+    if let Err(error) = &result {
+        // Opened from a folder or a link: nobody would see the error otherwise.
+        if std::env::args().nth(1).is_none_or(|arg| arg == "--open") {
+            show_error(error);
+        }
+    }
+    result
+}
+
+/// Says in a window why the app could not start.
+#[cfg(windows)]
+fn show_error(error: &anyhow::Error) {
+    use windows::core::{w, HSTRING};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND,
+    };
+
+    let (text, icon) = if error.is::<CannotSave>() {
+        let language = Paths::resolve()
+            .ok()
+            .and_then(|paths| Config::load(&paths.config_file).0.ui.language);
+        let program = std::env::current_exe().unwrap_or_default();
+        let folder = program.parent().unwrap_or(&program).display().to_string();
+        let text = am_ui::copy_app_notice(language.as_deref(), &folder);
+        (text, MB_ICONWARNING)
+    } else {
+        let text = format!("Apple Music Rust could not start.\n\n{error:#}");
+        (text, MB_ICONERROR)
+    };
+    // SAFETY: both texts end with a null and live until the call returns.
+    unsafe {
+        MessageBoxW(
+            None,
+            &HSTRING::from(text),
+            w!("Apple Music Rust"),
+            MB_OK | MB_SETFOREGROUND | icon,
+        );
+    }
+}
+
+/// The app can't save its files, usually because of the folder it was opened from.
+#[derive(Debug)]
+struct CannotSave(std::path::PathBuf);
+
+impl std::fmt::Display for CannotSave {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cannot save files in {}", self.0.display())
+    }
+}
+
+/// Fails when the app can't save its files. It could still open, but nothing would
+/// be kept: not even signing out.
+fn check_writable(dir: &std::path::Path) -> Result<()> {
+    let probe = dir.join(format!("write-test-{}", std::process::id()));
+    std::fs::write(&probe, b"")
+        .and_then(|()| std::fs::remove_file(&probe))
+        .with_context(|| CannotSave(dir.to_path_buf()))
+}
+
+fn run() -> Result<()> {
     tune_allocator();
     let args: Vec<String> = std::env::args().skip(1).collect();
     // A windowed build has no console of its own; borrow the parent one for CLI runs.
@@ -124,6 +186,7 @@ fn main() -> Result<()> {
     paths
         .ensure()
         .context("cannot create the configuration directories")?;
+    check_writable(&paths.data_dir)?;
     init_logging(&paths)?;
 
     let (mut config, warnings) = Config::load(&paths.config_file);

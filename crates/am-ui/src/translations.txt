@@ -6853,6 +6853,54 @@ ru Открывать ссылки здесь
 pt Abrir os links neste app
 ko 이 앱에서 링크 열기
 
+Couldn’t sign out: this PC doesn’t let the app delete the saved session.
+it Disconnessione non riuscita: questo PC non permette all’app di cancellare l’accesso salvato.
+zh-Hans 无法退出登录：这台电脑不允许 App 删除已保存的登录信息。
+zh-Hant 無法登出：這部電腦不允許 App 刪除已儲存的登入資料。
+ja サインアウトできませんでした：このPCでは、保存されたサインイン情報をアプリが削除できません。
+es No se ha podido cerrar sesión: este PC no permite que la app elimine la sesión guardada.
+fr Impossible de se déconnecter : ce PC n’autorise pas l’app à supprimer la session enregistrée.
+de Abmelden nicht möglich: Dieser PC erlaubt der App nicht, die gespeicherte Sitzung zu löschen.
+ru Не удалось выйти: этот компьютер не позволяет приложению удалить сохранённый сеанс.
+pt Não foi possível terminar sessão: este PC não permite que a app elimine a sessão guardada.
+ko 로그아웃할 수 없습니다. 이 PC에서 앱이 저장된 로그인 정보를 삭제하도록 허용하지 않습니다.
+
+Copy the app to another folder.
+it Copia l’app in un’altra cartella.
+zh-Hans 请将 App 复制到其他文件夹。
+zh-Hant 請將 App 複製到其他檔案夾。
+ja アプリを別のフォルダにコピーしてください。
+es Copia la app en otra carpeta.
+fr Copiez l’app dans un autre dossier.
+de Kopiere die App in einen anderen Ordner.
+ru Скопируйте приложение в другую папку.
+pt Copie a app para outra pasta.
+ko 앱을 다른 폴더로 복사하세요.
+
+Windows doesn’t let it save anything from “{0}”: signing in, signing out and playing songs would not work.
+it Da “{0}” Windows non le permette di salvare nulla: accesso, disconnessione e riproduzione dei brani non funzionerebbero.
+zh-Hans 在“{0}”中，Windows 不允许它保存任何内容：登录、退出登录和播放歌曲都无法正常使用。
+zh-Hant 在「{0}」中，Windows 不允許它儲存任何內容：登入、登出和播放歌曲都無法正常運作。
+ja “{0}”からは、Windowsがアプリによる保存を許可しません。サインイン、サインアウト、曲の再生が正しく動作しません。
+es Desde “{0}”, Windows no le permite guardar nada: iniciar sesión, cerrarla y reproducir canciones no funcionaría.
+fr Depuis « {0} », Windows ne lui permet de rien enregistrer : la connexion, la déconnexion et la lecture des morceaux ne fonctionneraient pas.
+de Aus „{0}“ lässt Windows sie nichts speichern: Anmelden, Abmelden und die Wiedergabe von Titeln würden nicht funktionieren.
+ru Из папки «{0}» Windows не разрешает ему ничего сохранять: вход, выход и воспроизведение песен не будут работать.
+pt A partir de “{0}”, o Windows não a deixa guardar nada: iniciar sessão, terminar sessão e reproduzir músicas não funcionaria.
+ko “{0}”에서는 Windows가 앱의 저장을 허용하지 않아 로그인, 로그아웃, 노래 재생이 작동하지 않습니다.
+
+Copy it to Documents or the Desktop, for example, and open the copy. Moving it is not enough.
+it Copiala per esempio in Documenti o sul Desktop e apri la copia. Spostarla non basta.
+zh-Hans 例如复制到“文档”或桌面，然后打开副本。仅移动是不够的。
+zh-Hant 例如複製到「文件」或桌面，然後打開副本。只移動並不足夠。
+ja 「ドキュメント」やデスクトップなどにコピーして、コピーした方を開いてください。移動するだけでは不十分です。
+es Cópiala, por ejemplo, en Documentos o en el Escritorio y abre la copia. No basta con moverla.
+fr Copiez-la par exemple dans Documents ou sur le Bureau et ouvrez la copie. La déplacer ne suffit pas.
+de Kopiere sie zum Beispiel nach „Dokumente“ oder auf den Desktop und öffne die Kopie. Verschieben reicht nicht.
+ru Скопируйте его, например, в «Документы» или на рабочий стол и откройте копию. Просто переместить недостаточно.
+pt Copie-a, por exemplo, para Documentos ou para o Ambiente de Trabalho e abra a cópia. Movê-la não basta.
+ko 예를 들어 문서 폴더나 바탕 화면으로 복사한 다음 복사본을 여세요. 옮기는 것만으로는 충분하지 않습니다.
+
 Windows didn’t accept the request.
 it Windows non ha accettato la richiesta.
 zh-Hans Windows 未接受该请求。

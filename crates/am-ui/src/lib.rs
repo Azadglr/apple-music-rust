@@ -77,6 +77,22 @@ use parking_lot::Mutex;
 use rust_glass::icon::Icon;
 use serde::{Deserialize, Serialize};
 
+/// What to say, in the user's language, when the app can't save its files because of
+/// the folder it was opened from. Shown before the interface exists.
+/// It asks for a copy: a moved file keeps the limits of the folder it came from.
+pub fn copy_app_notice(language: Option<&str>, folder: &str) -> String {
+    lang::set(language.unwrap_or(lang::DEFAULT));
+    [
+        tr("Copy the app to another folder.").to_string(),
+        fill(
+            "Windows doesn’t let it save anything from “{0}”: signing in, signing out and playing songs would not work.",
+            &[&folder],
+        ),
+        tr("Copy it to Documents or the Desktop, for example, and open the copy. Moving it is not enough.").to_string(),
+    ]
+    .join("\n\n")
+}
+
 /// Shared slot used to carry a decoded source through a `Clone`-able message.
 #[derive(Clone, Default)]
 pub struct SourceSlot(Arc<Mutex<Option<Box<dyn am_audio::TrackSource>>>>);
@@ -3726,6 +3742,13 @@ impl App {
                 return reload;
             }
             Message::DisconnectAccount => {
+                // First of all: saying "signed out" with the session still on disk
+                // would bring the account back at the next start.
+                if let Err(error) = self.services.session.clear() {
+                    tracing::error!(%error, "the saved session cannot be deleted");
+                    self.error = Some(tr("Couldn’t sign out: this PC doesn’t let the app delete the saved session.").into());
+                    return Task::none();
+                }
                 self.account_sync_running = false;
                 self.account_sync_generation += 1;
                 self.last_account_sync = None;
@@ -3741,7 +3764,6 @@ impl App {
                 self.home = Default::default();
                 *self.services.apple.write() = None;
                 self.reset_library_link();
-                let _ = self.services.session.clear();
                 // Drop every trace, otherwise the field would offer the old token back.
                 self.cookie_input.clear();
                 self.account_note = Some(tr("signed out: no saved session").into());
