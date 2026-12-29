@@ -3882,7 +3882,7 @@ pub(crate) mod preview_tests {
                 open_mode: am_output::OpenMode::Exclusive,
             });
         }
-        render(&mut app, 1280, 2100, "settings-bit-perfect");
+        render(&mut app, 1280, 2700, "settings-bit-perfect");
         {
             let mut state = app.app.lock();
             state.services.config.lock().audio.output_mode = am_config::OutputMode::Shared;
