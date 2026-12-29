@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="crates/am-ui/assets/app-icon.png" width="128" alt="The app icon"/>
+
 # apple-music-rust
 
 ### *Apple Music on your PC, the way it feels on an iPhone.*
@@ -216,13 +218,22 @@ A fair question for anything that asks for your Apple password. Here is what the
 - **It isn't an official app.** It relies on Apple services that aren't documented for others. They can change and break it, and using it may go against [Apple's terms](https://www.apple.com/legal/internet-services/itunes/). We can't rule out consequences for your account.
 - **Your session is stored on your computer without encryption**, in your user folder. Anyone who can read your files could use it: don't sign in on a shared PC, and never share the app's data folder. Signing out from the Account page removes the session; the identifiers Apple gave to this device stay.
 - **Logs can contain your email address.** Look before attaching one to an issue.
-- **Only trust this repository.** There are no official downloads yet: an `.exe` found elsewhere isn't ours.
+- **Only trust this repository.** The official downloads are only in its [Releases](https://github.com/cheditx/apple-music-rust/releases): an `.exe` found elsewhere isn't ours.
 
 ## Install it
 
-There is no ready-made download yet, so the app is built on your computer. It takes several minutes the first time.
+### Download
 
-### Linux
+Take the file for your system from the [latest release](https://github.com/cheditx/apple-music-rust/releases/latest). It is a single program, with nothing else to install.
+
+| System | File | How to start it |
+|---|---|---|
+| **Windows 10 and 11**, 64-bit | `apple-music-rust-windows-x64.exe` | Double-click it. The program isn't signed, so Windows may show a warning the first time |
+| **Linux**, 64-bit | `apple-music-rust-linux-x64.tar.gz` | `tar -xzf apple-music-rust-linux-x64.tar.gz && ./apple-music-rust` |
+
+The Linux file needs glibc 2.35 or newer, as in Ubuntu 22.04, Debian 12 and any recent Fedora or Arch, with ALSA and a Vulkan driver, which desktop systems normally have. To have the app in your menu, build it as follows.
+
+### Build it on Linux
 
 The same commands work on **Fedora**, **Ubuntu**, **Debian**, **Linux Mint**, **Pop!_OS**, **Arch**, **Manjaro** and **openSUSE**. You only need `git`.
 
@@ -278,7 +289,7 @@ sudo zypper install gcc git pkgconf-pkg-config alsa-devel libxkbcommon-devel lib
 
 </details>
 
-### Windows
+### Build it on Windows
 
 You need [Rust](https://rustup.rs) 1.90 or newer and the *Desktop development with C++* tools of Visual Studio.
 
