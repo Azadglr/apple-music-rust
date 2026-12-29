@@ -1369,6 +1369,76 @@ impl GlassApp {
         choice.is_none() && open
     }
 
+    /// Asks whether to install a new version now or later, and shows how far
+    /// the download is. Returns true while the modal is open.
+    fn draw_update(&mut self, ctx: &mut Context, app: &App) -> bool {
+        use crate::update::Status;
+        use crate::UpdateMessage;
+        // The window has to close so that the new program can start.
+        if app.updater.status == Status::Ready {
+            ctx.close_window();
+            return false;
+        }
+        // Not over the first start or a video.
+        if !app.updater.asking || self.welcome.shown || self.video.on_screen() {
+            return false;
+        }
+        let mut open = true;
+        match &app.updater.status {
+            Status::Available(release) => {
+                let action = if release.installs_itself() {
+                    tr("Install Now")
+                } else {
+                    tr("Download")
+                };
+                // One button under the other: side by side, "later" doesn't fit
+                // in every language.
+                let mut choice = None;
+                let id = Id::new(("update", release.version.as_str()));
+                modal(ctx, id, &mut open, 300.0, |ui| {
+                    ui.align = Align::Center;
+                    ui.subheading(tr("Update Available"));
+                    let soft = ui.surface.secondary_color();
+                    let style = TextStyle::new(ui.ctx.theme.body_size).align(TextAlign::Center);
+                    let text = fill(
+                        "Version {0} is ready. You are using version {1}.",
+                        &[&release.version, &env!("CARGO_PKG_VERSION")],
+                    );
+                    ui.styled_text(&text, style, soft);
+                    ui.space(8.0);
+                    let width = ui.available_width();
+                    let install = Button::new(action).kind(ButtonKind::Prominent).width(width);
+                    if ui.add(install).clicked() {
+                        choice = Some(UpdateMessage::Install);
+                    }
+                    let later = Button::new(tr("Remind Me Later")).width(width);
+                    if ui.add(later).clicked() {
+                        choice = Some(UpdateMessage::Later);
+                    }
+                });
+                // Escape is "later" too.
+                if let Some(choice) = choice.or((!open).then_some(UpdateMessage::Later)) {
+                    self.send(Message::Update(choice));
+                }
+            }
+            Status::Downloading(release, percent) => {
+                let choice = alert(
+                    ctx,
+                    Id::new(("update-download", release.version.as_str())),
+                    &mut open,
+                    &fill("Downloading the update… {0}%", &[percent]),
+                    tr("The app restarts by itself when the download is finished."),
+                    &[tr("Cancel")],
+                );
+                if choice.is_some() || !open {
+                    self.send(Message::Update(UpdateMessage::Cancel));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Draws the confirmation before a playlist delete edit is sent.
     /// Returns true while the modal is open, so global shortcuts stay inactive.
     fn draw_playlist_deletion_confirmation(&mut self, ctx: &mut Context) -> bool {
@@ -1761,10 +1831,15 @@ impl AppTrait for GlassApp {
             self.draw_confirmation(ctx) | self.draw_playlist_deletion_confirmation(ctx);
         let confirming_track_delete = self.draw_track_deletion_confirmation(ctx);
         let showing_properties = self.draw_properties(ctx);
+        let showing_update = self.draw_update(ctx, &shared.lock());
         if pasted && !confirming_playlist_delete && !confirming_track_delete {
             self.paste_cover(&shared.lock(), words);
         }
-        if !confirming_playlist_delete && !confirming_track_delete && !showing_properties {
+        if !confirming_playlist_delete
+            && !confirming_track_delete
+            && !showing_properties
+            && !showing_update
+        {
             self.handle_keyboard(ctx);
         }
     }
@@ -1806,6 +1881,9 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         initial_task,
         Task::done(Message::LoadPlaylists),
         Task::done(Message::LoadCollections),
+        Task::done(Message::Update(crate::UpdateMessage::Check {
+            asked: false,
+        })),
         link.map_or_else(Task::none, |link| Task::done(Message::OutsideLink(link))),
     ]);
     crate::links::listen(input.clone());

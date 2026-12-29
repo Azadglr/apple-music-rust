@@ -49,6 +49,19 @@ Francisco there or on the system, `crates/am-ui/src/apple_fonts.rs` takes it fro
 | `tokens/`, `artwork/`, `logs/` | caches and logs |
 | SQLite database | library, history, favourites and song analysis |
 
+## Updates
+
+At start, and every six hours, `crates/am-ui/src/update.rs` asks GitHub for the latest release of
+the repository named in `Cargo.toml`. A newer version is offered with *Install Now* or *Remind Me
+Later* (a day; a later version asks again at once). The button in the settings asks on demand.
+
+- On Windows the program downloads `apple-music-rust-windows-<arch>.exe` beside itself, checks it
+  against the SHA-256 digest GitHub gives, takes the place of the running file and restarts. On
+  Linux and macOS the page of the release is opened.
+- Only the program file changes: settings, database, session, logs and downloads are left alone.
+- The releases must be public, because the app carries no token.
+- To publish one, raise `version` in `Cargo.toml` and push a tag `v<version>`.
+
 ## Command line
 
 | Option | What it does |

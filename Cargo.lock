@@ -489,6 +489,7 @@ dependencies = [
  "rust-glass",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "tokio",
  "tracing",

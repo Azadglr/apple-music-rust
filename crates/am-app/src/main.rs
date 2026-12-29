@@ -203,7 +203,7 @@ fn run() -> Result<()> {
         .enable_all()
         .build()
         .context("cannot start the async runtime")?;
-    let _guard = runtime.enter();
+    let guard = runtime.enter();
 
     let session_store = am_applemusic::SessionStore::new(paths.data_dir.join("session.json"));
 
@@ -330,6 +330,7 @@ fn run() -> Result<()> {
     }
 
     tracing::info!(version = VERSION, os = std::env::consts::OS, "starting");
+    am_ui::clean_up_update();
 
     let db = runtime.block_on(Db::open(&paths.data_dir.join("library.sqlite")))?;
 
@@ -457,6 +458,15 @@ fn run() -> Result<()> {
     let result = am_ui::run(services, link);
     tracing::info!(?result, "UI returned");
     engine.shutdown();
+    // An update was installed: the new program starts once this one has let go
+    // of the files and of the channel that receives links.
+    drop(guard);
+    drop(runtime);
+    if let Some(program) = am_ui::take_restart() {
+        if let Err(error) = std::process::Command::new(&program).spawn() {
+            tracing::error!(%error, "the new version can't be started");
+        }
+    }
     result.map_err(|e| anyhow::anyhow!("ui: {e}"))
 }
 

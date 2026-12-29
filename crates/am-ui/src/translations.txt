@@ -8412,3 +8412,207 @@ de „Automatisch“ verwendet die von Apple, wenn dieser Computer sie hat, auch
 ru «Авто» использует эмодзи Apple, если они есть на этом компьютере, в том числе как AppleColorEmoji.ttf в загрузках, иначе — системные.
 pt Automático usa os da Apple se estiverem neste computador, também como AppleColorEmoji.ttf nas transferências; caso contrário, os do sistema.
 ko ‘자동’은 이 컴퓨터에 Apple 이모티콘이 있으면(다운로드 폴더의 AppleColorEmoji.ttf 포함) 그것을, 없으면 시스템 이모티콘을 사용합니다.
+
+Check
+it Controlla
+zh-Hans 检查
+zh-Hant 檢查
+ja 確認
+es Buscar
+fr Vérifier
+de Suchen
+ru Проверить
+pt Verificar
+ko 확인
+
+Updates
+it Aggiornamenti
+zh-Hans 更新
+zh-Hant 更新項目
+ja アップデート
+es Actualizaciones
+fr Mises à jour
+de Updates
+ru Обновления
+pt Atualizações
+ko 업데이트
+
+Checking…
+it Controllo in corso…
+zh-Hans 正在检查…
+zh-Hant 正在檢查…
+ja 確認中…
+es Comprobando…
+fr Vérification…
+de Suche läuft…
+ru Проверка…
+pt A verificar…
+ko 확인 중…
+
+Install Now
+it Installa ora
+zh-Hans 立即安装
+zh-Hant 立即安裝
+ja 今すぐインストール
+es Instalar ahora
+fr Installer maintenant
+de Jetzt installieren
+ru Установить сейчас
+pt Instalar agora
+ko 지금 설치
+
+Remind Me Later
+it Ricordami più tardi
+zh-Hans 稍后提醒我
+zh-Hant 稍後提醒我
+ja あとで通知
+es Recordármelo más tarde
+fr Me le rappeler plus tard
+de Später erinnern
+ru Напомнить позже
+pt Lembrar-me mais tarde
+ko 나중에 알림
+
+Update Available
+it Aggiornamento disponibile
+zh-Hans 有可用更新
+zh-Hant 有可用的更新項目
+ja アップデートがあります
+es Actualización disponible
+fr Mise à jour disponible
+de Update verfügbar
+ru Доступно обновление
+pt Atualização disponível
+ko 업데이트 사용 가능
+
+Version {0} is ready. You are using version {1}.
+it La versione {0} è pronta. Stai usando la versione {1}.
+zh-Hans 版本 {0} 已发布。你正在使用版本 {1}。
+zh-Hant 版本 {0} 已推出。你正在使用版本 {1}。
+ja バージョン {0} が利用できます。現在のバージョンは {1} です。
+es La versión {0} está disponible. Estás usando la versión {1}.
+fr La version {0} est prête. Vous utilisez la version {1}.
+de Version {0} ist da. Du verwendest Version {1}.
+ru Доступна версия {0}. У вас версия {1}.
+pt A versão {0} está pronta. Está a usar a versão {1}.
+ko 버전 {0}이(가) 준비되었습니다. 현재 버전 {1}을(를) 사용 중입니다.
+
+Downloading the update… {0}%
+it Scaricamento dell’aggiornamento… {0}%
+zh-Hans 正在下载更新… {0}%
+zh-Hant 正在下載更新項目… {0}%
+ja アップデートをダウンロード中… {0}%
+es Descargando la actualización… {0}%
+fr Téléchargement de la mise à jour… {0} %
+de Update wird geladen … {0} %
+ru Загрузка обновления… {0}%
+pt A descarregar a atualização… {0}%
+ko 업데이트 다운로드 중… {0}%
+
+The app restarts by itself when the download is finished.
+it L’app si riavvia da sola al termine del download.
+zh-Hans 下载完成后，应用会自动重新启动。
+zh-Hant 下載完成後，App 會自動重新啟動。
+ja ダウンロードが終わると、アプリは自動的に再起動します。
+es La app se reinicia sola cuando termina la descarga.
+fr L’app redémarre toute seule à la fin du téléchargement.
+de Die App startet nach dem Download von selbst neu.
+ru После загрузки приложение перезапустится само.
+pt A app reinicia sozinha quando a transferência terminar.
+ko 다운로드가 끝나면 앱이 자동으로 다시 시작됩니다.
+
+Version {0} is available.
+it È disponibile la versione {0}.
+zh-Hans 版本 {0} 可供使用。
+zh-Hant 版本 {0} 可供使用。
+ja バージョン {0} が利用できます。
+es La versión {0} está disponible.
+fr La version {0} est disponible.
+de Version {0} ist verfügbar.
+ru Доступна версия {0}.
+pt A versão {0} está disponível.
+ko 버전 {0}을(를) 사용할 수 있습니다.
+
+You have the latest version.
+it Hai l’ultima versione.
+zh-Hans 当前已是最新版本。
+zh-Hant 目前已是最新版本。
+ja 最新のバージョンです。
+es Tienes la última versión.
+fr Vous avez la dernière version.
+de Du hast die neueste Version.
+ru У вас последняя версия.
+pt Tem a versão mais recente.
+ko 최신 버전입니다.
+
+Look for a new version of the app.
+it Cerca una nuova versione dell’app.
+zh-Hans 查找应用的新版本。
+zh-Hant 尋找 App 的新版本。
+ja アプリの新しいバージョンを確認します。
+es Busca una versión nueva de la app.
+fr Rechercher une nouvelle version de l’app.
+de Nach einer neuen Version der App suchen.
+ru Проверить, есть ли новая версия приложения.
+pt Procurar uma nova versão da app.
+ko 앱의 새 버전을 확인합니다.
+
+Can’t check for updates: {0}
+it Impossibile controllare gli aggiornamenti: {0}
+zh-Hans 无法检查更新：{0}
+zh-Hant 無法檢查更新項目：{0}
+ja アップデートを確認できません: {0}
+es No se pueden buscar actualizaciones: {0}
+fr Impossible de rechercher des mises à jour : {0}
+de Nach Updates kann nicht gesucht werden: {0}
+ru Не удалось проверить обновления: {0}
+pt Não é possível procurar atualizações: {0}
+ko 업데이트를 확인할 수 없습니다: {0}
+
+Update not installed: {0}
+it Aggiornamento non installato: {0}
+zh-Hans 更新未安装：{0}
+zh-Hant 更新項目未安裝：{0}
+ja アップデートをインストールできませんでした: {0}
+es Actualización no instalada: {0}
+fr Mise à jour non installée : {0}
+de Update nicht installiert: {0}
+ru Обновление не установлено: {0}
+pt Atualização não instalada: {0}
+ko 업데이트를 설치하지 못했습니다: {0}
+
+no public release was found
+it non è stata trovata nessuna release pubblica
+zh-Hans 未找到公开发布的版本
+zh-Hant 找不到公開發佈的版本
+ja 公開されたリリースが見つかりません
+es no se ha encontrado ninguna versión pública
+fr aucune version publique trouvée
+de keine öffentliche Version gefunden
+ru публичные выпуски не найдены
+pt não foi encontrada nenhuma versão pública
+ko 공개 릴리스를 찾지 못했습니다
+
+the app’s folder can’t be written to ({0})
+it la cartella dell’app non è scrivibile ({0})
+zh-Hans 无法写入应用所在的文件夹（{0}）
+zh-Hant 無法寫入 App 所在的檔案夾（{0}）
+ja アプリのフォルダに書き込めません（{0}）
+es no se puede escribir en la carpeta de la app ({0})
+fr impossible d’écrire dans le dossier de l’app ({0})
+de in den Ordner der App kann nicht geschrieben werden ({0})
+ru нельзя записать в папку приложения ({0})
+pt não é possível escrever na pasta da app ({0})
+ko 앱 폴더에 쓸 수 없습니다({0})
+
+the downloaded file is damaged
+it il file scaricato è danneggiato
+zh-Hans 下载的文件已损坏
+zh-Hant 下載的檔案已損毀
+ja ダウンロードしたファイルが破損しています
+es el archivo descargado está dañado
+fr le fichier téléchargé est endommagé
+de die geladene Datei ist beschädigt
+ru загруженный файл повреждён
+pt o ficheiro descarregado está danificado
+ko 다운로드한 파일이 손상되었습니다
