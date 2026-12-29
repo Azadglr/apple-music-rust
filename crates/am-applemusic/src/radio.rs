@@ -60,11 +60,7 @@ pub(crate) fn card(resource: &Value) -> Option<HomeItem> {
         title: text(resource, "/attributes/name")?.to_string(),
         subtitle: text(resource, "/attributes/editorialNotes/tagline")
             .or_else(|| text(resource, "/attributes/editorialNotes/short"))
-            .unwrap_or(if live {
-                "In diretta"
-            } else {
-                "Programma radio"
-            })
+            .unwrap_or(if live { "Live" } else { "Radio show" })
             .to_string(),
         artwork: square.map(|url| Artwork {
             url_template: cropped(url),
@@ -255,7 +251,7 @@ mod tests {
     fn streams_are_cards_to_play() {
         let station = |format: &str, drm: bool| {
             json!({"id": "ra.1", "type": "stations", "attributes": {
-                "name": "Uno", "isLive": true,
+                "name": "One", "isLive": true,
                 "artwork": {"url": "https://a/{w}x{h}sr.jpg"},
                 "playParams": {"format": format, "hasDrm": drm}
             }})

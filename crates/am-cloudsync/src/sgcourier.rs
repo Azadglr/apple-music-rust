@@ -1,182 +1,125 @@
-//! Upload di brani custom con il protocollo **SGCourier reale** del client
-
-//! ufficiale Apple Music Windows (AMPLibraryAgent 1.7.3).
-
+//! Uploads the user's own songs with the **SGCourier** protocol of the official Apple
+//! Music client for Windows (AMPLibraryAgent 1.7.3).
 //!
-
-//! L'intero flusso Ã¨ stato catturato dal traffico live del client (hook
-
-//! schannel su AMPLibraryAgent, dicembre 2026) e documentato in
-
-//! `progress-upload.md` (scratch di sessione). Sequenza:
-
+//! The sequence, as observed in the traffic of that client:
 //!
-
-//! 1. `shouldPreFingerprint` (plist vuoto, senza firma) â€” best effort;
-
-//! 2. `requestCloudLibraryUpdate` (UCGovernor) â†’ URL di upload + update-id;
-
-//! 3. `POST url` (updateLibrary) con il dict completo della traccia;
-
-//! 4. `checkCloudUpdateStatus` in polling finchÃ© il server non apre la
-
-//!    sessione SGCourier (session-id + URL di lavoro);
-
-//! 5. `getLibraryUpdateResponse` â†’ cloud-id del brano;
-
-//! 6. ciclo di lavoro server-driven: `downloadRequests` â†’ azioni
-
+//! 1. `shouldPreFingerprint` (empty plist, unsigned), best effort;
+//! 2. `requestCloudLibraryUpdate` (UCGovernor) → upload URL and update-id;
+//! 3. `POST url` (updateLibrary) with the full dictionary of the track;
+//! 4. `checkCloudUpdateStatus`, polled until the server opens the SGCourier
+//!    session (session-id and work URLs);
+//! 5. `getLibraryUpdateResponse` → cloud-id of the song;
+//! 6. a work loop driven by the server: `downloadRequests` → actions
 //!    (`hash-track`, `prepare-fingerprint`, `upload-fingerprint`,
-
-//!    `prepare-track`, `upload-track`) â†’ report su `uploadResponses`; ogni
-
-//!    risposta puÃ² contenere l'azione successiva.
-
+//!    `prepare-track`, `upload-track`) → report to `uploadResponses`; every
+//!    answer can hold the next action.
 //!
-
-//! I PUT degli asset (fingerprint + audio) vanno su URL presigned AWS SigV4
-
-//! (store-XXX.blobstore.apple.com) fornite dal server, con gli header
-
-//! `requiredHeaders` dettati dall'azione (Content-Type/Content-Length/
-
-//! Content-MD5/Date).
-
+//! Assets (fingerprint and audio) are PUT to presigned AWS SigV4 URLs
+//! (store-*.blobstore.apple.com) given by the server, with the `requiredHeaders` of the
+//! action (Content-Type, Content-Length, Content-MD5, Date).
 //!
-
-//! La firma SAP (`X-Apple-ActionSignature`, envelope 510B) Ã¨ presente nel
-
-//! client reale su requestCloudLibraryUpdate, updateLibrary,
-
-//! checkCloudUpdateStatus, SGCourier/downloadRequests e
-
-//! SGCourier/uploadResponses (catture 0099/0101/0104/0108/0112/2594/2597/â€¦).
-
-//! Struttura envelope: `[02 | nonce16 | prev16 | blob_len u32 | blob | tail]`
-
-//! dove il nostro `am_auth::sap::sign` produce i primi 501B e il tail Ã¨ la
-
-//! costante di 9 byte `0104040201000dab5e` (identica su tutte le catture;
-
-//! nessun CRC su packet/blob la riproduce â†’ costante del client Windows).
-
-//! Con la firma attiva `signature-generation-capable` = true (come il
-
-//! client reale). Il body firmato Ã¨ quello gzip sul wire di default;
-
-//! `AM_SAP_SIG_BODY=plain` per firmare il plist non compresso.
+//! The SAP signature (`X-Apple-ActionSignature`, a 510-byte envelope) goes with
+//! requestCloudLibraryUpdate, updateLibrary, checkCloudUpdateStatus,
+//! SGCourier/downloadRequests and SGCourier/uploadResponses. The envelope is `[02 |
+//! nonce16 | prev16 | blob_len u32 | blob | tail]`: `am_auth::sap::sign` makes the first
+//! 501 bytes, and the tail is the constant `0104040201000dab5e` of the Windows client.
+//! With a signature, `signature-generation-capable` is true. The signed body is the gzip
+//! sent on the wire; `AM_SAP_SIG_BODY=plain` signs the plist before compression.
 
 use crate::error::CloudSyncError;
-
 use crate::upload::{machine_name, TrackUpload};
-
 use am_auth::adi::{self, State};
-
 use am_auth::sap::{self, Platform};
-
 use base64::Engine as _;
-
 use flate2::write::GzEncoder;
-
 use flate2::Compression;
-
 use plist::Value;
-
 use sha2::{Digest, Sha256};
-
 use std::io::{Read, Write};
-
 use std::path::Path;
-
 use std::time::Duration;
 
-/// Coda costante dell'envelope X-Apple-ActionSignature del client Windows
-/// (presente identica su tutte le firme catturate, dopo i 501B di SAP).
+/// Constant tail of the X-Apple-ActionSignature envelope of the Windows client, after
+/// the 501 bytes of SAP.
 const SAP_ACTION_TAIL: [u8; 9] = [0x01, 0x04, 0x04, 0x02, 0x01, 0x00, 0x0d, 0xab, 0x5e];
 
-/// Log di debug: stampa solo se AM_DEBUG è impostato.
+/// Debug log: prints only when AM_DEBUG is set.
 macro_rules! dbg {
-
     ($($arg:tt)*) => {
-
         if std::env::var("AM_DEBUG").is_ok() {
-
             println!($($arg)*);
-
         }
-
     };
-
 }
 
-/// Host dei servizi genius (pattern UCGovernor/SGCourier del client reale).
+/// Host of the genius services (UCGovernor and SGCourier).
 pub const GENIUS_BASE: &str = "https://genius-3.itunes.apple.com";
 
-/// User-Agent ESATTO dell'agent del client ufficiale (dalle catture).
+/// The exact User-Agent of the official client's agent.
 pub const AGENT_USER_AGENT: &str =
     "AMPLibraryAgent/1.7.3 (Windows 10.0.26200 x64; x64) Chromium/159.0.4402.55 build/57 (dt:2)";
 
-/// Codec audio dichiarato per gli mp3 (dalla cattura: 0x6D703327).
+/// Audio codec declared for mp3 files (0x6D703327).
 const AUDIO_CODEC_MP3: i64 = 1_836_082_535;
 
-/// Accesso a una chiave di un dizionario plist (Value non ha `.get`).
+/// A key of a plist dictionary (`Value` has no `.get`).
 pub(crate) fn vget<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.as_dictionary().and_then(|d| d.get(key))
 }
 
-/// Copia di una chiave stringa.
+/// Copy of a text key.
 pub(crate) fn vstr(value: &Value, key: &str) -> Option<String> {
     vget(value, key)
         .and_then(Value::as_string)
         .map(str::to_string)
 }
 
-/// Copia di una chiave intera.
+/// Copy of an integer key.
 pub(crate) fn vint(value: &Value, key: &str) -> Option<i64> {
-    // Nelle azioni di `updateAssets` i numeri arrivano come stringhe.
+    // In the actions of `updateAssets` numbers come as strings.
     let value = vget(value, key)?;
     value
         .as_signed_integer()
         .or_else(|| value.as_string()?.parse().ok())
 }
 
-/// Fase di lavoro, per l'interfaccia (spinner, percentuali, esito).
+/// Stage of the work, for the interface (spinner, percentages, outcome).
 #[derive(Debug, Clone)]
 
 pub enum UploadStage {
-    /// Connessione ai servizi.
+    /// Connecting to the services.
     Connecting,
 
-    /// Libreria inviata, il server la elabora.
+    /// The library is sent and the server is working on it.
     LibrarySent,
 
-    /// Attesa apertura sessione (polling).
+    /// Waiting for the session to open (polling).
     Waiting { attempt: u32 },
 
-    /// Azione in corso (hash, fingerprint, upload assetâ€¦).
+    /// Running an action (hash, fingerprint, asset upload…).
     Working { action: String },
 
-    /// Trasferimento asset verso il blobstore.
+    /// Moving assets to the blobstore.
     Uploading { sent: u64, total: u64 },
 
-    /// Completato: cloud-id assegnato.
+    /// Done: the song has its cloud-id.
     Done { cloud_id: Option<String> },
 }
 
-/// Contesto autenticato per le richieste genius.
+/// Signed-in context for the genius requests.
 pub(crate) struct SgContext {
     pub(crate) http: reqwest::Client,
 
-    /// CUID della libreria cloud.
+    /// CUID of the cloud library.
     pub(crate) cuid: String,
 
-    /// Troveid dell'iscrizione, se noto.
+    /// Troveid of the subscription, if known.
     pub(crate) troveid: Option<String>,
 
-    /// Base comune di tutti i body (chiavi esatte della cattura).
+    /// What every body has in common, with the exact keys of the client.
     base: plist::Dictionary,
 
-    /// Header comuni; i cookie sono gestiti dal jar HTTP della sessione.
+    /// Common headers; cookies are up to the HTTP jar of the session.
     pub(crate) dsid: String,
 
     token: String,
@@ -189,12 +132,12 @@ pub(crate) struct SgContext {
 
     tz_offset: i32,
 
-    /// Sessione SAP viva per X-Apple-ActionSignature (se il setup Ã¨ riuscito).
+    /// Live SAP session for X-Apple-ActionSignature, if its setup worked.
     sap: Option<sap::Session>,
 }
 
 impl SgContext {
-    /// Header di una richiesta genius (ordine e nomi dalla cattura).
+    /// Headers of a genius request, named and ordered as the client does.
     pub(crate) fn headers(&self, cuid_override: bool) -> Vec<(String, String)> {
         let now = std::time::SystemTime::now();
 
@@ -233,33 +176,32 @@ impl SgContext {
         headers
     }
 
-    /// Copia dei body base (ogni richiesta ha il suo dict).
+    /// Copy of the base body: every request has its own dictionary.
     fn body_base(&self) -> Value {
         Value::Dictionary(self.base.clone())
     }
 }
 
-/// Apre il contesto: sessione store, CUID/TID dal cloud-info, base body.
+/// Opens the context: Store session, CUID/TID from cloud-info, base body.
 pub(crate) async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSyncError> {
     let session_store = am_applemusic::SessionStore::new(data_dir.join("session.json"));
 
-    let loaded = session_store
-        .load()
-        .ok_or_else(|| CloudSyncError::Bag("session.json assente: connetti l'account".into()))?;
+    let loaded = session_store.load().ok_or_else(|| {
+        CloudSyncError::Bag("session.json is missing: connect the account".into())
+    })?;
 
     drop(loaded);
 
     let mut store = crate::session::refresh_saved_session(data_dir)
         .await?
-        .ok_or_else(|| CloudSyncError::SignIn("nessun accesso salvato".into()))?;
+        .ok_or_else(|| CloudSyncError::SignIn("no saved sign-in".into()))?;
 
-    // Debug: override del cookie (e token) da file, per test A/B con catture.
-
+    // Debug: cookie and token taken from files, for A/B tests.
     if let Ok(path) = std::env::var("AM_COOKIE_FILE") {
         if let Ok(text) = std::fs::read_to_string(&path) {
             store.cookie = Some(text.trim().to_string());
 
-            eprintln!("[sgcourier] cookie override da {path}");
+            eprintln!("[sgcourier] cookies taken from {path}");
         }
     }
 
@@ -267,27 +209,27 @@ pub(crate) async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSync
         if let Ok(text) = std::fs::read_to_string(&path) {
             store.password_token = text.trim().to_string();
 
-            eprintln!("[sgcourier] token override da {path}");
+            eprintln!("[sgcourier] token taken from {path}");
         }
     }
 
     let read_state = |name: &str| -> Result<State, CloudSyncError> {
         let text = std::fs::read_to_string(data_dir.join(name))
-            .map_err(|e| CloudSyncError::Bag(format!("{name} non leggibile: {e}")))?;
+            .map_err(|e| CloudSyncError::Bag(format!("{name} can't be read: {e}")))?;
 
-        State::from_json(&text).map_err(|e| CloudSyncError::Bag(format!("{name} non valido: {e}")))
+        State::from_json(&text).map_err(|e| CloudSyncError::Bag(format!("{name} is invalid: {e}")))
     };
 
     let device = read_state("auth_device.json")?;
 
     let (http, cookie_jar) = crate::http_client_with_jar()?;
 
-    // Inizializza il jar con i cookie della sessione salvata. Le risposte di
-    // Genius aggiorneranno il jar (per esempio dcloc con Domain=.itunes.apple.com)
-    // e reqwest li invierà alle richieste successive, come fa il client nativo.
+    // Fills the jar with the cookies of the saved session. The answers of Genius update
+    // it (dcloc with Domain=.itunes.apple.com, for example) and reqwest sends them with
+    // the next requests, as the native client does.
     if let Some(cookie) = store.cookie.as_deref() {
         let url =
-            reqwest::Url::parse("https://genius-3.itunes.apple.com/").expect("URL Apple valido");
+            reqwest::Url::parse("https://genius-3.itunes.apple.com/").expect("valid Apple URL");
         for pair in cookie
             .split(';')
             .map(str::trim)
@@ -297,26 +239,19 @@ pub(crate) async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSync
         }
     }
 
-    // CUID/TROVEID: dal cloud-info (enable) â€” l'enable Ã¨ idempotente e il
-
-    // server risponde con i dati della libreria giÃ  iscritta.
-
+    // CUID and TROVEID come from the cloud-info of enable, which can be repeated: the
+    // server answers with the library already subscribed.
     let info = crate::upload::cloud_info_for(data_dir).await?;
 
-    // Test: override del CUID con quello della libreria reale (variabile d'ambiente).
-
+    // Tests: CUID of the real library, from an environment variable.
     let cuid = std::env::var("AM_CUID").unwrap_or(info.cuid.clone());
 
     let troveid = info.troveid.clone();
 
-    // Sessione SAP per la firma delle richieste (X-Apple-ActionSignature).
-
-    // Il client reale rifÃ  il setup a ogni avvio (blob diverso per sessione)
-
-    // e lo manda AUTENTICATO (cookie store, X-Token, CUID, anisette): se il
-
-    // setup fallisce prosegui senza firma, come il client in modalitÃ  degradata.
-
+    // SAP session that signs the requests (X-Apple-ActionSignature). The setup is
+    // repeated at every start and is sent signed in (Store cookies, X-Token, CUID,
+    // anisette). If it fails, go on without a signature, as the client does in its
+    // degraded mode.
     let sap_headers: Vec<(String, String)> = vec![
         ("User-Agent".into(), AGENT_USER_AGENT.to_string()),
         ("Accept-Language".into(), "en-us".into()),
@@ -345,7 +280,7 @@ pub(crate) async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSync
         Ok(session) => Some(session),
 
         Err(e) => {
-            eprintln!("[sgcourier] setup SAP fallito ({e}); invio senza firma");
+            eprintln!("[sgcourier] SAP setup failed ({e}); sending unsigned");
 
             None
         }
@@ -388,8 +323,7 @@ pub(crate) async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSync
 
     base.insert("protocol-version".into(), Value::Integer(1.into()));
 
-    // true con firma attiva (come il client reale), false nel degrado.
-
+    // true with a signature, as in the real client; false without.
     base.insert(
         "signature-generation-capable".into(),
         Value::Boolean(sap_session.is_some()),
@@ -426,7 +360,7 @@ pub(crate) async fn open_context(data_dir: &Path) -> Result<SgContext, CloudSync
     })
 }
 
-/// POST plist gzip â†’ risposta plist.
+/// Gzip plist POST → plist answer.
 pub(crate) async fn post_gzip(
     context: &SgContext,
     url: &str,
@@ -444,10 +378,7 @@ async fn post_gzip_with_headers(
     extra_headers: &[(String, String)],
     allow_empty: bool,
 ) -> Result<Value, CloudSyncError> {
-    // AM_BODY_FILE: sostituisce il body con il contenuto di un file (test A/B
-
-    // col body reale catturato, byte-identico a quello del client ufficiale).
-
+    // AM_BODY_FILE: sends the content of a file as the body, for A/B tests.
     let xml = match std::env::var("AM_BODY_FILE") {
         Ok(path) => std::fs::read(&path)
             .map_err(|e| CloudSyncError::Bag(format!("AM_BODY_FILE {path}: {e}")))?,
@@ -462,10 +393,8 @@ async fn post_gzip_with_headers(
 
     if sign {
         if let Some(session) = &context.sap {
-            // Il client reale firma il body inviato (gzip sul wire di
-
-            // default); AM_SAP_SIG_BODY=plain per firmare il plist nudo.
-
+            // The body is signed as it is sent (gzip by default); AM_SAP_SIG_BODY=plain
+            // signs the bare plist.
             let signed: &[u8] = match std::env::var("AM_SAP_SIG_BODY").as_deref() {
                 Ok("plain") => &xml,
 
@@ -541,8 +470,7 @@ async fn post_gzip_with_headers(
         });
     }
 
-    // La risposta puÃ² essere gzip o plain.
-
+    // The answer can be gzip or plain.
     let text = if bytes.starts_with(&[0x1f, 0x8b]) {
         let mut decoder = flate2::read::GzDecoder::new(&bytes[..]);
 
@@ -550,7 +478,7 @@ async fn post_gzip_with_headers(
 
         decoder
             .read_to_end(&mut out)
-            .map_err(|e| CloudSyncError::Plist(format!("gunzip risposta: {e}")))?;
+            .map_err(|e| CloudSyncError::Plist(format!("unpacking the answer: {e}")))?;
 
         out
     } else {
@@ -561,10 +489,10 @@ async fn post_gzip_with_headers(
         return Ok(Value::Dictionary(plist::Dictionary::new()));
     }
     Value::from_reader(std::io::Cursor::new(text))
-        .map_err(|e| CloudSyncError::Plist(format!("risposta non parsabile: {e}")))
+        .map_err(|e| CloudSyncError::Plist(format!("the answer can't be parsed: {e}")))
 }
 
-/// Estrae il valore di un parametro dalla query string di un URL.
+/// The value of a parameter in the query string of a URL.
 fn query_param(url: &str, key: &str) -> Option<String> {
     let query = url.split('?').nth(1)?;
     for pair in query.split('&') {
@@ -577,7 +505,7 @@ fn query_param(url: &str, key: &str) -> Option<String> {
     None
 }
 
-/// 1+2: shouldPreFingerprint (restituisce l'URL di updateLibrary della sessione).
+/// 1+2: shouldPreFingerprint, which returns the updateLibrary URL of the session.
 async fn should_pre_fingerprint(context: &SgContext) -> Option<String> {
     let url = format!(
         "{GENIUS_BASE}/SGCourier/shouldPreFingerprint/?dsid={}",
@@ -586,8 +514,7 @@ async fn should_pre_fingerprint(context: &SgContext) -> Option<String> {
 
     let body = Value::Dictionary(plist::Dictionary::new());
 
-    // Body PLAIN (non gzip), senza firma.
-
+    // PLAIN body (no gzip), unsigned.
     if let Ok(xml) = crate::genius::to_xml(&body) {
         let mut request = context.http.post(&url).body(xml);
 
@@ -601,7 +528,7 @@ async fn should_pre_fingerprint(context: &SgContext) -> Option<String> {
 
                 let bytes = response.bytes().await.unwrap_or_default();
 
-                // La risposta può essere gzip: decomprimi prima di parsificare.
+                // The answer can be gzip: unpack it before parsing.
                 let text_bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
                     use std::io::Read as _;
                     let mut decoder = flate2::read::GzDecoder::new(&bytes[..]);
@@ -620,8 +547,8 @@ async fn should_pre_fingerprint(context: &SgContext) -> Option<String> {
 
                 dbg!("[shouldPreFingerprint] http {status}: {text}");
 
-                // Il client reale usa il `url` (di updateLibrary) e il `cuid`
-                // restituiti da shouldPreFingerprint per le chiamate successive.
+                // The next calls use the `url` (of updateLibrary) and the `cuid` that
+                // shouldPreFingerprint returned.
                 let parsed = plist::Value::from_reader_xml(text.as_bytes()).ok()?;
                 let upload_url = vstr(&parsed, "url").map(|s| s.to_string());
                 if let Some(cuid) = vstr(&parsed, "cuid") {
@@ -631,7 +558,7 @@ async fn should_pre_fingerprint(context: &SgContext) -> Option<String> {
             }
 
             Err(error) => {
-                dbg!("[shouldPreFingerprint] errore: {error}");
+                dbg!("[shouldPreFingerprint] error: {error}");
                 None
             }
         }
@@ -640,7 +567,7 @@ async fn should_pre_fingerprint(context: &SgContext) -> Option<String> {
     }
 }
 
-/// 3: requestCloudLibraryUpdate â†’ (url di upload, update-id corto).
+/// 3: requestCloudLibraryUpdate → (upload URL, short update-id).
 async fn request_cloud_library_update(
     context: &SgContext,
 
@@ -648,7 +575,7 @@ async fn request_cloud_library_update(
 ) -> Result<(String, String), CloudSyncError> {
     let mut body = context.body_base();
 
-    let dict = body.as_dictionary_mut().expect("base Ã¨ un dict");
+    let dict = body.as_dictionary_mut().expect("base is a dictionary");
 
     dict.insert("num-tracks".into(), Value::Integer(num_tracks.into()));
 
@@ -657,7 +584,7 @@ async fn request_cloud_library_update(
     let response = post_gzip(context, &url, &body, true).await?;
 
     dbg!(
-        "[rclu] risposta: {}",
+        "[rclu] answer: {}",
         preview(&response).chars().take(1200).collect::<String>()
     );
 
@@ -671,14 +598,14 @@ async fn request_cloud_library_update(
     }
 
     let url = vstr(&response, "url")
-        .ok_or_else(|| CloudSyncError::Bag("requestCloudLibraryUpdate senza url".into()))?;
+        .ok_or_else(|| CloudSyncError::Bag("requestCloudLibraryUpdate without url".into()))?;
 
     let update_id = vstr(&response, "update-id").unwrap_or_default();
 
     Ok((url, update_id))
 }
 
-/// 4: updateLibrary con il dict completo del brano.
+/// 4: updateLibrary with the full dictionary of the song.
 async fn send_library_update(
     context: &SgContext,
 
@@ -688,7 +615,7 @@ async fn send_library_update(
 ) -> Result<Value, CloudSyncError> {
     let mut body = context.body_base();
 
-    let dict = body.as_dictionary_mut().expect("base Ã¨ un dict");
+    let dict = body.as_dictionary_mut().expect("base is a dictionary");
 
     dict.insert(
         "persistent-library-id".into(),
@@ -719,12 +646,10 @@ async fn send_library_update(
         )));
     }
 
-    // Il client reale rispetta retry-in-ms di updateLibrary (es. 5000) prima di
-
-    // fare checkCloudUpdateStatus: senza attesa il server risponde 4010.
-
+    // Respect the retry-in-ms of updateLibrary (5000, for example) before
+    // checkCloudUpdateStatus: without the wait the server answers 4010.
     if let Some(retry) = vint(&response, "retry-in-ms") {
-        dbg!("[updateLibrary] retry-in-ms={retry}; attesa come il client reale");
+        dbg!("[updateLibrary] retry-in-ms={retry}; waiting as the real client does");
 
         tokio::time::sleep(Duration::from_millis(retry.clamp(1_000, 60_000) as u64)).await;
     }
@@ -732,7 +657,7 @@ async fn send_library_update(
     Ok(response)
 }
 
-/// 5: checkCloudUpdateStatus in polling â†’ sessione SGCourier.
+/// 5: polls checkCloudUpdateStatus → SGCourier session.
 async fn wait_for_session(
     context: &SgContext,
 
@@ -750,7 +675,7 @@ async fn wait_for_session(
         let mut body = context.body_base();
 
         body.as_dictionary_mut()
-            .expect("base Ã¨ un dict")
+            .expect("base is a dictionary")
             .insert("update-id".into(), Value::String(update_id.to_string()));
 
         let response = post_gzip(context, &url, &body, true).await?;
@@ -770,23 +695,17 @@ async fn wait_for_session(
             return Ok(response);
         }
 
-        // 0 = in elaborazione, 4010/4030 = transitori (come il client reale che
-
-        // fa polling finchÃ© il server non apre la sessione): si riprova con il
-
-        // retry-in-ms del server invece di fallire al primo errore.
-
+        // 0 = working, 4010/4030 = temporary, until the server opens the session: try
+        // again after its retry-in-ms instead of failing at the first error.
         if status == 0 || status == 4010 || status == 4030 {
             if std::time::Instant::now() > deadline {
                 return Err(CloudSyncError::Bag(
-                    "il server non ha aperto la sessione di upload in tempo".into(),
+                    "the server did not open the upload session in time".into(),
                 ));
             }
 
-            // Rispetta retry-in-ms del server (puÃ² essere 60s per l'elaborazione
-
-            // del brano): il clamp alto evita di bombardare il server.
-
+            // Respect the server's retry-in-ms (it can be 60 s while it works on the
+            // song): the high clamp avoids hammering it.
             let retry = vint(&response, "retry-in-ms")
                 .unwrap_or(5_000)
                 .clamp(1_000, 90_000) as u64;
@@ -803,11 +722,11 @@ async fn wait_for_session(
     }
 
     Err(CloudSyncError::Bag(
-        "il server non ha aperto la sessione di upload in tempo".into(),
+        "the server did not open the upload session in time".into(),
     ))
 }
 
-/// 6: getLibraryUpdateResponse â†’ cloud-id del brano (per l'interfaccia).
+/// 6: getLibraryUpdateResponse → cloud-id of the song, for the interface.
 async fn fetch_cloud_ids_checked(
     context: &SgContext,
     additional_fields_url: &str,
@@ -838,17 +757,17 @@ async fn fetch_cloud_ids_checked(
     Ok(ids)
 }
 
-/// Lettura best-effort per le informazioni iniziali; il controllo finale usa
-/// `fetch_cloud_ids_checked` e non nasconde gli errori del server.
+/// Best-effort read for the initial information; the final check uses
+/// `fetch_cloud_ids_checked`, which doesn't hide the server's errors.
 async fn fetch_cloud_ids(context: &SgContext, additional_fields_url: &str) -> Vec<(String, i64)> {
     fetch_cloud_ids_checked(context, additional_fields_url)
         .await
         .unwrap_or_default()
 }
 
-/// Offset del payload audio dopo un tag ID3v2, se presente. Nel client
-/// ufficiale lo SHA256 di hash-track copre i frame audio, non i metadati ID3;
-/// MD5 e il PUT, invece, coprono l'intero file.
+/// Offset of the audio after an ID3v2 tag, if there is one. The SHA256 of hash-track
+/// covers the audio frames without the ID3 metadata; the MD5 and the PUT cover the whole
+/// file.
 fn id3v2_payload_offset(bytes: &[u8]) -> Option<usize> {
     if bytes.len() < 10 || &bytes[..3] != b"ID3" {
         return None;
@@ -929,9 +848,8 @@ pub(crate) fn has_asset_upload_info(action: &Value, asset: &str) -> bool {
     asset_upload_info(action, asset).is_some()
 }
 
-/// Gli asset richiesti sono quelli presenti in `action.assets`. Se il server
-/// usa il formato generico senza `assets`, manteniamo il comportamento audio +
-/// artwork degli upload precedenti.
+/// The assets asked for are those in `action.assets`. If the server uses the generic
+/// form without `assets`, send audio and artwork.
 fn asset_requested(action: &Value, asset: &str) -> bool {
     match vget(action, "assets").and_then(Value::as_dictionary) {
         Some(assets) => assets.contains_key(asset),
@@ -955,7 +873,7 @@ async fn request_download(
 ) -> Result<Value, CloudSyncError> {
     let mut body = context.body_base();
     {
-        let d = body.as_dictionary_mut().expect("base è un dict");
+        let d = body.as_dictionary_mut().expect("base is a dictionary");
         d.insert("match-state".into(), Value::Integer(match_state.into()));
         d.insert("session-id".into(), Value::Integer(session_id.into()));
         if let Some(sequence_id) = sequence_id {
@@ -966,13 +884,13 @@ async fn request_download(
     post_gzip(context, url, &body, true).await
 }
 
-/// Il server mantiene il sequence-id della sessione: non va incrementato localmente.
+/// The server keeps the sequence-id of the session: don't increase it here.
 fn response_sequence_id(response: &Value, current: Option<i64>) -> Option<i64> {
     vint(response, "sequence-id").or(current)
 }
 
-/// Nel client ufficiale il flag segue la fase: dopo la preparazione di
-/// fingerprint/audio c'è un asset da caricare; dopo hash o upload si torna idle.
+/// The flag follows the stage: once a fingerprint or audio is prepared there is an asset
+/// to upload; after a hash or an upload it is idle again.
 fn next_work_in_progress(action: &str, current: bool) -> bool {
     match action {
         "prepare-fingerprint" | "prepare-track" => true,
@@ -981,7 +899,7 @@ fn next_work_in_progress(action: &str, current: bool) -> bool {
     }
 }
 
-/// 7: ciclo di lavoro SGCourier finchÃ© il server non ha piÃ¹ azioni.
+/// 7: SGCourier work loop, until the server has no more actions.
 async fn run_work_loop(
     context: &SgContext,
 
@@ -994,15 +912,15 @@ async fn run_work_loop(
     let session_id = vint(session, "session-id").unwrap_or(0);
 
     let download_url = vstr(session, "download-requests-url")
-        .ok_or_else(|| CloudSyncError::Bag("sessione senza download-requests-url".into()))?;
+        .ok_or_else(|| CloudSyncError::Bag("session without download-requests-url".into()))?;
 
     let upload_responses_url = vstr(session, "upload-responses-url")
-        .ok_or_else(|| CloudSyncError::Bag("sessione senza upload-responses-url".into()))?;
+        .ok_or_else(|| CloudSyncError::Bag("session without upload-responses-url".into()))?;
 
-    // Audio e artwork sono letti una volta; gli hash alimentano tutti i report.
+    // Audio and artwork are read once; their hashes go into every report.
     let audio = WorkAsset::new_audio(
         std::fs::read(&track.path)
-            .map_err(|e| CloudSyncError::Bag(format!("file non leggibile: {e}")))?,
+            .map_err(|e| CloudSyncError::Bag(format!("the file can't be read: {e}")))?,
     );
     let artwork = track
         .artwork
@@ -1010,8 +928,7 @@ async fn run_work_loop(
         .filter(|bytes| !bytes.is_empty())
         .map(WorkAsset::new);
 
-    // Coda di azioni da eseguire: (cloud-id, azione).
-
+    // Queue of actions to run: (cloud-id, action).
     let mut pending: Vec<(i64, Value)> = Vec::new();
 
     let mut match_state: i64 = 12;
@@ -1019,18 +936,17 @@ async fn run_work_loop(
 
     let mut work_in_progress = false;
 
-    // Il fingerprint deve restare nello stato del futuro, non in un
-    // thread-local: un task Tokio può migrare tra worker agli await.
+    // The fingerprint must live in the state of the future, not in a thread-local: a
+    // Tokio task can change worker at every await.
     let mut fingerprint_blob: Option<Vec<u8>> = None;
 
     let mut cloud_id_seen: Option<i64> = None;
 
     let mut completed = false;
 
-    // Dopo ogni uploadResponses il client ufficiale fa una downloadRequests
-    // prima del report successivo. Se l'azione è già in coda, il PUT viene
-    // eseguito prima di questo poll; se serve un poll per recuperarla, quel
-    // poll è già quello prima del report.
+    // After every uploadResponses comes a downloadRequests, before the next report. If
+    // the action is already queued, its PUT runs before this poll; if a poll is needed
+    // to get it, that poll already is the one before the report.
     let mut poll_before_report = true;
 
     for round in 0..60u32 {
@@ -1038,7 +954,7 @@ async fn run_work_loop(
             break;
         }
 
-        // 1. Se non ci sono azioni pendenti, chiedi lavoro al server.
+        // 1. With no pending actions, ask the server for work.
         if pending.is_empty() {
             let response = request_download(
                 context,
@@ -1051,8 +967,8 @@ async fn run_work_loop(
             .await?;
             sequence_id = response_sequence_id(&response, sequence_id);
 
-            // Questo poll che recupera l'azione può anche essere quello prima
-            // del report: non serve una seconda richiesta.
+            // The poll that finds the action can also be the one before the report: no
+            // need for a second request.
             poll_before_report = false;
             if all_work_completed(&response) {
                 completed = true;
@@ -1068,9 +984,8 @@ async fn run_work_loop(
                     break;
                 }
 
-                // Il server sta elaborando: continua le richieste periodiche
-                // come il client ufficiale, senza abbandonare la sessione dopo
-                // pochi giri.
+                // The server is working: keep asking at intervals, without leaving the
+                // session after a few rounds.
                 if round > 40 {
                     break;
                 }
@@ -1081,8 +996,7 @@ async fn run_work_loop(
             tokio::time::sleep(Duration::from_millis(back_off)).await;
         }
 
-        // 2. Esegui le azioni pendenti (un report per gruppo di cloud-id).
-
+        // 2. Run the pending actions (one report per group of cloud-ids).
         let mut reports: Vec<Value> = Vec::new();
         let mut reported_actions: Vec<String> = Vec::new();
 
@@ -1097,9 +1011,9 @@ async fn run_work_loop(
                 cloud_id_seen.get_or_insert(cid);
             }
 
-            // Nel client ufficiale `complete` arriva dal server insieme ai
-            // token finali e non genera un report uploadResponses: il client
-            // prosegue con downloadRequests fino ad all-work-completed.
+            // `complete` comes from the server together with the final tokens and has no
+            // uploadResponses report: go on with downloadRequests until
+            // all-work-completed.
             if name == "complete" {
                 continue;
             }
@@ -1128,14 +1042,14 @@ async fn run_work_loop(
                 }
 
                 "prepare-fingerprint" => {
-                    // Blob signature: override da file (AM_FP_FILE) per test col
-                    // fingerprint reale catturato; altrimenti sintetico.
+                    // Blob signature: from a file (AM_FP_FILE) in tests with a real
+                    // fingerprint, synthetic otherwise.
                     let blob = match std::env::var("AM_FP_FILE")
                         .ok()
                         .and_then(|p| std::fs::read(p).ok())
                     {
                         Some(b) if !b.is_empty() => {
-                            tracing::info!(len = b.len(), "fingerprint override da AM_FP_FILE");
+                            tracing::info!(len = b.len(), "fingerprint taken from AM_FP_FILE");
                             b
                         }
                         _ => synthetic_fingerprint(track.duration_ms),
@@ -1175,24 +1089,22 @@ async fn run_work_loop(
                 "upload-fingerprint" => {
                     let blob = fingerprint_blob.take().ok_or_else(|| {
                         CloudSyncError::Bag(
-                            "upload-fingerprint senza prepare-fingerprint: fingerprint assente"
-                                .into(),
+                            "upload-fingerprint without prepare-fingerprint: no fingerprint".into(),
                         )
                     })?;
 
                     let code = execute_presigned(context, &action, &blob, progress).await?;
 
-                    // Il client reale fa polling dopo il PUT e prima di
-                    // inviare il report: diamo tempo al server di elaborare
-                    // l'asset sul blobstore.
+                    // Poll after the PUT and before the report: it gives the server time
+                    // to process the asset in the blobstore.
                     tokio::time::sleep(std::time::Duration::from_secs(8)).await;
 
                     let mut r = echo_action(&action);
 
                     r.insert("action".into(), Value::String("upload-fingerprint".into()));
 
-                    // Il server si aspetta fingerprint-type nel report (il reale
-                    // lo manda = "signature"); senza il server risponde "complete".
+                    // The server wants fingerprint-type in the report ("signature");
+                    // without it, it answers "complete".
                     let fpt =
                         vstr(&action, "fingerprint-type").unwrap_or_else(|| "signature".into());
                     r.insert("fingerprint-type".into(), Value::String(fpt));
@@ -1265,7 +1177,7 @@ async fn run_work_loop(
                 }
 
                 other => {
-                    tracing::info!(action = %other, "azione SGCourier non gestita: segnalo senza dati");
+                    tracing::info!(action = %other, "unhandled SGCourier action: reporting without data");
 
                     let mut r = echo_action(&action);
 
@@ -1278,9 +1190,9 @@ async fn run_work_loop(
             };
 
             match_state = match name.as_str() {
-                // Sequenza reale catturata: match-state resta 13 per hash-track,
-                // prepare-fingerprint E upload-fingerprint; diventa 5 solo dopo
-                // prepare-track. upload-fingerprint NON cambia lo stato.
+                // match-state stays 13 for hash-track, prepare-fingerprint AND
+                // upload-fingerprint; it becomes 5 only after prepare-track.
+                // upload-fingerprint does NOT change the state.
                 "hash-track" | "prepare-fingerprint" | "upload-fingerprint" => 13,
 
                 "prepare-track" | "upload-track" => 5,
@@ -1290,8 +1202,7 @@ async fn run_work_loop(
 
             reported_actions.push(name.clone());
 
-            // Raggruppa i report per cloud-id.
-
+            // Group the reports by cloud-id.
             let existing = reports
                 .iter_mut()
                 .find(|r| vint(r, "cloud-id") == Some(action_cloud_id));
@@ -1318,10 +1229,9 @@ async fn run_work_loop(
             }
         }
 
-        // Se il report precedente richiede il poll, lo facciamo dopo aver
-        // eseguito le azioni (compresi i PUT audio/artwork) e prima di inviare
-        // questo report. Le azioni restituite dal poll restano in coda per il
-        // giro successivo.
+        // If the previous report needs the poll, do it after running the actions (audio
+        // and artwork PUTs included) and before sending this report. The actions it
+        // returns stay queued for the next round.
         if poll_before_report {
             let poll_response = request_download(
                 context,
@@ -1339,21 +1249,19 @@ async fn run_work_loop(
             pending.extend(extract_actions(&poll_response));
         }
 
-        // Le azioni `complete` non producono report: il client ufficiale
-        // passa direttamente a una nuova downloadRequests.
+        // `complete` actions have no report: go straight to a new downloadRequests.
         if reports.is_empty() {
-            // Se il poll ha già recuperato un'azione, quel poll vale anche
-            // come poll prima del suo report; altrimenti ne serve uno nuovo.
+            // If the poll has already found an action, it also counts as the poll before
+            // its report; otherwise a new one is needed.
             poll_before_report = pending.is_empty();
             continue;
         }
 
-        // 3. Invia i report; la risposta puÃ² contenere NUOVE azioni.
-
+        // 3. Send the reports; the answer can hold NEW actions.
         let mut body = context.body_base();
 
         {
-            let d = body.as_dictionary_mut().expect("base Ã¨ un dict");
+            let d = body.as_dictionary_mut().expect("base is a dictionary");
 
             d.insert("match-state".into(), Value::Integer(match_state.into()));
 
@@ -1378,9 +1286,8 @@ async fn run_work_loop(
             }
         }
 
-        // Il client ufficiale non fa un poll intermedio quando la risposta
-        // contiene direttamente prepare-track: passa subito al report di
-        // preparazione del brano.
+        // No poll in between when the answer already holds prepare-track: go straight to
+        // the report that prepares the song.
         let next = extract_actions(&response);
         let prepare_track_next = next
             .iter()
@@ -1391,14 +1298,14 @@ async fn run_work_loop(
 
     if !completed {
         return Err(CloudSyncError::Bag(
-            "il server non ha confermato all-work-completed: upload non completato".into(),
+            "the server did not confirm all-work-completed: upload not finished".into(),
         ));
     }
 
     Ok(cloud_id_seen)
 }
 
-/// Una operazione presigned letta dal descriptor del server.
+/// A presigned operation read from the server's descriptor.
 #[derive(Debug, Clone)]
 struct PresignedOperation {
     method: reqwest::Method,
@@ -1418,42 +1325,43 @@ fn set_presigned_header(headers: &mut Vec<(String, String)>, key: String, value:
     }
 }
 
-/// Legge il body di una operazione `content`: i descriptor nativi usano
-/// `byterange` per una slice del payload oppure `verbatim` per dati inline.
+/// Reads the body of a `content` operation: native descriptors use `byterange` for a
+/// slice of the payload or `verbatim` for inline data.
 fn presigned_body(operation: &Value, payload: &[u8]) -> Result<Vec<u8>, CloudSyncError> {
     let Some(content) = vget(operation, "content") else {
-        // Alcuni vecchi actions non hanno content: manteniamo il payload
-        // intero, come faceva il client Rust prima di questo parser.
+        // Some old actions have no content: keep the whole payload.
         return Ok(payload.to_vec());
     };
     let kind =
-        vstr(content, "type").ok_or_else(|| CloudSyncError::Bag("content senza type".into()))?;
+        vstr(content, "type").ok_or_else(|| CloudSyncError::Bag("content without type".into()))?;
     match kind.as_str() {
         "verbatim" => vget(content, "content")
             .and_then(Value::as_data)
             .map(|bytes| bytes.to_vec())
-            .ok_or_else(|| CloudSyncError::Bag("content verbatim senza dati inline validi".into())),
-        // Il parser nativo trata ogni tipo diverso da `verbatim` come
-        // byterange; `byterange` è la forma catturata canonica.
+            .ok_or_else(|| {
+                CloudSyncError::Bag("verbatim content without valid inline data".into())
+            }),
+        // The native parser treats every type other than `verbatim` as a byterange, and
+        // `byterange` is the usual form.
         _ => {
             let offset = vint(content, "offset")
-                .ok_or_else(|| CloudSyncError::Bag("byterange senza offset".into()))?;
+                .ok_or_else(|| CloudSyncError::Bag("byterange without offset".into()))?;
             let length = vint(content, "length")
-                .ok_or_else(|| CloudSyncError::Bag("byterange senza length".into()))?;
+                .ok_or_else(|| CloudSyncError::Bag("byterange without length".into()))?;
             if offset < 0 || length <= 0 {
                 return Err(CloudSyncError::Bag(
-                    "byterange con offset o length non validi".into(),
+                    "byterange with invalid offset or length".into(),
                 ));
             }
             let start = offset as usize;
             let length = length as usize;
             let end = start
                 .checked_add(length)
-                .ok_or_else(|| CloudSyncError::Bag("byterange con length overflow".into()))?;
+                .ok_or_else(|| CloudSyncError::Bag("byterange whose length overflows".into()))?;
             payload
                 .get(start..end)
                 .map(|bytes| bytes.to_vec())
-                .ok_or_else(|| CloudSyncError::Bag("byterange oltre la fine del payload".into()))
+                .ok_or_else(|| CloudSyncError::Bag("byterange past the end of the payload".into()))
         }
     }
 }
@@ -1471,7 +1379,8 @@ fn presigned_header_value(
     payload_md5: &str,
     now: std::time::SystemTime,
 ) -> Result<(String, String), CloudSyncError> {
-    let key = vstr(header, "key").ok_or_else(|| CloudSyncError::Bag("header senza key".into()))?;
+    let key =
+        vstr(header, "key").ok_or_else(|| CloudSyncError::Bag("header without key".into()))?;
     let supplied = vstr(header, "value");
     let generated = vget(header, "clientGenerated")
         .is_some_and(|value| value.as_boolean() == Some(true) || value.as_string() == Some("true"));
@@ -1485,12 +1394,12 @@ fn presigned_header_value(
         None if lower == "user-agent" => AGENT_USER_AGENT.to_string(),
         None => {
             return Err(CloudSyncError::Bag(format!(
-                "header {key} senza value e senza clientGenerated"
+                "header {key} without value or clientGenerated"
             )))
         }
     };
-    // Content-Length deve sempre descrivere il body effettivamente inviato,
-    // anche se il descriptor contiene un valore precedente.
+    // Content-Length must always describe the body really sent, even if the descriptor
+    // holds an earlier value.
     let value = if lower == "content-length" {
         body_len.to_string()
     } else {
@@ -1505,11 +1414,11 @@ fn build_presigned_operation(
     now: std::time::SystemTime,
 ) -> Result<PresignedOperation, CloudSyncError> {
     let method = vstr(operation, "method")
-        .ok_or_else(|| CloudSyncError::Bag("operazione senza method".into()))?;
+        .ok_or_else(|| CloudSyncError::Bag("operation without method".into()))?;
     let method = reqwest::Method::from_bytes(method.as_bytes())
-        .map_err(|error| CloudSyncError::Bag(format!("method HTTP non valido: {error}")))?;
+        .map_err(|error| CloudSyncError::Bag(format!("invalid HTTP method: {error}")))?;
     let endpoint = vstr(operation, "endpoint")
-        .ok_or_else(|| CloudSyncError::Bag("operazione senza endpoint".into()))?
+        .ok_or_else(|| CloudSyncError::Bag("operation without endpoint".into()))?
         .replace("&amp;", "&");
     let body = presigned_body(operation, payload)?;
     let payload_md5 = base64_md5(&body);
@@ -1526,8 +1435,8 @@ fn build_presigned_operation(
             }
         }
     }
-    // Nel path nativo i byterange ottengono Content-Length dal body;
-    // per `verbatim` non viene sintetizzato alcun header.
+    // In the native path byteranges get their Content-Length from the body; for
+    // `verbatim` no header is made up.
     if vget(operation, "content").is_some() && !presigned_content_is_verbatim(operation) {
         set_presigned_header(
             &mut headers,
@@ -1543,8 +1452,8 @@ fn build_presigned_operation(
     })
 }
 
-/// Esegue il PUT presigned descritto dall'azione (upload-fingerprint /
-/// upload-track) e restituisce il codice HTTP.
+/// Runs the presigned PUT described by the action (upload-fingerprint or upload-track)
+/// and returns the HTTP code.
 async fn execute_presigned(
     context: &SgContext,
     action: &Value,
@@ -1560,14 +1469,14 @@ async fn execute_presigned(
                     .and_then(|dict| dict.values().find_map(|v| vget(v, "upload-info").cloned()))
             })
         })
-        .ok_or_else(|| CloudSyncError::Bag("azione di upload senza upload-info".into()))?;
+        .ok_or_else(|| CloudSyncError::Bag("upload action without upload-info".into()))?;
 
     let operations = vget(&upload_info, "operations")
         .and_then(Value::as_array)
-        .ok_or_else(|| CloudSyncError::Bag("upload-info senza operations".into()))?;
+        .ok_or_else(|| CloudSyncError::Bag("upload-info without operations".into()))?;
     let operation = operations
         .first()
-        .ok_or_else(|| CloudSyncError::Bag("operations vuoto".into()))?;
+        .ok_or_else(|| CloudSyncError::Bag("empty operations".into()))?;
     let operation = build_presigned_operation(operation, payload, std::time::SystemTime::now())?;
 
     let mut request = context
@@ -1594,7 +1503,7 @@ async fn execute_presigned(
         tracing::warn!(
             status,
             payload_len = operation.body.len(),
-            "PUT presigned rifiutato"
+            "presigned PUT refused"
         );
         return Err(CloudSyncError::Unexpected {
             status,
@@ -1613,14 +1522,13 @@ pub(crate) async fn execute_presigned_asset(
     progress: &(dyn Fn(UploadStage) + Send + Sync),
 ) -> Result<i64, CloudSyncError> {
     let upload_info = asset_upload_info(action, asset)
-        .ok_or_else(|| CloudSyncError::Bag(format!("asset {asset} senza upload-info")))?;
+        .ok_or_else(|| CloudSyncError::Bag(format!("asset {asset} without upload-info")))?;
     let mut wrapper = plist::Dictionary::new();
     wrapper.insert("upload-info".into(), upload_info);
     execute_presigned(context, &Value::Dictionary(wrapper), payload, progress).await
 }
 
-/// Estrae le azioni dal payload di una risposta (downloadRequests o
-/// uploadResponses): [(cloud-id, azione)].
+/// The actions in an answer (downloadRequests or uploadResponses): [(cloud-id, action)].
 pub(crate) fn extract_actions(response: &Value) -> Vec<(i64, Value)> {
     let mut out = Vec::new();
 
@@ -1641,7 +1549,7 @@ pub(crate) fn extract_actions(response: &Value) -> Vec<(i64, Value)> {
     out
 }
 
-/// Copia `response-data` (e altri metadati) dall'azione del server nel report.
+/// Copies `response-data` (and other metadata) from the server's action into the report.
 fn echo_action(action: &Value) -> plist::Dictionary {
     let mut report = plist::Dictionary::new();
 
@@ -1660,9 +1568,8 @@ fn echo_action(action: &Value) -> plist::Dictionary {
     report
 }
 
-/// Blob fingerprint sintetico: header reale catturato (magic 0xCAFE2580,
-/// versione, payload-len) + payload nullo proporzionale alla durata
-/// (un'entry da 12 byte ogni 64 ms, come nel campione reale).
+/// Synthetic fingerprint: a real header (magic 0xCAFE2580, version, payload-len) and an
+/// empty payload as long as the song needs (a 12-byte entry every 64 ms).
 fn synthetic_fingerprint(duration_ms: u64) -> Vec<u8> {
     let entries = (duration_ms / 64).max(1) as usize;
 
@@ -1670,10 +1577,8 @@ fn synthetic_fingerprint(duration_ms: u64) -> Vec<u8> {
 
     let mut blob = Vec::with_capacity(48 + payload_len);
 
-    // Header: copia dei primi 12 byte catturati (magic + versione), poi i
-
-    // campi chiave: payload-len (u32 LE a offset 8) e flag 0x43006010.
-
+    // Header: the first 12 bytes (magic and version), then the key fields: payload-len
+    // (little-endian u32 at offset 8) and the 0x43006010 flag.
     blob.extend_from_slice(&[
         0x80, 0x25, 0xfe, 0xca, 0x32, 0x3d, 0xbc, 0x12, 0xbc, 0x34, 0x00, 0x00,
     ]);
@@ -1682,16 +1587,16 @@ fn synthetic_fingerprint(duration_ms: u64) -> Vec<u8> {
 
     blob.extend_from_slice(&[0x10, 0x60, 0x00, 0x43]);
 
-    blob.extend_from_slice(&[0u8; 16]); // campi riservati (zero nel campione)
+    blob.extend_from_slice(&[0u8; 16]); // reserved fields
 
-    blob.extend_from_slice(&[0u8; 12]); // fino a 48 byte totali
+    blob.extend_from_slice(&[0u8; 12]); // up to 48 bytes in all
 
     blob.resize(48 + payload_len, 0);
 
     blob
 }
 
-/// Content-MD5 base64 del payload.
+/// Base64 Content-MD5 of the payload.
 fn base64_md5(data: &[u8]) -> String {
     use base64::Engine as _;
 
@@ -1700,7 +1605,7 @@ fn base64_md5(data: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(digest.0)
 }
 
-/// Compressione gzip del body.
+/// Compresses the body with gzip.
 fn gzip(data: &[u8]) -> Result<Vec<u8>, CloudSyncError> {
     let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
 
@@ -1713,7 +1618,7 @@ fn gzip(data: &[u8]) -> Result<Vec<u8>, CloudSyncError> {
         .map_err(|e| CloudSyncError::Plist(format!("gzip: {e}")))
 }
 
-/// Data HTTP (RFC 1123) per gli header Date.
+/// HTTP date (RFC 1123) for the Date headers.
 fn http_date(time: std::time::SystemTime) -> Result<String, CloudSyncError> {
     let seconds = time
         .duration_since(std::time::UNIX_EPOCH)
@@ -1721,19 +1626,15 @@ fn http_date(time: std::time::SystemTime) -> Result<String, CloudSyncError> {
         .unwrap_or(0);
 
     let dt = chrono::DateTime::from_timestamp(seconds, 0)
-        .ok_or_else(|| CloudSyncError::Bag("timestamp non valido".into()))?;
+        .ok_or_else(|| CloudSyncError::Bag("invalid timestamp".into()))?;
 
     Ok(dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string())
 }
 
 /// Data plist da SystemTime.
 fn plist_date(time: std::time::SystemTime) -> Value {
-    // Il formato plist standard (come il client reale) NON ammette fractions of
-
-    // second: se i nanosecondi sono non-zero la crate plist li stampa e il body
-
-    // diventa non parsabile dal server. Tronchiamo ai secondi interi.
-
+    // The plist format has no fractions of a second: with non-zero nanoseconds the plist
+    // crate prints them and the server can't parse the body. Cut to whole seconds.
     let secs = time
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -1744,15 +1645,11 @@ fn plist_date(time: std::time::SystemTime) -> Value {
     Value::Date(plist::Date::from(time))
 }
 
-/// persistent-library-id: 16 hex uppercase stabili dal CUID (come il client:
-/// 321A6C8AAFDAB01B).
+/// persistent-library-id: 16 uppercase hex digits, always the same for a CUID.
 fn persistent_library_id(cuid: &str) -> String {
-    // Il client reale usa il `db-persistent-id` della libreria iTunes locale
-
-    // (iTunes Library.plist), in esadecimale maiuscolo a 16 cifre. Lo leggiamo
-
-    // se presente; override via AM_LIBRARY_PERSISTENT_ID; fallback: hash del CUID.
-
+    // The real client uses the `db-persistent-id` of the local iTunes library (iTunes
+    // Library.plist), as 16 uppercase hex digits. It is read if present;
+    // AM_LIBRARY_PERSISTENT_ID overrides it; the fallback is a hash of the CUID.
     if let Ok(v) = std::env::var("AM_LIBRARY_PERSISTENT_ID") {
         if !v.is_empty() {
             return v;
@@ -1794,7 +1691,7 @@ fn persistent_library_id(cuid: &str) -> String {
     out[..8].iter().map(|b| format!("{b:02X}")).collect()
 }
 
-/// persistent-id del brano: 16 hex uppercase stabili.
+/// persistent-id of the song: 16 uppercase hex digits, always the same.
 pub fn track_persistent_id(local_id: &str) -> String {
     let mut hasher = Sha256::new();
 
@@ -1805,7 +1702,7 @@ pub fn track_persistent_id(local_id: &str) -> String {
     out[..8].iter().map(|b| format!("{b:02X}")).collect()
 }
 
-/// album-id: u64 stabile dal nome album (il client usa 4795262492326605547).
+/// album-id: a u64 that is always the same for an album name.
 fn album_id(album: &str) -> u64 {
     let mut hasher = Sha256::new();
 
@@ -1816,11 +1713,11 @@ fn album_id(album: &str) -> u64 {
     u64::from_be_bytes(out[..8].try_into().unwrap_or([0; 8]))
 }
 
-/// Dict della traccia per updateLibrary: campi ESATTI dalla cattura del
-/// client ufficiale (updateLibrary_body_FULL.xml).
+/// Dictionary of the track for updateLibrary, with the exact fields of the official
+/// client.
 fn track_dictionary(track: &TrackUpload) -> Result<Value, CloudSyncError> {
     let file = std::fs::metadata(&track.path)
-        .map_err(|e| CloudSyncError::Bag(format!("file non accessibile: {e}")))?;
+        .map_err(|e| CloudSyncError::Bag(format!("the file can't be accessed: {e}")))?;
 
     let bytes = file.len() as i64;
 
@@ -1845,14 +1742,11 @@ fn track_dictionary(track: &TrackUpload) -> Result<Value, CloudSyncError> {
 
     let duration_ms = track.duration_ms.max(1) as i64;
 
-    // Bitrate intero (il client: 128 per 1152313B/72s).
-
+    // Whole bitrate (the client says 128 for 1152313 bytes in 72 s).
     let bit_rate = ((bytes * 8) / duration_ms).clamp(8, 1_000) as i64;
 
-    // Gapless: costanti standard del client per mp3 + campioni stimati.
-
-    // Override via env per testare i valori reali lettidal file (AM_GAPLESS_*).
-
+    // Gapless: the client's standard constants for mp3, and estimated samples.
+    // AM_GAPLESS_* override them to test the real values read from the file.
     let sample_rate = 44_100.0;
 
     let env_i64 = |name: &str, default: i64| -> i64 {
@@ -1918,8 +1812,7 @@ fn track_dictionary(track: &TrackUpload) -> Result<Value, CloudSyncError> {
 
     spec.insert("part-of-gapless-album".into(), Value::Boolean(false));
 
-    // Il typo `gappless-encoding-drain` Ã¨ nel client reale: si replica.
-
+    // The `gappless-encoding-drain` typo is in the real client: keep it.
     spec.insert(
         "gappless-encoding-drain".into(),
         Value::Integer(gapless_drain.into()),
@@ -1931,8 +1824,7 @@ fn track_dictionary(track: &TrackUpload) -> Result<Value, CloudSyncError> {
 
     spec.insert("compilation".into(), Value::Boolean(false));
 
-    // Non inviare lacks-cover-art: l'artwork segue il work-loop degli asset.
-
+    // Don't send lacks-cover-art: the artwork follows the work loop of the assets.
     spec.insert(
         "gapless-frame-resynch".into(),
         Value::Integer(gapless_resynch.into()),
@@ -2017,18 +1909,18 @@ fn track_dictionary(track: &TrackUpload) -> Result<Value, CloudSyncError> {
     Ok(Value::Dictionary(spec))
 }
 
-/// Nome libreria (il client: "<nome utente minuscolo>â€™s Library" con U+2019).
+/// Library name: "<lowercase user name>’s Library", with U+2019.
 fn library_name() -> String {
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
         if let Some(name) = std::path::PathBuf::from(home)
             .file_name()
             .and_then(|n| n.to_str())
         {
-            return format!("{}â€™s Library", name.to_lowercase());
+            return format!("{}’s Library", name.to_lowercase());
         }
     }
 
-    "chrisâ€™s Library".into()
+    "chris’s Library".into()
 }
 
 fn now_seconds() -> u64 {
@@ -2052,7 +1944,7 @@ pub(crate) fn preview(value: &Value) -> String {
     }
 }
 
-/// Upload COMPLETO di un brano con il protocollo SGCourier reale.
+/// FULL upload of a song with the SGCourier protocol.
 pub async fn upload_track(
     data_dir: &Path,
 
@@ -2073,31 +1965,28 @@ pub async fn upload_track(
 
     let spf_url = should_pre_fingerprint(&context).await;
 
-    // 3: apertura sessione cloud (num-tracks = 1).
-
-    // AM_RESUME_UPLOAD_URL + AM_RESUME_UPDATE_ID: riprende una update gia'
-
-    // aperta (per completarla e liberare il CUID senza aprire una nuova).
-
+    // 3: opens the cloud session (num-tracks = 1).
+    // AM_RESUME_UPLOAD_URL and AM_RESUME_UPDATE_ID resume an update already open,
+    // to complete it and free the CUID without opening another.
     let (upload_url, update_id) = match (
         std::env::var("AM_RESUME_UPLOAD_URL"),
         std::env::var("AM_RESUME_UPDATE_ID"),
     ) {
         (Ok(u), Ok(id)) => {
-            dbg!("[resume] update aperta {id}");
+            dbg!("[resume] update open {id}");
 
             (u, id)
         }
 
         _ => {
-            // Il client reale usa l'URL di updateLibrary restituito da
-            // shouldPreFingerprint (con cuid/update-id della sessione
-            // preparata per il fingerprint); in alternativa apre una nuova
-            // update con requestCloudLibraryUpdate.
+            // The real client uses the updateLibrary URL returned by
+            // shouldPreFingerprint (with the cuid and update-id of the session prepared
+            // for the fingerprint); otherwise it opens a new update with
+            // requestCloudLibraryUpdate.
             if let Some(u) = spf_url {
                 let id = query_param(&u, "update-id").unwrap_or_default();
 
-                dbg!("[shouldPreFingerprint] uso url={u} update-id={id}");
+                dbg!("[shouldPreFingerprint] using url={u} update-id={id}");
 
                 (u, id)
             } else {
@@ -2108,20 +1997,17 @@ pub async fn upload_track(
 
     dbg!("[update] url={upload_url} update-id={update_id}");
 
-    tracing::info!(%upload_url, %update_id, "sessione cloud aperta");
+    tracing::info!(%upload_url, %update_id, "cloud session open");
 
-    // 4: libreria con la traccia.
-
+    // 4: the library with the track.
     send_library_update(&context, &upload_url, track).await?;
 
     progress(UploadStage::LibrarySent);
 
-    // 5: attesa sessione SGCourier.
-
+    // 5: waits for the SGCourier session.
     let session = wait_for_session(&context, &update_id, progress).await?;
 
-    // 6: cloud-id (miglior sforzo, per l'interfaccia).
-
+    // 6: cloud-id (best effort, for the interface).
     let additional = vstr(&session, "additional-fields-url");
     let mut known_cloud_id = None;
 
@@ -2133,16 +2019,15 @@ pub async fn upload_track(
                 known_cloud_id = Some(*cid);
             }
 
-            tracing::info!(cloud_id = cid, "cloud-id assegnato");
+            tracing::info!(cloud_id = cid, "cloud-id assigned");
         }
     }
 
-    // 7: ciclo di lavoro (hash, fingerprint, upload asset).
-
+    // 7: work loop (hash, fingerprint, asset uploads).
     let cloud_id = run_work_loop(&context, &session, track, progress).await?;
 
-    // Il client ufficiale usa il cloud-id già letto all'apertura e si ferma
-    // su all-work-completed: non esegue una seconda getLibraryUpdateResponse.
+    // Use the cloud-id already read when opening, and stop at all-work-completed: no
+    // second getLibraryUpdateResponse.
     let final_cloud: Option<String> = cloud_id
         .map(|c| c.to_string())
         .or_else(|| known_cloud_id.map(|c| c.to_string()));
@@ -2159,9 +2044,9 @@ pub async fn upload_track(
         status: 0,
 
         message: match &final_cloud {
-            Some(id) => format!("upload completato (cloud-id {id})"),
+            Some(id) => format!("upload finished (cloud-id {id})"),
 
-            None => "upload completato".into(),
+            None => "upload finished".into(),
         },
 
         cloud_id: final_cloud,

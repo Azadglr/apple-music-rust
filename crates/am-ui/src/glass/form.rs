@@ -75,7 +75,7 @@ pub(super) fn cover_of(ui: &mut Ui, area: Rect, images: &[ImageId], dark: bool) 
     let id = ui.make_id("form-cover");
     let response = ui.interact(id, area, Sense::Click);
     ui.ctx.focusable(id);
-    ui.ctx.access_label(id, tr("Scegli la copertina"));
+    ui.ctx.access_label(id, tr("Choose the cover"));
     if response.hovered {
         ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
     }
@@ -109,7 +109,7 @@ pub(super) fn cover_of(ui: &mut Ui, area: Rect, images: &[ImageId], dark: bool) 
         centred(
             ui,
             center + vec2(0.0, 18.0),
-            tr("Cambia copertina"),
+            tr("Change Cover"),
             13.5,
             light,
         );
@@ -130,17 +130,11 @@ pub(super) fn cover_of(ui: &mut Ui, area: Rect, images: &[ImageId], dark: bool) 
         let soft = ui.surface.secondary_color();
         ui.painter()
             .icon(center - vec2(0.0, 14.0), 38.0, Icon::Photo, soft);
-        centred(
-            ui,
-            center + vec2(0.0, 22.0),
-            tr("Scegli copertina"),
-            14.0,
-            ink,
-        );
+        centred(ui, center + vec2(0.0, 22.0), tr("Choose Cover"), 14.0, ink);
         centred(
             ui,
             center + vec2(0.0, 42.0),
-            tr("o trascina un'immagine"),
+            tr("or drop a picture"),
             12.0,
             soft,
         );
@@ -238,7 +232,7 @@ pub(super) fn stars(ui: &mut Ui, rating: &mut u8) {
         let id = ui.make_id(("form-star", star));
         let response = ui.interact(id, place, Sense::Click);
         ui.ctx.focusable(id);
-        ui.ctx.access_label(id, fill("{0} stelle", &[&star]));
+        ui.ctx.access_label(id, fill("{0} stars", &[&star]));
         if response.hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
         }

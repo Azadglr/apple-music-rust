@@ -229,8 +229,8 @@ pub const PAYLOAD_PADDING: &[u8] = &[
     0x72, 0xc4, 0x30, 0x0a, 0x3e, 0xe8, 0x1c, 0xae, 0x1a, 0x8c, 0xf8,
 ];
 
-// Pattern del certificate nel blob SAP: bytes binari ab cd ef ripetuti
-// (verificato sul blob reale catturato: blob[9..265] = ab cd ef ...).
+// Certificate pattern in the SAP blob: the bytes ab cd ef repeated (blob[9..265] = ab cd
+// ef ...).
 pub const PROFILE_PATTERN: &[u8] = &[0xab, 0xcd, 0xef];
 
 pub const MAC_OFFSETS: &[u16] = &[

@@ -147,20 +147,17 @@ impl TrackProps {
     /// Empty numbers are allowed and mean "not set".
     pub(crate) fn validate(&self) -> Result<(), String> {
         for (label, value) in [
-            (tr("Anno"), self.year.as_str()),
-            (tr("Numero traccia"), self.track_number.as_str()),
-            (tr("Totale tracce"), self.track_total.as_str()),
-            (tr("Numero disco"), self.disc_number.as_str()),
-            (tr("Totale dischi"), self.disc_total.as_str()),
+            (tr("Year"), self.year.as_str()),
+            (tr("Track number"), self.track_number.as_str()),
+            (tr("Track count"), self.track_total.as_str()),
+            (tr("Disc number"), self.disc_number.as_str()),
+            (tr("Disc count"), self.disc_total.as_str()),
         ] {
             let value = value.trim();
             if !value.is_empty() {
-                value.parse::<u32>().map_err(|_| {
-                    fill(
-                        "{0}: scrivi solo un numero oppure lascia vuoto il campo",
-                        &[&label],
-                    )
-                })?;
+                value
+                    .parse::<u32>()
+                    .map_err(|_| fill("{0}: numbers only, or leave the field empty", &[&label]))?;
             }
         }
         self.validate_options()
@@ -171,22 +168,19 @@ impl TrackProps {
         let start = if self.start_on && !self.start.trim().is_empty() {
             Some(
                 parse_time(&self.start)
-                    .map_err(|_| tr("Inizio: usa il formato m:ss (o i secondi)"))?,
+                    .map_err(|_| tr("Start: use the m:ss format (or seconds)"))?,
             )
         } else {
             None
         };
         let stop = if self.stop_on && !self.stop.trim().is_empty() {
-            Some(
-                parse_time(&self.stop)
-                    .map_err(|_| tr("Fine: usa il formato m:ss (o i secondi)"))?,
-            )
+            Some(parse_time(&self.stop).map_err(|_| tr("End: use the m:ss format (or seconds)"))?)
         } else {
             None
         };
         if let (Some(start), Some(stop)) = (start, stop) {
             if stop <= start {
-                return Err(tr("Fine deve essere successiva all'inizio").to_string());
+                return Err(tr("The end must come after the start").to_string());
             }
         }
         Ok(())
@@ -383,9 +377,9 @@ impl App {
                 Ok(()) => {
                     self.song_pin_pending.remove(&id);
                     let text = if pin {
-                        tr("Brano pinnato")
+                        tr("Song pinned")
                     } else {
-                        tr("Pin rimosso")
+                        tr("Unpinned")
                     };
                     self.notify(Icon::Pin, text);
                 }
@@ -396,7 +390,7 @@ impl App {
                     } else {
                         self.pinned_songs.insert(id);
                     }
-                    self.error = Some(fill("Pin del brano non riuscito: {0}", &[&error]));
+                    self.error = Some(fill("Song not pinned: {0}", &[&error]));
                 }
             },
             TrackMenuMessage::PinsLoaded(pins) => {
@@ -418,11 +412,9 @@ impl App {
             TrackMenuMessage::SuggestedLess { title, result } => match result {
                 Ok(()) => self.notify(
                     Icon::Check,
-                    fill("Te ne suggeriremo meno come «{0}»", &[&title]),
+                    fill("We’ll suggest fewer songs like “{0}”", &[&title]),
                 ),
-                Err(error) => {
-                    self.error = Some(fill("Suggerisci meno non riuscito: {0}", &[&error]))
-                }
+                Err(error) => self.error = Some(fill("Suggest Less failed: {0}", &[&error])),
             },
             TrackMenuMessage::AddRandomToAccount { playlist, track } => {
                 self.playlist_edit_generation += 1;
@@ -434,7 +426,7 @@ impl App {
                         catalog
                             .add_track_to_apple_playlist_random(&playlist, &track, slot)
                             .await
-                            .map(|()| fill("Aggiunto alla playlist: {0}", &[&track.title]))
+                            .map(|()| fill("Added to the playlist: {0}", &[&track.title]))
                             .map_err(|e| e.to_string())
                     },
                     |result| Message::TrackMenu(TrackMenuMessage::AddedRandom(result)),
@@ -918,16 +910,13 @@ mod tests {
             word_timed: true,
             ..Default::default()
         };
-        let apple = [line(1.5, "Prima riga "), line(7.0, "Seconda rgia")];
-        assert_eq!(lyrics_text(&apple), "Prima riga\nSeconda rgia");
-        let mine = timed_lyrics("Prima riga\n\nSeconda riga\n", &apple).expect("same lines");
+        let apple = [line(1.5, "First line "), line(7.0, "Second lnie")];
+        assert_eq!(lyrics_text(&apple), "First line\nSecond lnie");
+        let mine = timed_lyrics("First line\n\nSecond line\n", &apple).expect("same lines");
         assert_eq!(mine[0], apple[0]);
-        assert_eq!(
-            (mine[1].begin, mine[1].text.as_str()),
-            (7.0, "Seconda riga")
-        );
+        assert_eq!((mine[1].begin, mine[1].text.as_str()), (7.0, "Second line"));
         assert!(!mine[1].word_timed);
-        assert!(timed_lyrics("Una sola", &apple).is_none());
+        assert!(timed_lyrics("Only one", &apple).is_none());
         assert!(timed_lyrics("", &[]).is_none());
     }
 

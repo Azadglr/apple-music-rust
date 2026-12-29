@@ -1936,7 +1936,7 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
                     ctl.sink = Some(sink);
                     ctl.sink_format = Some(wanted);
                     let _ = events.send(Event::Warning(format!(
-                        "accesso esclusivo negato, uso condiviso: {e}"
+                        "exclusive access denied, using shared mode: {e}"
                     )));
                     return;
                 }

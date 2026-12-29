@@ -118,13 +118,13 @@ pub fn load(data_dir: &Path) -> SessionState {
         Ok(text) => match serde_json::from_str::<SessionState>(&text) {
             Ok(state) => state.normalized(),
             Err(error) => {
-                tracing::warn!(path = %path.display(), %error, "stato UI non leggibile; uso i default");
+                tracing::warn!(path = %path.display(), %error, "the UI state can't be read; using the defaults");
                 SessionState::default()
             }
         },
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => SessionState::default(),
         Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "stato UI non disponibile; uso i default");
+            tracing::warn!(path = %path.display(), %error, "UI state unavailable; using the defaults");
             SessionState::default()
         }
     }

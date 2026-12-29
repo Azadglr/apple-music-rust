@@ -1,33 +1,32 @@
-//! Abilitazione della libreria cloud per l'account ("AddComputer").
+//! Turns on the cloud library of the account ("AddComputer").
 //!
-//! Flusso di `CloudLibraryManager::SendCloudAddComputerRequest`, documentato
-//! in `docs/DEVELOPMENT.md`:
+//! Flow of `CloudLibraryManager::SendCloudAddComputerRequest`:
 //!
-//! 1. URL dal bag, chiave `cloud-add-computer`
+//! 1. URL from the bag, key `cloud-add-computer`
 //!    (`https://buy.itunes.apple.com/commerce/music/cloudLibrary/enable`),
-//!    con query param `guid=<machineGUID>`;
-//! 2. body plist di 4 chiavi (`CreateStoreRequestDictionary`):
+//!    with the query parameter `guid=<machineGUID>`;
+//! 2. a plist body with 4 keys (`CreateStoreRequestDictionary`):
 //!    `protocol-version`=1, `min-compatible-version`=1, `itunes-version`,
 //!    `itunes-platform`;
-//! 3. risposta: dizionario con `status` (int, 0 = ok) e il sottodizionario
-//!    `cloud-info` con `cuid` (e `troveid` se già iscritto) assegnati dal
-//!    server — gli ID richiesti dalla successiva richiesta di aggiornamento.
+//! 3. answer: a dictionary with `status` (int, 0 = ok) and the `cloud-info`
+//!    one, with the `cuid` (and the `troveid` if already subscribed) that the
+//!    server assigns and the next update request needs.
 
 use crate::error::CloudSyncError;
 use crate::genius;
 use plist::Value;
 
-/// Dizionario `cloud-info` estratto dalla risposta di enable.
+/// The `cloud-info` dictionary of the answer to enable.
 #[derive(Debug, Clone)]
 pub struct CloudAccountInfo {
-    /// CUID assegnato dal server (chiave `cuid`).
+    /// CUID assigned by the server (key `cuid`).
     pub cuid: String,
-    /// Trove ID dell'iscrizione match, quando già presente (chiave `troveid`).
+    /// Trove ID of the match subscription, if there is one (key `troveid`).
     pub troveid: Option<String>,
 }
 
 impl CloudAccountInfo {
-    /// Estrae i dati dal dizionario `cloud-info` della risposta.
+    /// Reads the data from the `cloud-info` dictionary of the answer.
     pub fn from_response(response: &Value) -> Option<Self> {
         let cloud_info = response
             .as_dictionary()?
@@ -42,7 +41,7 @@ impl CloudAccountInfo {
     }
 }
 
-/// Body comune delle richieste store (`CreateStoreRequestDictionary`).
+/// Body common to the Store requests (`CreateStoreRequestDictionary`).
 pub fn store_request_body() -> Value {
     let mut dict = plist::Dictionary::new();
     dict.insert(
@@ -64,7 +63,7 @@ pub fn store_request_body() -> Value {
     Value::Dictionary(dict)
 }
 
-/// Abilita la libreria cloud e restituisce la risposta completa.
+/// Turns on the cloud library and returns the whole answer.
 pub async fn enable_cloud_library(
     http: &reqwest::Client,
     bag_url: &str,
@@ -76,12 +75,12 @@ pub async fn enable_cloud_library(
     genius::post_plist(http, &url, headers, &body).await
 }
 
-/// Esegue l'azione `Goto` di un dialog di conferma del server.
+/// Runs the `Goto` action of a confirmation dialog of the server.
 ///
-/// I dialog MZFinance (`kind` = `authorization`) portano in
-/// `okButtonAction` un URL con `xToken` monouso: il client lo esegue alla
-/// conferma dell'utente. Come ogni richiesta store MZFinance è un POST con
-/// il dizionario di richiesta; la risposta finale è la plist di AddComputer.
+/// MZFinance dialogs (`kind` = `authorization`) have in `okButtonAction` a URL with a
+/// single-use `xToken`: the client opens it when the user confirms. Like every MZFinance
+/// request it is a POST with the request dictionary; the final answer is the AddComputer
+/// plist.
 pub async fn perform_dialog_goto(
     http: &reqwest::Client,
     url: &str,
@@ -91,7 +90,7 @@ pub async fn perform_dialog_goto(
     genius::post_plist(http, url, headers, &body).await
 }
 
-/// Estrae l'URL `okButtonAction` di un dialog `authorization`, se presente.
+/// The `okButtonAction` URL of an `authorization` dialog, if there is one.
 pub fn dialog_goto_url(response: &Value) -> Option<String> {
     let dialog = response.as_dictionary()?.get("dialog")?.as_dictionary()?;
     if dialog.get("kind")?.as_string()? != "authorization" {

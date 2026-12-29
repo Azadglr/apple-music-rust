@@ -1296,7 +1296,7 @@ async fn equalizer() {
     });
     film.wait(1.0);
     film.glide(vec2(700.0, 420.0), 0.2);
-    let place = film.find(tr("10 bande"));
+    let place = film.find(tr("10 bands"));
     film.scroll(place.min.y - 120.0, 0.8);
     film.roll();
     for goal in [16, 5, 9] {
@@ -1313,7 +1313,7 @@ async fn equalizer() {
         }
         film.wait(0.7);
     }
-    film.click(tr("Professionale"));
+    film.click(tr("Professional"));
     let point = |kind, frequency, gain, q| Point {
         on: true,
         kind,
@@ -1518,7 +1518,7 @@ async fn in_sync() {
     film.glide(to, 0.7);
     film.step(&[Event::SecondaryDown]);
     film.wait(0.9);
-    film.click(tr("Pinna playlist"));
+    film.click(tr("Pin Playlist"));
     film.wait(2.0);
     film.cut();
 }

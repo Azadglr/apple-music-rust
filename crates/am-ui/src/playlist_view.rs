@@ -204,7 +204,7 @@ mod tests {
             id: am_core::Id::new(title),
             title: title.into(),
             artist: artist.into(),
-            album: "Disco".into(),
+            album: "Disc".into(),
             album_id: None,
             artist_id: None,
             artwork: None,
@@ -249,16 +249,16 @@ mod tests {
         let mut tracks = list();
         let sort = PlaylistSort::default();
         view.arrange("p.1", &tracks, sort);
-        tracks[0].title = "Nuovo".into();
+        tracks[0].title = "New".into();
         let (_, shown) = view.arrange("p.1", &tracks, sort);
-        assert_eq!(shown[0].title, "Nuovo");
+        assert_eq!(shown[0].title, "New");
     }
 
     #[test]
     fn search_ignores_case_and_accents() {
         assert_eq!(titles(&matching(&list(), "ERA")), ["Èra"]);
-        assert_eq!(titles(&matching(&list(), "disco bru")), ["alba"]);
-        assert!(matching(&list(), "niente").is_empty());
+        assert_eq!(titles(&matching(&list(), "disc bru")), ["alba"]);
+        assert!(matching(&list(), "nothing").is_empty());
         assert_eq!(matching(&list(), "  ").len(), 3);
     }
 
@@ -270,6 +270,6 @@ mod tests {
                 assert_eq!(PlaylistSort::decode(&sort.encode()), sort);
             }
         }
-        assert_eq!(PlaylistSort::decode("boh"), PlaylistSort::default());
+        assert_eq!(PlaylistSort::decode("unknown"), PlaylistSort::default());
     }
 }

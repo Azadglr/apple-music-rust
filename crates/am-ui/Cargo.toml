@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "am-ui"
 version.workspace = true
 edition.workspace = true
@@ -10,7 +10,6 @@ description = "rust-glass desktop user interface."
 [dependencies]
 am-core.workspace = true
 am-audio.workspace = true
-am-analysis.workspace = true
 am-catalog.workspace = true
 am-config.workspace = true
 am-db.workspace = true
@@ -35,7 +34,6 @@ tokio.workspace = true
 tracing.workspace = true
 # The rasterizer rust-glass draws its icons with, for the sidebar logo.
 zeno = "0.3"
-thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # Shows Apple's own player, the only one allowed to play the videos.

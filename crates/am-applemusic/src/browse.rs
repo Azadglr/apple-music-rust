@@ -1,4 +1,4 @@
-//! The web player's "Browse" page (Esplora): the editorial grouping `music`.
+//! The web player's "Browse" page: the editorial grouping `music`.
 
 use am_core::Artwork;
 use reqwest::Method;
@@ -25,7 +25,7 @@ pub enum BrowseBlock {
     Shelf(HomeSection),
     /// A shelf of videos, drawn with wide cards.
     Videos(HomeSection),
-    /// "Esplora ancora": label and address of a page on Apple's site.
+    /// "Explore More": label and address of a page on Apple's site.
     Links(String, Vec<(String, String)>),
 }
 
@@ -226,21 +226,21 @@ mod tests {
         let body = json!({"data": [{"relationships": {"tabs": {"data": [{"relationships": {
             "children": {"data": [
                 {"attributes": {"editorialElementKind": "316"}, "relationships": {"children": {"data": [
-                    {"attributes": {"designBadge": "NUOVO ALBUM"}, "relationships": {"contents": {"data": [
+                    {"attributes": {"designBadge": "NEW ALBUM"}, "relationships": {"contents": {"data": [
                         {"id": "1", "type": "albums", "attributes": {"name": "A", "editorialArtwork": {
                             "subscriptionHero": {"url": "https://a/{w}x{h}sr.{f}"}}}}
                     ]}}}
                 ]}}},
-                {"attributes": {"editorialElementKind": "327", "name": "Brani"}, "relationships": {
+                {"attributes": {"editorialElementKind": "327", "name": "Songs"}, "relationships": {
                     "contents": {"data": [{"id": "2", "type": "songs", "attributes": {"name": "S"}}]}}},
                 {"attributes": {"editorialElementKind": "385"}, "relationships": {"children": {"data": [
-                    {"attributes": {"designTag": "Ascolta ora"}, "relationships": {"contents": {"data": [
+                    {"attributes": {"designTag": "Listen Now"}, "relationships": {"contents": {"data": [
                         {"id": "ra.1", "type": "stations", "attributes": {"name": "Radio", "isLive": true,
                             "url": "https://music.apple.com/it/station/radio/ra.1"}}
                     ]}}}
                 ]}}},
-                {"attributes": {"editorialElementKind": "391", "name": "Altro", "links": [
-                    {"label": "Si", "url": "https://music.apple.com/concerts"},
+                {"attributes": {"editorialElementKind": "391", "name": "Other", "links": [
+                    {"label": "Yes", "url": "https://music.apple.com/concerts"},
                     {"label": "No", "url": "https://apple.com.example.org/"}
                 ]}}
             ]}
@@ -252,7 +252,7 @@ mod tests {
         let BrowseBlock::Features(cards) = &page[0] else {
             panic!("hero");
         };
-        assert_eq!(cards[0].label, "NUOVO ALBUM");
+        assert_eq!(cards[0].label, "NEW ALBUM");
         assert_eq!(
             cards[0].item.artwork.as_ref().map(|art| art.sized(1)),
             Some("https://a/1060x596sr.jpg".to_string())

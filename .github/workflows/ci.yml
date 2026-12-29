@@ -49,3 +49,10 @@ jobs:
 
       - name: Build release
         run: cargo build --release -p am-app
+
+      - name: Install on Linux
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          bash scripts/install-linux.sh
+          "$HOME/.local/bin/apple-music-rust" --version
+          bash scripts/install-linux.sh --uninstall

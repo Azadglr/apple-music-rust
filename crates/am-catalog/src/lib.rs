@@ -42,7 +42,7 @@ pub enum CatalogError {
     #[error("apple music is not connected")]
     NotConnected,
     /// The server took the edit but does not report these values back.
-    #[error("il server Apple non ha applicato: {0}")]
+    #[error("Apple's server did not apply: {0}")]
     NotSynced(String),
 }
 
@@ -68,7 +68,7 @@ pub struct SearchResults {
 
 const DAAP_STATION_PAGE_SIZE: usize = 10;
 
-/// Caché di una stazione DAAP e cursor assoluto per il prossimo refresh.
+/// Cache of a DAAP station and absolute cursor for the next refresh.
 #[derive(Debug, Clone)]
 struct DaapStationCacheEntry {
     ids: Vec<u32>,
@@ -89,8 +89,8 @@ impl DaapStationCacheEntry {
     }
 }
 
-/// Cursor usato dopo un refresh: lo stesso elenco conserva la posizione
-/// assoluta, una nuova generazione riparte da zero.
+/// Cursor to use after a refresh: the same list keeps the absolute position, a new
+/// generation starts from zero.
 fn daap_station_refresh_cursor(initial: bool, same_ids: bool, requested_offset: u32) -> u32 {
     if !initial && same_ids {
         requested_offset
@@ -104,10 +104,10 @@ fn daap_station_refresh_cursor(initial: bool, same_ids: bool, requested_offset: 
 pub struct Catalog {
     db: Db,
     apple: Arc<RwLock<Option<Arc<AppleClient>>>>,
-    /// Mappa DAAP `miid` → brano, condivisa dalle clone e riempita una sola volta
-    /// per la riproduzione di una stazione.
+    /// DAAP map from `miid` to song, shared by the clones and filled only once to play a
+    /// station.
     daap_library_cache: Arc<Mutex<Option<Vec<am_cloudsync::daap::DaapTrackRef>>>>,
-    /// Elenchi `miid` delle stazioni, paginati localmente senza riscaricarli.
+    /// `miid` lists of the stations, paged locally without downloading them again.
     daap_station_cache: Arc<Mutex<std::collections::HashMap<u32, DaapStationCacheEntry>>>,
 }
 
@@ -185,7 +185,7 @@ impl Catalog {
                 .filter_map(|item| item.track)
                 .find(|found| same_title_and_artist(found, track))
                 .ok_or_else(|| {
-                    CatalogError::NotFound(format!("«{}» non è su Apple Music", track.title))
+                    CatalogError::NotFound(format!("\"{}\" is not on Apple Music", track.title))
                 })?
         } else {
             track.clone()
@@ -207,7 +207,7 @@ impl Catalog {
             for page in [first, second, third] {
                 match page {
                     Ok(page) => tracks.extend(page.tracks),
-                    Err(error) => tracing::warn!(%error, "brani simili: pagina non arrivata"),
+                    Err(error) => tracing::warn!(%error, "similar songs: page not received"),
                 }
             }
             Ok::<_, am_applemusic::AppleError>((station.id, tracks))
@@ -215,7 +215,7 @@ impl Catalog {
         // The station of the song itself, for songs of the catalog.
         let (created, page) = tokio::join!(created, apple.station_page(&own, None));
         let (id, mut tracks) = created.unwrap_or_else(|error| {
-            tracing::warn!(%error, "brani simili: uso la stazione del brano");
+            tracing::warn!(%error, "similar songs: using the station of the song");
             (own, Vec::new())
         });
         match page {
@@ -258,7 +258,7 @@ impl Catalog {
                 })
                 .ok_or_else(|| {
                     CatalogError::NotFound(format!(
-                        "il brano non ha un ID catalogo per creare la stazione: {}",
+                        "the song has no catalogue ID to make the station: {}",
                         track.id
                     ))
                 })?
@@ -273,13 +273,13 @@ impl Catalog {
         Ok(apple.station_details(&station_id).await?)
     }
 
-    /// Pagina di una stazione Genius letta direttamente dal DAAP.
+    /// A page of a Genius station read straight from DAAP.
     ///
-    /// `cloud_id` è il `miid` della playlist; `offset` è un cursor numerico,
-    /// non un URL MusicKit. I brani mantengono il `ulid` `i.*`, supportato dal
-    /// resolver webPlayback già usato per la libreria. Se il server restituisce
-    /// lo stesso elenco, il cursor ruota sulla cache invece di terminare la
-    /// stazione; un elenco nuovo riparte dalla nuova generazione.
+    /// `cloud_id` is the `miid` of the playlist; `offset` is a numeric cursor, not a
+    /// MusicKit URL. Songs keep their `i.*` `ulid`, which the webPlayback resolver of
+    /// the library supports. If the server returns the same list, the cursor goes around
+    /// the cache instead of ending the station; a new list starts from the new
+    /// generation.
     pub async fn apple_daap_station_page(
         &self,
         data_dir: &std::path::Path,
@@ -297,9 +297,8 @@ impl Catalog {
             (_, cached) => {
                 let fresh = client.station_item_cloud_ids(cloud_id).await?;
                 if fresh.is_empty() {
-                    // Un refresh vuoto non deve cancellare l'ultimo elenco
-                    // utilizzabile: la stazione non si ferma per un errore
-                    // transitorio del server.
+                    // An empty refresh must not clear the last usable list: the station
+                    // doesn't stop for a passing error of the server.
                     match cached {
                         Some(entry) if !entry.ids.is_empty() => {
                             let ids = entry.ids;
@@ -314,9 +313,9 @@ impl Catalog {
                     let same = cached
                         .as_ref()
                         .is_some_and(|entry| entry.ids.as_slice() == fresh.as_slice());
-                    // Il cursore è assoluto: il modulo viene applicato solo
-                    // dentro la pagina. Azzerarlo qui blocca le stazioni con
-                    // un solo brano al primo refresh.
+                    // The cursor is absolute: the modulo applies only inside the page.
+                    // Clearing it here would block stations with a single song at the
+                    // first refresh.
                     let cursor = daap_station_refresh_cursor(initial, same, requested_offset);
                     let refreshed = DaapStationCacheEntry::new(fresh.clone(), cursor);
                     self.daap_station_cache.lock().insert(cloud_id, refreshed);
@@ -337,7 +336,7 @@ impl Catalog {
             tracing::warn!(
                 station = cloud_id,
                 missing = expected - page.tracks.len(),
-                "alcuni item DAAP non hanno un brano nella libreria"
+                "some DAAP items have no song in the library"
             );
         }
         Ok(page)
@@ -779,7 +778,7 @@ impl Catalog {
     ) -> Result<(), CatalogError> {
         if local_row(&track.id.0).is_some() {
             return Err(CatalogError::NotFound(format!(
-                "{} — {}: il brano è solo su questo computer e non può ancora entrare in una playlist Apple: caricalo prima nella libreria cloud, poi aggiungilo dai Brani libreria",
+                "{} — {}: the song is only on this computer and can't be in an Apple playlist yet: upload it to the cloud library first, then add it from the library songs",
                 track.artist, track.title
             )));
         }
@@ -795,7 +794,7 @@ impl Catalog {
     ) -> Result<(), CatalogError> {
         if local_row(&track.id.0).is_some() {
             return Err(CatalogError::NotFound(format!(
-                "{} — {}: il brano è solo su questo computer e non può ancora entrare in una playlist Apple: caricalo prima nella libreria cloud, poi aggiungilo dai Brani libreria",
+                "{} — {}: the song is only on this computer and can't be in an Apple playlist yet: upload it to the cloud library first, then add it from the library songs",
                 track.artist, track.title
             )));
         }
@@ -859,10 +858,10 @@ impl Catalog {
             .map(|(track, _, _)| track))
     }
 
-    /// Rimuove un brano custom dalla libreria locale e, se presente, dal gemello
-    /// nella libreria cloud. Il file audio locale non viene cancellato.
-    /// La DELETE cloud viene fatta prima: se fallisce, la riga locale resta
-    /// e il prossimo sync non la fa sembrare eliminata.
+    /// Removes a song of the user from the local library and, if it is there, its twin
+    /// from the cloud library. The local audio file isn't deleted. The cloud DELETE goes
+    /// first: if it fails, the local row stays and the next sync doesn't make it look
+    /// deleted.
     pub async fn remove_track_from_library(&self, track: &Track) -> Result<(), CatalogError> {
         let row = local_row(&track.id.0);
         let mut cloud_id = track.id.0.starts_with("i.").then(|| track.id.0.clone());
@@ -902,7 +901,7 @@ impl Catalog {
         data_dir: &std::path::Path,
     ) -> Result<Track, CatalogError> {
         let row_id = local_row(&track.id.0)
-            .ok_or_else(|| CatalogError::NotFound("il brano non è un brano locale".into()))?;
+            .ok_or_else(|| CatalogError::NotFound("the song is not a local one".into()))?;
         let row = self
             .db
             .list_local_tracks()
@@ -910,10 +909,10 @@ impl Catalog {
             .into_iter()
             .find(|r| r.id == row_id)
             .ok_or_else(|| CatalogError::NotFound(format!("local:{row_id}")))?;
-        // Già in libreria (upload precedenti): niente nuovo upload, si
-        // aggiunge direttamente il gemello, come per un brano normale.
+        // Already in the library from earlier uploads: don't upload again, add the twin
+        // directly, as for a normal song.
         if let Some(twin) = self.find_cloud_twin(track).await? {
-            tracing::info!(title = %row.title, "brano già in libreria cloud: niente nuovo upload");
+            tracing::info!(title = %row.title, "song already in the cloud library: no new upload");
             return Ok(twin);
         }
         let artwork = self
@@ -939,15 +938,15 @@ impl Catalog {
             .map_err(|e| CatalogError::NotFound(format!("upload: {e}")))?;
         if outcome.status != 0 {
             return Err(CatalogError::NotFound(format!(
-                "upload rifiutato dal server (status {}): {}",
+                "upload refused by the server (status {}): {}",
                 outcome.status, outcome.message
             )));
         }
         if let Some(cloud_id) = outcome.cloud_id.as_deref() {
-            tracing::info!(%cloud_id, "upload custom completato; attendo il gemello REST");
+            tracing::info!(%cloud_id, "upload finished; waiting for the REST twin");
         }
-        // Apple impiega qualche secondo a rendere il brano visibile nella
-        // libreria: cerca il gemello in tutte le pagine della lista.
+        // Apple takes a few seconds to show the song in the library: look for the twin
+        // in every page of the list.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
         while std::time::Instant::now() < deadline {
             match self.find_cloud_twin(track).await {
@@ -1097,7 +1096,7 @@ impl Catalog {
                     .find(|track| track.id.0 == entity_id)
                     .ok_or_else(|| {
                         CatalogError::NotFound(format!(
-                            "brano locale {entity_id} non trovato nella libreria"
+                            "local song {entity_id} not found in the library"
                         ))
                     })?;
                 let twin = self.find_cloud_twin_resource(track).await?;
@@ -1108,14 +1107,14 @@ impl Catalog {
                             upload_directory.filter(|_| upload_id == Some(entity_id.as_str()))
                         else {
                             return Err(CatalogError::NotFound(format!(
-                                "{} — {} non è ancora nella libreria cloud: caricalo prima di sincronizzare la playlist",
+                                "{} — {} is not in the cloud library yet: upload it before syncing the playlist",
                                 track.artist, track.title
                             )));
                         };
                         self.upload_track_to_cloud(track, directory).await?;
                         self.find_cloud_twin_resource(track).await?.ok_or_else(|| {
                             CatalogError::NotFound(format!(
-                                "{} — {} è stato caricato, ma Apple non lo elenca ancora nella libreria",
+                                "{} — {} was uploaded, but Apple does not list it in the library yet",
                                 track.artist, track.title
                             ))
                         })?
@@ -1177,11 +1176,11 @@ impl Catalog {
         Ok(true)
     }
 
-    /// Crea una stazione Genius persistita con `AddPlaylists` DAAP.
+    /// Creates a Genius station kept on the server, with DAAP `AddPlaylists`.
     ///
-    /// Il seed deve essere un brano della libreria: per un ID catalogo viene
-    /// prima risolto il corrispondente `i.*` con le API di lettura esistenti.
-    /// La chiamata modifica l'account ed è eseguita solo dal comando UI esplicito.
+    /// The seed must be a library song: for a catalogue ID the matching `i.*` is found
+    /// first, with the existing read APIs. The call changes the account and runs only on
+    /// an explicit command of the user.
     pub async fn create_apple_station_native(
         &self,
         data_dir: &std::path::Path,
@@ -1191,10 +1190,7 @@ impl Catalog {
         let library_id = library_song_id(&apple, track.id.as_str())
             .await
             .ok_or_else(|| {
-                CatalogError::NotFound(format!(
-                    "brano non presente nella libreria Apple: {}",
-                    track.id
-                ))
+                CatalogError::NotFound(format!("song not in the Apple library: {}", track.id))
             })?;
         let client = am_cloudsync::daap::DaapClient::connect(data_dir).await?;
         let before = client.snapshot().await?;
@@ -1203,14 +1199,12 @@ impl Catalog {
             .iter()
             .find(|candidate| candidate.id == library_id)
             .ok_or_else(|| {
-                CatalogError::NotFound(format!(
-                    "seed DAAP non trovato nella libreria: {library_id}"
-                ))
+                CatalogError::NotFound(format!("DAAP seed not found in the library: {library_id}"))
             })?;
         let name = if track.title.trim().is_empty() {
-            "Stazione".to_string()
+            "Station".to_string()
         } else {
-            format!("Stazione di {}", track.title)
+            format!("Station of {}", track.title)
         };
         let mut edit = am_cloudsync::daap::AddGeniusPlaylistEdit::new(
             name.clone(),
@@ -1239,13 +1233,13 @@ impl Catalog {
             .cloned()
             .ok_or_else(|| {
                 CatalogError::NotFound(
-                    "la stazione DAAP non è visibile dopo AddPlaylists".to_string(),
+                    "the DAAP station is not visible after AddPlaylists".to_string(),
                 )
             })
     }
 
-    /// Tag del brano sul server Apple, gli stessi che leggono gli altri
-    /// dispositivi. `None` se il brano non è nella libreria dell'account.
+    /// Tags of the song on Apple's server, the same ones the other devices read. `None`
+    /// if the song isn't in the library of the account.
     pub async fn cloud_track_tags(
         &self,
         data_dir: &std::path::Path,
@@ -1255,7 +1249,7 @@ impl Catalog {
         let client = am_cloudsync::daap::DaapClient::connect(data_dir).await?;
         let mut found = client.track_tags(track_id).await?;
         if found.is_none() {
-            // Un'altra edizione dello stesso brano ha un ID di catalogo diverso.
+            // Another edition of the same song has a different catalogue ID.
             let library_id = library_song_id(&apple, track_id).await;
             if let Some(library_id) = library_id.filter(|id| id != track_id) {
                 found = client.track_tags(&library_id).await?;
@@ -1269,8 +1263,8 @@ impl Catalog {
         Ok(found)
     }
 
-    /// Scrive sul server Apple i tag di `edit` e li rilegge: riesce solo se
-    /// il server riporta davvero ogni valore inviato.
+    /// Writes the tags of `edit` to Apple's server and reads them back: it succeeds only
+    /// if the server really reports every value sent.
     pub async fn write_cloud_track_tags(
         &self,
         data_dir: &std::path::Path,
@@ -1286,10 +1280,10 @@ impl Catalog {
             tracks: vec![edit.clone()],
         };
         client.write_change_tracks_edit(1, &request).await?;
-        // Le stazioni leggono titolo e artista da questa copia.
+        // Stations read title and artist from this copy.
         *self.daap_library_cache.lock() = None;
 
-        // Il server può pubblicare la nuova revisione con un piccolo ritardo.
+        // The server can publish the new revision a little later.
         let mut missing = Vec::new();
         for wait in [0, 2, 4] {
             tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
@@ -1297,7 +1291,7 @@ impl Catalog {
                 .track_tags_by_cloud_id(edit.cloud_id)
                 .await?
                 .ok_or_else(|| {
-                    CatalogError::NotFound("il brano non è più nella libreria Apple".to_string())
+                    CatalogError::NotFound("the song is no longer in the Apple library".to_string())
                 })?;
             missing = tags.missing_from(&edit);
             if missing.is_empty() {
@@ -1307,8 +1301,8 @@ impl Catalog {
         Err(CatalogError::NotSynced(missing.join(", ")))
     }
 
-    /// Carica testo e copertina personalizzati di un brano (`miid`) e
-    /// controlla che il server li abbia registrati.
+    /// Uploads the custom lyrics and cover of a song (`miid`) and checks that the server
+    /// has stored them.
     pub async fn upload_cloud_track_assets(
         &self,
         data_dir: &std::path::Path,
@@ -1331,10 +1325,10 @@ impl Catalog {
             .unwrap_or_default();
         let mut missing = Vec::new();
         if lyrics.is_some_and(|token| !token.eq_ignore_ascii_case(&tags.lyrics_token)) {
-            missing.push("testo");
+            missing.push("lyrics");
         }
         if artwork.is_some_and(|token| !token.eq_ignore_ascii_case(&tags.artwork_token)) {
-            missing.push("copertina");
+            missing.push("cover");
         }
         if missing.is_empty() {
             Ok(())
@@ -1343,9 +1337,9 @@ impl Catalog {
         }
     }
 
-    /// Carica la copertina di una playlist dell'account (`p.…`), che compare su
-    /// tutti i dispositivi. Una playlist appena creata arriva nella libreria
-    /// cloud dopo qualche secondo: la si aspetta.
+    /// Uploads the cover of a playlist of the account (`p.…`), which shows on every
+    /// device. A playlist just created reaches the cloud library after a few seconds:
+    /// wait for it.
     pub async fn upload_playlist_cover(
         &self,
         data_dir: &std::path::Path,
@@ -1365,11 +1359,11 @@ impl Catalog {
             }
         };
         track_assets::upload_playlist_artwork(data_dir, cloud_id, image).await?;
-        tracing::info!(playlist, cloud_id, "copertina della playlist caricata");
+        tracing::info!(playlist, cloud_id, "playlist cover uploaded");
         Ok(())
     }
 
-    /// Toglie il testo personalizzato: torna quello di Apple Music.
+    /// Removes the custom lyrics: those of Apple Music come back.
     pub async fn remove_cloud_track_lyrics(
         &self,
         data_dir: &std::path::Path,
@@ -1382,11 +1376,11 @@ impl Catalog {
         Ok(())
     }
 
-    /// Scarica la copertina originale di un brano dal catalogo Apple Music.
+    /// Downloads the original cover of a song from the Apple Music catalogue.
     pub async fn catalog_artwork(&self, catalog_id: u64) -> Result<Vec<u8>, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         let song = apple.song(&catalog_id.to_string()).await?;
-        let missing = || CatalogError::NotFound("copertina del catalogo".to_string());
+        let missing = || CatalogError::NotFound("catalogue cover".to_string());
         let artwork = song.attributes.artwork.ok_or_else(missing)?;
         let size = artwork.width.unwrap_or(1200).clamp(600, 3000);
         let url = artwork
@@ -1396,8 +1390,8 @@ impl Catalog {
         Ok(track_assets::fetch(&url).await?)
     }
 
-    /// Stazioni Genius lette dal client DAAP nativo. La lista è in sola
-    /// lettura e non crea né modifica nulla sul server.
+    /// Genius stations read by the native DAAP client. The list is read only and changes
+    /// nothing on the server.
     pub async fn apple_stations_native(
         &self,
         data_dir: &std::path::Path,
@@ -1407,18 +1401,19 @@ impl Catalog {
         Ok(snapshot.stations().cloned().collect())
     }
 
-    /// Elimina una stazione Genius dal client DAAP nativo, usando il suo ID
-    /// cloud reale. La playlist deve essere presente nel snapshot e avere
-    /// `aePK = 3`; una playlist ordinaria non viene eliminata per errore.
+    /// Deletes a Genius station with the native DAAP client, by its real cloud ID. The
+    /// playlist must be in the snapshot with `aePK = 3`, so that an ordinary playlist
+    /// isn't deleted by mistake.
     pub async fn delete_apple_station_native(
         &self,
         data_dir: &std::path::Path,
         playlist: &str,
     ) -> Result<(), CatalogError> {
         let (client, snapshot) = native_snapshot(data_dir).await?;
-        let station = snapshot.station(playlist).cloned().ok_or_else(|| {
-            CatalogError::NotFound(format!("stazione DAAP non trovata: {playlist}"))
-        })?;
+        let station = snapshot
+            .station(playlist)
+            .cloned()
+            .ok_or_else(|| CatalogError::NotFound(format!("DAAP station not found: {playlist}")))?;
         let mut edit = am_cloudsync::daap::DeletePlaylistsEdit::new(station.cloud_id);
         edit.revision = snapshot.revision;
         client.write_delete_playlists_edit(1, &edit).await?;
@@ -1489,9 +1484,9 @@ impl Catalog {
         Ok(native_pin_list(&updated))
     }
 
-    /// Removes a native DAAP pin. L'edit viene inviato anche se lo snapshot
-    /// non contiene il pin: il server è idempotente e copre anche i pin REST
-    /// non ancora sincronizzati in DAAP.
+    /// Removes a native DAAP pin. The edit is sent even if the snapshot doesn't have the
+    /// pin: the server doesn't mind, and this also covers REST pins not yet synced to
+    /// DAAP.
     pub async fn unpin_apple_playlist_native(
         &self,
         data_dir: &std::path::Path,
@@ -1517,11 +1512,11 @@ impl Catalog {
         let playlist = native_playlist(&snapshot, playlist)?;
         if snapshot.pin_for(&playlist).is_none() {
             return Err(CatalogError::NotFound(
-                "la playlist non è pinnata nel client nativo".to_string(),
+                "the playlist is not pinned in the native client".to_string(),
             ));
         }
-        // Ogni move nativo genera un nuovo location UUID; riusare quello
-        // dello snapshot farebbe ignorare l'operazione dal server.
+        // Every native move makes a new location UUID: with the one of the snapshot the
+        // server would ignore the operation.
         let edit = if after == "top" {
             am_cloudsync::daap::PinEdit::move_to_top_fresh(playlist)
         } else {
@@ -1708,7 +1703,7 @@ impl Catalog {
                 return Ok(lines);
             }
             // The word-by-word document was unreadable: use the line-by-line one.
-            tracing::warn!(song_id, "TTML dei testi senza righe; uso i testi a righe");
+            tracing::warn!(song_id, "lyrics TTML without lines; using the plain lines");
             body = apple.line_lyrics(song_id).await?;
         }
         if let Some(ttml) = body.ttml.take() {
@@ -1835,7 +1830,7 @@ fn native_playlist(
     snapshot
         .playlist(id)
         .cloned()
-        .ok_or_else(|| CatalogError::NotFound(format!("playlist DAAP non trovata: {id}")))
+        .ok_or_else(|| CatalogError::NotFound(format!("DAAP playlist not found: {id}")))
 }
 
 fn native_pin_list(snapshot: &am_cloudsync::daap::DaapSnapshot) -> Vec<(String, Option<String>)> {
@@ -2191,7 +2186,7 @@ mod tests {
                 "id": "ra.6835545002",
                 "type": "stations",
                 "attributes": {
-                    "name": "Stazione Purosangue",
+                    "name": "Purosangue Station",
                     "kind": "songSeeded",
                     "playParams": {"stationHash": "station-hash"}
                 }
@@ -2228,7 +2223,7 @@ mod tests {
         .expect("station timeout")
         .expect("station details");
         assert_eq!(details.id, "ra.6835545002");
-        assert_eq!(details.name, "Stazione Purosangue");
+        assert_eq!(details.name, "Purosangue Station");
         let request = server.await.expect("server task");
         assert!(request.starts_with("GET /v1/catalog/us/stations/ra.6835545002?"));
         assert!(!request.contains("/continuous"));
@@ -2247,12 +2242,12 @@ mod tests {
             &seed,
             vec![
                 song("2", "Billie Jean (Instrumental)", "Michael Jackson", "Pop"),
-                song("3", "Billie Jean - Live", "Altri", "Pop"),
+                song("3", "Billie Jean - Live", "Others", "Pop"),
                 song("4", "BILLIE JEAN [2012 Remaster]", "Michael Jackson", "Pop"),
                 song("5", "HUMBLE.", "Kendrick Lamar", "Hip-Hop/Rap"),
-                song("6", "Thriller (Karaoke Version)", "Altri", "Pop"),
+                song("6", "Thriller (Karaoke Version)", "Others", "Pop"),
                 song("7", "Purple Rain", "Prince & The Revolution", "Pop"),
-                song("8", "Purple Rain (Live)", "Altri", "Pop"),
+                song("8", "Purple Rain (Live)", "Others", "Pop"),
                 song("9", "Kiss", "Prince", "Pop"),
                 song("10", "1999", "Prince", "Pop"),
             ],
@@ -2801,7 +2796,7 @@ Connection: close
         let second = daap_station_page_from_ids(&entry.ids, &library, 1);
         assert_eq!(second.next.as_deref(), Some("2"));
 
-        // Il branch di refresh usato dal metodo pubblico conserva il cursore.
+        // The refresh branch used by the public method keeps the cursor.
         let cursor = daap_station_refresh_cursor(false, true, 10);
         assert_eq!(cursor, 10);
         assert_eq!(daap_station_refresh_cursor(false, false, 10), 0);

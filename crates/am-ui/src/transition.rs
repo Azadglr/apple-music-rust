@@ -162,7 +162,7 @@ impl Opener {
             return Ok(Box::new(opened.map_err(|e| e.to_string())?));
         }
         let apple = self.apple.as_ref();
-        let apple = apple.ok_or(tr("Apple Music non è connesso"))?;
+        let apple = apple.ok_or(tr("Apple Music is not connected"))?;
         let opened = am_applemusic::AppleTrackSource::open(
             apple,
             id,

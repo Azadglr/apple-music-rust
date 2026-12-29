@@ -123,7 +123,7 @@ impl KeySource for WebKeys {
         let reply = post(&self.http, &self.credentials, &self.license_url, &request).await?;
         let license = reply["license"].as_str().ok_or_else(|| {
             AppleError::KeySource(format!(
-                "licenza rifiutata: status={} errorCode={}",
+                "license refused: status={} errorCode={}",
                 reply["status"], reply["errorCode"]
             ))
         })?;
@@ -274,8 +274,8 @@ mod tests {
 
     #[test]
     fn a_removed_song_reports_apples_message() {
-        let body = json!({"failureType": "3077", "customerMessage": "non disponibile"});
+        let body = json!({"failureType": "3077", "customerMessage": "unavailable"});
         let error = parse_one(&body).err().expect("error");
-        assert!(error.to_string().contains("non disponibile"));
+        assert!(error.to_string().contains("unavailable"));
     }
 }

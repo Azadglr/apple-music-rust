@@ -342,7 +342,7 @@ impl App {
             }
             SoundMsg::Import => {
                 let read = async {
-                    let title = tr("Scegli il profilo dell'equalizzatore");
+                    let title = tr("Choose the equalizer profile");
                     let path = crate::local_editor::open(title, &["txt", "cfg"]).await?;
                     // A profile is a few lines.
                     let small = std::fs::metadata(&path).is_ok_and(|file| file.len() < 1 << 20);
@@ -364,15 +364,15 @@ impl App {
             SoundMsg::Profile(None) => return Task::none(),
             SoundMsg::Profile(Some(text)) => {
                 let Some(profile) = Profile::read(&text) else {
-                    let text = tr("Non è un profilo di Equalizer APO o AutoEq");
+                    let text = tr("This is not an Equalizer APO or AutoEq profile");
                     self.notify(rust_glass::icon::Icon::Warning, text);
                     return Task::none();
                 };
                 let count = profile.points.len();
                 let text = match profile.skipped {
-                    0 => fill("Profilo caricato: {0} filtri", &[&count]),
+                    0 => fill("Profile loaded: {0} filters", &[&count]),
                     skipped => fill(
-                        "Profilo caricato: {0} filtri. Righe non riconosciute: {1}",
+                        "Profile loaded: {0} filters. Lines not recognized: {1}",
                         &[&count, &skipped],
                     ),
                 };
@@ -436,13 +436,9 @@ impl App {
                     Sleep::EndOfSong => Timer::EndOfSong,
                 });
                 let text = match sleep {
-                    Some(Sleep::After(minutes)) => {
-                        fill("La musica si ferma tra {0} minuti", &[&minutes])
-                    }
-                    Some(Sleep::EndOfSong) => {
-                        tr("La musica si ferma alla fine di questa canzone").into()
-                    }
-                    None => tr("Timer spento").into(),
+                    Some(Sleep::After(minutes)) => fill("Music stops in {0} minutes", &[&minutes]),
+                    Some(Sleep::EndOfSong) => tr("Music stops at the end of this song").into(),
+                    None => tr("Timer off").into(),
                 };
                 self.notify(rust_glass::icon::Icon::Clock, text);
                 return Task::none();
@@ -633,7 +629,7 @@ mod tests {
         assert_eq!(app.effect_for(Some(&song("b"))), slowed);
 
         let mine = SavedEffect {
-            name: "  Notte ".into(),
+            name: "  Night ".into(),
             effect: slowed,
         };
         let _ = app.update_sound(SoundMsg::SaveEffect(mine));
@@ -642,7 +638,7 @@ mod tests {
         let read: am_config::AudioConfig = serde_json::from_str(&written).expect("config");
         assert_eq!(
             (read.effects[0].name.as_str(), read.effect),
-            ("Notte", slowed)
+            ("Night", slowed)
         );
         let _ = app.update_sound(SoundMsg::ForgetEffect(0));
         assert!(app.config().audio.effects.is_empty());

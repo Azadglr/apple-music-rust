@@ -161,11 +161,11 @@ impl Client {
         _c: Option<&str>,
     ) -> Result<Proof, AuthError> {
         if protocol != "s2k" && protocol != "s2k_fo" {
-            return Err(AuthError::Unexpected(200, "protocollo SRP".into()));
+            return Err(AuthError::Unexpected(200, "SRP protocol".into()));
         }
         let server = BigUint::from_bytes_be(server_public);
         if &server % &self.n == BigUint::from(0u32) {
-            return Err(AuthError::Unexpected(200, "B nullo".into()));
+            return Err(AuthError::Unexpected(200, "B is zero".into()));
         }
         let encoded_client = minimal(&self.a_public);
         let encoded_server = minimal(&server);
@@ -175,7 +175,7 @@ impl Client {
 
         let scrambling = BigUint::from_bytes_be(&hash(&[&encoded_client, &encoded_server]));
         if scrambling.bits() == 0 {
-            return Err(AuthError::Unexpected(200, "u nullo".into()));
+            return Err(AuthError::Unexpected(200, "u is zero".into()));
         }
         let multiplier = BigUint::from_bytes_be(&hash(&[&encoded_modulus, &padded_generator]));
 

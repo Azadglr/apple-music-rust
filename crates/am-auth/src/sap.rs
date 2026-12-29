@@ -815,34 +815,6 @@ pub fn decode_reply(reply: &[u8], entropy: &[u8; 104]) -> Result<([u8; 16], [u8;
     Ok((mac, fields.small[2]))
 }
 
-/// Decoded key material, for byte-level comparisons.
-pub fn debug_material(reply: &[u8], entropy: &[u8; 104]) -> Result<Vec<u8>, AuthError> {
-    let loader: [u8; 16] = entropy[56..72].try_into().unwrap();
-    let parameters = Material {
-        key: loader,
-        iv: reply[1..17].try_into().unwrap(),
-        input_mask: t::DECODER_CONSTANTS[0..16].try_into().unwrap(),
-        output_mask: t::DECODER_CONSTANTS[16..32].try_into().unwrap(),
-    };
-    decode_material(&reply[21..21 + MATERIAL_LEN], &parameters)
-}
-
-/// First staged bytes, for key-stream comparisons.
-pub fn debug_staged(reply: &[u8]) -> Vec<u8> {
-    let mask = t::KEY_MATERIAL_MASK;
-    let mut stream = KeyStream::new();
-    let mut out = Vec::new();
-    for index in 0..16 {
-        out.push(stream.step(reply[21 + index] ^ mask[index % mask.len()]));
-    }
-    out
-}
-
-/// Single block decryption, for comparisons.
-pub fn debug_decrypt(key: &[u8], block: &[u8]) -> [u8; 16] {
-    block_decrypt(key, block)
-}
-
 /// Runs the setup exchange against the given certificate and setup endpoints.
 pub async fn open(
     http: &reqwest::Client,
@@ -862,7 +834,7 @@ pub enum Platform {
 impl Platform {
     fn device_type(self) -> u32 {
         match self {
-            // Il blob SAP del client Windows reale (catture) ha device_type=2.
+            // The SAP blob of the real Windows client has device_type=2.
             Platform::Windows => 2,
             Platform::Android => 66,
         }

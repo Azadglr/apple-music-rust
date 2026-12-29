@@ -7,7 +7,7 @@ pub(crate) fn load() -> Option<WindowIcon> {
     let decoded = match image::load_from_memory(APP_ICON) {
         Ok(decoded) => decoded,
         Err(error) => {
-            tracing::warn!(%error, "immagine icona app non leggibile");
+            tracing::warn!(%error, "the app icon can't be read");
             return None;
         }
     };
@@ -26,7 +26,7 @@ mod tests {
 
     #[test]
     fn embedded_icon_has_rgba_pixels() {
-        let icon = load().expect("icona incorporata");
+        let icon = load().expect("embedded icon");
         assert_eq!((icon.width, icon.height), (256, 256));
         assert_eq!(icon.rgba.len(), 256 * 256 * 4);
     }

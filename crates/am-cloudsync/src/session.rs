@@ -1,11 +1,11 @@
-//! Rinnovo della sessione store Windows (`windows_store_login`).
+//! Renewal of the Windows Store session (`windows_store_login`).
 //!
-//! Il canale MZFinance di `buy.itunes.apple.com`, e quindi DAAP, accetta solo
-//! sessioni store di canale Windows **con i loro cookie**. Il fast endpoint di
-//! `auth.itunes.apple.com` ne conia una da una credenziale monouso: il PET della
-//! sign-in GrandSlam oppure il `passwordToken` dell'ultima sessione Windows.
-//! Ogni credenziale si consuma, perciò si rinnova solo quando serve, uno alla
-//! volta, e una credenziale rifiutata non viene più ripresentata.
+//! The MZFinance channel of `buy.itunes.apple.com`, and so DAAP, only accepts Store
+//! sessions of the Windows channel **with their cookies**. The fast endpoint of
+//! `auth.itunes.apple.com` makes one from a single-use credential: the PET of the
+//! GrandSlam sign-in or the `passwordToken` of the last Windows session. Every
+//! credential is used up, so sessions are renewed only when needed, one at a time, and a
+//! refused credential is never sent again.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -16,25 +16,25 @@ use am_auth::adi::State;
 use am_auth::store::StoreSession;
 use am_auth::AuthError;
 
-/// Com'è andato l'ultimo rinnovo. Il lucchetto fa anche in modo che due rinnovi
-/// non consumino la stessa credenziale.
+/// How the last renewal went. The lock also keeps two renewals from using up the same
+/// credential.
 static LAST: tokio::sync::Mutex<Last> = tokio::sync::Mutex::const_new(Last {
     refused: None,
     busy: None,
 });
 
 struct Last {
-    /// Impronta delle ultime credenziali rifiutate.
+    /// Digest of the last refused credentials.
     refused: Option<u64>,
-    /// Quando Apple ha risposto di essere sovraccarica.
+    /// When Apple answered that it was overloaded.
     busy: Option<std::time::Instant>,
 }
 
-/// Per quanto non si insiste con un server sovraccarico: più parti dell'app
-/// chiedono la stessa sessione insieme, e ogni richiesta peggiora le cose.
+/// How long an overloaded server is left alone: several parts of the app ask for the
+/// same session together, and every request makes things worse.
 const REST: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// true se la sessione porta i cookie che il canale MZFinance richiede.
+/// true if the session has the cookies that the MZFinance channel wants.
 pub fn is_usable(session: &StoreSession) -> bool {
     session
         .cookie
@@ -42,12 +42,12 @@ pub fn is_usable(session: &StoreSession) -> bool {
         .is_some_and(|cookie| !cookie.is_empty())
 }
 
-/// Le credenziali da provare, dalla più promettente, senza ripetizioni.
+/// The credentials to try, the most promising first, without repeats.
 fn credentials(windows: Option<&StoreSession>, store: Option<&StoreSession>) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     let candidates = [
-        // Il token Windows è a sua volta un equivalente-password e riminta una
-        // sessione completa: così il ciclo si regge da solo.
+        // The Windows token is as good as a password and makes a whole new session: this
+        // way the cycle sustains itself.
         windows.map(|session| session.password_token.as_str()),
         windows.and_then(|session| session.pet.as_deref()),
         store.and_then(|session| session.pet.as_deref()),
@@ -66,11 +66,11 @@ fn fingerprint(credentials: &[String]) -> u64 {
     hasher.finish()
 }
 
-/// Conia una sessione store Windows da una delle credenziali salvate.
+/// Makes a Windows Store session from one of the saved credentials.
 ///
-/// `device` è lo stato ADI del canale windows/auth (`auth_device.json`),
-/// `store_device` quello dello store (`store_device.json`); il GUID usato per
-/// il login è quello del dispositivo windows, come nel client reale.
+/// `device` is the ADI state of the windows/auth channel (`auth_device.json`),
+/// `store_device` the one of the store (`store_device.json`); the login uses the GUID of
+/// the windows device, as the real client does.
 pub async fn refresh_store_session(
     windows: Option<&StoreSession>,
     store: Option<&StoreSession>,
@@ -79,11 +79,11 @@ pub async fn refresh_store_session(
 ) -> Result<StoreSession, CloudSyncError> {
     let current = windows
         .or(store)
-        .ok_or_else(|| CloudSyncError::SignIn("nessun accesso salvato".into()))?;
+        .ok_or_else(|| CloudSyncError::SignIn("no saved sign-in".into()))?;
     let apple_id = windows
         .and_then(|session| session.apple_id.as_deref())
         .or_else(|| store.and_then(|session| session.apple_id.as_deref()))
-        .ok_or_else(|| CloudSyncError::SignIn("Apple ID non salvato".into()))?;
+        .ok_or_else(|| CloudSyncError::SignIn("Apple ID not saved".into()))?;
     let pet = windows
         .and_then(|session| session.pet.clone())
         .or_else(|| store.and_then(|session| session.pet.clone()));
@@ -92,10 +92,10 @@ pub async fn refresh_store_session(
         .clone()
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| current.guid.clone());
-    let mut refusal = "nessuna credenziale salvata".to_string();
+    let mut refusal = "no saved credentials".to_string();
     for (index, credential) in credentials(windows, store).iter().enumerate() {
-        // Il jar deve essere quello del client: è lì che finiscono i cookie
-        // della risposta, senza i quali la sessione non serve.
+        // The jar must be the one of the client: the cookies of the answer end up there,
+        // and the session is useless without them.
         let (http, jar) = crate::http_client_with_jar()?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -117,40 +117,40 @@ pub async fn refresh_store_session(
             Ok(mut session) => {
                 tracing::info!(
                     cookie = is_usable(&session),
-                    "sessione store Windows rinnovata"
+                    "Windows Store session renewed"
                 );
-                // Il login memorizza come PET la credenziale appena consumata.
+                // The login stores the credential just used up as the PET.
                 session.pet = pet;
                 return Ok(session);
             }
             Err(AuthError::Unexpected(200, reason))
-                if reason.starts_with("store fast senza passwordToken") =>
+                if reason.starts_with("fast Store sign-in without passwordToken") =>
             {
-                tracing::info!(attempt = index + 1, %reason, "credenziale store rifiutata");
+                tracing::info!(attempt = index + 1, %reason, "Store credential refused");
                 refusal = reason;
             }
-            // Rete o server in difficoltà: la credenziale può essere ancora buona.
+            // Trouble with the network or the server: the credential may still be good.
             Err(error) => return Err(error.into()),
         }
     }
     Err(CloudSyncError::SignIn(refusal))
 }
 
-/// true se la sessione può essere rinnovata (PET e Apple ID presenti).
+/// true if the session can be renewed (PET and Apple ID present).
 pub fn can_refresh(session: &StoreSession) -> bool {
     session.pet.is_some() && session.apple_id.is_some()
 }
 
-/// La sessione store Windows salvata in `session.json`, rinnovata solo quando
-/// le mancano i cookie. `None` quando non c'è alcun accesso.
+/// The Windows Store session saved in `session.json`, renewed only when it lacks its
+/// cookies. `None` when nobody is signed in.
 pub async fn refresh_saved_session(
     data_dir: &Path,
 ) -> Result<Option<StoreSession>, CloudSyncError> {
     renew(data_dir, None).await
 }
 
-/// Rinnova la sessione che il server ha appena rifiutato. Se nel frattempo è
-/// già stata sostituita, restituisce quella nuova.
+/// Renews the session that the server has just refused. If it was replaced in the
+/// meantime, returns the new one.
 pub async fn replace_rejected_session(
     data_dir: &Path,
     rejected: &StoreSession,
@@ -180,19 +180,19 @@ async fn renew(
     if last.busy.is_some_and(|at| at.elapsed() < REST) {
         return Err(CloudSyncError::Unexpected {
             status: 503,
-            body: "i server di Apple sono sovraccarichi".into(),
+            body: "Apple's servers are overloaded".into(),
         });
     }
     if last.refused == Some(tried) {
         return Err(CloudSyncError::SignIn(
-            "Apple ha già rifiutato le credenziali salvate".into(),
+            "Apple has already refused the saved credentials".into(),
         ));
     }
     // Stati ADI: windows/auth (auth_device.json) e store (store_device.json).
     let read_state = |name: &str| -> Result<State, CloudSyncError> {
         let text = std::fs::read_to_string(data_dir.join(name))
-            .map_err(|e| CloudSyncError::Bag(format!("{name} non leggibile: {e}")))?;
-        State::from_json(&text).map_err(|e| CloudSyncError::Bag(format!("{name} non valido: {e}")))
+            .map_err(|e| CloudSyncError::Bag(format!("{name} can't be read: {e}")))?;
+        State::from_json(&text).map_err(|e| CloudSyncError::Bag(format!("{name} is invalid: {e}")))
     };
     let device = read_state("auth_device.json")?;
     let store_device = read_state("store_device.json")?;
@@ -207,19 +207,19 @@ async fn renew(
             return Err(error);
         }
     };
-    // Ricarica il file prima di salvare, per non sovrascrivere campi scritti
-    // nel frattempo (es. token aggiornati dalla UI). Si salva anche senza
-    // cookie: la credenziale vecchia è consumata, quella nuova no.
+    // Read the file again before saving, not to overwrite fields written in the meantime
+    // (tokens updated by the interface, for example). Save even without cookies: the old
+    // credential is used up, the new one isn't.
     let Some(mut latest) = session_store.load() else {
         return Ok(None);
     };
     latest.store_windows = Some(fresh.clone());
     session_store
         .save(&latest)
-        .map_err(|e| CloudSyncError::Bag(format!("session.json non scrivibile: {e}")))?;
+        .map_err(|e| CloudSyncError::Bag(format!("session.json can't be written: {e}")))?;
     if !is_usable(&fresh) {
         return Err(CloudSyncError::Bag(
-            "Apple ha accettato l'accesso ma non ha mandato i cookie".into(),
+            "Apple accepted the sign-in but sent no cookies".into(),
         ));
     }
     Ok(Some(fresh))
@@ -271,10 +271,10 @@ mod tests {
         saved.store_windows = Some(windows.clone());
         let file = am_applemusic::SessionStore::new(dir.join("session.json"));
         file.save(&saved).unwrap();
-        // Senza stati del dispositivo un rinnovo fallirebbe: non viene tentato.
+        // Without the device states a renewal would fail: it isn't tried.
         let kept = refresh_saved_session(&dir).await.unwrap();
         assert_eq!(kept, Some(windows.clone()));
-        // Rifiutata un'altra sessione, quella salvata è già il ricambio.
+        // Another session was refused: the saved one already replaces it.
         let old = StoreSession::new("g", "1", "old", "143450-2,31");
         let kept = replace_rejected_session(&dir, &old).await.unwrap();
         assert_eq!(kept, Some(windows.clone()));

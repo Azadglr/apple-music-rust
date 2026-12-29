@@ -72,19 +72,20 @@ impl KeySource for FpsKeySource {
         let session = self
             .session
             .load()
-            .ok_or_else(|| AppleError::KeySource("nessuna sessione salvata: accedi".into()))?;
+            .ok_or_else(|| AppleError::KeySource("no saved session: sign in".into()))?;
         let store = session.store.as_ref().ok_or_else(|| {
-            AppleError::KeySource("sessione store assente: accedi con email e password".into())
+            AppleError::KeySource("no Store session: sign in with email and password".into())
         })?;
-        let data_dir = self.session.path().parent().ok_or_else(|| {
-            AppleError::KeySource("cartella dati della sessione sconosciuta".into())
-        })?;
+        let data_dir =
+            self.session.path().parent().ok_or_else(|| {
+                AppleError::KeySource("unknown data folder of the session".into())
+            })?;
         let store_text =
             std::fs::read_to_string(data_dir.join("store_device.json")).map_err(|_| {
-                AppleError::KeySource("stato dispositivo store mancante: accedi".into())
+                AppleError::KeySource("the Store device state is missing: sign in".into())
             })?;
         let store_device = am_auth::adi::State::from_json(&store_text)
-            .map_err(|error| AppleError::KeySource(format!("stato store non valido: {error}")))?;
+            .map_err(|error| AppleError::KeySource(format!("invalid Store state: {error}")))?;
         let windows_device = std::fs::read_to_string(data_dir.join("auth_device.json"))
             .ok()
             .and_then(|text| am_auth::adi::State::from_json(&text).ok());
@@ -103,7 +104,7 @@ impl KeySource for FpsKeySource {
     }
 
     fn describe(&self) -> String {
-        "FairPlay nativo (SPC/CKC)".to_string()
+        "native FairPlay (SPC/CKC)".to_string()
     }
 }
 

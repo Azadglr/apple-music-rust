@@ -127,8 +127,8 @@ fn put_header(
 ) -> Result<(), AuthError> {
     let value = value.into();
     let name = HeaderName::from_static(name);
-    let value = HeaderValue::from_str(&value)
-        .map_err(|error| err(format!("intestazione {name}: {error}")))?;
+    let value =
+        HeaderValue::from_str(&value).map_err(|error| err(format!("header {name}: {error}")))?;
     map.insert(name, value);
     Ok(())
 }
@@ -188,14 +188,14 @@ fn store_adi_headers(agent: &str) -> Result<HeaderMap, AuthError> {
 
 fn parse_plist(body: &[u8]) -> Result<Value, AuthError> {
     Value::from_reader(Cursor::new(body))
-        .map_err(|error| err(format!("risposta Apple non plist: {error}")))
+        .map_err(|error| err(format!("Apple's answer is not a plist: {error}")))
 }
 
 fn to_xml(value: &Value) -> Result<Vec<u8>, AuthError> {
     let mut body = Vec::new();
     value
         .to_writer_xml(&mut body)
-        .map_err(|error| err(format!("scrittura plist: {error}")))?;
+        .map_err(|error| err(format!("writing the plist: {error}")))?;
     Ok(body)
 }
 
@@ -231,7 +231,7 @@ fn response_dict(doc: &Value) -> Result<&Dictionary, AuthError> {
     doc.as_dictionary()
         .and_then(|root| root.get("Response"))
         .and_then(Value::as_dictionary)
-        .ok_or_else(|| err("risposta senza Response"))
+        .ok_or_else(|| err("answer without Response"))
 }
 
 fn check_status(response: &Dictionary) -> Result<(), AuthError> {
@@ -245,7 +245,7 @@ fn check_status(response: &Dictionary) -> Result<(), AuthError> {
             })
             .unwrap_or(0);
         if code != 0 {
-            return Err(err(format!("provisioning rifiutato (ec={code})")));
+            return Err(err(format!("provisioning refused (ec={code})")));
         }
     }
     Ok(())
@@ -263,11 +263,11 @@ fn decode_base64(text: &str) -> Result<Vec<u8>, AuthError> {
 fn data_field(dictionary: &Dictionary, key: &str, what: &str) -> Result<Vec<u8>, AuthError> {
     let value = dictionary
         .get(key)
-        .ok_or_else(|| err(format!("{what}: campo {key} mancante")))?;
+        .ok_or_else(|| err(format!("{what}: field {key} is missing")))?;
     match value {
         Value::Data(bytes) => Ok(bytes.clone()),
         Value::String(text) => decode_base64(text),
-        _ => Err(err(format!("{what}: campo {key} non è binario"))),
+        _ => Err(err(format!("{what}: field {key} is not binary"))),
     }
 }
 
@@ -283,7 +283,7 @@ fn routing_info_field(dictionary: &Dictionary) -> Option<String> {
 fn store_bag_finish_url(doc: &Value) -> Result<String, AuthError> {
     let root = doc
         .as_dictionary()
-        .ok_or_else(|| err("bag Store non un dizionario"))?;
+        .ok_or_else(|| err("the Store bag is not a dictionary"))?;
     let bag = root
         .get("urlBag")
         .and_then(Value::as_dictionary)
@@ -291,7 +291,7 @@ fn store_bag_finish_url(doc: &Value) -> Result<String, AuthError> {
     bag.get("amd-finish-provisioning")
         .and_then(Value::as_string)
         .map(str::to_string)
-        .ok_or_else(|| err("bag Store senza amd-finish-provisioning"))
+        .ok_or_else(|| err("Store bag without amd-finish-provisioning"))
 }
 
 async fn gsa_lookup(http: &Client, headers: &HeaderMap) -> Result<(String, String), AuthError> {
@@ -299,19 +299,19 @@ async fn gsa_lookup(http: &Client, headers: &HeaderMap) -> Result<(String, Strin
     let doc = parse_plist(&body)?;
     let root = doc
         .as_dictionary()
-        .ok_or_else(|| err("GSA lookup non un dizionario"))?;
+        .ok_or_else(|| err("the GSA lookup is not a dictionary"))?;
     let urls = root
         .get("urls")
         .and_then(Value::as_dictionary)
-        .ok_or_else(|| err("GSA lookup senza urls"))?;
+        .ok_or_else(|| err("GSA lookup without urls"))?;
     let start = urls
         .get("midStartProvisioning")
         .and_then(Value::as_string)
-        .ok_or_else(|| err("GSA lookup senza midStartProvisioning"))?;
+        .ok_or_else(|| err("GSA lookup without midStartProvisioning"))?;
     let finish = urls
         .get("midFinishProvisioning")
         .and_then(Value::as_string)
-        .ok_or_else(|| err("GSA lookup senza midFinishProvisioning"))?;
+        .ok_or_else(|| err("GSA lookup without midFinishProvisioning"))?;
     Ok((start.to_string(), finish.to_string()))
 }
 
@@ -385,13 +385,13 @@ async fn provision_windows_profile(http: &Client, now: u64) -> Result<DeviceProf
     let trust_bytes = data_field(response, "tk", "Windows finish")?;
     let trust_key: [u8; 16] = trust_bytes
         .try_into()
-        .map_err(|_| err("Windows finish: chiave di trasporto di lunghezza errata"))?;
+        .map_err(|_| err("Windows finish: wrong length of the transport key"))?;
     let ptm = data_field(response, "ptm", "Windows finish")?;
     let routing_info = routing_info_field(response)
-        .ok_or_else(|| err("Windows finish senza X-Apple-I-MD-RINFO"))?;
+        .ok_or_else(|| err("Windows finish without X-Apple-I-MD-RINFO"))?;
     let state = session.finish(&ptm, &trust_key)?;
     if state.profile != PROFILE_GRANDSLAM || state.secondary.len() != 208 {
-        return Err(err("profilo Windows prodotto non valido"));
+        return Err(err("the Windows profile made is invalid"));
     }
     Ok(DeviceProfile {
         android_id: String::new(),
@@ -443,15 +443,15 @@ async fn provision_store_profile(
     let doc = parse_plist(&response)?;
     let root = doc
         .as_dictionary()
-        .ok_or_else(|| err("Store finish non un dizionario"))?;
+        .ok_or_else(|| err("the Store finish is not a dictionary"))?;
     let trust_bytes = data_field(root, "transportKey", "Store finish")?;
     let trust_key: [u8; 16] = trust_bytes
         .try_into()
-        .map_err(|_| err("Store finish: chiave di trasporto di lunghezza errata"))?;
+        .map_err(|_| err("Store finish: wrong length of the transport key"))?;
     let setting_info = data_field(root, "settingInfo", "Store finish")?;
     let state = session.finish(&setting_info, &trust_key)?;
     if state.profile != PROFILE_STORE || state.secondary.len() != 272 {
-        return Err(err("profilo Store prodotto non valido"));
+        return Err(err("the Store profile made is invalid"));
     }
     Ok(DeviceProfile {
         android_id: identity.android_id.clone(),
@@ -491,19 +491,19 @@ fn write_profile(path: &Path, profile: &DeviceProfile) -> Result<(), AuthError> 
         path,
         serde_json::to_string_pretty(&text).map_err(|e| err(e.to_string()))?,
     )
-    .map_err(|error| io_err("scrittura profilo dispositivo", error))
+    .map_err(|error| io_err("writing the device profile", error))
 }
 
 fn load_or_create_identity(data_dir: &Path) -> Result<DeviceIdentity, AuthError> {
     let path = data_dir.join("identity.json");
     if path.exists() {
         let text = std::fs::read_to_string(&path)
-            .map_err(|error| io_err("lettura identity.json", error))?;
+            .map_err(|error| io_err("reading identity.json", error))?;
         return DeviceIdentity::from_json(&text);
     }
     let identity = DeviceIdentity::generate();
     std::fs::write(&path, identity.to_json())
-        .map_err(|error| io_err("scrittura identity.json", error))?;
+        .map_err(|error| io_err("writing identity.json", error))?;
     Ok(identity)
 }
 
@@ -523,7 +523,7 @@ pub fn provisioning_client() -> Result<Client, AuthError> {
 /// whether a network provisioning step ran, so the UI/CLI can present progress
 /// or log it.
 pub async fn ensure_device_state(data_dir: &Path) -> Result<ProvisioningReport, AuthError> {
-    std::fs::create_dir_all(data_dir).map_err(|error| io_err("creazione cartella dati", error))?;
+    std::fs::create_dir_all(data_dir).map_err(|error| io_err("creating the data folder", error))?;
     let client = provisioning_client()?;
     let now = now_seconds();
     let mut report = ProvisioningReport::default();

@@ -510,9 +510,9 @@ mod tests {
 
     #[test]
     fn an_album_tells_its_formats_and_notes() {
-        let json = r#"{"id": "1", "attributes": {"name": "Mix", "genreNames": ["Dance", "Musica"],
+        let json = r#"{"id": "1", "attributes": {"name": "Mix", "genreNames": ["Dance", "Music"],
             "audioTraits": ["atmos", "lossless", "lossy-stereo", "spatial"],
-            "editorialNotes": {"name": "Mix", "standard": "Lunga", "short": "Corta"}}}"#;
+            "editorialNotes": {"name": "Mix", "standard": "Long", "short": "Short"}}}"#;
         let album: AlbumResource = serde_json::from_str(json).expect("album");
         let about = album.to_album().about;
         assert_eq!(
@@ -520,7 +520,7 @@ mod tests {
             [AudioBadge::DolbyAtmos, AudioBadge::Lossless]
         );
         assert_eq!(about.genre.as_deref(), Some("Dance"));
-        assert_eq!(about.description.as_deref(), Some("Lunga"));
+        assert_eq!(about.description.as_deref(), Some("Long"));
     }
 
     #[test]

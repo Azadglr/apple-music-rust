@@ -67,13 +67,13 @@ impl SectionKind {
     /// Heading used by Apple Music in Italian.
     pub fn title(self) -> &'static str {
         match self {
-            Self::Top => "Migliori risultati",
-            Self::Artists => "Artisti",
-            Self::Songs => "Brani",
-            Self::Albums => "Album",
+            Self::Top => "Top Results",
+            Self::Artists => "Artists",
+            Self::Songs => "Songs",
+            Self::Albums => "Albums",
             Self::Playlists => "Playlist",
-            Self::Stations => "Stazioni",
-            Self::Videos => "Video musicali",
+            Self::Stations => "Stations",
+            Self::Videos => "Music videos",
         }
     }
 }
@@ -246,7 +246,7 @@ pub(crate) fn item(resource: &Value) -> Option<Item> {
             .as_str()
             .unwrap_or_default()
             .to_string(),
-        Kind::Station => "Stazione".to_string(),
+        Kind::Station => "Station".to_string(),
         _ => text("artistName"),
     };
     let artwork = typed::<ArtworkUrl>(&attributes["artwork"])

@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) enum StationOrigin {
     Apple,
     Local,
-    /// Playlist Genius persistita sul server con il protocolo DAAP nativo.
+    /// Genius playlist kept on the server with the native DAAP protocol.
     Daap,
 }
 
@@ -34,20 +34,20 @@ pub(crate) struct StationDefinition {
     pub name: String,
     pub seed: Track,
     pub origin: StationOrigin,
-    /// ID deterministico `ra.<seed>` della stazione Apple; assente nelle
-    /// definizioni locali più vecchie.
+    /// Fixed ID `ra.<seed>` of the Apple station; missing in the oldest local
+    /// definitions.
     #[serde(default)]
     pub apple_id: Option<String>,
-    /// `stationHash` usato dagli eventi di riproduzione radio.
+    /// `stationHash` used by the radio playback events.
     #[serde(default)]
     pub apple_hash: Option<String>,
-    /// ID `ulid` della playlist DAAP (`p.*`), presente solo per `Daap`.
+    /// `ulid` of the DAAP playlist (`p.*`), only for `Daap`.
     #[serde(default)]
     pub daap_playlist_id: Option<String>,
-    /// ID cloud `miid` della playlist DAAP.
+    /// Cloud ID (`miid`) of the DAAP playlist.
     #[serde(default)]
     pub daap_cloud_id: Option<u32>,
-    /// Primo seed cloud `miid`, conservato per la diagnostica.
+    /// First cloud `miid` seed, kept for diagnostics.
     #[serde(default)]
     pub daap_seed_cloud_id: Option<u32>,
 }
@@ -60,9 +60,9 @@ impl StationDefinition {
             StationOrigin::Apple
         };
         let name = if track.title.trim().is_empty() {
-            tr("Stazione").to_string()
+            tr("Station").to_string()
         } else {
-            fill("Stazione di {0}", &[&track.title])
+            fill("{0} Station", &[&track.title])
         };
         Self {
             id: new_id(),
@@ -91,9 +91,9 @@ impl StationDefinition {
         definition
     }
 
-    /// Costruisce la definizione da una playlist Genius letta dal server DAAP.
-    /// Il seed può mancare quando la stazione è stata creata da un altro device:
-    /// la riproduzione usa la playlist, non il brano seed locale.
+    /// Builds the definition from a Genius playlist read from the DAAP server. The seed
+    /// can be missing when another device created the station: playback uses the
+    /// playlist, not the local seed song.
     pub(crate) fn from_daap(
         playlist: am_cloudsync::daap::PlaylistRef,
         seed: Option<Track>,
@@ -101,7 +101,7 @@ impl StationDefinition {
         let seed = seed.unwrap_or_else(|| Track {
             id: am_core::Id::new(format!("daap:{}", playlist.cloud_id)),
             title: playlist.name.clone(),
-            artist: tr("Stazione DAAP").to_string(),
+            artist: tr("Cloud Station").to_string(),
             album: String::new(),
             album_id: None,
             artist_id: None,
@@ -351,7 +351,7 @@ mod tests {
             track("6835545002"),
             am_applemusic::home::StationDetails {
                 id: "ra.server-id".into(),
-                name: "Stazione originale".into(),
+                name: "Original station".into(),
                 artwork: None,
                 hash: Some("station-hash".into()),
                 kind: Some("songSeeded".into()),
@@ -361,7 +361,7 @@ mod tests {
             definition.apple_station_id().as_deref(),
             Some("ra.server-id")
         );
-        assert_eq!(definition.name, "Stazione originale");
+        assert_eq!(definition.name, "Original station");
         assert_eq!(definition.apple_hash.as_deref(), Some("station-hash"));
         assert_ne!(definition.id, "ra.6835545002");
     }
@@ -381,7 +381,7 @@ mod tests {
     fn daap_definitions_keep_server_identifiers() {
         let playlist = am_cloudsync::daap::PlaylistRef {
             id: "p.station".into(),
-            name: "Stazione DAAP".into(),
+            name: "Cloud Station".into(),
             cloud_id: 123,
             persistent_id: 123,
             catalog_id: None,

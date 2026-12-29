@@ -16,15 +16,15 @@ const VIEWS: &str = "featured-release,latest-release,top-songs,featured-albums,f
 /// titles them in the language of the catalog, which may not be the one of the
 /// interface.
 const SHELVES: [(&str, &str, CardShape); 9] = [
-    ("featured-albums", "Album essenziali", CardShape::Cover),
-    ("full-albums", "Album", CardShape::Cover),
-    ("singles", "Singoli e EP", CardShape::Cover),
-    ("top-music-videos", "Top video", CardShape::Video),
+    ("featured-albums", "Essential Albums", CardShape::Cover),
+    ("full-albums", "Albums", CardShape::Cover),
+    ("singles", "Singles & EPs", CardShape::Cover),
+    ("top-music-videos", "Top Videos", CardShape::Video),
     ("featured-playlists", "Playlist", CardShape::Cover),
-    ("live-albums", "Album live", CardShape::Cover),
-    ("compilation-albums", "Compilation", CardShape::Cover),
-    ("appears-on-albums", "Collaborazioni", CardShape::Cover),
-    ("similar-artists", "Artisti simili", CardShape::Circle),
+    ("live-albums", "Live Albums", CardShape::Cover),
+    ("compilation-albums", "Compilations", CardShape::Cover),
+    ("appears-on-albums", "Appears On", CardShape::Cover),
+    ("similar-artists", "Similar Artists", CardShape::Circle),
 ];
 
 #[derive(Debug, Clone, Default)]
@@ -302,26 +302,26 @@ mod tests {
     #[test]
     fn a_page_keeps_the_order_of_the_web_player() {
         let album = json!({ "id": "1", "type": "albums", "attributes": {
-            "name": "Uno", "releaseDate": "2026-09-24", "trackCount": 16 } });
-        let artist = json!({ "id": "9", "type": "artists", "attributes": { "name": "Altro" } });
+            "name": "One", "releaseDate": "2026-09-24", "trackCount": 16 } });
+        let artist = json!({ "id": "9", "type": "artists", "attributes": { "name": "Other" } });
         let body = json!({ "data": [{
             "id": "7",
             "attributes": {
-                "name": "Nome", "artistBio": "Pop <i>vero</i>", "inFavorites": true,
+                "name": "Name", "artistBio": "Real <i>pop</i>", "inFavorites": true,
                 "artwork": { "url": "https://a/{w}x{h}bb.jpg" },
                 "editorialVideo": { "motionArtistSquare1x1": { "video": "https://v/a.m3u8" } },
             },
             "views": {
                 "similar-artists": { "attributes": { "title": "Similar Artists" }, "data": [artist] },
-                "latest-release": { "attributes": { "title": "Ultima uscita" }, "data": [album] },
-                "singles": { "attributes": { "title": "Singoli" }, "data": [] },
-                "full-albums": { "attributes": { "title": "Album" }, "data": [album] },
+                "latest-release": { "attributes": { "title": "Latest Release" }, "data": [album] },
+                "singles": { "attributes": { "title": "Singles" }, "data": [] },
+                "full-albums": { "attributes": { "title": "Albums" }, "data": [album] },
             }
         }] });
         let page = parse(&body).expect("page");
-        assert_eq!(page.bio.as_deref(), Some("Pop vero"));
+        assert_eq!(page.bio.as_deref(), Some("Real pop"));
         let titles: Vec<&str> = page.shelves.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["Album", "Artisti simili"]);
+        assert_eq!(titles, ["Albums", "Similar Artists"]);
         assert_eq!((page.id.as_str(), page.favourite), ("7", Some(true)));
         assert!(page.animated);
         // Never the wide shape: Apple answers with a square all the same.
@@ -357,15 +357,15 @@ mod live {
             .await
             .expect("token");
         let page = client.artist_page(&id).await.expect("artist");
-        println!("{}: {} brani", page.name, page.top.len());
-        println!("animato {}, preferito {:?}", page.animated, page.favourite);
+        println!("{}: {} songs", page.name, page.top.len());
+        println!("animated {}, favourite {:?}", page.animated, page.favourite);
         if page.animated {
             let key = format!("artists/{id}");
             let video = client.cover_motion(&key, 480).await.expect("motion");
             println!("video: {} byte", video.map_or(0, |video| video.len()));
         }
         if let Some(featured) = &page.featured {
-            println!("Uscita: {}", featured.card.title);
+            println!("Release: {}", featured.card.title);
         }
         for shelf in &page.shelves {
             println!("{}: {}", shelf.title, shelf.cards.len());

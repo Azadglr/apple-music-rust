@@ -9,7 +9,6 @@ description = "Apple ID sign-in (SRP-6a + 2FA) and media-user-token exchange."
 [dev-dependencies]
 sha1 = "0.10"
 aes = "0.8"
-anyhow.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [dependencies]
@@ -31,20 +30,3 @@ thiserror.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 tracing.workspace = true
-
-
-
-[[example]]
-name = "sap_probe"
-
-
-
-[[example]]
-name = "adi_probe"
-
-
-[[example]]
-name = "store_probe"
-
-[[example]]
-name = "music_probe"

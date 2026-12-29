@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Costruisce un pacchetto Linux (tar.gz con binario, desktop file e documentazione).
-# Uso: ./scripts/package-linux.sh [versione]
+# Builds a Linux package: a tar.gz with the program, its desktop file and the documentation.
+# Usage: ./scripts/package-linux.sh [version]
 set -euo pipefail
 
 VERSION="${1:-0.1.0}"
@@ -12,7 +12,7 @@ cd "$ROOT"
 cargo build --release -p am-app
 
 if [[ ! -x "$BIN" ]]; then
-  echo "binario mancante: $BIN" >&2
+  echo "missing binary: $BIN" >&2
   exit 1
 fi
 
@@ -27,11 +27,11 @@ cat > "$OUT/usr/share/applications/apple-music-rust.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
 Name=Apple Music Rust
-Comment=Client Apple Music lossless per Linux
+Comment=Lossless Apple Music player for Linux
 Exec=apple-music-rust
 Terminal=false
 Categories=AudioVideo;Audio;Player;
 DESKTOP
 
 tar -C "$ROOT/dist" -czf "$ROOT/dist/apple-music-rust-$VERSION-linux.tar.gz" "apple-music-rust-$VERSION-linux"
-echo "pacchetto: $ROOT/dist/apple-music-rust-$VERSION-linux.tar.gz"
+echo "package: $ROOT/dist/apple-music-rust-$VERSION-linux.tar.gz"

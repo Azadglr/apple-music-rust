@@ -8,7 +8,5 @@ repository.workspace = true
 description = "Offline DSP: BPM, key, energy, loudness, structure."
 
 [dependencies]
-am-core.workspace = true
 rustfft.workspace = true
 serde.workspace = true
-thiserror.workspace = true

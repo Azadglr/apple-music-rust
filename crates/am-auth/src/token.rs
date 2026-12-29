@@ -240,36 +240,6 @@ pub async fn exchange(
     .await
 }
 
-/// Jar-aware variant: the session cookies are sent explicitly on the play channel.
-#[allow(clippy::too_many_arguments)]
-pub async fn exchange_with_jar(
-    http: &reqwest::Client,
-    jar: &reqwest::cookie::Jar,
-    email: &str,
-    guid: &str,
-    pet: &str,
-    dsid: &str,
-    assertion: &str,
-    state: &crate::adi::State,
-    store: &crate::adi::State,
-    now: u64,
-) -> Result<StoreLogin, AuthError> {
-    exchange_inner(
-        http,
-        Some(jar),
-        email,
-        guid,
-        pet,
-        dsid,
-        assertion,
-        state,
-        store,
-        now,
-        StoreAuthMode::Password,
-    )
-    .await
-}
-
 /// Android store login using the two-factor-verified GrandSlam PET.
 #[allow(clippy::too_many_arguments)]
 pub async fn pet_android_exchange_with_jar(
@@ -346,7 +316,7 @@ pub async fn fast_exchange_with_jar(
         true,
     )
     .await?;
-    // Aggiorna il cookie dopo il canale play (createMusicToken emette i suoi).
+    // Update the cookies after the play channel: createMusicToken sets its own.
     if let Ok(url) = reqwest::Url::parse("https://play.itunes.apple.com/") {
         session.cookie = jar
             .cookies(&url)
@@ -361,11 +331,11 @@ pub async fn fast_exchange_with_jar(
     })
 }
 
-/// Solo il login store Windows (fast endpoint con PET): nessun media token.
+/// Only the Windows Store login (fast endpoint with the PET): no media token.
 ///
-/// Produce la `StoreSession` fresca (`passwordToken` di canale Windows, cookie
-/// dello store, PET e Apple ID memorizzati per i refresh successivi). È il
-/// pezzo riusabile per rinnovare la sessione store senza ripetere la sign-in.
+/// Makes a fresh `StoreSession` (`passwordToken` of the Windows channel, Store cookies,
+/// PET and Apple ID kept for the next renewals). It is the piece that renews the Store
+/// session without signing in again.
 #[allow(clippy::too_many_arguments)]
 pub async fn windows_store_login(
     http: &reqwest::Client,
@@ -472,7 +442,10 @@ pub async fn windows_store_login(
         let reason = any_field(&text, "customerMessage")
             .or_else(|| field(&text, "message"))
             .unwrap_or_else(|| text.chars().take(200).collect::<String>());
-        AuthError::Unexpected(200, format!("store fast senza passwordToken: {reason}"))
+        AuthError::Unexpected(
+            200,
+            format!("fast Store sign-in without passwordToken: {reason}"),
+        )
     })?;
     let account_dsid = any_field(&text, "dsPersonId").unwrap_or_else(|| dsid.to_string());
     let storefront = response_headers
@@ -482,10 +455,10 @@ pub async fn windows_store_login(
         .map(|value| value.to_string())
         .or_else(|| any_field(&text, "storefront"))
         .unwrap_or_else(|| "143441".to_string());
-    // La sessione MZFinance viaggia nei cookie (`mz_at_ssl-<dsid>`, `itspod`,
-    // `X-Dsid`, …): senza di loro buy.itunes risponde "Sign-in required" al
-    // saga. Il fast li mette nel jar per i domini *.itunes.apple.com; il
-    // header `X-Apple-Set-User-Cookie` può portarne altri.
+    // The MZFinance session travels in its cookies (`mz_at_ssl-<dsid>`, `itspod`,
+    // `X-Dsid`, …): without them buy.itunes answers "Sign-in required". The fast
+    // endpoint puts them in the jar for the *.itunes.apple.com domains; the
+    // `X-Apple-Set-User-Cookie` header can bring more.
     let jar_cookie = |url: &str| -> Option<String> {
         reqwest::Url::parse(url)
             .ok()
@@ -676,7 +649,7 @@ async fn exchange_inner(
         );
         return Err(AuthError::Unexpected(
             200,
-            format!("store senza token: {reason} [{details}]"),
+            format!("Store without token: {reason} [{details}]"),
         ));
     };
 
@@ -839,7 +812,7 @@ async fn media_token(
             AuthError::Unexpected(
                 200,
                 format!(
-                    "createMusicToken senza token: {}",
+                    "createMusicToken without token: {}",
                     text.chars().take(160).collect::<String>()
                 ),
             )
@@ -870,35 +843,6 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
-}
-
-/// Runs only the `createMusicToken` step, for diagnostics.
-#[allow(clippy::too_many_arguments)]
-pub async fn media_token_for(
-    http: &reqwest::Client,
-    guid: &str,
-    password_token: &str,
-    dsid: &str,
-    assertion: &str,
-    storefront: Option<&str>,
-    state: &crate::adi::State,
-    store: &crate::adi::State,
-    now: u64,
-) -> Result<String, AuthError> {
-    media_token(
-        http,
-        None,
-        guid,
-        password_token,
-        dsid,
-        assertion,
-        storefront,
-        state,
-        store,
-        now,
-        false,
-    )
-    .await
 }
 
 /// Gets a media token using an already saved store session, as a fallback when the

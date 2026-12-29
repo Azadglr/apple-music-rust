@@ -18,8 +18,7 @@ const MAX_BYTES: usize = 10 * 1024 * 1024;
 /// already is stays where it is; otherwise its middle is written in `dir`.
 pub(crate) async fn prepare(dir: PathBuf, path: PathBuf) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        let bytes = std::fs::read(&path)
-            .map_err(|e| fill("Non riesco a leggere l'immagine: {0}", &[&e]))?;
+        let bytes = std::fs::read(&path).map_err(|e| fill("Can’t read the picture: {0}", &[&e]))?;
         Ok(match squared(&bytes)? {
             Some(square) => keep(&dir, &square)?,
             None => path.display().to_string(),
@@ -32,8 +31,7 @@ pub(crate) async fn prepare(dir: PathBuf, path: PathBuf) -> Result<String, Strin
 /// Like [`prepare`], but always a copy in `dir`: the original may be moved.
 pub(crate) async fn keep_copy(dir: PathBuf, path: PathBuf) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        let bytes = std::fs::read(&path)
-            .map_err(|e| fill("Non riesco a leggere l'immagine: {0}", &[&e]))?;
+        let bytes = std::fs::read(&path).map_err(|e| fill("Can’t read the picture: {0}", &[&e]))?;
         let square = squared(&bytes)?;
         keep(&dir, square.as_deref().unwrap_or(&bytes))
     })
@@ -54,8 +52,7 @@ pub(crate) async fn embedded(dir: PathBuf, audio: PathBuf) -> Option<String> {
 
 /// `None` when `bytes` are fine as they are.
 fn squared(bytes: &[u8]) -> Result<Option<Vec<u8>>, String> {
-    let bad =
-        |_| tr("Questa immagine non si può aprire: scegline una JPEG, PNG o WebP").to_string();
+    let bad = |_| tr("This picture cannot be opened: choose a JPEG, PNG or WebP").to_string();
     let reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format();
     let reader = reader.map_err(|e| e.to_string())?;
     let taken = matches!(
@@ -95,7 +92,8 @@ fn square_jpeg(picture: &DynamicImage) -> Result<Vec<u8>, String> {
 /// cover written in `dir`.
 pub(crate) async fn pasted(dir: PathBuf) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
-        let none = || tr("Negli appunti non c'è un'immagine: copiane una e riprova").to_string();
+        let none =
+            || tr("There is no picture on the clipboard: copy one and try again").to_string();
         let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
         let file = clipboard.get().file_list().ok().and_then(|files| {
             files
@@ -103,8 +101,8 @@ pub(crate) async fn pasted(dir: PathBuf) -> Result<String, String> {
                 .find(|path| crate::local_editor::has_extension(path, &IMAGES))
         });
         if let Some(file) = file {
-            let bytes = std::fs::read(&file)
-                .map_err(|e| fill("Non riesco a leggere l'immagine: {0}", &[&e]))?;
+            let bytes =
+                std::fs::read(&file).map_err(|e| fill("Can’t read the picture: {0}", &[&e]))?;
             let square = squared(&bytes)?;
             return keep(&dir, square.as_deref().unwrap_or(&bytes));
         }
@@ -142,7 +140,7 @@ fn keep(dir: &Path, bytes: &[u8]) -> Result<String, String> {
     let path = dir.join(format!("chosen-{:016x}.img", hasher.finish()));
     std::fs::create_dir_all(dir)
         .and_then(|()| std::fs::write(&path, bytes))
-        .map_err(|e| fill("Non riesco a salvare la copertina: {0}", &[&e]))?;
+        .map_err(|e| fill("Can’t save the cover: {0}", &[&e]))?;
     Ok(path.display().to_string())
 }
 

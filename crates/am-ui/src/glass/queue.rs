@@ -32,16 +32,16 @@ pub(super) fn carries(app: &App, drag: &TrackDrag) -> bool {
 impl GlassApp {
     pub(super) fn draw_queue(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         if app.now.is_none() && app.queue.is_empty() {
-            widgets::page_title(ui, tr("In coda"), None, app.dark);
+            widgets::page_title(ui, tr("Up Next"), None, app.dark);
             widgets::empty_state(
                 ui,
-                tr("La coda è vuota"),
-                tr("Apri un album e premi Play oppure aggiungilo con il pulsante +."),
+                tr("The Queue Is Empty"),
+                tr("Open an album and press Play, or add it with the + button."),
                 app.dark,
             );
             ui.space(spacing::MD);
             if ui
-                .add(Button::new(tr("Scopri musica")).icon(Icon::Grid))
+                .add(Button::new(tr("Discover Music")).icon(Icon::Grid))
                 .clicked()
             {
                 self.send(Message::Navigate(Screen::Browse));
@@ -123,39 +123,39 @@ impl GlassApp {
         }
         if chosen > 0 {
             let songs = &upcoming[..chosen];
-            let from = source(app, songs).map(|name| fill("Da {0}", &[&name]));
-            heading(ui, tr("Continua l’ascolto"), from.as_deref(), app.dark);
+            let from = source(app, songs).map(|name| fill("From {0}", &[&name]));
+            heading(ui, tr("Keep Listening"), from.as_deref(), app.dark);
             self.queue_rows(ui, app, 0, songs);
             ui.space(spacing::LG);
         }
         if chosen < upcoming.len() {
             let after = if chosen > 0 {
-                tr("Continuano da soli quando la coda finisce")
+                tr("They go on by themselves when the queue ends")
             } else {
-                tr("Continuano da soli dopo questo brano")
+                tr("They go on by themselves after this song")
             };
-            heading(ui, tr("Brani simili"), Some(after), app.dark);
+            heading(ui, tr("Similar Songs"), Some(after), app.dark);
             self.queue_rows(ui, app, chosen, &upcoming[chosen..]);
         } else if upcoming.is_empty() {
             let (title, text) = if app.repeat != Repeat::Off {
                 (
-                    tr("Ripetizione attiva"),
-                    tr("La musica ricomincia quando la coda finisce"),
+                    tr("Repeat On"),
+                    tr("The music starts again when the queue ends"),
                 )
             } else if app.awaits_similar() {
                 (
-                    tr("Brani simili"),
-                    tr("Cerco cosa mettere dopo questo brano…"),
+                    tr("Similar Songs"),
+                    tr("Looking for what to play after this song…"),
                 )
             } else if app.goes_on() {
                 (
-                    tr("Ultimo brano della coda"),
-                    tr("Poi continuo con brani simili, se Apple Music ne ha"),
+                    tr("Last song in the queue"),
+                    tr("Then similar songs follow, if Apple Music has any"),
                 )
             } else {
                 (
-                    tr("Ultimo brano della coda"),
-                    tr("Attiva ∞ per continuare con brani simili"),
+                    tr("Last song in the queue"),
+                    tr("Turn on ∞ to go on with similar songs"),
                 )
             };
             heading(ui, title, Some(text), app.dark);
@@ -166,16 +166,16 @@ impl GlassApp {
     /// Empties the queue, at the right end of `line`.
     fn clear_button(&mut self, ui: &mut Ui, app: &App, line: Rect) {
         let style = TextStyle::new(13.5).weight(Weight::Semibold);
-        let text = ui.layout_text(tr("Cancella"), &style);
+        let text = ui.layout_text(tr("Clear"), &style);
         let width = text.size.x + 24.0;
         let pill = rect(line.max.x - width, line.min.y - 2.0, width, line.height());
         let id = ui.make_id("queue-clear");
         let response = ui.interact(id, pill, Sense::Click);
         ui.ctx.focusable(id);
-        ui.ctx.access_label(id, tr("Cancella coda"));
+        ui.ctx.access_label(id, tr("Clear Queue"));
         if response.hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
-            tooltip(ui.ctx, id, pill, tr("Cancella coda"));
+            tooltip(ui.ctx, id, pill, tr("Clear Queue"));
         }
         let ink = colors::label(app.dark);
         let wash = ink.alpha(if response.held {
@@ -201,16 +201,16 @@ impl GlassApp {
         let wide = (area.width() - gap * 3.0) / 4.0;
         let autoplay = app.goes_on();
         let timer = match app.sleeps_in() {
-            Some(minutes) => fill("La musica si ferma tra {0} minuti", &[&minutes]),
-            None if app.sleeps() => tr("La musica si ferma alla fine di questa canzone").into(),
-            None => tr("Timer di spegnimento").to_string(),
+            Some(minutes) => fill("Music stops in {0} minutes", &[&minutes]),
+            None if app.sleeps() => tr("Music stops at the end of this song").into(),
+            None => tr("Sleep timer").to_string(),
         };
         let modes = [
             (
                 if app.shuffle {
-                    tr("Casuale attivo")
+                    tr("Shuffle On")
                 } else {
-                    tr("Casuale")
+                    tr("Shuffle")
                 },
                 app.shuffle,
                 Some(Message::ToggleShuffle),
@@ -222,9 +222,9 @@ impl GlassApp {
             ),
             (
                 if autoplay {
-                    tr("Brani simili a fine coda: attivi")
+                    tr("Similar songs after the queue: on")
                 } else {
-                    tr("Brani simili a fine coda: spenti")
+                    tr("Similar songs after the queue: off")
                 },
                 autoplay,
                 Some(Message::ToggleAutoplay),
@@ -279,11 +279,11 @@ impl GlassApp {
 
     fn timer_menu(&mut self, ui: &mut Ui, app: &App, menu: Id) {
         let minutes = [15, 30, 45, 60, 90].map(|minutes| {
-            let name = fill("{0} minuti", &[&minutes]);
+            let name = fill("{0} minutes", &[&minutes]);
             (name, Some(Sleep::After(minutes)))
         });
-        let end = (tr("Fine della canzone").into(), Some(Sleep::EndOfSong));
-        let off = (tr("Spegni il timer").into(), None);
+        let end = (tr("End of the song").into(), Some(Sleep::EndOfSong));
+        let off = (tr("Turn off the timer").into(), None);
         let entries = minutes.into_iter().chain([end]);
         for (name, sleep) in entries.chain(app.sleeps().then_some(off)) {
             if ui.add(MenuItem::new(&name)).clicked() {

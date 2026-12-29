@@ -18,11 +18,11 @@ impl GlassApp {
         let width = ui.available_width().min(760.0);
         let ready = !app.local_editor.audio.trim().is_empty();
         let hint = if ready {
-            tr("Controlla i dati e aggiungila: puoi cambiare tutto anche dopo.")
+            tr("Check the details and add it: you can change everything later too.")
         } else {
-            tr("Dalle canzoni del tuo computer alla tua libreria.")
+            tr("From the songs on your computer to your library.")
         };
-        widgets::page_title(ui, tr("Aggiungi brano"), Some(hint), app.dark);
+        widgets::page_title(ui, tr("Add Song"), Some(hint), app.dark);
         ui.vertical(width, |ui| {
             if ready {
                 self.song_form(ui, app);
@@ -39,7 +39,7 @@ impl GlassApp {
         let id = ui.make_id("choose-song");
         let response = ui.interact(id, area, Sense::Click);
         ui.ctx.focusable(id);
-        ui.ctx.access_label(id, tr("Scegli un file audio"));
+        ui.ctx.access_label(id, tr("Choose an audio file"));
         if response.hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
         }
@@ -60,7 +60,7 @@ impl GlassApp {
         form::centred(
             ui,
             center - vec2(0.0, 12.0),
-            tr("Trascina qui una canzone"),
+            tr("Drop a song here"),
             20.0,
             ink,
         );
@@ -72,7 +72,7 @@ impl GlassApp {
         form::centred(
             ui,
             pill.center(),
-            tr("Scegli un file"),
+            tr("Choose a File"),
             15.0,
             colors::canvas(app.dark),
         );
@@ -83,7 +83,7 @@ impl GlassApp {
         // Without the system's dialog the path has to be written.
         if cfg!(not(windows)) {
             ui.space(spacing::MD);
-            self.editor_field(ui, app, Field::Audio, tr("Percorso del file"), "", None);
+            self.editor_field(ui, app, Field::Audio, tr("File path"), "", None);
         }
     }
 
@@ -107,43 +107,43 @@ impl GlassApp {
                 if form::cover(ui, area, image, app.dark) {
                     self.send(Message::Editor(EditorMessage::BrowseCover));
                 }
-                if form::link(ui, tr("Incolla dagli appunti")) {
+                if form::link(ui, tr("Paste from clipboard")) {
                     self.send(Message::Editor(EditorMessage::PasteCover));
                 }
-                if !editor.cover.is_empty() && form::link(ui, tr("Annulla copertina")) {
+                if !editor.cover.is_empty() && form::link(ui, tr("Undo Cover")) {
                     self.send(Message::Editor(EditorMessage::CoverReady(Some(Ok(
                         String::new(),
                     )))));
                 }
             }
             if column == 1 || !beside {
-                self.editor_field(ui, app, Field::Title, tr("Titolo"), tr("Titolo"), None);
-                self.editor_field(ui, app, Field::Artist, tr("Artista"), tr("Artista"), None);
+                self.editor_field(ui, app, Field::Title, tr("Title"), tr("Title"), None);
+                self.editor_field(ui, app, Field::Artist, tr("Artist"), tr("Artist"), None);
                 self.editor_field(ui, app, Field::Album, tr("Album"), tr("Album"), None);
                 form::columns(ui, "song-genre", &[2.0, 1.0], |ui, column| {
                     if column == 0 {
-                        self.editor_field(ui, app, Field::Genre, tr("Genere"), "", None);
+                        self.editor_field(ui, app, Field::Genre, tr("Genre"), "", None);
                     } else {
-                        self.editor_field(ui, app, Field::Year, tr("Anno"), "", Some(4));
+                        self.editor_field(ui, app, Field::Year, tr("Year"), "", Some(4));
                     }
                 });
             }
         });
         ui.space(spacing::MD);
-        ui.collapsing(tr("Altri dettagli"), |ui| {
+        ui.collapsing(tr("More Details"), |ui| {
             form::columns(ui, "song-people", &[1.0, 1.0], |ui, column| {
                 let (field, label) = match column {
-                    0 => (Field::AlbumArtist, tr("Artista dell'album")),
-                    _ => (Field::Composer, tr("Compositore")),
+                    0 => (Field::AlbumArtist, tr("Album artist")),
+                    _ => (Field::Composer, tr("Composer")),
                 };
                 self.editor_field(ui, app, field, label, "", None);
             });
             ui.space(spacing::XS);
             form::columns(ui, "song-place", &[1.0, 1.0, 4.0], |ui, column| {
                 let (field, label, digits) = match column {
-                    0 => (Field::TrackNumber, tr("Traccia"), Some(4)),
-                    1 => (Field::DiscNumber, tr("Disco"), Some(4)),
-                    _ => (Field::Comment, tr("Commento"), None),
+                    0 => (Field::TrackNumber, tr("Track"), Some(4)),
+                    1 => (Field::DiscNumber, tr("Disc"), Some(4)),
+                    _ => (Field::Comment, tr("Comment"), None),
                 };
                 self.editor_field(ui, app, field, label, "", digits);
             });
@@ -152,11 +152,10 @@ impl GlassApp {
         self.place_choice(ui, app);
         ui.space(spacing::LG);
         ui.horizontal(|ui| {
-            if widgets::solid_button(ui, tr("Aggiungi alla libreria"), Icon::Plus, 240.0).clicked()
-            {
+            if widgets::solid_button(ui, tr("Add to Library"), Icon::Plus, 240.0).clicked() {
                 self.send(Message::Editor(EditorMessage::Save));
             }
-            if ui.add(Button::new(tr("Annulla")).plain()).clicked() {
+            if ui.add(Button::new(tr("Cancel")).plain()).clicked() {
                 self.send(Message::Editor(EditorMessage::Clear));
             }
         });
@@ -166,25 +165,21 @@ impl GlassApp {
     fn place_choice(&mut self, ui: &mut Ui, app: &App) {
         if app.services.apple.read().is_none() {
             ui.caption(tr(
-                "Resta su questo PC. Con l'accesso ad Apple Music puoi averla ovunque.",
+                "It stays on this PC. Signed in to Apple Music, you can have it everywhere.",
             ));
             return;
         }
-        ui.caption(tr("Dove vuoi trovarla"));
+        ui.caption(tr("Where you want to find it"));
         ui.space(spacing::XS);
         let beside = ui.available_width() >= BESIDE;
         let option = |ui: &mut Ui, only_here: bool| {
             let (icon, title, text) = if only_here {
-                (
-                    Icon::Window,
-                    tr("Solo su questo PC"),
-                    tr("Non viene inviata ad Apple"),
-                )
+                (Icon::Window, tr("Only on This PC"), tr("Not sent to Apple"))
             } else {
                 (
                     Icon::Share,
-                    tr("Tutti i dispositivi"),
-                    tr("Va nella tua libreria Apple"),
+                    tr("All Devices"),
+                    tr("Goes to your Apple library"),
                 )
             };
             if form::option(ui, icon, title, text, app.add_only_here == only_here) {
@@ -218,7 +213,7 @@ impl GlassApp {
         let at = vec2(area.min.x + 48.0, middle - 9.5);
         widgets::text(ui, at, &name, 15.0, Weight::Medium, ink);
         let right = rect(area.max.x - 92.0, middle - 11.0, 80.0, 22.0);
-        if ui.in_rect("change-file", right, |ui| form::link(ui, tr("Cambia file"))) {
+        if ui.in_rect("change-file", right, |ui| form::link(ui, tr("Change File"))) {
             self.send(Message::Editor(EditorMessage::BrowseAudio));
         }
     }

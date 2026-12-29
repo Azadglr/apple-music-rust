@@ -98,7 +98,7 @@ impl App {
                 ..
             } => self.notify(
                 Icon::Check,
-                fill("Copertina di «{0}» su tutti i dispositivi", &[&name]),
+                fill("Cover of “{0}” on all your devices", &[&name]),
             ),
             CoverMessage::Sent {
                 playlist,
@@ -106,13 +106,13 @@ impl App {
                 before,
                 result: Err(error),
             } => {
-                tracing::warn!(%playlist, %error, "copertina della playlist non caricata");
+                tracing::warn!(%playlist, %error, "playlist cover not uploaded");
                 // The copy kept here still has the picture; the account does not.
                 if before.is_some() {
                     self.show_playlist_cover(&playlist, before);
                 }
                 self.error = Some(fill(
-                    "La copertina di «{0}» non è arrivata su Apple Music: {1}",
+                    "The cover of “{0}” did not reach Apple Music: {1}",
                     &[&name, &error],
                 ));
                 return Task::done(Message::LoadPlaylists);
@@ -126,8 +126,7 @@ impl App {
     ) -> impl std::future::Future<Output = Picture> + Send + 'static {
         let covers = self.covers_dir();
         async move {
-            let path =
-                crate::local_editor::open(tr("Scegli la copertina"), &pictures::IMAGES).await?;
+            let path = crate::local_editor::open(tr("Choose the cover"), &pictures::IMAGES).await?;
             Some(pictures::keep_copy(covers, path).await)
         }
     }
@@ -188,7 +187,7 @@ impl App {
             async move {
                 let image = tokio::fs::read(&picture)
                     .await
-                    .map_err(|e| fill("Copertina non leggibile: {0}", &[&e]))?;
+                    .map_err(|e| fill("Can’t read the cover: {0}", &[&e]))?;
                 catalog
                     .upload_playlist_cover(&data_dir, &playlist, image)
                     .await

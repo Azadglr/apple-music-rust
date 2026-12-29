@@ -10,9 +10,9 @@ use crate::{App, Message, Repeat, Task};
 impl Repeat {
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Off => tr("Non ripetere"),
-            Self::All => tr("Ripeti tutto"),
-            Self::One => tr("Ripeti brano"),
+            Self::Off => tr("Don’t Repeat"),
+            Self::All => tr("Repeat All"),
+            Self::One => tr("Repeat Song"),
         }
     }
 }

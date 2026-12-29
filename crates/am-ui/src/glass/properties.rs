@@ -1,7 +1,7 @@
 //! The Properties window of a song: its cover, its names and its lyrics.
 //!
 //! For a song of the account's library they are its tags on Apple's server:
-//! they are read when the window opens and written back by Salva, so every
+//! they are read when the window opens and written back by Save, so every
 //! device sees them (see `track_sync`). For a file of this computer they are
 //! written in the library here. The tags the window does not show keep the
 //! value they have.
@@ -17,7 +17,7 @@ use crate::track_menu::{PropertiesData, TrackMenuMessage, TrackProps};
 use crate::track_sync::{self, CloudState};
 use crate::{App, Message};
 
-const TABS: [&str; 3] = ["Dettagli", "Ascolto", "Testo"];
+const TABS: [&str; 3] = ["Details", "Listening", "Lyrics"];
 const LYRICS: usize = 2;
 const WIDTH: f32 = 660.0;
 /// Width from which the cover stands beside the names.
@@ -30,7 +30,7 @@ pub(super) struct PropertiesWindow {
     pub tab: usize,
     lyrics: LyricsForm,
     open: bool,
-    /// Why the last press of Salva was refused.
+    /// Why the last press of Save was refused.
     error: Option<String>,
 }
 
@@ -139,14 +139,14 @@ impl GlassApp {
             form::columns(ui, "properties-head", &[title, tabs], |ui, column| {
                 if column == 0 {
                     ui.space(4.0);
-                    ui.subheading(tr("Proprietà"));
+                    ui.subheading(tr("Properties"));
                 } else {
                     ui.segmented(&mut window.tab, &TABS.map(tr));
                 }
             });
             ui.space(spacing::SM);
             let Some(data) = window.data.clone() else {
-                ui.secondary(tr("Leggo le proprietà dalla tua libreria Apple…"));
+                ui.secondary(tr("Reading the properties from your Apple library…"));
                 return;
             };
             ScrollArea::new()
@@ -161,18 +161,18 @@ impl GlassApp {
             match &window.error {
                 Some(error) => ui.label(error),
                 None if window.tab == LYRICS && window.lyrics.corrects_apple() => ui.caption(tr(
-                    "La correzione resta su questo computer: sugli altri dispositivi c'è il \
-                     testo animato di Apple Music.",
+                    "The correction stays on this computer: other devices show the \
+                     animated lyrics of Apple Music.",
                 )),
                 None => ui.caption(&sync_note(&data.cloud)),
             };
             ui.space(spacing::SM);
             ui.horizontal_right(|ui| {
-                if ui.button(tr("Annulla")).clicked() {
+                if ui.button(tr("Cancel")).clicked() {
                     window.open = false;
                 }
                 if ui
-                    .add(Button::new(tr("Salva")).icon(Icon::Check).prominent())
+                    .add(Button::new(tr("Save")).icon(Icon::Check).prominent())
                     .clicked()
                 {
                     // A refused value keeps the form open, so nothing typed
@@ -225,8 +225,8 @@ impl GlassApp {
                 self.cover_choice(ui, data, props, app);
             }
             if column == 1 || !beside {
-                text(ui, tr("Titolo"), &mut props.title);
-                text(ui, tr("Artista"), &mut props.artist);
+                text(ui, tr("Title"), &mut props.title);
+                text(ui, tr("Artist"), &mut props.artist);
                 text(ui, tr("Album"), &mut props.album);
             }
         });
@@ -237,41 +237,41 @@ impl GlassApp {
             "properties-genre",
             &[2.4, 1.0, 1.0],
             |ui, column| match column {
-                0 => text(ui, tr("Genere"), &mut props.genre),
-                1 => numbers |= form::number(ui, tr("Anno"), &mut props.year, 4).focused,
-                _ => numbers |= form::number(ui, tr("Traccia"), &mut props.track_number, 4).focused,
+                0 => text(ui, tr("Genre"), &mut props.genre),
+                1 => numbers |= form::number(ui, tr("Year"), &mut props.year, 4).focused,
+                _ => numbers |= form::number(ui, tr("Track"), &mut props.track_number, 4).focused,
             },
         );
         ui.space(spacing::XS);
         ui.horizontal(|ui| {
-            ui.caption(tr("La tua valutazione"));
+            ui.caption(tr("Your rating"));
             form::stars(ui, &mut props.rating);
         });
-        ui.collapsing(tr("Altri dettagli"), |ui| {
+        ui.collapsing(tr("More Details"), |ui| {
             form::columns(
                 ui,
                 "properties-people",
                 &[1.0, 1.0],
                 |ui, column| match column {
-                    0 => text(ui, tr("Artista dell'album"), &mut props.album_artist),
-                    _ => text(ui, tr("Compositore"), &mut props.composer),
+                    0 => text(ui, tr("Album artist"), &mut props.album_artist),
+                    _ => text(ui, tr("Composer"), &mut props.composer),
                 },
             );
             ui.space(spacing::XS);
             form::columns(ui, "properties-place", &[1.0; 3], |ui, column| {
                 let (label, value) = match column {
-                    0 => (tr("Tracce in tutto"), &mut props.track_total),
-                    1 => (tr("Disco"), &mut props.disc_number),
-                    _ => (tr("Dischi in tutto"), &mut props.disc_total),
+                    0 => (tr("Track count"), &mut props.track_total),
+                    1 => (tr("Disc"), &mut props.disc_number),
+                    _ => (tr("Disc count"), &mut props.disc_total),
                 };
                 numbers |= form::number(ui, label, value, 4).focused;
             });
             ui.space(spacing::XS);
-            text(ui, tr("Commento"), &mut props.comment);
+            text(ui, tr("Comment"), &mut props.comment);
             ui.space(spacing::XS);
             ui.checkbox(
                 &mut props.compilation,
-                tr("L'album è una raccolta di artisti vari"),
+                tr("The album is a compilation by various artists"),
             );
             ui.space(spacing::XS);
             ui.caption(&facts(data));
@@ -279,7 +279,7 @@ impl GlassApp {
                 let missing = if file.file_exists {
                     ""
                 } else {
-                    tr(" (file non trovato)")
+                    tr(" (file not found)")
                 };
                 ui.caption(&format!("{}{missing}", file.path));
             }
@@ -303,7 +303,7 @@ impl GlassApp {
             let id = data.track.id.0.clone();
             self.send(Message::TrackMenu(TrackMenuMessage::ChoosePicture(id)));
         }
-        if form::link(ui, tr("Incolla dagli appunti")) {
+        if form::link(ui, tr("Paste from clipboard")) {
             let id = data.track.id.0.clone();
             self.send(Message::TrackMenu(TrackMenuMessage::PastePicture(id)));
         }
@@ -317,16 +317,16 @@ impl GlassApp {
             None => data.props.artwork_path.as_str(),
         };
         if props.artwork_path != before {
-            if form::link(ui, tr("Annulla copertina")) {
+            if form::link(ui, tr("Undo Cover")) {
                 props.artwork_path = before.to_string();
             }
         } else if props.artwork_reset {
-            ui.caption(tr("Tornerà quella di Apple Music."));
-            if form::link(ui, tr("Annulla")) {
+            ui.caption(tr("Apple Music’s one will come back."));
+            if form::link(ui, tr("Cancel")) {
                 props.artwork_reset = false;
             }
         } else if cloud.is_some_and(|tags| tags.has_custom_artwork() && tags.catalog_id.is_some())
-            && form::link(ui, tr("Rimetti l'originale"))
+            && form::link(ui, tr("Restore Original"))
         {
             props.artwork_reset = true;
         }
@@ -339,7 +339,7 @@ fn listening(ui: &mut Ui, props: &mut TrackProps) -> bool {
     let level = props.volume_adjust.round();
     let sign = if level > 0.0 { "+" } else { "" };
     ui.caption(&fill(
-        "Volume di questa canzone: {0}%",
+        "Volume of this song: {0}%",
         &[&format!("{sign}{level}")],
     ));
     let mut volume = level;
@@ -354,7 +354,7 @@ fn listening(ui: &mut Ui, props: &mut TrackProps) -> bool {
         };
     }
     ui.space(spacing::SM);
-    ui.caption(tr("Equalizzatore"));
+    ui.caption(tr("Equalizer"));
     let names = track_sync::EQUALIZERS.map(|entry| tr(entry.0));
     ComboBox::new(&mut props.equalizer, &names)
         .width(width.min(260.0))
@@ -362,36 +362,30 @@ fn listening(ui: &mut Ui, props: &mut TrackProps) -> bool {
     ui.space(spacing::SM);
     form::columns(ui, "properties-points", &[1.0, 1.0], |ui, column| {
         let (label, on, value) = match column {
-            0 => (tr("Inizia a"), &mut props.start_on, &mut props.start),
-            _ => (tr("Finisce a"), &mut props.stop_on, &mut props.stop),
+            0 => (tr("Starts at"), &mut props.start_on, &mut props.start),
+            _ => (tr("Ends at"), &mut props.stop_on, &mut props.stop),
         };
         focused |= form::field(ui, label, value, "0:00").focused;
         *on = !value.trim().is_empty();
     });
     ui.space(spacing::SM);
-    ui.checkbox(
-        &mut props.remember_position,
-        tr("Riprendi da dove l'avevi lasciata"),
-    );
-    ui.checkbox(
-        &mut props.skip_when_shuffling,
-        tr("Saltala nella riproduzione casuale"),
-    );
+    ui.checkbox(&mut props.remember_position, tr("Resume where you left it"));
+    ui.checkbox(&mut props.skip_when_shuffling, tr("Skip it when shuffling"));
     focused
 }
 
 /// Where the values go when they are saved.
 fn sync_note(cloud: &CloudState) -> String {
     match cloud {
-        CloudState::Ready(_) => tr("Le modifiche arrivano su tutti i tuoi dispositivi.").into(),
+        CloudState::Ready(_) => tr("Changes reach all your devices.").into(),
         CloudState::ThisComputer => {
-            tr("Le modifiche restano su questo computer. Il file non viene toccato.").into()
+            tr("Changes stay on this computer. The file is not touched.").into()
         }
         CloudState::NotInLibrary => {
-            tr("Il brano non è nella tua libreria: le modifiche restano su questo computer.").into()
+            tr("The song is not in your library: the changes stay on this computer.").into()
         }
         CloudState::Unavailable(error) => fill(
-            "Libreria Apple non raggiungibile, le modifiche restano qui: {0}",
+            "Apple library not reachable, the changes stay here: {0}",
             &[&error],
         ),
     }
@@ -420,8 +414,8 @@ fn facts(data: &PropertiesData) -> String {
         _ => data.plays,
     };
     facts.push(match plays {
-        1 => tr("1 ascolto").into(),
-        plays => fill("{0} ascolti", &[&plays]),
+        1 => tr("1 play").into(),
+        plays => fill("{0} plays", &[&plays]),
     });
     facts.join("  ·  ")
 }
@@ -450,27 +444,27 @@ fn lyrics(ui: &mut Ui, form: &mut LyricsForm) -> bool {
     let has_apple = form.apple.as_ref().is_some_and(|text| !text.is_empty());
     ui.caption(match (own, has_apple) {
         (true, true) => {
-            tr("Hai cambiato il testo di Apple Music: con le stesse righe resta a tempo.")
+            tr("You changed the Apple Music lyrics: with the same lines they stay in time.")
         }
-        (true, false) => tr("Il tuo testo: le righe scorrono a stima."),
-        (false, true) => tr("Il testo di Apple Music. Correggilo qui, una riga per verso."),
-        (false, false) if form.apple.is_none() => tr("Cerco il testo della canzone…"),
-        (false, false) => tr("Questa canzone non ha un testo: puoi scriverlo tu."),
+        (true, false) => tr("Your lyrics: the timing of the lines is estimated."),
+        (false, true) => tr("The Apple Music lyrics. Correct them here, one line per verse."),
+        (false, false) if form.apple.is_none() => tr("Looking for the lyrics…"),
+        (false, false) => tr("This song has no lyrics: you can write them."),
     });
     let width = ui.available_width();
     let ink = ui.surface.text_color();
     let response = ui.add(
         TextEdit::new(&mut form.text)
-            .hint(tr("Scrivi o incolla il testo, una riga per verso"))
+            .hint(tr("Write or paste the lyrics, one line per verse"))
             .rows(14)
             .flat(Corner::Radius(10.0), ink.alpha(0.08))
             .width(width),
     );
     if own && has_apple {
-        if form::link(ui, tr("Rimetti il testo di Apple Music")) {
+        if form::link(ui, tr("Restore the Apple Music Lyrics")) {
             form.text = form.apple.clone().unwrap_or_default();
         }
-    } else if own && form::link(ui, tr("Cancella il testo")) {
+    } else if own && form::link(ui, tr("Clear Lyrics")) {
         form.text.clear();
     }
     response.focused
@@ -482,14 +476,14 @@ mod tests {
 
     #[test]
     fn the_lyrics_start_from_the_ones_the_song_has() {
-        let apple = "Prima riga\nSeconda riga".to_string();
+        let apple = "First line\nSecond line".to_string();
         let mut form = LyricsForm::default();
         form.receive(apple.clone());
         assert_eq!(form.text, apple);
         // Only looked at, they stay Apple's.
         assert_eq!(form.own(), "");
-        form.text = "Prima riga\nTerza riga".into();
-        assert_eq!(form.own(), "Prima riga\nTerza riga");
+        form.text = "First line\nThird line".into();
+        assert_eq!(form.own(), "First line\nThird line");
         assert!(form.corrects_apple());
         // An answer that comes late does not take away what is written.
         let mut form = LyricsForm {

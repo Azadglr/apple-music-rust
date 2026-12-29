@@ -30,7 +30,7 @@ const ROW: f32 = 64.0;
 
 impl GlassApp {
     pub(super) fn draw_search(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        widgets::page_title(ui, tr("Cerca"), None, app.dark);
+        widgets::page_title(ui, tr("Search"), None, app.dark);
         let mut query = app.search.clone();
         let edit = widgets::search_field(ui, &mut query, ui.available_width());
         self.text_editing |= edit.response.focused;
@@ -59,7 +59,7 @@ impl GlassApp {
             }
         } else {
             self.draw_recents(ui, app);
-            widgets::section_title(ui, tr("Sfoglia le categorie"), app.dark);
+            widgets::section_title(ui, tr("Browse Categories"), app.dark);
             if state.categories.is_empty() {
                 self.draw_genres(ui, metrics, usize::MAX);
             } else {
@@ -78,21 +78,21 @@ impl GlassApp {
         if results.sections.is_empty() && results.local.is_empty() {
             widgets::empty_state(
                 ui,
-                tr("Nessun risultato"),
-                tr("Prova con un artista, un brano o un genere diverso."),
+                tr("No Results"),
+                tr("Try a different artist, song or genre."),
                 app.dark,
             );
             return;
         }
         let shown = app.search_state.filter;
-        let mut filters = vec![(Filter::All, tr("Tutto"))];
+        let mut filters = vec![(Filter::All, tr("All|everything"))];
         for section in &results.sections {
             if section.kind != SectionKind::Top {
                 filters.push((Filter::Only(section.kind), tr(section.kind.title())));
             }
         }
         if !results.local.is_empty() {
-            filters.push((Filter::Local, tr("Nella tua libreria")));
+            filters.push((Filter::Local, tr("In Your Library")));
         }
         if filters.len() > 2 {
             let names: Vec<_> = filters.iter().map(|(_, name)| *name).collect();
@@ -113,7 +113,7 @@ impl GlassApp {
             ui.space(spacing::LG);
         }
         if !results.local.is_empty() && matches!(shown, Filter::All | Filter::Local) {
-            widgets::section_title(ui, tr("Nella tua libreria"), app.dark);
+            widgets::section_title(ui, tr("In Your Library"), app.dark);
             let limit = if shown == Filter::All { 20 } else { usize::MAX };
             self.draw_tracks(ui, &results.local, limit, app);
         }
@@ -126,8 +126,8 @@ impl GlassApp {
         }
         let width = ui.available_width();
         let area = ui.allocate(vec2(width, ROUND));
-        heading(ui, area, tr("Cercati di recente"), app.dark);
-        let clear = ui.layout_text(tr("Cancella"), &TextStyle::new(14.0).weight(Weight::Medium));
+        heading(ui, area, tr("Recently Searched"), app.dark);
+        let clear = ui.layout_text(tr("Clear"), &TextStyle::new(14.0).weight(Weight::Medium));
         let place = rect(
             area.max.x - clear.size.x - 24.0,
             area.min.y,
@@ -135,13 +135,7 @@ impl GlassApp {
             ROUND,
         );
         let id = ui.make_id("search-clear-recents");
-        let response = pressable(
-            ui,
-            id,
-            place,
-            tr("Cancella le ricerche recenti"),
-            Corner::Capsule,
-        );
+        let response = pressable(ui, id, place, tr("Clear Recent Searches"), Corner::Capsule);
         let color = if response.hovered {
             colors::label(app.dark)
         } else {
@@ -236,7 +230,7 @@ impl GlassApp {
             // The title opens the whole list.
             let title = rect(area.min.x, area.min.y, end + 22.0 - area.min.x, ROUND);
             let id = ui.make_id(("search-section", index));
-            let label = fill("Mostra tutto: {0}", &[&tr(section.kind.title())]);
+            let label = fill("Show all: {0}", &[&tr(section.kind.title())]);
             let all = pressable(ui, id, title, &label, Corner::Radius(8.0));
             let color = if all.hovered {
                 colors::label(app.dark)
@@ -259,13 +253,13 @@ impl GlassApp {
                 (
                     1.5,
                     Icon::ChevronLeft,
-                    tr("Precedenti"),
+                    tr("Previous|several"),
                     first.checked_sub(step).unwrap_or(last),
                 ),
                 (
                     0.5,
                     Icon::ChevronRight,
-                    tr("Successivi"),
+                    tr("Next|several"),
                     if first < last { first + step } else { 0 },
                 ),
             ];
@@ -473,7 +467,7 @@ impl GlassApp {
         let center = area.min + vec2(38.0, 38.0);
         let disc = Rect::from_center_size(center, vec2(36.0, 36.0));
         let id = ui.make_id("search-category-back");
-        let back = pressable(ui, id, disc, tr("Torna alle categorie"), Corner::Capsule);
+        let back = pressable(ui, id, disc, tr("Back to Categories"), Corner::Capsule);
         let shade = Color::black(if back.hovered { 0.5 } else { 0.32 });
         ui.painter().fill(disc, Corner::Capsule, shade);
         ui.painter()
@@ -674,16 +668,16 @@ impl GlassApp {
     }
 }
 
-/// "Brano · Artista", as Apple Music describes a mixed result.
+/// "Song · Artist", as Apple Music describes a mixed result.
 fn subtitle(item: &Item) -> String {
     let kind = match item.kind {
-        Kind::Artist => tr("Artista"),
-        Kind::Song => tr("Brano"),
+        Kind::Artist => tr("Artist"),
+        Kind::Song => tr("Song"),
         Kind::Album => tr("Album"),
         Kind::Playlist => tr("Playlist"),
-        Kind::Station => return tr("Stazione").into(),
-        Kind::Video => tr("Video musicale"),
-        Kind::Category => tr("Categoria"),
+        Kind::Station => return tr("Station").into(),
+        Kind::Video => tr("Music Video"),
+        Kind::Category => tr("Category"),
     };
     if item.kind == Kind::Artist || item.subtitle.is_empty() {
         kind.into()

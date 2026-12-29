@@ -1,8 +1,7 @@
-//! Bag versionato di iTunes: mappa chiave → URL dei servizi Apple.
+//! The versioned iTunes bag: a map from keys to the URLs of Apple's services.
 //!
-//! Il client desktop consulta `https://init.itunes.apple.com/bag.xml?ix=6`.
-//! La struttura è `root["urlBag"][<chiave>] → URL`. Le chiavi rilevanti per
-//! l'upload della libreria sono:
+//! The desktop client reads `https://init.itunes.apple.com/bag.xml?ix=6`. Its structure
+//! is `root["urlBag"][<key>] → URL`. The keys that matter to upload the library are:
 //!
 //! - `library-update-request`
 //! - `library-update-check`
@@ -14,17 +13,17 @@ use crate::error::CloudSyncError;
 use plist::Value;
 use std::io::Cursor;
 
-/// URL del bag versionato usato dal client desktop Windows.
+/// URL of the versioned bag used by the Windows desktop client.
 pub const VERSIONED_BAG_URL: &str = "https://init.itunes.apple.com/bag.xml?ix=6";
 
-/// Bag dei servizi di libreria scaricato e parsato.
+/// Bag of the library services, downloaded and parsed.
 #[derive(Debug, Clone)]
 pub struct LibraryBag {
     root: Value,
 }
 
 impl LibraryBag {
-    /// Scarica il bag versionato con il client fornito.
+    /// Downloads the versioned bag with the given client.
     pub async fn fetch(http: &reqwest::Client) -> Result<Self, CloudSyncError> {
         let response = http
             .get(VERSIONED_BAG_URL)
@@ -45,21 +44,21 @@ impl LibraryBag {
         Self::from_plist_bytes(&bytes)
     }
 
-    /// Parsa un bag da byte plist (XML o binario).
+    /// Parses a bag from the bytes of a plist (XML or binary).
     pub fn from_plist_bytes(bytes: &[u8]) -> Result<Self, CloudSyncError> {
-        let root = Value::from_reader(Cursor::new(bytes))
-            .map_err(|e| CloudSyncError::Bag(format!("plist del bag non parsabile: {e}")))?;
+        let root = Value::from_reader(Cursor::new(bytes)).map_err(|e| {
+            CloudSyncError::Bag(format!("the plist of the bag can't be parsed: {e}"))
+        })?;
         if root.as_dictionary().is_none() {
             return Err(CloudSyncError::Bag(
-                "il bag non è un dizionario alla radice".into(),
+                "the root of the bag is not a dictionary".into(),
             ));
         }
         Ok(Self { root })
     }
 
-    /// Risolve una chiave URL nel bag. Il bag live `ix=6` espone le chiavi
-    /// alla radice; i bag più vecchi le annidano sotto `urlBag`: si tenta
-    /// prima la radice, poi l'annidamento.
+    /// Looks up a URL in the bag. The live `ix=6` bag has its keys at the root, older
+    /// ones under `urlBag`: try the root first, then the nested one.
     pub fn url(&self, key: &str) -> Option<&str> {
         let root = self.root.as_dictionary()?;
         if let Some(value) = root.get(key).and_then(Value::as_string) {
@@ -68,12 +67,12 @@ impl LibraryBag {
         root.get("urlBag")?.as_dictionary()?.get(key)?.as_string()
     }
 
-    /// Endpoint `requestLibraryUpdate` (apertura sessione di upload).
+    /// `requestLibraryUpdate` endpoint, which opens an upload session.
     pub fn library_update_request(&self) -> Option<&str> {
         self.url("library-update-request")
     }
 
-    /// Endpoint `checkUpdateProcessingStatus` (stato elaborazione cloud).
+    /// Endpoint `checkUpdateProcessingStatus` (state of the cloud processing).
     pub fn library_update_check(&self) -> Option<&str> {
         self.url("library-update-check")
     }
@@ -83,12 +82,12 @@ impl LibraryBag {
         self.url("library-update-accepting-requests")
     }
 
-    /// Endpoint di opt-out Genius (rimozione sessione cloud).
+    /// Genius opt-out endpoint, which removes the cloud session.
     pub fn genius_opt_out(&self) -> Option<&str> {
         self.url("genius-opt-out")
     }
 
-    /// URL del servizio token di autenticazione libreria
+    /// URL of the library authentication token service
     /// (`https://radio.itunes.apple.com/libraryauth/token`).
     pub fn library_auth_token(&self) -> Option<&str> {
         self.url("library-auth-service-token-url")
@@ -127,7 +126,7 @@ mod tests {
             .unwrap()
             .contains("checkUpdateProcessingStatus"));
         assert!(bag.library_auth_token().unwrap().contains("libraryauth"));
-        // Chiave assente → None, senza panic.
+        // A missing key gives None, without panicking.
         assert!(bag.genius_opt_out().is_none());
     }
 

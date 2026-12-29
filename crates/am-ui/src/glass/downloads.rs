@@ -11,11 +11,11 @@ use crate::theme::spacing;
 use crate::widgets;
 use crate::{App, Message, Screen};
 
-/// "12 brani · 84 MB"
+/// "12 songs · 84 MB"
 fn summary(songs: usize, bytes: u64) -> String {
     let songs = match songs {
-        1 => tr("1 brano").to_string(),
-        songs => fill("{0} brani", &[&songs]),
+        1 => tr("1 song").to_string(),
+        songs => fill("{0} songs", &[&songs]),
     };
     format!("{songs} · {}", format_bytes(bytes))
 }
@@ -29,8 +29,8 @@ impl GlassApp {
             .iter()
             .filter(|record| record.status == DownloadStatus::Completed);
         let (count, bytes) = done.fold((0, 0), |(n, sum), record| (n + 1, sum + record.size_bytes));
-        let text = (count > 0).then(|| fill("{0} su questo PC", &[&summary(count, bytes)]));
-        widgets::page_title(ui, tr("Scaricati"), text.as_deref(), app.dark);
+        let text = (count > 0).then(|| fill("{0} on this PC", &[&summary(count, bytes)]));
+        widgets::page_title(ui, tr("Downloaded"), text.as_deref(), app.dark);
         draw_playlist_progress(ui, app);
         draw_single_downloads(ui, app);
 
@@ -47,8 +47,11 @@ impl GlassApp {
             if !busy {
                 widgets::empty_state(
                     ui,
-                    tr("Nessun download"),
-                    tr("Apri una playlist, un album o il menu di un brano e scegli “Scarica”: lo ascolterai anche senza rete."),
+                    tr("No Downloads"),
+                    tr(
+                        "Open a playlist, an album or the menu of a song and choose \
+                     “Download”: you can then listen without a connection.",
+                    ),
                     app.dark,
                 );
             }
@@ -56,7 +59,7 @@ impl GlassApp {
         }
 
         if !groups.is_empty() {
-            widgets::section_title(ui, tr("Playlist e album"), app.dark);
+            widgets::section_title(ui, tr("Playlists and Albums"), app.dark);
             let columns = metrics.album_columns();
             for row in groups.chunks(columns) {
                 ui.grid(columns, spacing::XL, |ui, column| {
@@ -71,7 +74,7 @@ impl GlassApp {
                     };
                     let text = if songs.len() < group.songs.len() {
                         fill(
-                            "{2} · {0} di {1} brani",
+                            "{2} · {0} of {1} songs",
                             &[&songs.len(), &group.songs.len(), &kind],
                         )
                     } else {
@@ -92,7 +95,7 @@ impl GlassApp {
             ui.space(spacing::XL);
         }
         if !alone.is_empty() {
-            widgets::section_title(ui, tr("Brani singoli"), app.dark);
+            widgets::section_title(ui, tr("Single Songs"), app.dark);
             self.draw_tracks(ui, &alone, usize::MAX, app);
             ui.space(spacing::XL);
         }
@@ -103,11 +106,11 @@ impl GlassApp {
 
     /// The songs that did not arrive, to try again or to forget.
     fn draw_failed(&mut self, ui: &mut Ui, app: &App, failed: &[String]) {
-        widgets::section_title(ui, tr("Non riusciti"), app.dark);
+        widgets::section_title(ui, tr("Failed"), app.dark);
         ui.card(|ui| {
             for id in failed {
                 let track = app.download_metadata(id);
-                let title = track.map_or(tr("Brano senza titolo"), |track| track.title.as_str());
+                let title = track.map_or(tr("Untitled song"), |track| track.title.as_str());
                 let artist = track.map_or("", |track| track.artist.as_str());
                 ui.horizontal(|ui| {
                     ui.vertical((ui.available_width() - 210.0).max(80.0), |ui| {
@@ -116,11 +119,11 @@ impl GlassApp {
                         ui.secondary(&widgets::fitted(artist, width, 14.0));
                     });
                     if let Some(track) = track {
-                        if ui.button(tr("Riprova")).clicked() {
+                        if ui.button(tr("Try Again")).clicked() {
                             self.send(Message::DownloadTrack(Box::new(track.clone())));
                         }
                     }
-                    if ui.button(tr("Rimuovi")).clicked() {
+                    if ui.button(tr("Remove")).clicked() {
                         self.send(Message::RemoveDownload(id.clone()));
                     }
                 });
@@ -135,13 +138,13 @@ impl GlassApp {
             .downloaded_group(id)
             .filter(|(_, songs)| !songs.is_empty())
         else {
-            widgets::page_title(ui, tr("Scaricati"), None, app.dark);
-            let text = tr("Questi brani non sono più su questo PC.");
-            widgets::empty_state(ui, tr("Niente da ascoltare"), text, app.dark);
+            widgets::page_title(ui, tr("Downloaded"), None, app.dark);
+            let text = tr("These songs are no longer on this PC.");
+            widgets::empty_state(ui, tr("Nothing to Play"), text, app.dark);
             return;
         };
         if ui
-            .add(Button::new(tr("Scaricati")).icon(Icon::ChevronLeft))
+            .add(Button::new(tr("Downloaded")).icon(Icon::ChevronLeft))
             .clicked()
         {
             self.send(if app.can_go_back() {
@@ -183,12 +186,12 @@ impl GlassApp {
         let mut text = summary(songs.len(), app.downloaded_size(songs));
         if songs.len() < group.songs.len() {
             let missing = group.songs.len() - songs.len();
-            text = fill("{0} · {1} non scaricati", &[&text, &missing]);
+            text = fill("{0} · {1} not downloaded", &[&text, &missing]);
         }
         widgets::page_title(ui, &group.title, Some(&text), app.dark);
         ui.horizontal(|ui| {
             if ui
-                .add(Button::new(tr("Riproduci")).icon(Icon::Play).prominent())
+                .add(Button::new(tr("Play")).icon(Icon::Play).prominent())
                 .clicked()
             {
                 self.send(Message::PlayTracks {
@@ -196,15 +199,15 @@ impl GlassApp {
                     start: 0,
                 });
             }
-            if ui.button(tr("Casuale")).clicked() {
+            if ui.button(tr("Shuffle")).clicked() {
                 self.send(Message::PlayShuffled(songs.to_vec()));
             }
             let busy = app.playlist_download().is_some();
-            if songs.len() < group.songs.len() && !busy && ui.button(tr("Completa")).clicked() {
+            if songs.len() < group.songs.len() && !busy && ui.button(tr("Complete")).clicked() {
                 self.send(Message::DownloadPlaylist(group.id.clone()));
             }
             if ui
-                .add(Button::new(tr("Elimina")).icon(Icon::Trash))
+                .add(Button::new(tr("Delete")).icon(Icon::Trash))
                 .clicked()
             {
                 self.confirm = Some(Confirm::RemoveDownloads {
@@ -241,16 +244,16 @@ fn draw_playlist_progress_inner(ui: &mut Ui, app: &App, global: bool) {
         }
     }
     ui.card(|ui| {
-        ui.strong(&fill("Sto scaricando {0}", &[&state.title]));
+        ui.strong(&fill("Downloading {0}", &[&state.title]));
         if state.loading {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.secondary(tr("Preparo l'elenco dei brani…"));
+                ui.secondary(tr("Preparing the list of songs…"));
             });
             return;
         }
         let _ = ui.progress(playlist_progress_value(state.completed, state.total));
-        let mut text = fill("{0} di {1} brani", &[&state.completed, &state.total]);
+        let mut text = fill("{0} of {1} songs", &[&state.completed, &state.total]);
         let current = state.current.as_deref();
         if let Some(track) = current.and_then(|id| app.download_metadata(id)) {
             text = format!("{text} · {}", track.title);
@@ -276,15 +279,15 @@ fn draw_single_downloads(ui: &mut Ui, app: &App) {
     for id in app.active_single_downloads() {
         let title = app
             .download_metadata(&id)
-            .map_or(tr("Un brano"), |track| track.title.as_str());
+            .map_or(tr("A song"), |track| track.title.as_str());
         ui.card(|ui| {
-            let text = fill("Sto scaricando {0}", &[&title]);
+            let text = fill("Downloading {0}", &[&title]);
             ui.strong(&widgets::fitted(&text, ui.available_width(), 17.0));
             match app.track_download_progress(&id) {
                 Some((bytes, Some(total))) if total > 0 => {
                     let _ = ui.progress((bytes as f32 / total as f32).clamp(0.0, 1.0));
                     ui.secondary(&fill(
-                        "{0} di {1}",
+                        "{0} of {1}",
                         &[&format_bytes(bytes), &format_bytes(total)],
                     ));
                 }

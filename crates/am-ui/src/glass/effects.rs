@@ -18,12 +18,12 @@ const GAP: f32 = 8.0;
 
 /// The ones known from short videos.
 pub(super) const KNOWN: [(&str, Effect); 6] = [
-    ("Originale", Effect::new(1.0, 0.0)),
-    ("Solo riverbero", Effect::new(1.0, 0.45)),
+    ("Original", Effect::new(1.0, 0.0)),
+    ("Reverb only", Effect::new(1.0, 0.45)),
     ("Sped up", Effect::new(1.2, 0.0)),
-    ("Sped up + riverbero", Effect::new(1.2, 0.35)),
+    ("Sped up + reverb", Effect::new(1.2, 0.35)),
     ("Slowed", Effect::new(0.86, 0.0)),
-    ("Slowed + riverbero", Effect::new(0.86, 0.5)),
+    ("Slowed + reverb", Effect::new(0.86, 0.5)),
 ];
 
 /// The steps of the speed, with one easy to find in the middle.
@@ -47,7 +47,7 @@ impl GlassApp {
     /// Lit while something is done to the songs. Opens the panel.
     pub(super) fn effects_button(&mut self, ui: &mut Ui, app: &App, key: &str) {
         let enabled = app.now.is_some();
-        let (area, color, clicked) = bare_button(ui, tr("Effetti"), enabled);
+        let (area, color, clicked) = bare_button(ui, tr("Effects"), enabled);
         let id = Id::new("player-effects").with(key);
         let color = if app.effect().is_plain() || !enabled {
             color
@@ -94,13 +94,7 @@ impl GlassApp {
             let value = format!("{:.2}×", effect.speed);
             let mut speed = effect.speed;
             let (least, most) = Effect::SPEEDS;
-            if slider(
-                ui,
-                tr("Velocità e tonalità"),
-                &value,
-                &mut speed,
-                least..=most,
-            ) {
+            if slider(ui, tr("Speed and pitch"), &value, &mut speed, least..=most) {
                 let speed = speed_step(speed);
                 if speed != effect.speed {
                     send(self, SoundMsg::Effect(Effect { speed, ..effect }));
@@ -109,7 +103,7 @@ impl GlassApp {
         }
         let value = format!("{:.0}%", effect.reverb * 100.0);
         let mut reverb = effect.reverb;
-        if slider(ui, tr("Riverbero"), &value, &mut reverb, 0.0..=1.0) {
+        if slider(ui, tr("Reverb"), &value, &mut reverb, 0.0..=1.0) {
             let reverb = (reverb * 100.0).round() / 100.0;
             if reverb != effect.reverb {
                 send(self, SoundMsg::Effect(Effect { reverb, ..effect }));
@@ -120,7 +114,7 @@ impl GlassApp {
             let row = ui.allocate(vec2(width, 34.0));
             let ink = ui.surface.text_color();
             let at = vec2(row.min.x, row.center().y - 8.5);
-            let name = tr("Solo per questa canzone");
+            let name = tr("Only for this song");
             widgets::text(ui, at, name, 14.0, Weight::Regular, ink);
             let mut only = app.effect_is_of_song();
             let size = vec2(64.0, 28.0);
@@ -150,13 +144,13 @@ impl GlassApp {
             ui.allocate(vec2(width, height));
             let place = rect(start.x, start.y, width - button - GAP, height);
             let entered = ui.in_rect("effect-name", place, |ui| {
-                let edit = field(ui, "", &mut name, tr("Nome del tuo effetto"));
+                let edit = field(ui, "", &mut name, tr("Name of your effect"));
                 edit.focused && ui.ctx.input.take_key(rust_glass::input::Key::Enter)
             });
             let place = rect(width + start.x - button, start.y, button, height);
             let pressed = ui.in_rect("effect-save", place, |ui| {
                 let usual = std::mem::replace(&mut ui.ctx.theme.control_height, height);
-                let pressed = ui.add(Button::new(tr("Salva")).width(button)).clicked();
+                let pressed = ui.add(Button::new(tr("Save")).width(button)).clicked();
                 ui.ctx.theme.control_height = usual;
                 pressed
             });
@@ -225,7 +219,7 @@ fn pill(ui: &mut Ui, index: usize, area: Rect, name: &str, on: bool, own: bool) 
         let id = id.with("remove");
         let response = ui.interact(id, cross, Sense::Click);
         ui.ctx.focusable(id);
-        ui.ctx.access_label(id, tr("Elimina"));
+        ui.ctx.access_label(id, tr("Delete"));
         if response.hovered {
             ui.painter().fill(cross, Corner::Capsule, ink.alpha(0.12));
         }

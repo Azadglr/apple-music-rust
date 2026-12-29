@@ -652,14 +652,14 @@ impl GlassApp {
             (
                 heart,
                 if favourite {
-                    tr("Rimuovi dai preferiti")
+                    tr("Remove from Favourites")
                 } else {
-                    tr("Aggiungi ai preferiti")
+                    tr("Add to Favourites")
                 },
                 Icon::Heart,
                 favourite,
             ),
-            (dots, tr("Altre opzioni"), Icon::Ellipsis, true),
+            (dots, tr("More Options"), Icon::Ellipsis, true),
         ] {
             let mut button = ui.interact(ui.make_id(("lyrics", icon)), place, Sense::Click);
             ui.ctx.focusable(button.id);
@@ -748,7 +748,7 @@ impl GlassApp {
             let message = app
                 .error
                 .as_deref()
-                .unwrap_or(tr("Testo non disponibile per questo brano"));
+                .unwrap_or(tr("Lyrics not available for this song"));
             let message = widgets::fitted(message, view.width() - 48.0, 20.0);
             let layout = ui.layout_text(&message, &TextStyle::new(20.0).weight(Weight::Semibold));
             ui.painter().text(

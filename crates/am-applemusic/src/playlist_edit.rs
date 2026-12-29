@@ -395,7 +395,7 @@ mod tests {
             serde_json::json!({"data": [{"id": "p.new", "type": "library-playlists"}]}).to_string();
         let (client, handle) = server(vec![("200 OK", created)]).await;
         let id = client
-            .create_playlist("La mia playlist", None)
+            .create_playlist("My Playlist", None)
             .await
             .expect("create");
         assert_eq!(id, "p.new");
@@ -404,7 +404,7 @@ mod tests {
         let body = requests[0].rsplit("\r\n\r\n").next().expect("body");
         let sent: serde_json::Value = serde_json::from_str(body).expect("json body");
         // The web host wants a flat body: no `data` wrapper, no `type`.
-        assert_eq!(sent["attributes"]["name"], "La mia playlist");
+        assert_eq!(sent["attributes"]["name"], "My Playlist");
         assert!(sent.get("data").is_none());
     }
 

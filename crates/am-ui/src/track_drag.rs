@@ -159,18 +159,18 @@ mod tests {
     fn the_speed_starts_gentle_and_grows_to_the_top_one() {
         let mut drag = drag();
         let entered = speed(&mut drag, 0.0, 480.0);
-        assert!(entered > 0.0 && entered < 200.0, "inizio: {entered}");
+        assert!(entered > 0.0 && entered < 200.0, "start: {entered}");
         // Halfway through the ramp it is well under the top speed.
         let halfway = speed(&mut drag, RAMP * 0.5, 480.0);
         assert!(
             entered < halfway && halfway < TOP_SPEED * 0.725,
-            "metà: {halfway}"
+            "halfway: {halfway}"
         );
         // After the ramp it has reached the top speed and stops growing.
         let top = speed(&mut drag, RAMP, 480.0);
         let held = speed(&mut drag, 5.0 * RAMP, 480.0);
-        assert!((top - held).abs() < 0.01, "fine: {top} poi {held}");
-        assert!(top > 1500.0, "velocità di crociera: {top}");
+        assert!((top - held).abs() < 0.01, "end: {top} then {held}");
+        assert!(top > 1500.0, "cruising speed: {top}");
     }
 
     #[test]
@@ -181,7 +181,7 @@ mod tests {
         assert_eq!(drag.auto_scroll(view(), 250.0, 1.0 / 60.0), 0.0);
         assert_eq!(drag.zone, 0.0);
         let again = speed(&mut drag, 0.0, 480.0);
-        assert!(again < 200.0, "ripartenza: {again}");
+        assert!(again < 200.0, "starting again: {again}");
     }
 
     #[test]
@@ -245,7 +245,7 @@ mod tests {
                 let above = rows
                     .iter()
                     .filter(|(i, row)| *i != from && row.center().y < line);
-                assert_eq!(above.count(), to, "da {from} a {to}");
+                assert_eq!(above.count(), to, "from {from} to {to}");
                 assert_eq!(order[to], from);
             }
         }

@@ -24,11 +24,11 @@ pub struct StoreSession {
     /// Windows ADI headers.
     #[serde(default)]
     pub windows: bool,
-    /// GrandSlam PET (password-equivalent token) ricevuto alla sign-in: serve
-    /// a coniare sessioni store fresche senza ripetere il login con password.
+    /// GrandSlam PET (password-equivalent token) received at sign-in: it makes fresh
+    /// Store sessions without signing in with the password again.
     #[serde(default)]
     pub pet: Option<String>,
-    /// Apple ID usato all'ultimo accesso (serve al fast login di refresh).
+    /// Apple ID of the last sign-in, needed by the fast login of a refresh.
     #[serde(default)]
     pub apple_id: Option<String>,
 }
@@ -63,14 +63,14 @@ impl StoreSession {
         self
     }
 
-    /// Memorizza il PET GrandSlam per i refresh futuri della sessione.
+    /// Keeps the GrandSlam PET to renew the session later.
     pub fn with_pet(mut self, pet: impl Into<String>) -> Self {
         let pet = pet.into();
         self.pet = (!pet.is_empty()).then_some(pet);
         self
     }
 
-    /// Memorizza l'Apple ID usato all'accesso.
+    /// Keeps the Apple ID used to sign in.
     pub fn with_apple_id(mut self, apple_id: impl Into<String>) -> Self {
         let apple_id = apple_id.into();
         self.apple_id = (!apple_id.is_empty()).then_some(apple_id);

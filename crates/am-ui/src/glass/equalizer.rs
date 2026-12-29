@@ -50,18 +50,17 @@ fn presets() -> impl Iterator<Item = (&'static str, Gains)> {
 impl GlassApp {
     /// `held` is how much the limiter is lowering the sound, in dB.
     pub(super) fn sound_settings(&mut self, ui: &mut Ui, config: &am_config::Config, held: f32) {
-        group(ui, tr("Suono"), |ui| {
+        group(ui, tr("Sound|section"), |ui| {
             let text = tr(
-                "Le canzoni forti si abbassano e quelle piano si alzano, così non devi \
-                 toccare il volume. Usa la misura fatta da Apple per ogni canzone.",
+                "Loud songs are turned down and quiet ones up, so you can leave the \
+                 volume alone. It uses Apple's own measure of each song.",
             );
-            if switch(ui, tr("Volume uniforme"), text, config.audio.even_volume) {
+            if switch(ui, tr("Even volume"), text, config.audio.even_volume) {
                 self.send(Message::Sound(SoundMsg::ToggleEven));
             }
             let on = config.audio.equalizer_on;
-            let text =
-                tr("Si sente subito. Le canzoni con un equalizzatore proprio tengono il loro.");
-            if switch(ui, tr("Equalizzatore"), text, on) {
+            let text = tr("Heard at once. Songs with an equalizer of their own keep it.");
+            if switch(ui, tr("Equalizer"), text, on) {
                 self.send(Message::Sound(SoundMsg::ToggleEqualizer));
             }
             if !on {
@@ -69,9 +68,9 @@ impl GlassApp {
             }
             let expert = config.audio.equalizer_expert;
             let text =
-                tr("Le bande sono semplici. Il professionale ha filtri liberi, come quello degli studi.");
-            let kinds = [tr("10 bande"), tr("Professionale")];
-            let title = tr("Tipo di equalizzatore");
+                tr("The bands are simple. Professional has free filters, like the one in studios.");
+            let kinds = [tr("10 bands"), tr("Professional")];
+            let title = tr("Equalizer type");
             if let Some(index) = choice(ui, title, text, usize::from(expert), &kinds) {
                 self.send(Message::Sound(SoundMsg::Expert(index == 1)));
             }
@@ -83,10 +82,10 @@ impl GlassApp {
             let gains = config.audio.equalizer;
             let known: Vec<_> = presets().collect();
             let mut names: Vec<&str> = known.iter().map(|entry| tr(entry.0)).collect();
-            names.push(tr("Personalizzato"));
+            names.push(tr("Custom"));
             let chosen = known.iter().position(|entry| entry.1 == gains);
             let mut selected = chosen.unwrap_or(known.len());
-            let changed = row(ui, tr("Preimpostazione"), "", 190.0, |ui, width| {
+            let changed = row(ui, tr("Preset"), "", 190.0, |ui, width| {
                 ComboBox::new(&mut selected, &names).width(width).show(ui)
             });
             if let Some((_, gains)) = known.get(selected).filter(|_| changed) {
@@ -100,8 +99,8 @@ impl GlassApp {
     }
 
     fn preamp(&mut self, ui: &mut Ui, audio: &am_config::AudioConfig) {
-        let text = tr("Alza o abbassa tutto prima dell'equalizzatore.");
-        let moved = row(ui, tr("Preamplificatore"), text, 240.0, |ui, width| {
+        let text = tr("Raises or lowers everything before the equalizer.");
+        let moved = row(ui, tr("Preamp"), text, 240.0, |ui, width| {
             let mut gain = audio.preamp;
             let start = ui.next_pos();
             let place = rect(start.x, start.y, width - 64.0, 32.0);
@@ -127,10 +126,10 @@ impl GlassApp {
             self.send(Message::Sound(SoundMsg::Preamp(gain)));
         }
         let text = tr(
-            "Abbassa tutta la musica quanto l'equalizzatore la alza. Spento, la musica resta \
-             forte e un limitatore ferma solo i picchi di troppo.",
+            "Lowers all the music by as much as the equalizer raises it. When off, the \
+             music stays loud and a limiter holds only the peaks that go too far.",
         );
-        if switch(ui, tr("Fai spazio ai picchi"), text, audio.preamp_fit) {
+        if switch(ui, tr("Make room for peaks"), text, audio.preamp_fit) {
             self.send(Message::Sound(SoundMsg::ToggleFit));
         }
     }
@@ -142,11 +141,9 @@ impl GlassApp {
         let last = points.len().saturating_sub(1);
         let mut chosen = ui.ctx.get::<usize>(key).min(last);
         graph(ui, &mut points, &mut chosen, held);
-        let hint = tr(
-            "Trascina i punti. Doppio clic per aggiungerne uno, rotellina per allargarlo o \
-             stringerlo.",
-        );
-        let title = fill("Filtro {0}", &[&(chosen + 1)]);
+        let hint =
+            tr("Drag the points. Double-click to add one, scroll to make it wider or narrower.");
+        let title = fill("Filter {0}", &[&(chosen + 1)]);
         let title = if points.is_empty() { "" } else { &title };
         let full = points.len() >= MOST_POINTS;
         let add = row(ui, title, hint, 320.0, |ui, width| {
@@ -164,17 +161,17 @@ impl GlassApp {
                     }
                 }
                 _ => {
-                    let button = Button::new(tr("Aggiungi")).width(width);
+                    let button = Button::new(tr("Add")).width(width);
                     add = ui.add(button).clicked() && !full;
                 }
             });
             add
         });
         if let Some(point) = points.get_mut(chosen) {
-            let text = tr("Trascina i numeri per cambiarli.");
+            let text = tr("Drag the numbers to change them.");
             row(
                 ui,
-                tr("Frequenza, forza e larghezza"),
+                tr("Frequency, gain and width"),
                 text,
                 270.0,
                 |ui, width| {
@@ -201,10 +198,10 @@ impl GlassApp {
                     });
                 },
             );
-            if switch(ui, tr("Filtro attivo"), "", point.on) {
+            if switch(ui, tr("Filter on"), "", point.on) {
                 point.on = !point.on;
             }
-            if super::settings::button(ui, tr("Togli questo filtro"), "", tr("Elimina")) {
+            if super::settings::button(ui, tr("Remove this filter"), "", tr("Delete")) {
                 points.remove(chosen);
             }
         }
@@ -217,11 +214,12 @@ impl GlassApp {
             self.send(Message::Sound(SoundMsg::Points(points)));
         }
         let text = tr(
-            "Usa i profili di Equalizer APO, AutoEq e Peace: ne trovi uno per quasi ogni cuffia.",
+            "Uses the profiles of Equalizer APO, AutoEq and Peace: there is one for \
+             almost every headphone.",
         );
-        row(ui, tr("Profili"), text, 290.0, |ui, width| {
+        row(ui, tr("Profiles"), text, 290.0, |ui, width| {
             columns(ui, width, 3, |ui, column, width| {
-                let label = [tr("Importa"), tr("Incolla"), tr("Copia")][column];
+                let label = [tr("Import"), tr("Paste"), tr("Copy")][column];
                 if !ui.add(Button::new(label).width(width)).clicked() {
                     return;
                 }
@@ -235,7 +233,7 @@ impl GlassApp {
                             skipped: 0,
                         };
                         ui.ctx.copy_text(profile.write());
-                        ui.ctx.toast(Some(Icon::Check), tr("Profilo copiato"));
+                        ui.ctx.toast(Some(Icon::Check), tr("Profile copied"));
                     }
                 }
             });
@@ -245,11 +243,11 @@ impl GlassApp {
 
 fn kind_name(kind: PointKind) -> &'static str {
     match kind {
-        PointKind::Peak => tr("Campana"),
-        PointKind::LowShelf => tr("Scaffale bassi"),
-        PointKind::HighShelf => tr("Scaffale alti"),
-        PointKind::LowPass => tr("Taglia alti"),
-        PointKind::HighPass => tr("Taglia bassi"),
+        PointKind::Peak => tr("Bell"),
+        PointKind::LowShelf => tr("Low shelf"),
+        PointKind::HighShelf => tr("High shelf"),
+        PointKind::LowPass => tr("Low pass"),
+        PointKind::HighPass => tr("High pass"),
         PointKind::Notch => tr("Notch"),
     }
 }
@@ -287,7 +285,7 @@ fn limiter(ui: &mut Ui, area: Rect, held: f32) {
     if held < 0.1 {
         return;
     }
-    let text = fill("Limitatore −{0} dB", &[&format!("{held:.1}")]);
+    let text = fill("Limiter −{0} dB", &[&format!("{held:.1}")]);
     let wide = ui.layout_text(&text, &TextStyle::new(11.0)).size.x;
     let at = vec2(area.max.x - wide - 12.0, area.min.y + 4.0);
     let soft = ui.surface.secondary_color();
@@ -368,7 +366,7 @@ fn graph(ui: &mut Ui, points: &mut Vec<Point>, chosen: &mut usize, held: f32) {
         let spot = Rect::from_center_size(center, vec2(28.0, 28.0));
         let response = ui.interact(id, spot, Sense::Drag);
         ui.ctx.focusable(id);
-        let name = fill("Filtro {0}", &[&(index + 1)]);
+        let name = fill("Filter {0}", &[&(index + 1)]);
         ui.ctx.access_label(id, &name);
         if response.hovered || response.held {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer;

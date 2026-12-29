@@ -114,7 +114,7 @@ pub(super) fn round(ui: &mut Ui, page: Page, name: &str) -> Response {
 fn play_button(ui: &mut Ui, page: Page) -> Response {
     let response = ui.allocate_response(vec2(PLAY_WIDTH, BUTTON), Sense::Click);
     ui.ctx.focusable(response.id);
-    ui.ctx.access_label(response.id, tr("Riproduci"));
+    ui.ctx.access_label(response.id, tr("Play"));
     if response.hovered {
         ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
     }
@@ -129,10 +129,7 @@ fn play_button(ui: &mut Ui, page: Page) -> Response {
         Corner::Capsule,
         page.ink.alpha(1.0 - 0.12 * hover),
     );
-    let label = ui.layout_text(
-        tr("Riproduci"),
-        &TextStyle::new(17.0).weight(Weight::Semibold),
-    );
+    let label = ui.layout_text(tr("Play"), &TextStyle::new(17.0).weight(Weight::Semibold));
     let left = response.rect.center().x - (label.size.x + 26.0) * 0.5;
     let middle = response.rect.center().y;
     ui.painter()
@@ -168,12 +165,12 @@ impl GlassApp {
         }
         if app.detail_tracks.is_empty() {
             let (title, subtitle) = if app.detail_loading {
-                (tr("Caricamento brani…"), tr("Compariranno appena pronti."))
-            } else {
                 (
-                    tr("Nessun brano"),
-                    tr("Questo album non ha brani da mostrare."),
+                    tr("Loading songs…"),
+                    tr("They will appear as soon as they are ready."),
                 )
+            } else {
+                (tr("No Songs"), tr("This album has no songs to show."))
             };
             widgets::empty_state(ui, title, subtitle, app.dark);
             return;
@@ -191,7 +188,7 @@ impl GlassApp {
         }
         ui.space(spacing::XL);
         let section = HomeSection {
-            title: tr("Video musicali").to_string(),
+            title: tr("Music videos").to_string(),
             items: videos.to_vec(),
             ..Default::default()
         };
@@ -264,7 +261,7 @@ impl GlassApp {
     pub(super) fn page_back(&self, ui: &mut Ui, app: &App, page: Page, origin: Vec2) {
         if app.can_go_back() {
             let row = rect(origin.x, origin.y, BUTTON, BUTTON);
-            let back = ui.row_in_rect("album-back", row, |ui| round(ui, page, tr("Indietro")));
+            let back = ui.row_in_rect("album-back", row, |ui| round(ui, page, tr("Back")));
             ui.painter()
                 .icon(back.rect.center(), 22.0, Icon::ChevronLeft, page.ink);
             if back.clicked() {
@@ -490,13 +487,13 @@ impl GlassApp {
         ui.row_in_rect("album-actions", row, |ui| {
             ui.spacing = spacing::MD;
             ui.add_enabled(!head.tracks.is_empty(), |ui| {
-                let shuffle = round(ui, page, tr("Casuale"));
+                let shuffle = round(ui, page, tr("Shuffle"));
                 icons::SHUFFLE.draw(ui, shuffle.rect.center(), page.ink);
                 if shuffle.clicked() {
                     self.send(Message::PlayShuffled(head.tracks.to_vec()));
                 }
                 if play_button(ui, page).clicked() {
-                    // "Riproduci" plays in order; the other button shuffles.
+                    // "Play" plays in order; the other button shuffles.
                     if app.shuffle {
                         self.send(Message::ToggleShuffle);
                     }
@@ -509,9 +506,9 @@ impl GlassApp {
             if let Some(kind) = head.addable {
                 let added = app.added_to_library(id);
                 let (name, icon) = if added {
-                    (tr("Aggiunto alla libreria"), Icon::Check)
+                    (tr("Added to the library"), Icon::Check)
                 } else {
-                    (tr("Aggiungi alla libreria"), Icon::Plus)
+                    (tr("Add to Library"), Icon::Plus)
                 };
                 let add = round(ui, page, name);
                 ui.painter().icon(add.rect.center(), 22.0, icon, page.ink);
@@ -526,9 +523,9 @@ impl GlassApp {
                 let busy = app.playlist_download().is_some();
                 ui.add_enabled(!busy, |ui| {
                     let name = if busy {
-                        tr("Download in corso…")
+                        tr("Downloading…")
                     } else {
-                        tr("Scarica")
+                        tr("Download")
                     };
                     let response = round(ui, page, name);
                     ui.painter()
@@ -538,7 +535,7 @@ impl GlassApp {
                     }
                 });
             }
-            let more = round(ui, page, tr("Altre opzioni"));
+            let more = round(ui, page, tr("More Options"));
             ui.painter()
                 .icon(more.rect.center(), 22.0, Icon::Ellipsis, page.ink);
             self.collection_menu(ui, &more, app, head.tracks);
@@ -561,7 +558,7 @@ impl GlassApp {
             if discs && disc != track.disc_number {
                 disc = track.disc_number;
                 let area = ui.allocate(vec2(ui.available_width(), 44.0));
-                let title = fill("Disco {0}", &[&disc.unwrap_or(1)]);
+                let title = fill("Disc {0}", &[&disc.unwrap_or(1)]);
                 let at = area.min + vec2(0.0, 16.0);
                 widgets::text(ui, at, &title, 15.0, Weight::Bold, page.ink);
             }
@@ -634,7 +631,7 @@ impl GlassApp {
         let more = ui.interact(row.id.with("more"), dots, Sense::Click);
         ui.ctx.focusable(more.id);
         ui.ctx
-            .access_label(more.id, fill("Opzioni di {0}", &[&track.title]));
+            .access_label(more.id, fill("Options for {0}", &[&track.title]));
         if more.hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
             ui.painter()
@@ -816,7 +813,7 @@ fn draw_facts(ui: &mut Ui, page: Page, middle: f32, y: f32, parts: &[Fact]) {
     }
 }
 
-/// Two lines of the editorial notes, the rest behind "ALTRO".
+/// Two lines of the editorial notes, the rest behind "MORE".
 pub(super) fn description(ui: &mut Ui, page: Page, id: &str, text: &str) {
     if text.is_empty() {
         return;
@@ -842,8 +839,8 @@ pub(super) fn description(ui: &mut Ui, page: Page, id: &str, text: &str) {
         let response = ui.allocate_response(vec2(width, line * 2.0), Sense::Click);
         ui.ctx.focusable(response.id);
         ui.ctx
-            .access_label(response.id, tr("Mostra tutta la descrizione"));
-        let more = ui.layout_text(tr("ALTRO"), &TextStyle::new(13.0).weight(Weight::Bold));
+            .access_label(response.id, tr("Show the whole description"));
+        let more = ui.layout_text(tr("MORE"), &TextStyle::new(13.0).weight(Weight::Bold));
         let area = response.rect;
         let first = rect(area.min.x, area.min.y, width, line);
         let second = rect(

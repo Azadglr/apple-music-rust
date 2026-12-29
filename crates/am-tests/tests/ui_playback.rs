@@ -164,11 +164,11 @@ async fn ui_playback_runs_at_real_time() {
     // Real time is 1.0; allow the buffer look-ahead and scheduling jitter.
     assert!(
         advanced > elapsed * 7 / 10,
-        "advanced {advanced} ms in {elapsed} ms ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒâ€šÃ‚Â too slow"
+        "advanced {advanced} ms in {elapsed} ms: too slow"
     );
     assert!(
         advanced < elapsed * 2,
-        "advanced {advanced} ms in {elapsed} ms ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬ÂÃƒâ€šÃ‚Â too fast"
+        "advanced {advanced} ms in {elapsed} ms: too fast"
     );
 }
 
@@ -186,7 +186,7 @@ async fn logout_removes_the_session_file() {
     let (mut app, _task) = App::new(services);
     let _ = app.dispatch(Message::DisconnectAccount);
 
-    assert!(store.load().is_none(), "la sessione ÃƒÂ¨ rimasta su disco");
+    assert!(store.load().is_none(), "the session stayed on disk");
 }
 #[tokio::test]
 async fn slow_network_toggle_updates_the_live_cache_policy() {
@@ -230,10 +230,10 @@ async fn control_messages_stay_responsive() {
         let _ = app.dispatch(Message::Tick);
     }
     let average = start.elapsed() / 60;
-    println!("dispatch medio {average:?}");
+    println!("average dispatch {average:?}");
     assert!(
         average < Duration::from_millis(20),
-        "dispatch lento: {average:?}"
+        "slow dispatch: {average:?}"
     );
 }
 
@@ -280,7 +280,7 @@ async fn scripted_services(
 fn queued(id: u32) -> Track {
     Track {
         id: am_core::Id::new(format!("local:{id}")),
-        title: format!("Brano {id}"),
+        title: format!("Song {id}"),
         ..local_track()
     }
 }
@@ -418,7 +418,7 @@ async fn repeated_failures_stop_playback() {
 
     assert_eq!(app.queue_index(), 3);
     assert_eq!(app.transport_state(), Transport::Idle);
-    assert!(app.error_message().expect("error").contains("interrotta"));
+    assert!(app.error_message().expect("error").contains("stopped"));
     assert!(messages(task).await.is_empty());
 }
 
@@ -859,7 +859,7 @@ async fn home_generated_playlist_continues_after_its_first_page() {
     open_playlist_for_test(
         &mut app,
         "pl.station",
-        "Stazione di Marco",
+        "Station of Marco",
         true,
         vec![queued(1)],
         Some("/v1/catalog/us/playlists/pl.station/tracks?offset=1".into()),
@@ -894,7 +894,7 @@ async fn ordinary_playlist_keeps_its_previous_end_of_queue_behaviour() {
     open_playlist_for_test(
         &mut app,
         "pl.normal",
-        "Playlist normale",
+        "Ordinary playlist",
         false,
         vec![queued(1)],
         Some("/v1/catalog/us/playlists/pl.normal/tracks?offset=1".into()),
@@ -950,7 +950,7 @@ async fn home_generated_playlist_without_next_uses_offset_endpoint() {
     open_playlist_for_test(
         &mut app,
         "p.station",
-        "Stazione di Marco",
+        "Station of Marco",
         true,
         vec![queued(1)],
         None,

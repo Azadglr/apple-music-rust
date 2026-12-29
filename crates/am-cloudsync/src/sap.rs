@@ -1,35 +1,33 @@
-//! Sessione SAP/Mescal per la firma delle richieste UCGovernor.
+//! SAP/Mescal session that signs the UCGovernor requests.
 //!
-//! Nel client desktop la firma è attiva solo dopo il setup Mescal; senza
-//! setup il flusso prosegue con degrado nativo (richiesta non firmata).
-//! Qui il setup è possibile grazie a `am-auth::sap::open_platform` con
-//! `Platform::Windows`.
+//! In the desktop client signing starts only after the Mescal setup; without it the flow
+//! goes on with unsigned requests. Here the setup goes through
+//! `am-auth::sap::open_platform` with `Platform::Windows`.
 //!
-//! I nomi degli header di firma (`X-Apple-MD-Data`, `X-Apple-MD-Action`)
-//! derivano dalle osservazioni Mescal e vanno confermati col confronto live;
-//! il flag `signature-generation-capable` nel
-//! body di `requestLibraryUpdate` li attiva lato server.
+//! The names of the signature headers (`X-Apple-MD-Data`, `X-Apple-MD-Action`) come from
+//! observing Mescal; the `signature-generation-capable` flag in the
+//! `requestLibraryUpdate` body turns them on at the server.
 
 use crate::bag::LibraryBag;
 use crate::error::CloudSyncError;
 use am_auth::sap;
 
-/// Certificato statico di setup SAP (fallback se il bag non lo dichiara).
+/// Static certificate of the SAP setup (fallback if the bag doesn't declare it).
 pub const DEFAULT_SETUP_CERT_URL: &str = "https://s.mzstatic.com/content/sign-sap-setup-cert.plist";
 
-/// Endpoint legacy di firma del setup (fallback dal bag).
+/// Legacy endpoint that signs the setup (fallback of the bag).
 pub const DEFAULT_SETUP_URL: &str = "https://fpinit.itunes.apple.com/v1/signSapSetup/legacy";
 
-/// Versione SAP usata dal client desktop.
+/// SAP version used by the desktop client.
 pub const SAP_VERSION: u32 = 200;
 
-/// Sessione SAP aperta, pronta a firmare i corpi delle richieste.
+/// Open SAP session, ready to sign the bodies of requests.
 pub struct SapContext {
     session: sap::Session,
 }
 
 impl SapContext {
-    /// Apre la sessione risolvendo cert/setup dal bag, con fallback noti.
+    /// Opens the session with the cert and setup URLs of the bag, or the known ones.
     pub async fn open(
         http: &reqwest::Client,
         bag: &LibraryBag,
@@ -50,23 +48,22 @@ impl SapContext {
         Ok(Self { session })
     }
 
-    /// Costruttore diretto per sessioni già aperte (es. riuso am-auth).
+    /// Direct constructor for sessions already open (reused from am-auth, for example).
     pub fn from_session(session: sap::Session) -> Self {
         Self { session }
     }
 
-    /// Firma il corpo di una richiesta e restituisce gli header da allegare.
+    /// Signs the body of a request and returns the headers to attach.
     ///
-    /// Il client Windows firma le richieste store con la coppia
-    /// `X-Apple-AMD-Action`/`X-Apple-AMD-Data` (SAP sul payload esatto
-    /// inviato) sui domini `amd-domains`, e `X-Apple-MD-Action`/`X-Apple-MD-Data`
-    /// altrove. Il valore dell'azione (`SP`, `message`, ...) è quello
-    /// osservato nel client (`X-Apple-AMD-Action_message` nella string table).
+    /// The Windows client signs Store requests with the
+    /// `X-Apple-AMD-Action`/`X-Apple-AMD-Data` pair (SAP on the exact payload sent) on
+    /// the `amd-domains`, and `X-Apple-MD-Action`/`X-Apple-MD-Data` elsewhere. The
+    /// action (`SP`, `message`, ...) is the one the client uses.
     pub fn signature_headers(&self, body: &[u8]) -> Result<Vec<(String, String)>, CloudSyncError> {
         self.signature_headers_for(body, "SP", true)
     }
 
-    /// Variante esplicita: nome famiglia (`X-Apple-AMD-*` se `amd`) e azione.
+    /// The same with an explicit family (`X-Apple-AMD-*` if `amd`) and action.
     pub fn signature_headers_for(
         &self,
         body: &[u8],
@@ -85,10 +82,10 @@ impl SapContext {
         ])
     }
 
-    /// Firma DAAP/SGCourier come `X-Apple-ActionSignature`.
+    /// DAAP/SGCourier signature, for `X-Apple-ActionSignature`.
     ///
-    /// Il client Windows aggiunge una coda di 9 byte all'envelope SAP; senza
-    /// questa coda il server non riconosce la firma delle richieste DAAP.
+    /// The Windows client adds a 9-byte tail to the SAP envelope; without it the server
+    /// doesn't recognise the signature of DAAP requests.
     pub fn action_signature(&self, body: &[u8]) -> Result<String, CloudSyncError> {
         use base64::Engine as _;
 

@@ -29,7 +29,7 @@ pub(crate) struct Home {
     pub stale: bool,
     /// Albums played a moment ago, the last one first.
     played: Vec<(Instant, HomeItem)>,
-    /// The "Esplora" page, kept here so a sign-out clears it too.
+    /// The "Browse" page, kept here so a sign-out clears it too.
     pub browse: Vec<BrowseBlock>,
     pub browse_loading: bool,
     browse_loaded_at: Option<Instant>,
@@ -39,7 +39,7 @@ pub(crate) struct Home {
 }
 
 /// Album of a live channel, which tells it from a recorded show.
-pub(crate) const ON_AIR: &str = "Radio in diretta";
+pub(crate) const ON_AIR: &str = "Live Radio";
 
 impl Home {
     /// Shows the album of `track` first among the recent ones, without waiting
@@ -130,7 +130,7 @@ impl App {
             }
             // The shelves already on screen, or the local page, stay.
             Err(error) => {
-                tracing::warn!(%error, "caricamento della Home fallito");
+                tracing::warn!(%error, "loading Home failed");
                 // Not kept as good: the next visit asks again.
                 self.home.loaded_at = None;
             }
@@ -181,7 +181,7 @@ impl App {
                 self.home.browse = blocks;
                 self.home.browse_loaded_at = Some(Instant::now());
             }
-            Err(error) => tracing::warn!(%error, "caricamento di Esplora fallito"),
+            Err(error) => tracing::warn!(%error, "loading Browse failed"),
         }
     }
 
@@ -208,7 +208,7 @@ impl App {
                 self.home.radio = blocks;
                 self.home.radio_loaded_at = Some(Instant::now());
             }
-            Err(error) => tracing::warn!(%error, "caricamento della Radio fallito"),
+            Err(error) => tracing::warn!(%error, "loading Radio failed"),
         }
     }
 
@@ -240,7 +240,7 @@ impl App {
     }
 
     fn play_station_with_hash(&mut self, id: String, hash: Option<String>) -> Task<Message> {
-        tracing::info!(station_id = %id, "avvio stazione");
+        tracing::info!(station_id = %id, "starting the station");
         self.station_generation += 1;
         let generation = self.station_generation;
         self.station = Some(StationPlayback {
@@ -283,12 +283,12 @@ impl App {
         let mut updated = self.stations.clone();
         updated.push(definition.clone());
         if let Err(error) = stations::save(&self.services.paths.data_dir, &updated) {
-            self.error = Some(fill("Stazione non salvata: {0}", &[&error]));
+            self.error = Some(fill("Station not saved: {0}", &[&error]));
             return Task::none();
         }
         self.stations = updated;
         self.error = None;
-        self.status = Some(fill("Stazione «{0}» creata", &[&definition.name]));
+        self.status = Some(fill("Station “{0}” created", &[&definition.name]));
         self.play_saved_station(definition.id)
     }
 
@@ -297,7 +297,7 @@ impl App {
             return Task::none();
         }
         self.station_create_pending = true;
-        self.status = Some(tr("Creazione della stazione…").to_string());
+        self.status = Some(tr("Creating the station…").to_string());
         let catalog = self.services.catalog.clone_refs();
         let request_track = track.clone();
         Task::perform(
@@ -323,7 +323,7 @@ impl App {
         let station = match result {
             Ok(station) => station,
             Err(error) => {
-                self.error = Some(fill("Stazione non creata: {0}", &[&error]));
+                self.error = Some(fill("Station not created: {0}", &[&error]));
                 return Task::none();
             }
         };
@@ -338,7 +338,7 @@ impl App {
         updated.push(definition.clone());
         if let Err(error) = stations::save(&self.services.paths.data_dir, &updated) {
             self.error = Some(fill(
-                "Stazione creata, ma non salvata localmente: {0}",
+                "Station created, but not saved on this PC: {0}",
                 &[&error],
             ));
             return Task::none();
@@ -346,7 +346,7 @@ impl App {
         self.stations = updated;
         self.error = None;
         self.status = Some(fill(
-            "Stazione «{0}» creata sul server",
+            "Station “{0}” created on the server",
             &[&definition.name],
         ));
         self.play_saved_station(id)
@@ -361,7 +361,7 @@ impl App {
             .find(|station| station.id == id)
             .cloned()
         else {
-            self.error = Some(tr("Stazione non trovata.").to_string());
+            self.error = Some(tr("Station not found.").to_string());
             return Task::none();
         };
         match definition.origin {
@@ -369,7 +369,7 @@ impl App {
                 if let Some(apple_id) = definition.apple_station_id() {
                     self.play_station_with_hash(apple_id, definition.apple_hash.clone())
                 } else {
-                    self.error = Some(tr("Seed Apple non valido.").to_string());
+                    self.error = Some(tr("This song cannot start a station.").to_string());
                     Task::none()
                 }
             }
@@ -404,7 +404,7 @@ impl App {
         let playlists = match result {
             Ok(playlists) => playlists,
             Err(error) => {
-                tracing::warn!(%error, "lettura delle stazioni DAAP non riuscita");
+                tracing::warn!(%error, "reading the DAAP stations failed");
                 return;
             }
         };
@@ -442,18 +442,18 @@ impl App {
             .find(|station| station.id == id)
             .cloned()
         else {
-            self.error = Some(tr("Stazione non trovata.").to_string());
+            self.error = Some(tr("Station not found.").to_string());
             return Task::none();
         };
         if definition.origin == StationOrigin::Daap {
             let Some(playlist) = definition.daap_playlist_id().map(str::to_string) else {
-                self.error = Some(tr("ID DAAP della stazione mancante.").to_string());
+                self.error = Some(tr("The station has no identifier.").to_string());
                 return Task::none();
             };
             if !self.station_delete_pending.insert(id.clone()) {
                 return Task::none();
             }
-            self.status = Some(fill("Eliminazione di «{0}»…", &[&definition.name]));
+            self.status = Some(fill("Deleting “{0}”…", &[&definition.name]));
             let catalog = self.services.catalog.clone_refs();
             let data_dir = self.services.paths.data_dir.clone();
             let result_id = id.clone();
@@ -478,11 +478,11 @@ impl App {
             .cloned()
             .collect();
         if let Err(error) = stations::save(&self.services.paths.data_dir, &updated) {
-            self.error = Some(fill("Stazione non eliminata: {0}", &[&error]));
+            self.error = Some(fill("Station not deleted: {0}", &[&error]));
             return Task::none();
         }
         self.stations = updated;
-        self.status = Some(tr("Stazione eliminata").to_string());
+        self.status = Some(tr("Station deleted").to_string());
         Task::none()
     }
 
@@ -498,22 +498,22 @@ impl App {
                     .collect();
                 if let Err(error) = stations::save(&self.services.paths.data_dir, &updated) {
                     self.error = Some(fill(
-                        "Stazione eliminata sul server, ma non salvata localmente: {0}",
+                        "Station deleted on the server, but not on this PC: {0}",
                         &[&error],
                     ));
                     return;
                 }
                 self.stations = updated;
                 self.error = None;
-                self.status = Some(tr("Stazione DAAP eliminata sul server").to_string());
+                self.status = Some(tr("Station deleted on the server").to_string());
             }
-            Err(error) => self.error = Some(fill("Stazione DAAP non eliminata: {0}", &[&error])),
+            Err(error) => self.error = Some(fill("Station not deleted: {0}", &[&error])),
         }
     }
 
     fn play_daap_station(&mut self, definition: StationDefinition) -> Task<Message> {
         let Some(cloud_id) = definition.daap_cloud_id else {
-            self.error = Some(tr("ID cloud DAAP della stazione mancante.").to_string());
+            self.error = Some(tr("The station has no cloud identifier.").to_string());
             return Task::none();
         };
         self.station_generation += 1;
@@ -521,7 +521,7 @@ impl App {
         self.station = Some(StationPlayback {
             id: cloud_id.to_string(),
             hash: None,
-            // Una stringa vuota indica il primo caricamento DAAP.
+            // An empty string means the first load from DAAP.
             next: Some(String::new()),
             generation,
             loading: false,
@@ -626,8 +626,8 @@ impl App {
         Some(station)
     }
 
-    /// Finds a station-owned track in the current queue. This is used by
-    /// “Riproduci ora” without losing the open-ended station source.
+    /// Finds a station-owned track in the current queue. This is used by “Play Now”
+    /// without losing the open-ended station source.
     pub(crate) fn station_queue_track(&self, track: &Track) -> Option<usize> {
         self.station.as_ref().filter(|station| station.ready)?;
         self.queue.iter().position(|queued| queued.id == track.id)
@@ -649,7 +649,7 @@ impl App {
         }
         self.station_generation += 1;
         let generation = self.station_generation;
-        tracing::info!(playlist_id = %continuation.id, "continuation playlist attivo");
+        tracing::info!(playlist_id = %continuation.id, "playlist continuation active");
         self.station = Some(StationPlayback {
             id: continuation.id,
             hash: None,
@@ -782,11 +782,11 @@ impl App {
         station.loading = false;
         let found = result.and_then(|page| match page.next {
             Some(id) if !page.tracks.is_empty() => Ok((id, page.tracks)),
-            _ => Err(tr("Nessun brano simile trovato.").to_string()),
+            _ => Err(tr("No similar songs found.").to_string()),
         });
         match found {
             Ok((id, tracks)) => {
-                tracing::info!(station_id = %id, count = tracks.len(), "brani simili in coda");
+                tracing::info!(station_id = %id, count = tracks.len(), "similar songs queued");
                 station.next = Some(format!("/v1/me/stations/next-tracks/{id}"));
                 station.id = id;
                 station.source = ContinuationSource::Station;
@@ -804,14 +804,14 @@ impl App {
             }
             Err(error) if waiting => {
                 // The music simply ends, as it does without them.
-                tracing::warn!(%error, "nessun brano simile");
+                tracing::warn!(%error, "no similar songs");
                 self.station = None;
                 self.transport = am_audio::Transport::Ended;
-                self.status = Some(tr("Nessun brano simile trovato").to_string());
+                self.status = Some(tr("No Similar Songs Found").to_string());
             }
             // The song still plays: its end asks once more.
             Err(error) => {
-                tracing::warn!(%error, "brani simili non disponibili");
+                tracing::warn!(%error, "similar songs unavailable");
                 self.station = Some(station);
             }
         }
@@ -869,7 +869,7 @@ impl App {
             station.play_when_loaded = false;
             self.station = None;
             self.transport = am_audio::Transport::Ended;
-            self.error = Some(tr("Definizione della stazione locale non trovata.").to_string());
+            self.error = Some(tr("The station saved on this PC was not found.").to_string());
             return Task::none();
         }
         let playing = self.now.as_ref();
@@ -888,7 +888,7 @@ impl App {
         let request_id = id.clone();
         let result_id = id;
         if play_when_loaded {
-            self.status = Some(tr("Carico altri brani…").to_string());
+            self.status = Some(tr("Loading more songs…").to_string());
         }
         let request = async move {
             match source {
@@ -898,14 +898,14 @@ impl App {
                 }
                 .map_err(|e| e.to_string()),
                 ContinuationSource::Daap => {
-                    let cloud_id = request_id
-                        .parse::<u32>()
-                        .map_err(|_| tr("ID cloud DAAP non numerico nella stazione").to_string())?;
+                    let cloud_id = request_id.parse::<u32>().map_err(|_| {
+                        tr("The station’s cloud identifier is not a number").to_string()
+                    })?;
                     let offset = if next.is_empty() {
                         None
                     } else {
                         Some(next.parse::<u32>().map_err(|_| {
-                            tr("offset DAAP non numerico nella stazione").to_string()
+                            tr("The station’s position is not a number").to_string()
                         })?)
                     };
                     catalog
@@ -915,12 +915,11 @@ impl App {
                 }
                 ContinuationSource::Local => {
                     let definition = local_definition
-                        .ok_or_else(|| tr("Definizione locale mancante.").to_string())?;
+                        .ok_or_else(|| tr("The station is not saved on this PC.").to_string())?;
                     stations::local_station_page(&catalog, &definition, Some(&next)).await
                 }
                 ContinuationSource::Similar => {
-                    let seed =
-                        seed.ok_or_else(|| tr("Nessun brano simile trovato.").to_string())?;
+                    let seed = seed.ok_or_else(|| tr("No similar songs found.").to_string())?;
                     catalog
                         .similar_songs(&seed)
                         .await
@@ -1019,7 +1018,7 @@ impl App {
                     count = received,
                     repeated_page,
                     has_next = station.next.is_some(),
-                    "pagina della fonte caricata"
+                    "page of the source loaded"
                 );
                 if tracks.is_empty() || repeated_page {
                     if initial || refill {
@@ -1027,9 +1026,9 @@ impl App {
                         self.transport = am_audio::Transport::Ended;
                         self.error = Some(
                             if refill {
-                                tr("La fonte non ha altri brani.")
+                                tr("There are no more songs.")
                             } else {
-                                tr("La fonte non ha brani da riprodurre.")
+                                tr("There are no songs to play.")
                             }
                             .to_string(),
                         );
@@ -1098,7 +1097,7 @@ mod tests {
             kind: ItemKind::Album,
             id: id.into(),
             title: title.into(),
-            subtitle: "Artista".into(),
+            subtitle: "Artist".into(),
             artwork: None,
             motion: None,
         }
@@ -1106,7 +1105,7 @@ mod tests {
 
     fn song(id: &str, album: &str) -> Track {
         serde_json::from_value(serde_json::json!({
-            "id": id, "title": "Brano", "artist": "Artista", "album": album,
+            "id": id, "title": "Song", "artist": "Artist", "album": album,
             "album_id": null, "artist_id": null, "artwork": null, "duration_ms": 1,
             "disc_number": null, "track_number": null, "qualities": [],
             "has_lyrics": false, "is_favourite": false
@@ -1136,20 +1135,20 @@ mod tests {
     #[test]
     fn a_play_comes_first_among_the_recent_ones_at_once() {
         let mut home = Home {
-            sections: recent(vec![card("1", "Uno"), card("l.2", "Due")]),
+            sections: recent(vec![card("1", "One"), card("l.2", "Due")]),
             ..Default::default()
         };
-        home.just_played("3", &song("30", "Tre"));
+        home.just_played("3", &song("30", "Three"));
         assert_eq!(ids(&home), ["3", "1", "l.2"]);
         // Known under its library id: moved, not repeated.
         home.just_played("2", &song("20", "Due"));
         assert_eq!(ids(&home), ["l.2", "3", "1"]);
         // An answer of Apple that does not have them yet keeps them.
-        home.sections = recent(vec![card("1", "Uno")]);
+        home.sections = recent(vec![card("1", "One")]);
         home.show_played();
         assert_eq!(ids(&home), ["2", "3", "1"]);
         // A file of this computer is not something Apple lists.
-        home.just_played("local:x", &song("local:x", "Quattro"));
+        home.just_played("local:x", &song("local:x", "Four"));
         assert_eq!(ids(&home), ["2", "3", "1"]);
         assert!(home.sections[0].items.is_empty());
     }

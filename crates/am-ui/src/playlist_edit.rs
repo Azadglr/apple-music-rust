@@ -136,7 +136,7 @@ impl App {
                         } else {
                             catalog.add_track_to_apple_playlist(&playlist, &track).await
                         }
-                        .map(|()| fill("Aggiunto alla playlist: {0}", &[&track.title]))
+                        .map(|()| fill("Added to the playlist: {0}", &[&track.title]))
                         .map_err(|e| e.to_string())
                     },
                     |result| Message::PlaylistEdit(PlaylistEdit::Added(result)),
@@ -161,7 +161,7 @@ impl App {
                                 .await
                                 .map_err(|e| e.to_string()),
                         }
-                        .map(|()| fill("Rimosso dalla playlist: {0}", &[&track.title]))
+                        .map(|()| fill("Removed from the playlist: {0}", &[&track.title]))
                     },
                     move |result| {
                         Message::PlaylistEdit(PlaylistEdit::Removed {
@@ -228,7 +228,7 @@ impl App {
             }
             PlaylistEdit::ReorderedOnAccount { playlist, result } => match result {
                 Ok(()) => {
-                    let status = fill("Ordine della playlist aggiornato: {0}", &[&playlist]);
+                    let status = fill("Playlist order updated: {0}", &[&playlist]);
                     self.status = Some(status.clone());
                     self.notify(Icon::Check, status);
                 }
@@ -247,7 +247,7 @@ impl App {
                 playlist,
                 result: Ok(()),
             } => {
-                let status = tr("Ordine della playlist aggiornato").to_string();
+                let status = tr("Playlist order updated").to_string();
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
                 return Task::batch([
@@ -319,7 +319,7 @@ impl App {
                     return Task::done(Message::PlaylistEdit(PlaylistEdit::DeletedLocal {
                         playlist,
                         cloud_id: None,
-                        result: Err(tr("Playlist locale non trovata").to_string()),
+                        result: Err(tr("Playlist not found on this PC").to_string()),
                         cloud_result: None,
                     }));
                 };
@@ -364,15 +364,15 @@ impl App {
             }
             PlaylistEdit::Deleted { playlist, result } => match result {
                 Ok(()) => {
-                    let status = fill("Playlist eliminata: {0}", &[&playlist]);
+                    let status = fill("Playlist deleted: {0}", &[&playlist]);
                     self.status = Some(status.clone());
                     self.notify(Icon::Check, status);
-                    // La riga cloud sparisce dalla sidebar, e con lei la playlist
-                    // locale a lei collegata.
+                    // The cloud row leaves the sidebar, and with it the local playlist
+                    // linked to it.
                     self.playlists.retain(|p| p.id.0 != playlist);
                     self.local_playlists
                         .retain(|p| p.apple_id.as_deref() != Some(playlist.as_str()));
-                    // Se era la pagina aperta, si torna alla raccolta playlist.
+                    // If its page was open, go back to the playlists.
                     if matches!(&self.screen, Screen::Playlist(id) if *id == playlist) {
                         return Task::done(Message::Navigate(Screen::Playlists));
                     }
@@ -386,8 +386,8 @@ impl App {
                 cloud_result,
             } => match result {
                 Ok(()) => {
-                    // La riga locale sparisce dalla sidebar, e con lei la playlist
-                    // cloud a lei collegata.
+                    // The local row leaves the sidebar, and with it the cloud playlist
+                    // linked to it.
                     self.local_playlists
                         .retain(|p| local_playlist_id(p.id) != playlist);
                     if let Some(id) = &cloud_id {
@@ -395,16 +395,18 @@ impl App {
                     }
                     match cloud_result {
                         Some(Err(error)) => {
-                            self.error =
-                                Some(fill("Eliminata in locale, ma sul cloud: {0}", &[&error]));
+                            self.error = Some(fill(
+                                "Deleted on this PC, but not in the cloud: {0}",
+                                &[&error],
+                            ));
                         }
                         _ => {
-                            let status = fill("Playlist eliminata: {0}", &[&playlist]);
+                            let status = fill("Playlist deleted: {0}", &[&playlist]);
                             self.status = Some(status.clone());
                             self.notify(Icon::Check, status);
                         }
                     }
-                    // Se era la pagina aperta, si torna alla raccolta playlist.
+                    // If its page was open, go back to the playlists.
                     if matches!(&self.screen, Screen::Playlist(id) if *id == playlist) {
                         return Task::done(Message::Navigate(Screen::Playlists));
                     }
@@ -462,16 +464,16 @@ impl App {
                 result,
             } => {
                 self.pin_pending.remove(&playlist);
-                tracing::info!(playlist = %playlist, pin, ?result, "operazione pin");
+                tracing::info!(playlist = %playlist, pin, ?result, "pin operation");
                 match result {
                     Ok(pins) => {
-                        // Il server ha già riletto lo snapshot: usa ordine e UUID
-                        // reali, invece di un aggiornamento ottimistico.
+                        // The server has already read the snapshot again: use the real
+                        // order and UUIDs instead of an optimistic update.
                         self.pinned_playlists = pins;
                         let status = if pin {
-                            fill("Playlist pinnata: {0}", &[&playlist])
+                            fill("Playlist pinned: {0}", &[&playlist])
                         } else {
-                            fill("Pin rimosso: {0}", &[&playlist])
+                            fill("Unpinned: {0}", &[&playlist])
                         };
                         self.status = Some(status.clone());
                         self.notify(Icon::Check, status);
@@ -519,7 +521,7 @@ impl App {
                 Ok(pins) => {
                     self.pin_pending.remove(&playlist);
                     self.pinned_playlists = pins;
-                    let status = fill("Ordine dei pin aggiornato: {0} ({1})", &[&playlist, &after]);
+                    let status = fill("Order of the pins updated: {0} ({1})", &[&playlist, &after]);
                     self.status = Some(status.clone());
                     self.notify(Icon::Check, status);
                 }

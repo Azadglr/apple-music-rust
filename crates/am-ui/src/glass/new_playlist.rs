@@ -15,7 +15,7 @@ const CHOICES: usize = 30;
 
 impl GlassApp {
     pub(super) fn draw_new_playlist(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(ui, tr("Crea playlist"), None, app.dark);
+        widgets::page_title(ui, tr("Create Playlist"), None, app.dark);
         let width = ui.available_width().min(super::settings::PAGE);
         ui.vertical(width, |ui| {
             let beside = width >= BESIDE;
@@ -61,10 +61,10 @@ impl GlassApp {
         if form::cover_of(ui, area, &covers, app.dark) {
             self.send(Message::PlaylistCover(CoverMessage::Browse));
         }
-        if form::link(ui, tr("Incolla dagli appunti")) {
+        if form::link(ui, tr("Paste from clipboard")) {
             self.send(Message::PlaylistCover(CoverMessage::Paste));
         }
-        if chosen.is_some() && form::link(ui, tr("Togli copertina")) {
+        if chosen.is_some() && form::link(ui, tr("Remove cover")) {
             self.send(Message::PlaylistCover(CoverMessage::Remove));
         }
     }
@@ -72,14 +72,14 @@ impl GlassApp {
     fn new_fields(&mut self, ui: &mut Ui, app: &App) {
         let form = &app.new_playlist;
         let mut name = form.name.clone();
-        let field = form::field(ui, tr("Nome"), &mut name, tr("La mia playlist"));
+        let field = form::field(ui, tr("Name"), &mut name, tr("My Playlist"));
         self.text_editing |= field.focused;
         let submitted = field.focused && ui.ctx.input.take_key(rust_glass::input::Key::Enter);
         if name != form.name {
             self.send(Message::NewPlaylist(Change::Name(name.clone())));
         }
         let mut text = form.description.clone();
-        let field = form::field(ui, tr("Descrizione"), &mut text, tr("Facoltativa"));
+        let field = form::field(ui, tr("Description"), &mut text, tr("Optional"));
         self.text_editing |= field.focused;
         if text != form.description {
             self.send(Message::NewPlaylist(Change::Description(text)));
@@ -90,11 +90,11 @@ impl GlassApp {
                 let (icon, title, text) = if only_here {
                     (
                         Icon::Window,
-                        tr("Solo su questo PC"),
-                        tr("Non va su Apple Music"),
+                        tr("Only on This PC"),
+                        tr("Doesn’t go to Apple Music"),
                     )
                 } else {
-                    (Icon::Share, tr("Tutti i dispositivi"), tr("Su Apple Music"))
+                    (Icon::Share, tr("All Devices"), tr("On Apple Music"))
                 };
                 if form::option(ui, icon, title, text, form.only_here == only_here) {
                     self.send(Message::NewPlaylist(Change::OnlyHere(only_here)));
@@ -104,9 +104,9 @@ impl GlassApp {
         let ready = !name.trim().is_empty();
         ui.add_enabled(ready, |ui| {
             let label = match form.songs.len() {
-                0 => tr("Crea playlist").to_string(),
-                1 => tr("Crea con 1 brano").to_string(),
-                many => fill("Crea con {0} brani", &[&many]),
+                0 => tr("Create Playlist").to_string(),
+                1 => tr("Create with 1 Song").to_string(),
+                many => fill("Create with {0} Songs", &[&many]),
             };
             let width = ui.available_width().min(260.0);
             let pressed = widgets::solid_button(ui, &label, Icon::Plus, width).clicked();
@@ -118,9 +118,9 @@ impl GlassApp {
 
     /// Songs to put in it right away.
     fn new_songs(&mut self, ui: &mut Ui, app: &App) {
-        widgets::section_title(ui, tr("Aggiungi qualche brano"), app.dark);
+        widgets::section_title(ui, tr("Add Some Songs"), app.dark);
         let mut search = app.new_playlist.search.clone();
-        let field = form::field(ui, "", &mut search, tr("Cerca tra i tuoi brani"));
+        let field = form::field(ui, "", &mut search, tr("Search your songs"));
         self.text_editing |= field.focused;
         if search != app.new_playlist.search {
             self.send(Message::NewPlaylist(Change::Search(search)));
@@ -128,7 +128,7 @@ impl GlassApp {
         ui.space(spacing::SM);
         let choices = app.new_playlist_choices(CHOICES);
         if choices.is_empty() {
-            ui.secondary(tr("Nessun brano trovato nella tua musica."));
+            ui.secondary(tr("No songs found in your music."));
         }
         ui.spacing = 0.0;
         for track in choices {

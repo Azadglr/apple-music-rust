@@ -243,7 +243,7 @@ impl App {
 fn unnamed(id: &str) -> Track {
     Track {
         id: am_core::Id::new(id),
-        title: tr("Brano senza titolo").to_string(),
+        title: tr("Untitled song").to_string(),
         artist: String::new(),
         album: String::new(),
         album_id: None,
@@ -266,7 +266,7 @@ mod tests {
     fn group(songs: &[&str]) -> DownloadGroup {
         DownloadGroup {
             id: "p.1".into(),
-            title: "Uno".into(),
+            title: "One".into(),
             artwork: None,
             songs: songs.iter().map(|id| id.to_string()).collect(),
         }

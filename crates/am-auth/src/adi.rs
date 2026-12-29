@@ -302,7 +302,7 @@ fn decrypt_seed(encrypted: &[u8]) -> Result<[u8; 32], AuthError> {
 
 fn android_device_key(state: &[u8]) -> Result<[u8; 16], AuthError> {
     if state.len() != 384 {
-        return Err(bad("stato android384 atteso"));
+        return Err(bad("android384 state expected"));
     }
     let parameters = d::ANDROID_SECONDARY_CIPHER;
     let mut previous: [u8; 16] = parameters[16..32].try_into().expect("iv");
@@ -356,7 +356,7 @@ fn android_device_key(state: &[u8]) -> Result<[u8; 16], AuthError> {
 fn windows_device_key(state: &[u8]) -> Result<[u8; 16], AuthError> {
     use crate::adi_windows_tables as w;
     if state.len() != 208 {
-        return Err(bad("stato windows208 atteso"));
+        return Err(bad("windows208 state expected"));
     }
     let maps = [
         w::WINDOWS_SECONDARY_MAP_0,
@@ -528,7 +528,7 @@ pub fn otp_header(state: &State, seconds: u64) -> Result<String, AuthError> {
     } else if state.secondary.len() == 208 {
         (windows_device_key(&state.secondary)?, true, 2u8)
     } else {
-        return Err(bad("dimensione dello stato non supportata"));
+        return Err(bad("unsupported state size"));
     };
     let seed = decrypt_seed(&state.encrypted_seed)?;
     let counter = ((seconds / 30) & u64::from(MASK32)) as u32;
@@ -564,12 +564,12 @@ impl State {
             serde_json::from_str(text).map_err(|e| AuthError::Unexpected(200, e.to_string()))?;
         let state = value
             .get("state")
-            .ok_or_else(|| bad("device.json senza state"))?;
+            .ok_or_else(|| bad("device.json without state"))?;
         let hex = |key: &str| -> Result<Vec<u8>, AuthError> {
             let raw = state
                 .get(key)
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| bad("campo mancante"))?;
+                .ok_or_else(|| bad("missing field"))?;
             (0..raw.len())
                 .step_by(2)
                 .map(|i| u8::from_str_radix(&raw[i..i + 2], 16).map_err(|_| bad("hex")))

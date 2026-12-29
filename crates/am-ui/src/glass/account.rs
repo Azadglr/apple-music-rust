@@ -15,23 +15,23 @@ const APPLE_ACCOUNT: &str = "https://account.apple.com";
 /// Name of the country of a store, or its code for the less common ones.
 fn country(code: &str) -> String {
     let name = match code {
-        "it" => tr("Italia"),
-        "us" => tr("Stati Uniti"),
-        "gb" => tr("Regno Unito"),
-        "fr" => tr("Francia"),
-        "de" => tr("Germania"),
-        "es" => tr("Spagna"),
-        "ch" => tr("Svizzera"),
+        "it" => tr("Italy"),
+        "us" => tr("United States"),
+        "gb" => tr("United Kingdom"),
+        "fr" => tr("France"),
+        "de" => tr("Germany"),
+        "es" => tr("Spain"),
+        "ch" => tr("Switzerland"),
         "at" => tr("Austria"),
-        "be" => tr("Belgio"),
-        "nl" => tr("Paesi Bassi"),
-        "pt" => tr("Portogallo"),
-        "pl" => tr("Polonia"),
+        "be" => tr("Belgium"),
+        "nl" => tr("Netherlands"),
+        "pt" => tr("Portugal"),
+        "pl" => tr("Poland"),
         "ro" => tr("Romania"),
-        "ua" => tr("Ucraina"),
+        "ua" => tr("Ukraine"),
         "ca" => tr("Canada"),
-        "br" => tr("Brasile"),
-        "jp" => tr("Giappone"),
+        "br" => tr("Brazil"),
+        "jp" => tr("Japan"),
         _ => return code.to_uppercase(),
     };
     name.to_string()
@@ -40,11 +40,11 @@ fn country(code: &str) -> String {
 /// How long ago something was done.
 fn ago(elapsed: std::time::Duration) -> String {
     match elapsed.as_secs() / 60 {
-        0 => tr("Aggiornata adesso").to_string(),
-        1 => tr("Aggiornata un minuto fa").to_string(),
-        minutes @ 2..=59 => fill("Aggiornata {0} minuti fa", &[&minutes]),
-        minutes if minutes < 120 => tr("Aggiornata un'ora fa").to_string(),
-        minutes => fill("Aggiornata {0} ore fa", &[&(minutes / 60)]),
+        0 => tr("Updated just now").to_string(),
+        1 => tr("Updated a minute ago").to_string(),
+        minutes @ 2..=59 => fill("Updated {0} minutes ago", &[&minutes]),
+        minutes if minutes < 120 => tr("Updated an hour ago").to_string(),
+        minutes => fill("Updated {0} hours ago", &[&(minutes / 60)]),
     }
 }
 
@@ -54,7 +54,7 @@ impl GlassApp {
             // Seen only while the welcome slides over this page or away.
             widgets::page_title(ui, tr("Account"), None, app.dark);
             ui.label(tr(
-                "Accedi per cercare e ascoltare il catalogo Apple Music.",
+                "Sign in to search and listen to the Apple Music catalogue.",
             ));
             return;
         }
@@ -72,24 +72,24 @@ impl GlassApp {
             figures(
                 ui,
                 &[
-                    (count(app.library.tracks.len()), tr("Brani")),
-                    (count(playlists), tr("Playlist|più di una")),
-                    (count(app.favourites.len()), tr("Preferiti")),
+                    (count(app.library.tracks.len()), tr("Songs")),
+                    (count(playlists), tr("Playlists")),
+                    (count(app.favourites.len()), tr("Favourites")),
                     (
                         plays.map_or("–".into(), |n| n.to_string()),
-                        tr("Ascolti qui"),
+                        tr("Plays Here"),
                     ),
                 ],
             );
             ui.space(spacing::XL);
             self.most_played(ui, app);
-            group(ui, tr("Libreria"), |ui| {
+            group(ui, tr("Library"), |ui| {
                 let text = match app.last_account_sync {
-                    _ if app.account_sync_running => tr("Aggiornamento in corso…").to_string(),
+                    _ if app.account_sync_running => tr("Updating…").to_string(),
                     Some(at) => ago(at.elapsed()),
-                    None => tr("In attesa del primo aggiornamento.").to_string(),
+                    None => tr("Waiting for the first update.").to_string(),
                 };
-                if button(ui, tr("Libreria di Apple Music"), &text, tr("Aggiorna"))
+                if button(ui, tr("Apple Music Library"), &text, tr("Update"))
                     && !app.account_sync_running
                 {
                     self.send(Message::SyncAccount);
@@ -97,17 +97,19 @@ impl GlassApp {
                 }
             });
             group(ui, "Apple", |ui| {
-                let text = tr("Piano, rinnovo e pagamenti, sul sito di Apple.");
-                if button(ui, tr("Abbonamento"), text, tr("Gestisci")) {
+                let text = tr("Plan, renewal and payments, on Apple’s website.");
+                if button(ui, tr("Subscription"), text, tr("Manage")) {
                     self.send(Message::OpenLink(SUBSCRIPTION.into()));
                 }
-                let text = tr("Dati personali, password e dispositivi.");
-                if button(ui, tr("Account Apple"), text, tr("Apri")) {
+                let text = tr("Personal details, password and devices.");
+                if button(ui, tr("Apple Account"), text, tr("Open")) {
                     self.send(Message::OpenLink(APPLE_ACCOUNT.into()));
                 }
-                let text = tr("La musica di questo PC resta qui.");
-                let leave = row(ui, tr("Esci da questo PC"), text, 130.0, |ui, width| {
-                    let button = Button::new(tr("Esci")).tinted(colors::DANGER).width(width);
+                let text = tr("The music on this PC stays here.");
+                let leave = row(ui, tr("Sign Out on This PC"), text, 130.0, |ui, width| {
+                    let button = Button::new(tr("Sign Out"))
+                        .tinted(colors::DANGER)
+                        .width(width);
                     ui.add(button).clicked()
                 });
                 if leave {
@@ -132,7 +134,7 @@ impl GlassApp {
         let profile = app.profile.clone().unwrap_or_default();
         let left = place.max.x + 24.0;
         let room = (area.max.x - left).max(40.0);
-        let name = profile.name.as_deref().unwrap_or(tr("Il tuo account"));
+        let name = profile.name.as_deref().unwrap_or(tr("Your Account"));
         let size = if room < 300.0 { 24.0 } else { 32.0 };
         let name = widgets::fitted(name, room, size);
         let middle = area.center().y;
@@ -154,9 +156,9 @@ impl GlassApp {
             return;
         };
         let text = if active {
-            tr("Abbonamento attivo")
+            tr("Active subscription")
         } else {
-            tr("Nessun abbonamento")
+            tr("No subscription")
         };
         let layout = ui.layout_text(text, &TextStyle::new(12.5).weight(Weight::Semibold));
         let chip = rect(left, middle + 24.0, layout.size.x + 34.0, 24.0);
@@ -176,12 +178,12 @@ impl GlassApp {
         if listening.most_played.is_empty() {
             return;
         }
-        group(ui, tr("I più ascoltati su questo PC"), |ui| {
+        group(ui, tr("Most Played on This PC"), |ui| {
             ui.space(6.0);
             for (track, plays) in &listening.most_played {
                 let text = match plays {
-                    1 => tr("1 ascolto").to_string(),
-                    plays => fill("{0} ascolti", &[&plays]),
+                    1 => tr("1 play").to_string(),
+                    plays => fill("{0} plays", &[&plays]),
                 };
                 let response = self.song_line(ui, track, |ui, area| {
                     let soft = ui.surface.secondary_color();
@@ -250,10 +252,10 @@ mod tests {
     #[test]
     fn the_time_since_the_last_update_is_in_words() {
         let ago = |seconds| ago(std::time::Duration::from_secs(seconds));
-        assert_eq!(ago(20), "Aggiornata adesso");
-        assert_eq!(ago(60), "Aggiornata un minuto fa");
-        assert_eq!(ago(59 * 60), "Aggiornata 59 minuti fa");
-        assert_eq!(ago(100 * 60), "Aggiornata un'ora fa");
-        assert_eq!(ago(3 * 3600), "Aggiornata 3 ore fa");
+        assert_eq!(ago(20), "Updated just now");
+        assert_eq!(ago(60), "Updated a minute ago");
+        assert_eq!(ago(59 * 60), "Updated 59 minutes ago");
+        assert_eq!(ago(100 * 60), "Updated an hour ago");
+        assert_eq!(ago(3 * 3600), "Updated 3 hours ago");
     }
 }

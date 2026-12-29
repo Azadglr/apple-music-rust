@@ -1,4 +1,4 @@
-//! MusicKit play-activity events used by “Ascoltati di recente”.
+//! MusicKit play-activity events, used by “Recently Played”.
 //!
 //! The request shape in this module follows the web player's MusicKit
 //! serializer. It deliberately contains no credential-valued descriptor

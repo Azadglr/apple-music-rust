@@ -1,4 +1,4 @@
-//! Home and Esplora: the shelves of Apple Music, one row each.
+//! Home and Browse: the shelves of Apple Music, one row each.
 
 use crate::lang::tr;
 use am_applemusic::browse::{BrowseBlock, Feature};
@@ -16,14 +16,14 @@ const SONG_ROWS: usize = 5;
 /// Reserved Home-page key for the local Stations shelf.
 const STATIONS_SHELF_PAGE: usize = usize::MAX - 1;
 
-/// Keeps the pages of Esplora apart from those of Home.
+/// Keeps the pages of Browse apart from those of Home.
 const BROWSE_PAGES: usize = 1000;
 const RADIO_PAGES: usize = 2000;
 
-/// A station that Apple says nothing about is called so by the app.
+/// A station or a show that Apple says nothing about is called so by the app.
 fn subtitle(item: &HomeItem) -> String {
     match item.kind {
-        ItemKind::Station => crate::lang::known(item.subtitle.clone()),
+        ItemKind::Station | ItemKind::Radio { .. } => crate::lang::known(item.subtitle.clone()),
         _ => item.subtitle.clone(),
     }
 }
@@ -38,7 +38,7 @@ impl GlassApp {
         !app.home.sections.is_empty()
     }
 
-    /// Draws the "Esplora" page, if it has arrived.
+    /// Draws the "Browse" page, if it has arrived.
     pub(super) fn draw_browse_blocks(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) -> bool {
         self.draw_blocks(ui, app, metrics, &app.home.browse, BROWSE_PAGES)
     }
@@ -49,12 +49,12 @@ impl GlassApp {
             return;
         }
         if app.home.radio_loading {
-            ui.secondary(tr("Carico la Radio…"));
+            ui.secondary(tr("Loading Radio…"));
             return;
         }
         let text =
-            tr("Collega Apple Music per ascoltare Apple Music 1, i programmi e le emittenti.");
-        widgets::empty_state(ui, tr("La Radio non è disponibile"), text, app.dark);
+            tr("Connect Apple Music to listen to Apple Music 1, the shows and the broadcasters.");
+        widgets::empty_state(ui, tr("Radio Is Not Available"), text, app.dark);
     }
 
     fn draw_blocks(
@@ -315,13 +315,13 @@ impl GlassApp {
             .unwrap_or(0)
             .min(count.saturating_sub(1));
         ui.horizontal(|ui| {
-            widgets::section_title(ui, tr("Stazioni"), app.dark);
+            widgets::section_title(ui, tr("Stations"), app.dark);
             if ui
                 .add(
                     Button::new(if stations.is_empty() {
-                        tr("Apri")
+                        tr("Open")
                     } else {
-                        tr("Vedi tutte")
+                        tr("See All")
                     })
                     .icon(Icon::ChevronRight),
                 )
@@ -348,17 +348,15 @@ impl GlassApp {
     pub(super) fn draw_stations(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         widgets::page_title(
             ui,
-            tr("Stazioni"),
-            Some(tr(
-                "Le stazioni create da te sono salvate su questo dispositivo.",
-            )),
+            tr("Stations"),
+            Some(tr("The stations you create are saved on this device.")),
             app.dark,
         );
         if app.stations().is_empty() {
             widgets::empty_state(
                 ui,
-                tr("Nessuna stazione salvata"),
-                tr("Apri il menu di un brano e scegli “Crea stazione”."),
+                tr("No Saved Stations"),
+                tr("Open the menu of a song and choose “Create Station”."),
                 app.dark,
             );
             return;
@@ -394,7 +392,7 @@ impl GlassApp {
             self.send(Message::PlaySavedStation(station.id.clone()));
         }
         if ui
-            .add(Button::new(tr("Elimina")).icon(Icon::Trash))
+            .add(Button::new(tr("Delete")).icon(Icon::Trash))
             .clicked()
         {
             self.send(Message::DeleteStation(station.id.clone()));

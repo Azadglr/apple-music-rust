@@ -165,10 +165,8 @@ fn main() -> Result<()> {
         return runtime.block_on(whoami(&session_store));
     }
     if args.iter().any(|a| a == "--logout") {
-        session_store
-            .clear()
-            .context("cancellazione della sessione")?;
-        println!("sessione rimossa: {}", session_store.path().display());
+        session_store.clear().context("removing the session")?;
+        println!("session removed: {}", session_store.path().display());
         return Ok(());
     }
     if args.iter().any(|a| a == "--devices") {
@@ -179,7 +177,7 @@ fn main() -> Result<()> {
         };
         for device in am_output::enumerate_for(mode).unwrap_or_default() {
             println!(
-                "{}{} | {} canali | {} formati | esclusiva={} | {}",
+                "{}{} | {} channels | {} formats | exclusive={} | {}",
                 if device.is_default { "* " } else { "  " },
                 device.name,
                 device.max_channels,
@@ -429,14 +427,14 @@ async fn login(
     let cookie = match cookie_argument(args)? {
         Some(value) => value,
         None => {
-            println!("Incolla il valore del cookie `media-user-token` e premi Invio:");
+            println!("Paste the value of the `media-user-token` cookie and press Enter:");
             let mut line = String::new();
             std::io::stdin().read_line(&mut line)?;
             line.trim().to_string()
         }
     };
     if cookie.is_empty() {
-        bail!("nessun cookie fornito");
+        bail!("no cookie given");
     }
 
     let storefront = config
@@ -449,30 +447,30 @@ async fn login(
     client
         .sign_in()
         .await
-        .context("impossibile ottenere il developer token")?;
+        .context("can't get the developer token")?;
     client.set_user_token(cookie.clone());
 
     let info = am_applemusic::account::validate(&client)
         .await
-        .context("l'account non valido")?;
+        .context("the account isn't valid")?;
     let previous_store = store.load().and_then(|session| session.store);
     let mut session = am_applemusic::Session::new(cookie, client.credentials().developer_token);
     session.storefront = Some(info.storefront.clone());
     session.store = previous_store;
     store.save(&session)?;
 
-    println!("Accesso riuscito. Storefront: {}", info.storefront);
-    println!("Sessione salvata in {}", store.path().display());
-    println!("Il brano si riproduce con FairPlay nativo (SPC/CKC).");
-    println!("Prova il percorso con: apple-music-rust --probe <id-brano>");
+    println!("Signed in. Storefront: {}", info.storefront);
+    println!("Session saved in {}", store.path().display());
+    println!("Songs play with native FairPlay (SPC/CKC).");
+    println!("Try the path with: apple-music-rust --probe <song-id>");
     Ok(())
 }
 
 async fn whoami(store: &am_applemusic::SessionStore) -> Result<()> {
     let Some(mut session) = store.load() else {
-        bail!("nessuna sessione salvata: esegui --login");
+        bail!("no saved session: run --login");
     };
-    println!("Sessione: {}", session.redacted());
+    println!("Session: {}", session.redacted());
     let config = Config::default();
     let client = build_client(
         &config,
@@ -484,21 +482,18 @@ async fn whoami(store: &am_applemusic::SessionStore) -> Result<()> {
     )?;
     client.set_credentials(session.credentials());
     if session.needs_refresh(TOKEN_SKEW) {
-        client
-            .sign_in()
-            .await
-            .context("refresh del token fallito")?;
+        client.sign_in().await.context("token refresh failed")?;
         session.developer_token = client.credentials().developer_token;
         session.expires_at = client.credentials().expires_at.and_then(|time| {
             time.duration_since(std::time::UNIX_EPOCH)
                 .ok()
                 .map(|duration| duration.as_secs())
         });
-        store.save(&session).context("salvataggio della sessione")?;
+        store.save(&session).context("saving the session")?;
     }
     match am_applemusic::account::validate(&client).await {
-        Ok(info) => println!("Credenziali valide. Storefront: {}", info.storefront),
-        Err(e) => println!("Credenziali non valide: {e}"),
+        Ok(info) => println!("Valid credentials. Storefront: {}", info.storefront),
+        Err(e) => println!("Invalid credentials: {e}"),
     }
     Ok(())
 }
@@ -510,7 +505,7 @@ async fn probe(
     seconds: f64,
 ) -> Result<()> {
     let Some(session) = store.load() else {
-        bail!("nessuna sessione salvata: esegui --login");
+        bail!("no saved session: run --login");
     };
     let client = build_client(
         config,
@@ -526,19 +521,15 @@ async fn probe(
     }
     let key_source = build_key_source(store)?;
 
-    println!("Sonda su {} ({:.1}s)...", song_id, seconds);
+    println!("Probing {} ({:.1}s)...", song_id, seconds);
     let report = am_applemusic::account::probe(&client, key_source.clone(), song_id, seconds)
         .await
-        .context("sonda fallita")?;
+        .context("probe failed")?;
     println!("{}", report.summary());
-    println!("chiavi: {}", report.key_source);
+    println!("keys: {}", report.key_source);
     println!(
-        "esito: {}",
-        if report.passes() {
-            "OK"
-        } else {
-            "DA VERIFICARE"
-        }
+        "result: {}",
+        if report.passes() { "OK" } else { "TO CHECK" }
     );
     Ok(())
 }
@@ -555,7 +546,7 @@ async fn play_headless(
     exclusive: bool,
 ) -> Result<()> {
     let Some(session) = store.load() else {
-        bail!("nessuna sessione salvata: esegui --login");
+        bail!("no saved session: run --login");
     };
     let client = build_client(
         config,
@@ -584,10 +575,10 @@ async fn play_headless(
         ram_cache,
     )
     .await
-    .context("risoluzione del brano fallita")?;
+    .context("the song could not be resolved")?;
     let quality = am_audio::TrackSource::quality(&source);
     println!(
-        "sorgente: {} Hz / {} ch / {:?}",
+        "source: {} Hz / {} ch / {:?}",
         quality.sample_rate,
         quality.channels.count(),
         quality.codec
@@ -605,7 +596,7 @@ async fn play_headless(
         debug: config.ui.debug,
         allow_fallback: config.audio.exclusive_fallback,
     };
-    let (engine, events) = Engine::spawn(engine_config).context("motore audio")?;
+    let (engine, events) = Engine::spawn(engine_config).context("audio engine")?;
     println!(
         "config: mode={:?} device={:?} buffer={} volume={}",
         config.audio.output_mode,
@@ -623,7 +614,7 @@ async fn play_headless(
             match event {
                 am_audio::Event::SeekCompleted { position_ms, .. } => {
                     last = position_ms;
-                    println!("posizione ripristinata {:.1}s", position_ms as f64 / 1000.0);
+                    println!("position restored {:.1}s", position_ms as f64 / 1000.0);
                 }
                 am_audio::Event::Position {
                     position_ms,
@@ -633,26 +624,26 @@ async fn play_headless(
                     let total = duration_ms
                         .map(|d| format!("{:.1}s", d as f64 / 1000.0))
                         .unwrap_or_else(|| "?".into());
-                    println!("posizione {:.1}s / {}", position_ms as f64 / 1000.0, total);
+                    println!("position {:.1}s / {}", position_ms as f64 / 1000.0, total);
                 }
                 am_audio::Event::Prepared { path, .. } => {
                     println!(
-                        "percorso: bit_perfect={} | uscita {:?} | {}",
+                        "path: bit_perfect={} | output {:?} | {}",
                         path.is_bit_perfect(),
                         path.sink_format,
                         path.summary()
                     );
                 }
-                am_audio::Event::Warning(text) => println!("avviso: {text}"),
+                am_audio::Event::Warning(text) => println!("warning: {text}"),
                 am_audio::Event::Error(text)
                 | am_audio::Event::TrackFailed(text)
-                | am_audio::Event::OutputFailed(text) => println!("errore: {text}"),
+                | am_audio::Event::OutputFailed(text) => println!("error: {text}"),
                 am_audio::Event::TransportChanged(transport) => {
-                    println!("trasporto: {transport:?}")
+                    println!("transport: {transport:?}")
                 }
-                am_audio::Event::TrackEnded => println!("brano terminato"),
+                am_audio::Event::TrackEnded => println!("song ended"),
                 am_audio::Event::Mixing(since) => println!("mix: {since:?}"),
-                am_audio::Event::NextStarted { id } => println!("brano successivo: {id}"),
+                am_audio::Event::NextStarted { id } => println!("next song: {id}"),
                 am_audio::Event::Stats {
                     quality,
                     sink_format,
@@ -662,7 +653,7 @@ async fn play_headless(
                     volume,
                     ..
                 } => println!(
-                    "stats: sorgente {} {} Hz/{} bit | uscita {sink_format:?} | bit_perfect={bit_perfect} | frame={frames_written} | underrun={underruns} | volume={volume:.2}",
+                    "stats: source {} {} Hz/{} bit | output {sink_format:?} | bit_perfect={bit_perfect} | frames={frames_written} | underruns={underruns} | volume={volume:.2}",
                     quality.codec.as_str(),
                     quality.sample_rate,
                     quality.bit_depth().unwrap_or(0)
@@ -672,19 +663,16 @@ async fn play_headless(
     }
     engine.shutdown();
     if last == 0 {
-        bail!("la riproduzione non è avanzata");
+        bail!("playback did not advance");
     }
-    println!(
-        "OK: riproduzione avanzata fino a {:.1}s",
-        last as f64 / 1000.0
-    );
+    println!("OK: playback advanced to {:.1}s", last as f64 / 1000.0);
     Ok(())
 }
 
 /// Catalog search from the command line, to confirm the session works end to end.
 async fn search(config: &Config, store: &am_applemusic::SessionStore, term: &str) -> Result<()> {
     let Some(session) = store.load() else {
-        bail!("nessuna sessione salvata: esegui --login");
+        bail!("no saved session: run --login");
     };
     let client = build_client(
         config,
@@ -701,7 +689,11 @@ async fn search(config: &Config, store: &am_applemusic::SessionStore, term: &str
     let results = client.search(term, "songs,albums", 10).await?;
     let songs = results.songs.map(|list| list.data).unwrap_or_default();
     let albums = results.albums.map(|list| list.data).unwrap_or_default();
-    println!("{} brani, {} album per «{term}»", songs.len(), albums.len());
+    println!(
+        "{} songs, {} albums for \"{term}\"",
+        songs.len(),
+        albums.len()
+    );
     for song in songs.iter().take(5) {
         println!(
             "  {} — {}  (id {})",
@@ -721,7 +713,7 @@ async fn search(config: &Config, store: &am_applemusic::SessionStore, term: &str
 /// printing the text.
 async fn lyrics(config: &Config, store: &am_applemusic::SessionStore, id: &str) -> Result<()> {
     let Some(session) = store.load() else {
-        bail!("nessuna sessione salvata: esegui --login");
+        bail!("no saved session: run --login");
     };
     let client = build_client(
         config,
@@ -742,7 +734,7 @@ async fn lyrics(config: &Config, store: &am_applemusic::SessionStore, id: &str) 
         .map(am_applemusic::lyrics::parse_ttml)
         .unwrap_or_default();
     println!(
-        "testo di {id}: ttml {} byte, {} righe sincronizzate, {} parola per parola, {} all'istante zero, {} con entità XML",
+        "lyrics of {id}: ttml {} bytes, {} synced lines, {} word by word, {} at time zero, {} with XML entities",
         body.ttml.as_deref().map_or(0, str::len),
         timed.len(),
         timed.iter().filter(|line| line.word_timed).count(),
@@ -755,7 +747,7 @@ async fn lyrics(config: &Config, store: &am_applemusic::SessionStore, id: &str) 
 /// Prints which of the first results for a term have an animated cover.
 async fn motion(config: &Config, store: &am_applemusic::SessionStore, term: &str) -> Result<()> {
     let Some(session) = store.load() else {
-        bail!("nessuna sessione salvata: esegui --login");
+        bail!("no saved session: run --login");
     };
     let storefront = session.storefront.clone().map(Storefront::new);
     let client = build_client(config, storefront.unwrap_or_default())?;
@@ -771,10 +763,10 @@ async fn motion(config: &Config, store: &am_applemusic::SessionStore, term: &str
             song.id,
             song.attributes.artist_name,
             song.attributes.name,
-            video.as_deref().unwrap_or("nessuna copertina animata")
+            video.as_deref().unwrap_or("no animated cover")
         );
         if let Some(file) = client.motion_video(&song.id).await? {
-            println!("    video scaricato: {} KB", file.len() / 1024);
+            println!("    video downloaded: {} KB", file.len() / 1024);
         }
     }
     Ok(())
@@ -786,7 +778,7 @@ async fn motion(config: &Config, store: &am_applemusic::SessionStore, term: &str
 /// find Hi-Res material when a search does not obviously contain any.
 async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) -> Result<()> {
     let Some(session) = store.load() else {
-        bail!("nessuna sessione salvata: esegui --login");
+        bail!("no saved session: run --login");
     };
     let client = build_client(
         config,
@@ -804,10 +796,10 @@ async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) 
     let results = client.search(term, "songs", 12).await?;
     let songs = results.songs.map(|list| list.data).unwrap_or_default();
     if songs.is_empty() {
-        println!("nessun risultato per «{term}»");
+        println!("no results for \"{term}\"");
         return Ok(());
     }
-    println!("Qualità dichiarata dalle rese, per «{term}»:");
+    println!("Quality declared by the renditions, for \"{term}\":");
     for song in &songs {
         match am_applemusic::account::available_qualities(&client, &song.id).await {
             Ok(qualities) if !qualities.is_empty() => {
@@ -827,7 +819,7 @@ async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) 
                     song.id
                 );
             }
-            Ok(_) => println!("  [?] {} — nessuna resa", song.attributes.name),
+            Ok(_) => println!("  [?] {} — no rendition", song.attributes.name),
             Err(e) => println!("  [!] {} — {e}", song.attributes.name),
         }
     }
@@ -853,7 +845,7 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
         "file-test: volume={} mode={:?}",
         config.audio.volume, config.audio.output_mode
     );
-    let (engine, events) = Engine::spawn(engine_config).context("motore audio")?;
+    let (engine, events) = Engine::spawn(engine_config).context("audio engine")?;
     engine.load_file(path, true);
 
     // Flip the volume half way through so the reaction can be timed.
@@ -889,7 +881,7 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
                         first = Some(std::time::Instant::now());
                     }
                     let wall = first.map(|f| f.elapsed().as_millis() as i64).unwrap_or(0);
-                    println!("posizione {position_ms} ms (orologio {wall} ms)");
+                    println!("position {position_ms} ms (clock {wall} ms)");
                 }
                 am_audio::Event::Stats {
                     ring_bytes,
@@ -900,17 +892,17 @@ async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
                 } => println!(
                     "stats: frame={frames_written} buffer={ring_bytes} underrun={underruns} volume={volume:.2}",
                 ),
-                am_audio::Event::Warning(w) => println!("avviso: {w}"),
+                am_audio::Event::Warning(w) => println!("warning: {w}"),
                 am_audio::Event::Error(e)
                 | am_audio::Event::TrackFailed(e)
-                | am_audio::Event::OutputFailed(e) => println!("errore: {e}"),
+                | am_audio::Event::OutputFailed(e) => println!("error: {e}"),
                 _ => {}
             }
         }
     }
     let wall = first.map(|f| f.elapsed().as_millis() as u64).unwrap_or(1);
     println!(
-        "avanzato {last} ms → {:.2}x",
+        "advanced {last} ms → {:.2}x",
         last as f64 / wall.max(1) as f64
     );
     engine.shutdown();
@@ -925,7 +917,7 @@ fn rpassword_prompt(label: &str) -> Result<String> {
     let mut line = String::new();
     std::io::stdin()
         .read_line(&mut line)
-        .context("lettura password")?;
+        .context("reading the password")?;
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
@@ -938,25 +930,25 @@ async fn login_with_password(
     let data_dir = store
         .path()
         .parent()
-        .context("cartella dati della sessione sconosciuta")?;
+        .context("unknown data folder of the session")?;
     let report = am_auth::provision::ensure_device_state(data_dir)
         .await
         .map_err(|error| anyhow::anyhow!(error.to_string()))?;
     if report.windows_provisioned || report.store_provisioned {
         println!(
-            "Dispositivo ADI preparato (Windows={}, Store={}).",
+            "ADI device prepared (Windows={}, Store={}).",
             report.windows_provisioned, report.store_provisioned
         );
     }
     let state_path = auth_device_path();
     let state_text = std::fs::read_to_string(&state_path).with_context(|| {
         format!(
-            "serve uno stato dispositivo in {} (provisioning ADI)",
+            "a device state is needed in {} (ADI provisioning)",
             state_path.display()
         )
     })?;
     let device = am_auth::adi::State::from_json(&state_text)
-        .map_err(|e| anyhow::anyhow!("stato dispositivo non valido: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("invalid device state: {e}"))?;
     // The music token exchange needs a developer token as its assertion.
     let assertion = {
         let config = Config::default();
@@ -989,12 +981,12 @@ async fn login_with_password(
     let signed = match outcome {
         am_auth::Outcome::Done(signed) => signed,
         am_auth::Outcome::NeedsSetup(step) => {
-            println!("Apple chiede un passaggio di configurazione: {step}");
+            println!("Apple asks for a setup step: {step}");
             return Ok(());
         }
         am_auth::Outcome::TwoFactor(pending) => {
-            println!("serve il codice a due fattori (6 cifre)");
-            let code = rpassword_prompt("codice: ")?;
+            println!("the two-factor code is needed (6 digits)");
+            let code = rpassword_prompt("code: ")?;
             sign_in
                 .verify(pending, code.trim())
                 .await
@@ -1010,7 +1002,7 @@ async fn login_with_password(
         .or_else(|| signed.storefront.clone());
     session.store = signed.store.clone().or(previous_store);
     if let Some(warning) = &signed.store_warning {
-        println!("Avviso: {warning}");
+        println!("Warning: {warning}");
     }
     // Fetch the developer token before saving, so the stored session is usable at once.
     let config = Config::default();
@@ -1040,13 +1032,13 @@ async fn login_with_password(
                         info.storefront
                     );
                 }
-                Err(error) => println!("token salvato, verifica account non riuscita: {error}"),
+                Err(error) => println!("token saved, account check failed: {error}"),
             }
         }
-        Err(error) => println!("token salvato, token sviluppatore non ottenuto: {error}"),
+        Err(error) => println!("token saved, developer token not obtained: {error}"),
     }
-    store.save(&session).context("salvataggio della sessione")?;
-    println!("accesso riuscito");
+    store.save(&session).context("saving the session")?;
+    println!("signed in");
     Ok(())
 }
 
@@ -1104,34 +1096,34 @@ fn print_help() {
     println!(
         "apple-music-rust {VERSION}
 
-Un client desktop Apple Music in Rust con output lossless e automix.
+A desktop client for Apple Music in Rust, with lossless output and AutoMix.
 
-USO:
-    apple-music-rust [OPZIONI]
+USAGE:
+    apple-music-rust [OPTIONS]
 
-OPZIONI:
-    --open <link>       apre un link di Apple Music, nella finestra già aperta se c'è
-    --login             salva una sessione da cookie (catalogo; per la riproduzione
-                        FairPlay serve --login-password)
-    --cookie <valore>   valore del cookie media-user-token
-    --cookie-file <f>   file cookies.txt in formato Netscape
-    --login-password    accesso con email e password (2FA richiesto)
-    --whoami            verifica la sessione salvata
-    --logout            elimina la sessione salvata
-    --devices           elenca le uscite audio con i formati dichiarati
-    --scan <testo>      mostra la qualità reale dei primi risultati
-    --search <testo>    cerca nel catalogo con la sessione salvata
-    --lyrics <id>       controlla che Apple fornisca il testo di un brano
-    --probe <id>        prova il percorso lossless su un brano
-    --play <id>         riproduce un brano sul motore reale per N secondi
-    --play-file <path>  come --play ma su un file locale
-    --exclusive         con --play forza l'accesso esclusivo
-    --seconds <n>       secondi da decodificare nella sonda (default 2)
-    --storefront <XX>   forza lo storefront (due lettere, es. it)
-    --version, -V       stampa la versione
-    --help, -h          mostra questo testo
+OPTIONS:
+    --open <link>       open an Apple Music link, in the window already open if any
+    --login             save a session from a cookie (catalogue only; playback needs
+                        --login-password)
+    --cookie <value>    value of the media-user-token cookie
+    --cookie-file <f>   cookies.txt file in Netscape format
+    --login-password    sign in with email and password (two-factor needed)
+    --whoami            check the saved session
+    --logout            delete the saved session
+    --devices           list the audio outputs with the formats they declare
+    --scan <text>       show the real quality of the first results
+    --search <text>     search the catalogue with the saved session
+    --lyrics <id>       check that Apple has the lyrics of a song
+    --probe <id>        try the lossless path on a song
+    --play <id>         play a song on the real engine for N seconds
+    --play-file <path>  like --play, with a local file
+    --exclusive         with --play, ask for exclusive access
+    --seconds <n>       seconds to decode in the probe (default 2)
+    --storefront <XX>   use this storefront (two letters, such as us)
+    --version, -V       print the version
+    --help, -h          show this text
 
-CONFIGURAZIONE:
+CONFIGURATION:
     {}",
         Paths::resolve()
             .map(|p| p.config_file.display().to_string())

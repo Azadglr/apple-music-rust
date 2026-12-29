@@ -34,17 +34,17 @@ pub use token::StoreToken;
 /// Sign-in failures worth telling apart.
 #[derive(Debug, Error)]
 pub enum AuthError {
-    #[error("credenziali rifiutate")]
+    #[error("wrong email or password")]
     BadCredentials,
-    #[error("serve il codice a due fattori")]
+    #[error("the two-factor code is needed")]
     TwoFactorRequired,
-    #[error("codice a due fattori errato o scaduto")]
+    #[error("the two-factor code is wrong or has expired")]
     BadTwoFactorCode,
-    #[error("account bloccato o da verificare: {0}")]
+    #[error("the account is locked or must be verified: {0}")]
     AccountLocked(String),
-    #[error("la richiesta è fallita: {0}")]
+    #[error("the request failed: {0}")]
     Transport(String),
-    #[error("risposta inattesa {0}: {1}")]
+    #[error("unexpected answer {0}: {1}")]
     Unexpected(u16, String),
 }
 
@@ -74,8 +74,8 @@ pub struct SignedIn {
     /// Store session for the FairPlay key endpoint. Present when the store login
     /// through the fast endpoint succeeded.
     pub store: Option<crate::store::StoreSession>,
-    /// Store session di canale Windows (MZFinance, cookie inclusi): coniata col
-    /// PET fresco del sign-in, serve a enable/cloud-info e all'upload.
+    /// Store session of the Windows channel (MZFinance, cookies included): made with the
+    /// fresh PET of the sign-in, it serves enable/cloud-info and uploads.
     pub store_windows: Option<crate::store::StoreSession>,
     /// Non-fatal note when a fallback sign-in path was used.
     pub store_warning: Option<String>,
@@ -221,7 +221,7 @@ impl SignIn {
         let device = self
             .device
             .clone()
-            .ok_or_else(|| AuthError::Unexpected(0, "stato del dispositivo mancante".into()))?;
+            .ok_or_else(|| AuthError::Unexpected(0, "the device state is missing".into()))?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -230,15 +230,15 @@ impl SignIn {
         let answer = complete.answer;
         let session = complete.session;
         if session.status_code == Some(409) || answer.hsc() == Some(409) {
-            tracing::info!(email = %self.email, "verifica in due passaggi richiesta: codice inviato ai dispositivi fidati");
+            tracing::info!(email = %self.email, "two-factor verification needed: code sent to the trusted devices");
             let adsid = session
                 .adsid
                 .clone()
-                .ok_or_else(|| AuthError::Unexpected(200, "sessione senza adsid".into()))?;
+                .ok_or_else(|| AuthError::Unexpected(200, "session without adsid".into()))?;
             let idms = session
                 .gs_idms_token
                 .clone()
-                .ok_or_else(|| AuthError::Unexpected(200, "sessione senza token".into()))?;
+                .ok_or_else(|| AuthError::Unexpected(200, "session without token".into()))?;
             use base64::Engine as _;
             let identity_token =
                 base64::engine::general_purpose::STANDARD.encode(format!("{adsid}:{idms}"));
@@ -252,11 +252,11 @@ impl SignIn {
         let dsid = session
             .dsid
             .clone()
-            .ok_or_else(|| AuthError::Unexpected(200, "sessione senza dsid".into()))?;
+            .ok_or_else(|| AuthError::Unexpected(200, "session without dsid".into()))?;
         let pet = session
             .pet
             .clone()
-            .ok_or_else(|| AuthError::Unexpected(200, "sessione senza PET".into()))?;
+            .ok_or_else(|| AuthError::Unexpected(200, "session without PET".into()))?;
         let guid = self
             .device
             .as_ref()
@@ -320,7 +320,7 @@ impl SignIn {
         let device = self
             .device
             .clone()
-            .ok_or_else(|| AuthError::Unexpected(0, "stato del dispositivo mancante".into()))?;
+            .ok_or_else(|| AuthError::Unexpected(0, "the device state is missing".into()))?;
         let assertion = self.assertion.clone().unwrap_or_default();
         let store_state = self.store_device.as_ref().unwrap_or(&device);
         let now = now_seconds();
@@ -335,12 +335,11 @@ impl SignIn {
             .clone()
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| guid.clone());
-        // 1) Il client Windows conia la sessione store col PET fresco del
-        //    sign-in: è quella che enable/cloud-info e l'upload richiedono
-        //    (cookie MZFinance). Va per prima perché, se il PET è monouso,
-        //    il canale Android di riserva non se lo deve prendere.
-        //    Un fallimento non blocca il login (il refresh di cloudsync
-        //    riproverà più tardi).
+        // 1) The Windows client makes its Store session with the fresh PET of the
+        // sign-in: enable/cloud-info and uploads need it (MZFinance cookies). It goes
+        // first because the PET may work only once, and the fallback Android channel
+        // must not take it. A failure doesn't stop the login: cloudsync will try again
+        // later.
         let store_windows = match token::windows_store_login(
             &store_http,
             &store_jar,
@@ -363,18 +362,18 @@ impl SignIn {
                 }
                 tracing::info!(
                     cookie = !windows.cookie.as_deref().unwrap_or("").is_empty(),
-                    "sessione store Windows coniata al login"
+                    "Windows Store session made at sign-in"
                 );
                 Some(windows)
             }
             Err(error) => {
-                tracing::warn!(%error, "sessione store Windows non coniata al login");
+                tracing::warn!(%error, "Windows Store session not made at sign-in");
                 None
             }
         };
-        // 2) Sessione per FairPlay e media token: canale Android col PET (se il
-        //    PET non è monouso), altrimenti il canale Windows veloce, altrimenti
-        //    la sessione salvata.
+        // 2) Session for playback and the media token: the Android channel with the PET
+        // (if it can be used again), otherwise the fast Windows channel, otherwise the
+        // saved session.
         let (token, store, store_warning) = match token::pet_android_exchange_with_jar(
             &store_http,
             &store_jar,
@@ -425,7 +424,7 @@ impl SignIn {
                                     AuthError::Unexpected(
                                         200,
                                         format!(
-                                            "login Store fallito: pet={pet_note}; veloce={fast_note}; sessione salvata={fallback_error}"
+                                            "Store sign-in failed: pet={pet_note}; fast={fast_note}; saved session={fallback_error}"
                                         ),
                                     )
                                 })?;
@@ -433,7 +432,7 @@ impl SignIn {
                                     token,
                                     Some(session),
                                     Some(format!(
-                                        "login Store non riuscito, usata la sessione salvata: pet={pet_note}; veloce={fast_note}"
+                                        "Store sign-in failed, using the saved session: pet={pet_note}; fast={fast_note}"
                                     )),
                                 )
                             }
@@ -448,9 +447,8 @@ impl SignIn {
                 }
             }
         };
-        // Il PET e l'Apple ID viaggiano con la sessione store: servono a
-        // coniare sessioni fresche (login store Windows) senza ripetere il
-        // sign-in con password.
+        // The PET and the Apple ID travel with the Store session: they make fresh
+        // sessions (Windows Store login) without signing in with the password again.
         let mut store = store;
         let store_windows =
             store_windows.or_else(|| store.clone().filter(|session| session.windows));
@@ -481,7 +479,7 @@ impl SignIn {
         let device = self
             .device
             .clone()
-            .ok_or_else(|| AuthError::Unexpected(0, "stato del dispositivo mancante".into()))?;
+            .ok_or_else(|| AuthError::Unexpected(0, "the device state is missing".into()))?;
         let now = now_seconds();
         gsa::submit_code(
             &self.http,
@@ -492,7 +490,7 @@ impl SignIn {
             code,
         )
         .await?;
-        tracing::info!("codice a due fattori accettato, si ripete il sign-in");
+        tracing::info!("two-factor code accepted, signing in again");
         // Apple throttles bursts, so let the verification settle before replaying.
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         // After the code is accepted the exchange starts over.
@@ -505,7 +503,7 @@ impl SignIn {
 }
 
 /// Result of the password step.
-#[allow(clippy::large_enum_variant)] // vive solo durante la sign-in
+#[allow(clippy::large_enum_variant)] // lives only during the sign-in
 #[derive(Debug, Clone)]
 pub enum Outcome {
     TwoFactor(PendingTwoFactor),
@@ -545,7 +543,7 @@ fn summary(body: &str) -> String {
     value
         .pointer("/serviceErrors/0/message")
         .and_then(|v| v.as_str())
-        .unwrap_or("verifica richiesta")
+        .unwrap_or("verification needed")
         .to_string()
 }
 
@@ -563,23 +561,6 @@ fn now_seconds() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or(0)
-}
-
-/// Runs the store exchange, for diagnostics.
-#[allow(clippy::too_many_arguments)]
-pub async fn token_probe(
-    http: &reqwest::Client,
-    email: &str,
-    guid: &str,
-    pet: &str,
-    dsid: &str,
-    assertion: &str,
-    state: &adi::State,
-    store: &adi::State,
-    now: u64,
-) -> Result<String, AuthError> {
-    let login = token::exchange(http, email, guid, pet, dsid, assertion, state, store, now).await?;
-    Ok(login.token.token)
 }
 
 #[cfg(test)]

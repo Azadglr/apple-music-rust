@@ -103,7 +103,7 @@ impl GlassApp {
         ui.row_in_rect("artist-corner", row, |ui| {
             ui.spacing = spacing::SM;
             if let Some(url) = &artist.url {
-                let share = round(ui, page, tr("Condividi"));
+                let share = round(ui, page, tr("Share"));
                 ui.painter()
                     .icon(share.rect.center(), 21.0, Icon::Share, page.ink);
                 if share.clicked() {
@@ -112,7 +112,7 @@ impl GlassApp {
             } else {
                 ui.allocate(vec2(BUTTON, BUTTON));
             }
-            let more = round(ui, page, tr("Altre opzioni"));
+            let more = round(ui, page, tr("More Options"));
             ui.painter()
                 .icon(more.rect.center(), 22.0, Icon::Ellipsis, page.ink);
             self.artist_menu(ui, &more, artist);
@@ -144,11 +144,9 @@ impl GlassApp {
     ) {
         const GAP: f32 = 24.0;
         let small = y + (PLAY - BUTTON) * 0.5;
-        // "Riproduci" stays in the middle, with or without the star.
+        // "Play" stays in the middle, with or without the star.
         let info = rect(middle - PLAY * 0.5 - GAP - BUTTON, small, BUTTON, BUTTON);
-        let info = ui.row_in_rect("artist-info", info, |ui| {
-            round(ui, page, tr("Informazioni"))
-        });
+        let info = ui.row_in_rect("artist-info", info, |ui| round(ui, page, tr("Info")));
         let letter = ui.layout_text("i", &TextStyle::new(23.0).weight(Weight::Bold));
         ui.painter()
             .text(info.rect.center() - letter.size * 0.5, &letter, page.ink);
@@ -161,7 +159,7 @@ impl GlassApp {
             ui.add_enabled(!artist.top.is_empty(), |ui| {
                 let play = ui.allocate_response(vec2(PLAY, PLAY), Sense::Click);
                 ui.ctx.focusable(play.id);
-                ui.ctx.access_label(play.id, tr("Riproduci"));
+                ui.ctx.access_label(play.id, tr("Play"));
                 if play.hovered {
                     ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
                 }
@@ -215,15 +213,15 @@ impl GlassApp {
                 clicked
             };
             ui.add_enabled(!artist.top.is_empty(), |ui| {
-                if item(ui, tr("Riproduci in ordine casuale"), Icon::Play) {
+                if item(ui, tr("Play Shuffled"), Icon::Play) {
                     self.send(Message::PlayShuffled(artist.top.clone()));
                 }
-                if item(ui, tr("Riproduci dopo"), Icon::Forward) {
+                if item(ui, tr("Play Next"), Icon::Forward) {
                     self.send(Message::Collection(CollectionMessage::QueueNext(
                         artist.top.clone(),
                     )));
                 }
-                if item(ui, tr("Aggiungi alla coda"), Icon::Layers) {
+                if item(ui, tr("Add to Queue"), Icon::Layers) {
                     self.send(Message::QueueAdd(artist.top.clone()));
                 }
             });
@@ -234,7 +232,7 @@ impl GlassApp {
                 }
             }
             if let Some(url) = &artist.url {
-                if item(ui, tr("Condividi"), Icon::Share) {
+                if item(ui, tr("Share"), Icon::Share) {
                     share_link(ui, url);
                 }
             }
@@ -285,9 +283,9 @@ impl GlassApp {
         if let (CardLink::Album(id), true) = (&featured.card.link, account) {
             let added = app.added_to_library(id);
             let (name, icon) = if added {
-                (tr("Aggiunto alla libreria"), Icon::Check)
+                (tr("Added to the library"), Icon::Check)
             } else {
-                (tr("Aggiungi alla libreria"), Icon::Plus)
+                (tr("Add to Library"), Icon::Plus)
             };
             let at = rect(
                 right - BUTTON,
@@ -312,8 +310,8 @@ impl GlassApp {
         let date = super::playlists::long_date(&featured.date);
         let date = date.unwrap_or_else(|| featured.date.clone());
         let tracks = match featured.tracks {
-            Some(1) => tr("1 brano").to_string(),
-            Some(count) => fill("{0} brani", &[&count]),
+            Some(1) => tr("1 song").to_string(),
+            Some(count) => fill("{0} songs", &[&count]),
             None => String::new(),
         };
         let lines = [
@@ -397,7 +395,7 @@ impl GlassApp {
         let columns = if ui.available_width() >= 760.0 { 2 } else { 1 };
         let step = columns * SONG_ROWS;
         let first =
-            self.artist_row_header(ui, app, artist, 0, tr("Top brani"), page.top.len(), step);
+            self.artist_row_header(ui, app, artist, 0, tr("Top Songs"), page.top.len(), step);
         ui.grid(columns, spacing::XL, |ui, column| {
             let spacing = std::mem::replace(&mut ui.spacing, 0.0);
             let start = first + column * SONG_ROWS;
@@ -455,7 +453,7 @@ impl GlassApp {
         let more = ui.interact(row.id.with("more"), dots, Sense::Click);
         ui.ctx.focusable(more.id);
         ui.ctx
-            .access_label(more.id, fill("Opzioni di {0}", &[&track.title]));
+            .access_label(more.id, fill("Options for {0}", &[&track.title]));
         if more.hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
             ui.painter()
@@ -608,28 +606,27 @@ impl GlassApp {
 
 fn favourite_action(favourite: bool) -> (&'static str, Icon) {
     if favourite {
-        (tr("Togli dai preferiti"), Icon::Star)
+        (tr("Remove from Favourites"), Icon::Star)
     } else {
-        (tr("Aggiungi ai preferiti"), Icon::StarOutline)
+        (tr("Add to Favourites"), Icon::StarOutline)
     }
 }
 
 fn share_link(ui: &mut Ui, url: &str) {
     ui.ctx.copy_text(url.to_string());
-    ui.ctx
-        .toast(Some(Icon::Check), tr("Link copiato negli appunti"));
+    ui.ctx.toast(Some(Icon::Check), tr("Link copied"));
 }
 
 fn draw_artist_info(ui: &mut Ui, app: &App, page: &ArtistPage) {
-    widgets::section_title(ui, &fill("Informazioni su {0}", &[&page.name]), app.dark);
+    widgets::section_title(ui, &fill("About {0}", &[&page.name]), app.dark);
     if let Some(bio) = &page.bio {
         paragraph(ui, bio, 14.0, colors::label(app.dark));
         ui.space(spacing::MD);
     }
     let facts = [
-        (tr("Origine"), &page.origin),
-        (tr("Data di nascita"), &page.born),
-        (tr("Genere"), &page.genre),
+        (tr("From"), &page.origin),
+        (tr("Born"), &page.born),
+        (tr("Genre"), &page.genre),
     ];
     for (label, value) in facts {
         if let Some(value) = value {

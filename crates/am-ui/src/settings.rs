@@ -125,7 +125,7 @@ impl App {
             }
             Message::PickFolder => {
                 return Task::perform(
-                    crate::local_editor::pick_folder(tr("Scegli una cartella di musica")),
+                    crate::local_editor::pick_folder(tr("Choose a music folder")),
                     Message::FolderPicked,
                 );
             }
@@ -232,9 +232,9 @@ impl App {
                     return Err(missing.join("\n"));
                 }
                 Ok(match found {
-                    0 => tr("Nessun brano nuovo").to_string(),
-                    1 => tr("Trovato 1 brano").to_string(),
-                    found => fill("Trovati {0} brani", &[&found]),
+                    0 => tr("No new songs").to_string(),
+                    1 => tr("1 song found").to_string(),
+                    found => fill("{0} songs found", &[&found]),
                 })
             },
             Message::Scanned,

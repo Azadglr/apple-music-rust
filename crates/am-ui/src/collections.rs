@@ -400,7 +400,7 @@ impl App {
                         .find(|row| row.id == playlist)
                         .map(|row| row.name.clone())
                         .unwrap_or_else(|| tr("Playlist").to_string());
-                    let status = fill("Playlist «{0}» sincronizzata con il cloud", &[&name]);
+                    let status = fill("Playlist “{0}” synced with the cloud", &[&name]);
                     self.status = Some(status.clone());
                     self.notify(Icon::Check, status);
                     return Task::done(Message::LoadPlaylists);
@@ -409,7 +409,7 @@ impl App {
                 Err(error) => {
                     self.status = None;
                     self.error = Some(fill(
-                        "Playlist locale salvata, ma sincronizzazione cloud non riuscita: {0}",
+                        "Playlist saved here, but not synced with the cloud: {0}",
                         &[&error],
                     ));
                 }
@@ -467,9 +467,9 @@ impl App {
                 let favourite = !self.favourite_ids.contains(&track.id.0);
                 let apple_rating = !am_catalog::is_local(&track.id.0);
                 let status = if favourite {
-                    fill("Aggiunto ai preferiti: {0}", &[&track.title])
+                    fill("Added to favourites: {0}", &[&track.title])
                 } else {
-                    fill("Rimosso dai preferiti: {0}", &[&track.title])
+                    fill("Removed from favourites: {0}", &[&track.title])
                 };
                 self.status = Some(status.clone());
                 self.notify(Icon::Heart, status);
@@ -586,13 +586,13 @@ impl App {
                         // local row so that deleting either side removes both.
                         if let Ok(id) = &apple {
                             if let Err(error) = db.set_playlist_apple_id(row, id).await {
-                                tracing::warn!(%error, "non riesco a collegare la playlist locale al cloud");
+                                tracing::warn!(%error, "can't link the local playlist to the cloud one");
                             }
                             // Link the cloud playlist to its catalog
                             // counterpart: without it the official Apple
                             // clients hide its pin on the other devices.
                             if let Err(error) = catalog.link_apple_playlist_catalog(id).await {
-                                tracing::warn!(%error, "non riesco a collegare la playlist al catalog");
+                                tracing::warn!(%error, "can't link the playlist to the catalogue");
                             }
                         }
                         let cover = apple
@@ -626,9 +626,12 @@ impl App {
                     tasks.push(self.send_playlist_cover(id, name.clone(), picture, None));
                 }
                 match apple {
-                    None => self.notify(Icon::Check, fill("Playlist «{0}» creata", &[&name])),
+                    None => self.notify(Icon::Check, fill("Playlist “{0}” created", &[&name])),
                     Some(Ok(has_songs)) => {
-                        self.notify(Icon::Check, fill("Playlist «{0}» creata ovunque", &[&name]));
+                        self.notify(
+                            Icon::Check,
+                            fill("Playlist “{0}” created on all your devices", &[&name]),
+                        );
                         if has_songs {
                             tasks.push(Task::done(Message::SyncLocalPlaylist {
                                 playlist: row,
@@ -637,9 +640,11 @@ impl App {
                         }
                     }
                     Some(Err(error)) => {
-                        tracing::warn!(playlist = %name, %error, "creazione playlist sul cloud non riuscita");
-                        self.error =
-                            Some(fill("Playlist locale creata, ma sul cloud: {0}", &[&error]))
+                        tracing::warn!(playlist = %name, %error, "the cloud playlist was not created");
+                        self.error = Some(fill(
+                            "Playlist created here, but not in the cloud: {0}",
+                            &[&error],
+                        ))
                     }
                 }
                 return Task::batch(tasks);
@@ -651,7 +656,7 @@ impl App {
                 front,
             } => {
                 let db = self.db();
-                let status = fill("Aggiunto alla playlist: {0}", &[&track.title]);
+                let status = fill("Added to the playlist: {0}", &[&track.title]);
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
                 let upload_id = am_catalog::local_row(&track.id.0).map(|_| track.id.0.clone());
@@ -678,7 +683,7 @@ impl App {
             }
             Message::AddToPlaylistRandom { playlist, track } => {
                 let db = self.db();
-                let status = fill("Aggiunto alla playlist: {0}", &[&track.title]);
+                let status = fill("Added to the playlist: {0}", &[&track.title]);
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
                 let upload_id = am_catalog::local_row(&track.id.0).map(|_| track.id.0.clone());

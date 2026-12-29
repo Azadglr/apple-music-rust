@@ -42,7 +42,7 @@ pub struct DeviceIdentity {
 }
 
 fn identity_error(message: impl Into<String>) -> AuthError {
-    AuthError::Unexpected(200, format!("identità dispositivo: {}", message.into()))
+    AuthError::Unexpected(200, format!("device identity: {}", message.into()))
 }
 
 fn sha1(data: &[u8]) -> [u8; 20] {
@@ -59,7 +59,7 @@ fn normalize_android_id(android_id: &str) -> Result<String, AuthError> {
     let android_id = android_id.trim().to_ascii_lowercase();
     if android_id.len() != 16 || !android_id.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(identity_error(
-            "android_id deve essere di 16 caratteri esadecimali",
+            "android_id must be 16 hexadecimal characters",
         ));
     }
     Ok(android_id)
@@ -102,7 +102,7 @@ impl DeviceIdentity {
         let android_id = value
             .get("android_id")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| identity_error("identity.json senza android_id"))?;
+            .ok_or_else(|| identity_error("identity.json without android_id"))?;
         let derived = Self::from_android_id(android_id)?;
         let guid = value
             .get("guid")

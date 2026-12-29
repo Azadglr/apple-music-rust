@@ -109,7 +109,7 @@ mod native {
         // SAFETY: the window belongs to this thread and the procedure is
         // removed when it is destroyed.
         if unsafe { SetWindowSubclass(hwnd, Some(procedure), SUBCLASS_ID, 0) } == 0 {
-            tracing::warn!("pulsanti dell'anteprima nella barra delle applicazioni non agganciati");
+            tracing::warn!("taskbar preview buttons not hooked");
             return;
         }
         WINDOW.store(hwnd as isize, Ordering::Release);
@@ -170,9 +170,9 @@ mod native {
         };
         let [previous, play, pause, next] = buttons.icons;
         let (toggle, label) = if state & PLAYING != 0 {
-            (pause, tr("Pausa"))
+            (pause, tr("Pause"))
         } else {
-            (play, tr("Riproduci"))
+            (play, tr("Play"))
         };
         let button = |id: Button, icon: HICON, tip: &str| {
             let mut button = THUMBBUTTON {
@@ -188,9 +188,9 @@ mod native {
             button
         };
         [
-            button(Button::Previous, previous, tr("Precedente")),
+            button(Button::Previous, previous, tr("Previous")),
             button(Button::TogglePlay, toggle, label),
-            button(Button::Next, next, tr("Successivo")),
+            button(Button::Next, next, tr("Next")),
         ]
     }
 
@@ -221,7 +221,7 @@ mod native {
                 // Playback may have changed while the buttons were being added.
                 refresh(hwnd);
             }
-            Err(error) => tracing::warn!(%error, "pulsanti nella barra delle applicazioni"),
+            Err(error) => tracing::warn!(%error, "taskbar buttons"),
         }
     }
 
@@ -235,7 +235,7 @@ mod native {
         let window = windows::Win32::Foundation::HWND(hwnd);
         // SAFETY: the interface was created on this thread for this window.
         if let Err(error) = unsafe { taskbar.ThumbBarUpdateButtons(window, &described) } {
-            tracing::debug!(%error, "aggiornamento dei pulsanti nella barra");
+            tracing::debug!(%error, "updating the taskbar buttons");
         }
     }
 

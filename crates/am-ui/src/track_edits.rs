@@ -279,7 +279,7 @@ mod tests {
         Track {
             id: am_core::Id::new(id),
             title: title.into(),
-            artist: "Artista".into(),
+            artist: "Artist".into(),
             album: "Album".into(),
             album_id: None,
             artist_id: None,
@@ -297,8 +297,8 @@ mod tests {
     fn cloud() -> CloudState {
         CloudState::Ready(Box::new(TrackTags {
             cloud_id: 9,
-            title: "Vecchio".into(),
-            artist: "Artista".into(),
+            title: "Old".into(),
+            artist: "Artist".into(),
             album: "Album".into(),
             track_number: 3,
             ..Default::default()
@@ -317,36 +317,36 @@ mod tests {
 
     async fn app() -> App {
         let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
-        app.now = Some(song("i.1", "Vecchio"));
-        app.queue = vec![song("i.1", "Vecchio"), song("i.2", "Altro")];
+        app.now = Some(song("i.1", "Old"));
+        app.queue = vec![song("i.1", "Old"), song("i.2", "Other")];
         // The same song under the id of the catalog.
-        app.detail_tracks = vec![song("77", "Vecchio")];
-        app.library.account_tracks = vec![song("i.1", "Vecchio")];
+        app.detail_tracks = vec![song("77", "Old")];
+        app.library.account_tracks = vec![song("i.1", "Old")];
         app
     }
 
     #[tokio::test]
     async fn a_save_shows_everywhere_at_once_and_old_answers_do_not_undo_it() {
         let mut app = app().await;
-        let track = song("i.1", "Vecchio");
-        app.show_track_edit(&track, &written("Nuovo"), &cloud());
-        assert_eq!(app.now.as_ref().unwrap().title, "Nuovo");
-        assert_eq!(app.queue[0].title, "Nuovo");
-        assert_eq!(app.queue[1].title, "Altro");
-        assert_eq!(app.detail_tracks[0].title, "Nuovo");
-        assert_eq!(app.library.tracks[0].title, "Nuovo");
+        let track = song("i.1", "Old");
+        app.show_track_edit(&track, &written("New"), &cloud());
+        assert_eq!(app.now.as_ref().unwrap().title, "New");
+        assert_eq!(app.queue[0].title, "New");
+        assert_eq!(app.queue[1].title, "Other");
+        assert_eq!(app.detail_tracks[0].title, "New");
+        assert_eq!(app.library.tracks[0].title, "New");
 
         // Apple still answers with the old title, then with a third one that
         // was written on another device.
-        let mut late = vec![song("i.1", "Vecchio"), song("i.1", "Dal telefono")];
+        let mut late = vec![song("i.1", "Old"), song("i.1", "From the phone")];
         app.freshen(&mut late);
-        assert_eq!(late[0].title, "Nuovo");
-        assert_eq!(late[1].title, "Dal telefono");
+        assert_eq!(late[0].title, "New");
+        assert_eq!(late[1].title, "From the phone");
 
         // Written back as it was: the title in between is the stale one now.
         let track = app.now.clone().unwrap();
         app.show_track_edit(&track, &written("Vecchio "), &cloud());
-        let mut late = vec![song("i.1", "Nuovo")];
+        let mut late = vec![song("i.1", "New")];
         app.freshen(&mut late);
         assert_eq!(late[0].title, "Vecchio ");
         app.services.engine.shutdown();
@@ -355,9 +355,9 @@ mod tests {
     #[tokio::test]
     async fn a_refused_save_goes_back() {
         let mut app = app().await;
-        let track = song("i.1", "Vecchio");
-        let mut props = written("Nuovo");
-        props.artist = "Altri".into();
+        let track = song("i.1", "Old");
+        let mut props = written("New");
+        props.artist = "Others".into();
         props.artwork_path = "C:/cover.png".into();
         let undo = app.show_track_edit(&track, &props, &cloud());
         let now = app.now.clone().unwrap();
@@ -367,10 +367,10 @@ mod tests {
         // The picture was refused, the texts were not.
         app.undo_track_edit(undo.clone(), false, true);
         let now = app.now.clone().unwrap();
-        assert_eq!((now.title.as_str(), now.artwork), ("Nuovo", None));
+        assert_eq!((now.title.as_str(), now.artwork), ("New", None));
         app.undo_track_edit(undo, true, true);
-        assert_eq!(app.now.as_ref().unwrap().title, "Vecchio");
-        assert_eq!(app.queue[0].artist, "Artista");
+        assert_eq!(app.now.as_ref().unwrap().title, "Old");
+        assert_eq!(app.queue[0].artist, "Artist");
         assert!(!app.artist_rewritten(app.now.as_ref().unwrap()));
         let mut late = vec![track.clone()];
         app.freshen(&mut late);

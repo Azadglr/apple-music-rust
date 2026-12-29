@@ -24,23 +24,23 @@ const PAD: Vec2 = vec2(18.0, 13.0);
 const FORMATS: [(AudioFormat, &str, &str); 4] = [
     (
         AudioFormat::Normal,
-        "Normale",
-        "AAC a 256 kbps: consuma meno dati.",
+        "Normal",
+        "AAC at 256 kbps: uses less data.",
     ),
     (
         AudioFormat::Lossless,
         "Lossless",
-        "Senza perdita, fino a 48 kHz: come il CD o meglio.",
+        "Without loss, up to 48 kHz: like a CD or better.",
     ),
     (
         AudioFormat::HiRes,
         "Hi-Res",
-        "Senza perdita, fino a 192 kHz: il massimo per ogni canzone.",
+        "Without loss, up to 192 kHz: the best of every song.",
     ),
     (
         AudioFormat::Dolby,
         "Dolby",
-        "Il mix Dolby Atmos preparato da Apple per le cuffie.",
+        "The Dolby Atmos mix that Apple prepares for headphones.",
     ),
 ];
 const STEPS: [f32; 4] = [0.01, 0.02, 0.05, 0.1];
@@ -224,7 +224,7 @@ pub(super) fn page(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
 
 impl GlassApp {
     pub(super) fn draw_settings(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(ui, tr("Impostazioni"), None, app.dark);
+        widgets::page_title(ui, tr("Settings"), None, app.dark);
         page(ui, |ui| {
             let config = app.services.config.lock().clone();
             self.look_settings(ui, app, &config);
@@ -233,8 +233,8 @@ impl GlassApp {
             self.output_settings(ui, app, &config);
             self.local_settings(ui, app);
             self.storage_settings(ui, app);
-            group(ui, tr("Informazioni"), |ui| {
-                row(ui, tr("Versione"), "", 130.0, |ui, width| {
+            group(ui, tr("Info"), |ui| {
+                row(ui, tr("Version"), "", 130.0, |ui, width| {
                     let soft = ui.surface.secondary_color();
                     let text = env!("CARGO_PKG_VERSION");
                     let layout = ui.layout_text(text, &TextStyle::new(14.0));
@@ -243,21 +243,23 @@ impl GlassApp {
                     ui.painter().text(at, &layout, soft);
                 });
                 let text = [
-                    tr("Spazio: play e pausa. N e P: canzone dopo e prima. \
-                        + e −: volume. Frecce: avanti e indietro di 5 secondi."),
                     tr(
-                        "M: muto. S: casuale. R: ripeti. Ctrl+F: cerca. Funzionano anche i tasti \
-                        multimediali della tastiera e delle cuffie.",
+                        "Space: play and pause. N and P: next and previous song. + and −: \
+                     volume. Arrows: back and forward 5 seconds.",
+                    ),
+                    tr(
+                        "M: mute. S: shuffle. R: repeat. Ctrl+F: search. The media keys \
+                         of keyboards and headphones work too.",
                     ),
                 ];
                 let text = text.join("\n");
-                row(ui, tr("Scorciatoie da tastiera"), &text, 0.0, |_, _| ());
-                let text = tr("Cosa sta facendo il motore audio, in tempo reale.");
-                if button(ui, tr("Diagnostica audio"), text, tr("Apri")) {
+                row(ui, tr("Keyboard Shortcuts"), &text, 0.0, |_, _| ());
+                let text = tr("What the audio engine is doing, in real time.");
+                if button(ui, tr("Audio Diagnostics"), text, tr("Open")) {
                     self.send(Message::Navigate(Screen::Diagnostics));
                 }
-                let text = tr("Il registro dell'app, utile se qualcosa non va.");
-                if button(ui, tr("File di registro"), text, tr("Apri cartella")) {
+                let text = tr("The app’s log, useful if something goes wrong.");
+                if button(ui, tr("Log File"), text, tr("Open Folder")) {
                     self.send(Message::OpenLogs);
                 }
             });
@@ -265,24 +267,24 @@ impl GlassApp {
     }
 
     fn look_settings(&mut self, ui: &mut Ui, app: &App, config: &am_config::Config) {
-        group(ui, tr("Aspetto"), |ui| {
+        group(ui, tr("Appearance"), |ui| {
             let mut looks = vec![Appearance::Light, Appearance::Dark];
-            let mut labels = vec![tr("Chiaro"), tr("Scuro")];
+            let mut labels = vec![tr("Light"), tr("Dark")];
             // Only Windows tells which one it uses.
             if cfg!(windows) {
                 looks.push(Appearance::System);
-                labels.push(tr("Automatico"));
+                labels.push(tr("Auto"));
             }
             let on = looks.iter().position(|look| *look == app.appearance());
-            let text = tr("Automatico segue quello di Windows.");
-            if let Some(index) = choice(ui, tr("Tema"), text, on.unwrap_or(0), &labels) {
+            let text = tr("Auto follows Windows.");
+            if let Some(index) = choice(ui, tr("Theme"), text, on.unwrap_or(0), &labels) {
                 self.send(Message::SetAppearance(looks[index]));
             }
             let styles = [PlayerStyle::Classic, PlayerStyle::Immersive];
             let on = usize::from(config.ui.player_style == PlayerStyle::Immersive);
-            let text = tr("Si apre dalla copertina nella barra in basso.");
-            let labels = [tr("Classico"), tr("Immersivo")];
-            if let Some(index) = choice(ui, tr("Player grande"), text, on, &labels) {
+            let text = tr("It opens from the cover in the bar below.");
+            let labels = [tr("Classic"), tr("Immersive")];
+            if let Some(index) = choice(ui, tr("Large Player"), text, on, &labels) {
                 self.send(Message::SetPlayerStyle(styles[index]));
             }
             self.language_setting(ui, config);
@@ -300,8 +302,8 @@ impl GlassApp {
             .unwrap_or(crate::lang::DEFAULT);
         let on = LANGUAGES.iter().position(|language| language.tag == tag);
         let mut selected = on.unwrap_or(0);
-        let text = tr("Vale per l'app e, dove Apple Music la offre, anche per i suoi titoli.");
-        let changed = row(ui, tr("Lingua"), text, WIDTH, |ui, width| {
+        let text = tr("It applies to the app and, where Apple Music offers it, to its titles too.");
+        let changed = row(ui, tr("Language"), text, WIDTH, |ui, width| {
             ComboBox::new(&mut selected, &names).width(width).show(ui)
         });
         if changed {
@@ -310,16 +312,17 @@ impl GlassApp {
     }
 
     fn playback_settings(&mut self, ui: &mut Ui, config: &am_config::Config) {
-        group(ui, tr("Riproduzione"), |ui| {
+        group(ui, tr("Playback"), |ui| {
             let format = config.apple_music.format;
             let on = FORMATS.iter().position(|entry| entry.0 == format);
             let on = on.unwrap_or(0);
             let labels = FORMATS.map(|entry| tr(entry.1));
             let text = fill(
-                "{0} Se una canzone non ce l'ha, suona nel migliore disponibile. Vale subito; le canzoni già scaricate restano nel loro formato.", &[
-                &tr(FORMATS[on].2)
-            ]);
-            if let Some(index) = choice(ui, tr("Formato delle canzoni"), &text, on, &labels) {
+                "{0} If a song doesn't have it, it plays in the best one available. It \
+                 applies right away; songs already downloaded keep their format.",
+                &[&tr(FORMATS[on].2)],
+            );
+            if let Some(index) = choice(ui, tr("Song Format"), &text, on, &labels) {
                 self.send(Message::SetFormat(FORMATS[index].0));
             }
             let transitions = [Transition::None, Transition::Fade, Transition::AutoMix];
@@ -327,18 +330,18 @@ impl GlassApp {
             let on = transitions.iter().position(|entry| *entry == chosen);
             let on = on.unwrap_or(0);
             let text = match chosen {
-                Transition::None => tr("Le canzoni si susseguono senza passaggi."),
+                Transition::None => tr("Songs follow one another with no transition."),
                 Transition::Fade => {
-                    tr("Con la dissolvenza una canzone sfuma mentre inizia la successiva.")
+                    tr("With the fade, a song fades out while the next one starts.")
                 }
                 Transition::AutoMix => tr(
-                    "AutoMix trova i punti giusti delle due canzoni e le unisce come un DJ, con bassi, \
-                     filtri, loop e riverbero, seguendo il tempo e la tonalità. Gli album in ordine \
-                     restano come sono.",
+                    "AutoMix finds the right spots in both songs and blends them like a \
+                     DJ, with bass swaps, filters, loops and reverb, matching tempo and \
+                     key. Albums played in order stay as they are.",
                 ),
             };
-            let labels = [tr("Nessuna"), tr("Dissolvenza"), "AutoMix"];
-            if let Some(index) = choice(ui, tr("Transizione tra le canzoni"), text, on, &labels) {
+            let labels = [tr("None|transition"), tr("Fade"), "AutoMix"];
+            if let Some(index) = choice(ui, tr("Transition Between Songs"), text, on, &labels) {
                 self.send(Message::SetTransition(transitions[index]));
             }
             match chosen {
@@ -346,25 +349,23 @@ impl GlassApp {
                 Transition::Fade => self.fade_length(ui, config.audio.fade_secs),
                 Transition::AutoMix => self.mix_length(ui, config.audio.mix_length),
             }
-            let text = tr("Finita la coda, continua con canzoni che le somigliano.");
-            if switch(ui, tr("Canzoni simili"), text, config.audio.autoplay) {
+            let text = tr("When the queue ends, it goes on with songs that resemble it.");
+            if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {
                 self.send(Message::ToggleAutoplay);
             }
-            let text = tr("All'avvio ritrovi la coda e la canzone di prima.");
+            let text = tr("At startup you find the queue and the song from before.");
             if switch(
                 ui,
-                tr("Riprendi da dove eri rimasto"),
+                tr("Resume Where You Left Off"),
                 text,
                 config.audio.resume_last_queue,
             ) {
                 self.send(Message::ToggleResume);
             }
-            let text = tr(
-                "Tiene in memoria la canzone, così spostarti avanti e indietro \
-                        non la riscarica.",
-            );
+            let text =
+                tr("Keeps the song in memory, so moving back and forth doesn’t download it again.");
             let on = config.apple_music.cache_track_in_ram;
-            if switch(ui, tr("Connessione lenta"), text, on) {
+            if switch(ui, tr("Slow Connection"), text, on) {
                 self.send(Message::ToggleSlowNetwork);
             }
         });
@@ -375,35 +376,29 @@ impl GlassApp {
         const VALUE: f32 = 52.0;
         let (least, most) = am_config::AudioConfig::FADES;
         let text = tr(
-            "Per quanto le due canzoni suonano insieme. Vale quando la canzone \
-                    finisce da sola, non quando la salti.",
+            "How long the two songs play together. It applies when a song ends by itself, \
+             not when you skip it.",
         );
-        row(
-            ui,
-            tr("Durata della dissolvenza"),
-            text,
-            240.0,
-            |ui, width| {
-                let mut value = seconds;
-                let start = ui.next_pos();
-                let place = rect(start.x, start.y, width - VALUE, CONTROL);
-                let moved = ui.in_rect("fade", place, |ui| {
-                    let slider = Slider::new(&mut value, least..=most).width(width - VALUE);
-                    ui.add(slider).changed()
-                });
-                let value = value.round();
-                if moved && value != seconds {
-                    self.send(Message::SetFade(value));
-                }
-                let ink = ui.surface.text_color();
-                let layout = ui.layout_text(&format!("{value:.0} s"), &TextStyle::new(14.0));
-                let at = vec2(
-                    start.x + width - layout.size.x,
-                    start.y + (CONTROL - layout.size.y) * 0.5,
-                );
-                ui.painter().text(at, &layout, ink);
-            },
-        );
+        row(ui, tr("Fade Length"), text, 240.0, |ui, width| {
+            let mut value = seconds;
+            let start = ui.next_pos();
+            let place = rect(start.x, start.y, width - VALUE, CONTROL);
+            let moved = ui.in_rect("fade", place, |ui| {
+                let slider = Slider::new(&mut value, least..=most).width(width - VALUE);
+                ui.add(slider).changed()
+            });
+            let value = value.round();
+            if moved && value != seconds {
+                self.send(Message::SetFade(value));
+            }
+            let ink = ui.surface.text_color();
+            let layout = ui.layout_text(&format!("{value:.0} s"), &TextStyle::new(14.0));
+            let at = vec2(
+                start.x + width - layout.size.x,
+                start.y + (CONTROL - layout.size.y) * 0.5,
+            );
+            ui.painter().text(at, &layout, ink);
+        });
     }
 
     /// How long the passages of AutoMix are.
@@ -411,26 +406,24 @@ impl GlassApp {
         let lengths = [MixLength::Short, MixLength::Medium, MixLength::Long];
         let on = lengths.iter().position(|length| *length == chosen);
         let text = match chosen {
-            MixLength::Short => tr("Circa 10 secondi: si passa subito alla canzone dopo."),
-            MixLength::Medium => {
-                tr("Circa 20 secondi: il tempo di sentire bene entrambe le canzoni.")
-            }
-            MixLength::Long => tr("Circa 30 secondi: le due canzoni restano insieme a lungo."),
+            MixLength::Short => tr("About 10 seconds: a quick change to the next song."),
+            MixLength::Medium => tr("About 20 seconds: time to hear both songs well."),
+            MixLength::Long => tr("About 30 seconds: the two songs stay together longer."),
         };
-        let labels = [tr("Breve"), tr("Media"), tr("Lunga")];
+        let labels = [tr("Short"), tr("Medium"), tr("Long")];
         let on = on.unwrap_or_default();
-        if let Some(index) = choice(ui, tr("Durata del mix"), text, on, &labels) {
+        if let Some(index) = choice(ui, tr("Mix Length"), text, on, &labels) {
             self.send(Message::SetMixLength(lengths[index]));
         }
     }
 
     fn output_settings(&mut self, ui: &mut Ui, app: &App, config: &am_config::Config) {
-        group(ui, tr("Uscita audio"), |ui| {
+        group(ui, tr("Audio Output"), |ui| {
             let chosen = config.audio.device.as_deref();
             let standard = app.devices.iter().find(|device| device.is_default);
             let name = standard.map_or("", |device| device.name.as_str());
             ui.space(6.0);
-            if output(ui, "", tr("Predefinita di sistema"), name, chosen.is_none()) {
+            if output(ui, "", tr("System Default"), name, chosen.is_none()) {
                 self.send(Message::SelectDevice(None));
             }
             for device in &app.devices {
@@ -447,31 +440,26 @@ impl GlassApp {
                     far(a).total_cmp(&far(b))
                 })
                 .unwrap_or(0);
-            let text = tr("Quanto cambia con la rotellina e con i tasti + e −.");
-            if let Some(index) = choice(
-                ui,
-                tr("Passo del volume"),
-                text,
-                on,
-                &["1%", "2%", "5%", "10%"],
-            ) {
+            let text = tr("How much it changes with the wheel and with the + and − keys.");
+            if let Some(index) = choice(ui, tr("Volume Step"), text, on, &["1%", "2%", "5%", "10%"])
+            {
                 self.send(Message::SetVolumeStep(STEPS[index]));
             }
         });
     }
 
     fn local_settings(&mut self, ui: &mut Ui, app: &App) {
-        group(ui, tr("Musica di questo PC"), |ui| {
+        group(ui, tr("Music on This PC"), |ui| {
             if cfg!(windows) {
-                let text = tr("Aggiunge alla libreria i brani che contiene.");
-                if button(ui, tr("Cartelle di musica"), text, tr("Aggiungi")) {
+                let text = tr("Adds the songs it contains to the library.");
+                if button(ui, tr("Music Folders"), text, tr("Add")) {
                     self.send(Message::PickFolder);
                 }
             } else {
                 let mut folder = app.folder_input.clone();
-                let text = tr("Scrivi il percorso e premi Invio.");
-                let field = row(ui, tr("Cartelle di musica"), text, 320.0, |ui, width| {
-                    ui.add(TextEdit::new(&mut folder).hint(tr("Percorso")).width(width))
+                let text = tr("Type the path and press Enter.");
+                let field = row(ui, tr("Music Folders"), text, 320.0, |ui, width| {
+                    ui.add(TextEdit::new(&mut folder).hint(tr("Path")).width(width))
                 });
                 self.text_editing |= field.focused;
                 if field.changed() {
@@ -484,14 +472,14 @@ impl GlassApp {
             let folders = &app.library.local_folders;
             if !folders.is_empty() {
                 let text = folders.join("\n");
-                if button(ui, tr("Cerca brani nuovi"), &text, tr("Cerca")) {
+                if button(ui, tr("Look for New Songs"), &text, tr("Search")) {
                     self.send(Message::RescanFolders);
                 }
             }
-            let text = tr("La scelta già pronta quando aggiungi un brano.");
+            let text = tr("The choice already made when you add a song.");
             let on = usize::from(app.add_only_here);
-            let labels = [tr("Ovunque"), tr("Solo qui")];
-            if let Some(index) = choice(ui, tr("Brani aggiunti"), text, on, &labels) {
+            let labels = [tr("Everywhere"), tr("Only Here")];
+            if let Some(index) = choice(ui, tr("Added Songs"), text, on, &labels) {
                 let only_here = EditorMessage::OnlyHere(index == 1);
                 self.send(Message::Editor(only_here));
             }
@@ -500,53 +488,49 @@ impl GlassApp {
 
     fn storage_settings(&mut self, ui: &mut Ui, app: &App) {
         #[cfg(windows)]
-        group(ui, tr("Link di Apple Music"), |ui| {
+        group(ui, tr("Apple Music links"), |ui| {
             let (text, label) = if crate::link_handler::chosen() {
-                (
-                    tr("I link di Apple Music si aprono in quest’app."),
-                    tr("Cambia"),
-                )
+                (tr("Apple Music links open in this app."), tr("Change"))
             } else {
                 (
                     tr(
-                        "Scegli “Apple Music Rust” nella pagina di Windows che si apre: i link \
-                         degli altri programmi arriveranno qui e non all’app originale.",
+                        "Choose “Apple Music Rust” on the Windows page that opens: links \
+                         from other programs will come here instead of the original app.",
                     ),
-                    tr("Scegli"),
+                    tr("Choose"),
                 )
             };
-            if button(ui, tr("Apri i link in quest’app"), text, label) {
+            if button(ui, tr("Open links in this app"), text, label) {
                 if let Err(error) = crate::link_handler::ask() {
                     tracing::warn!(%error, "links not registered");
-                    ui.ctx
-                        .toast(None, tr("Windows non ha accettato la richiesta."));
+                    ui.ctx.toast(None, tr("Windows didn’t accept the request."));
                 }
             }
         });
-        group(ui, tr("Spazio e dati"), |ui| {
+        group(ui, tr("Storage and Data"), |ui| {
             let covers = app.storage.map(|storage| storage.covers);
             let text = match covers {
                 Some(size) => fill(
-                    "{0} sul disco. Si riscaricano quando servono.",
+                    "{0} on disk. They are downloaded again when needed.",
                     &[&format_bytes(size)],
                 ),
-                None => tr("Calcolo lo spazio…").to_string(),
+                None => tr("Measuring the space…").to_string(),
             };
-            if button(ui, tr("Copertine salvate"), &text, tr("Svuota")) && covers.is_some() {
+            if button(ui, tr("Saved Covers"), &text, tr("Empty")) && covers.is_some() {
                 self.send(Message::ClearCovers);
             }
             let records = app.download_records();
             let size = records.iter().map(|record| record.size_bytes).sum();
             let text = match records.len() {
-                0 => tr("Nessuna canzone scaricata.").to_string(),
-                1 => fill("1 canzone, {0}.", &[&format_bytes(size)]),
-                many => fill("{1} canzoni, {0}.", &[&format_bytes(size), &many]),
+                0 => tr("No songs downloaded.").to_string(),
+                1 => fill("1 song, {0}.", &[&format_bytes(size)]),
+                many => fill("{1} songs, {0}.", &[&format_bytes(size), &many]),
             };
-            if button(ui, tr("Canzoni scaricate"), &text, tr("Apri")) {
+            if button(ui, tr("Downloaded Songs"), &text, tr("Open")) {
                 self.send(Message::Navigate(Screen::Downloaded));
             }
-            let text = tr("Gli ascolti contati su questo PC.");
-            if button(ui, tr("Cronologia"), text, tr("Cancella")) {
+            let text = tr("The plays counted on this PC.");
+            if button(ui, tr("History"), text, tr("Clear")) {
                 self.confirm = Some(super::Confirm::ClearHistory);
             }
         });
@@ -555,20 +539,20 @@ impl GlassApp {
     pub(super) fn draw_diagnostics(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(
             ui,
-            tr("Diagnostica audio"),
-            Some(tr("Dettagli aggiornati dal motore di riproduzione.")),
+            tr("Audio Diagnostics"),
+            Some(tr("Details updated by the playback engine.")),
             app.dark,
         );
-        if form::link(ui, tr("Torna alle impostazioni")) {
+        if form::link(ui, tr("Back to Settings")) {
             self.send(Message::Back);
         }
         ui.space(spacing::MD);
         ui.card(|ui| {
-            ui.strong(tr("Percorso audio"));
+            ui.strong(tr("Audio Path"));
             ui.label(&format!("{:#?}", app.path));
             if let Some(stats) = &app.stats {
                 ui.separator();
-                ui.strong(tr("Statistiche in tempo reale"));
+                ui.strong(tr("Live Statistics"));
                 ui.label(&format!("{stats:#?}"));
             }
         });

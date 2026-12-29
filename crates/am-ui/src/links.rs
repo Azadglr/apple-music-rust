@@ -52,7 +52,7 @@ impl App {
         match AppleLink::parse(url) {
             Some(link) => self.open_apple_link(link),
             None => {
-                self.error = Some(tr("Questo link non porta a nulla di Apple Music.").into());
+                self.error = Some(tr("This link doesn’t lead to anything on Apple Music.").into());
                 Task::none()
             }
         }

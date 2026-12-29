@@ -135,7 +135,7 @@ mod tests {
     fn links_lead_to_what_they_name() {
         let parse = AppleLink::parse;
         assert_eq!(
-            parse("https://music.apple.com/it/album/il-mio-cane/6842889028?i=6842889035&l=en"),
+            parse("https://music.apple.com/it/album/my-dog/6842889028?i=6842889035&l=en"),
             album("6842889028", Some("6842889035"))
         );
         assert_eq!(parse("https://music.apple.com/album/99"), album("99", None));

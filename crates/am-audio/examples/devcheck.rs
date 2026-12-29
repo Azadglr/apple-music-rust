@@ -80,8 +80,8 @@ fn main() -> anyhow::Result<()> {
                     );
                 }
                 Event::Position { position_ms, .. } => last = position_ms,
-                Event::Warning(w) => println!("avviso: {w}"),
-                Event::Error(e) => println!("errore: {e}"),
+                Event::Warning(w) => println!("warning: {w}"),
+                Event::Error(e) => println!("error: {e}"),
                 _ => {}
             }
         }
@@ -91,7 +91,7 @@ fn main() -> anyhow::Result<()> {
     }
     let wall = first.map(|f| f.elapsed().as_millis() as u64).unwrap_or(0);
     println!(
-        "avanzato {} ms in {} ms di orologio → {:.2}x",
+        "advanced {} ms in {} ms of clock time → {:.2}x",
         last,
         wall,
         last as f64 / wall.max(1) as f64

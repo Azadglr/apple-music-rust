@@ -22,11 +22,11 @@ fn hmac(key: &[u8], label: &[u8]) -> Vec<u8> {
 /// Decrypts the blob with `session_key`, returning the plist text.
 pub fn decrypt(blob: &[u8], session_key: &[u8]) -> Result<Vec<u8>, AuthError> {
     if blob.is_empty() || !blob.len().is_multiple_of(16) {
-        return Err(bad("spd non è un multiplo di 16 byte"));
+        return Err(bad("spd is not a multiple of 16 bytes"));
     }
     let key = hmac(session_key, b"extra data key:");
     let iv = hmac(session_key, b"extra data iv:");
-    let cipher = aes::Aes256::new_from_slice(&key).map_err(|_| bad("chiave spd"))?;
+    let cipher = aes::Aes256::new_from_slice(&key).map_err(|_| bad("spd key"))?;
     let mut out = Vec::with_capacity(blob.len());
     let mut previous = [0u8; 16];
     previous.copy_from_slice(&iv[..16]);
@@ -40,17 +40,17 @@ pub fn decrypt(blob: &[u8], session_key: &[u8]) -> Result<Vec<u8>, AuthError> {
         previous.copy_from_slice(&blob[offset..offset + 16]);
     }
     if out.is_empty() {
-        return Err(bad("spd vuoto"));
+        return Err(bad("empty spd"));
     }
     let pad = out[out.len() - 1] as usize;
     if pad == 0 || pad > 16 || out.len() < pad {
-        return Err(bad("padding spd non valido"));
+        return Err(bad("invalid spd padding"));
     }
     if out[out.len() - pad..]
         .iter()
         .any(|byte| *byte as usize != pad)
     {
-        return Err(bad("padding spd non valido"));
+        return Err(bad("invalid spd padding"));
     }
     out.truncate(out.len() - pad);
     Ok(out)

@@ -1,34 +1,34 @@
-# Esempio di configurazione apple-music-rust.
-# Copiare in config.toml nella directory di configurazione del sistema.
-# Lo schema tipizzato e i default completi sono documentati in DEVELOPMENT.md.
-# Le chiavi sconosciute sono generalmente respinte; engine, key_source e
-# wrapper_url sono rimossi dal loader per mantenere compatibilità con file precedenti.
+# Example configuration of apple-music-rust.
+# Copy it as config.toml into the configuration folder of the system.
+# Every key, with its default, is described in DEVELOPMENT.md.
+# Unknown keys are rejected, except engine, key_source and wrapper_url, which
+# are dropped so that old files keep working.
 
 [audio]
-# "shared" (mixer di sistema) oppure "exclusive" (richiesto per il bit-perfect).
+# "shared" (system mixer) or "exclusive" (needed for bit-perfect output).
 output_mode = "shared"
-# "pure-lossless" oppure "automix"; il consumer end-to-end va verificato.
+# "pure-lossless" or "automix".
 mode = "pure-lossless"
 volume = 1.0
-# Incremento per rotellina del mouse e scorciatoie; normalizzato 0.01..=0.5.
+# Step of the mouse wheel and of the shortcuts, from 0.01 to 0.5.
 volume_step = 0.05
-# Opzionale: nome stabile del dispositivo. Default del schema: None.
-# device = "nome-dispositivo"
+# Optional: stable name of the output device. The system's one if missing.
+# device = "device-name"
 buffer_frames = 2048
 exclusive_fallback = true
 allow_conversion = true
-# Opzionale: tetto minimo della resa. Default del schema: None.
+# Optional: lowest quality to accept.
 # minimum_tier = "..."
 resume_last_queue = true
 
 [apple_music]
-# Opzionale: storefront a due lettere. Default del schema: None (rilevamento).
+# Optional: two-letter storefront. Detected from the account if missing.
 # storefront = "it"
 language = "en-US"
 download_concurrency = 4
 token_refresh_skew = 600
 prefer_high_res = true
-# Mantiene in RAM i segmenti del brano corrente; può consumare molta memoria.
+# Keeps the segments of the current song in RAM; it can take a lot of memory.
 cache_track_in_ram = false
 
 [automix]
@@ -49,11 +49,11 @@ import_sample_kind = "s16"
 
 [ui]
 dark = false
-# Segue il tema chiaro o scuro di Windows
+# Follows the light or dark theme of Windows.
 # follow_system_theme = true
 scale = 1.0
 show_diagnostics = false
 debug = false
 row_height = 36.0
-# Esempio: playlist_sort = { "playlist-id" = "title:desc" }
+# Example: playlist_sort = { "playlist-id" = "title:desc" }
 playlist_sort = {}

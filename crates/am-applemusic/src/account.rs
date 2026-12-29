@@ -71,7 +71,7 @@ impl ProbeReport {
 
     pub fn summary(&self) -> String {
         format!(
-            "{} {} Hz/{} bit → {} {} Hz | {} byte in {:.1}s | {} frame | RMS {:.1} dBFS | picco {:.1} dBFS | {}",
+            "{} {} Hz/{} bit → {} {} Hz | {} bytes in {:.1}s | {} frames | RMS {:.1} dBFS | peak {:.1} dBFS | {}",
             self.declared.codec.as_str(),
             self.declared.sample_rate,
             self.declared.bit_depth().unwrap_or(0),
@@ -83,9 +83,9 @@ impl ProbeReport {
             self.rms_dbfs,
             self.peak_dbfs,
             if self.format_matches {
-                "formato conservato"
+                "format kept"
             } else {
-                "FORMATO DIVERSO"
+                "DIFFERENT FORMAT"
             }
         )
     }
@@ -113,7 +113,7 @@ pub async fn probe(
     let declared = rendition.quality;
     if !declared.is_lossless() {
         return Err(AppleError::NoRendition(format!(
-            "la migliore resa è {} ({} Hz)",
+            "the best rendition is {} ({} Hz)",
             declared.codec.as_str(),
             declared.sample_rate
         )));
@@ -253,7 +253,7 @@ mod tests {
         let text = report(-18.0, true).summary();
         assert!(text.contains("alac 96000 Hz"), "{text}");
         assert!(text.contains("alac 96000 Hz"), "{text}");
-        assert!(text.contains("formato conservato"));
+        assert!(text.contains("format kept"));
     }
 
     #[test]

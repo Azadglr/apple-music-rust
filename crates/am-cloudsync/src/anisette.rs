@@ -1,35 +1,32 @@
-//! Header "anisette" (ADI/Mescal) e credenziali store per le richieste
-//! UCGovernor.
+//! "Anisette" headers (ADI/Mescal) and Store credentials for the UCGovernor requests.
 //!
-//! Inventario header osservato nel client desktop e consolidato in `docs/DEVELOPMENT.md`:
-//! `X-Token`, `X-Dsid`, `X-Guid`/`X-Apple-Cuid`,
-//! storefront, fuso orario, lingua e coppia anisette MD/MD-M (più i sinonimi
-//! `X-Apple-I-*` accettati da alcuni endpoint).
+//! The headers of the desktop client: `X-Token`, `X-Dsid`, `X-Guid`/`X-Apple-Cuid`,
+//! storefront, time zone, language and the MD/MD-M anisette pair (with the `X-Apple-I-*`
+//! synonyms that some endpoints accept).
 
 use crate::error::CloudSyncError;
 use am_auth::adi::{self, State};
 use am_auth::store::StoreSession;
 
-/// Applicazione dichiarata dal client desktop durante l'upload.
+/// Application declared by the desktop client during uploads.
 pub const CLIENT_APPLICATION: &str = "com.apple.AMPLibraryAgent";
 
-/// Famiglia di header anisette da usare per una richiesta.
+/// Family of anisette headers to use for a request.
 ///
-/// Il bag (`amd-domains`) elenca i domini store (buy.itunes.apple.com,
-/// play, radio, auth, ...) su cui il client usa la famiglia `X-Apple-AMD*`;
-/// gli altri (genius/UCGovernor) usano `X-Apple-MD*`.
+/// The bag (`amd-domains`) lists the Store domains (buy.itunes.apple.com, play, radio,
+/// auth, ...) where the client uses the `X-Apple-AMD*` family; the others
+/// (genius/UCGovernor) use `X-Apple-MD*`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Family {
-    /// Famiglia store: `X-Apple-AMD*` (domini in `amd-domains`).
+    /// Store family: `X-Apple-AMD*` (domains in `amd-domains`).
     Amd,
-    /// Famiglia legacy: `X-Apple-MD*` (UCGovernor e servizi non-store).
+    /// Legacy family: `X-Apple-MD*` (UCGovernor and services outside the Store).
     Md,
-    /// Entrambe (sovra-inclusivo; utile per il confronto live).
+    /// Both: more than needed, useful for live comparisons.
     Both,
 }
 
-/// Domini store che usano la famiglia `X-Apple-AMD*` (dal bag live,
-/// chiave `amd-domains`).
+/// Store domains that use the `X-Apple-AMD*` family (`amd-domains` in the live bag).
 pub const AMD_DOMAINS: &[&str] = &[
     "buy.itunes.apple.com",
     "play.itunes.apple.com",
@@ -42,7 +39,7 @@ pub const AMD_DOMAINS: &[&str] = &[
     "amp-account.itunes.apple.com",
 ];
 
-/// true se `host` (o un suo suffisso) è nella lista `amd-domains`.
+/// true if `host`, or a suffix of it, is in the `amd-domains` list.
 pub fn is_amd_domain(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
     AMD_DOMAINS
@@ -50,7 +47,7 @@ pub fn is_amd_domain(host: &str) -> bool {
         .any(|domain| host == *domain || host.ends_with(&format!(".{domain}")))
 }
 
-/// Famiglia predefinita per un host.
+/// Default family for a host.
 pub fn family_for_host(host: &str) -> Family {
     if is_amd_domain(host) {
         Family::Amd
@@ -59,32 +56,30 @@ pub fn family_for_host(host: &str) -> Family {
     }
 }
 
-/// User-Agent predefinito (stile client desktop Windows; da raffinare col
-/// confronto live con il traffico reale).
+/// Default User-Agent, in the style of the Windows desktop client.
 pub const DEFAULT_USER_AGENT: &str = "AMPLibraryAgent/1.7.3.57 Windows/10.0 (19045)";
 
-/// Lingua predefinita delle richieste.
+/// Default language of the requests.
 pub const DEFAULT_LOCALE: &str = "en-US";
 
-/// Identità completa necessaria al protocollo UCGovernor: credenziali store
-/// più gli stati ADI per la generazione degli header anisette.
+/// All the identity that the UCGovernor protocol needs: Store credentials and the ADI
+/// states that make the anisette headers.
 ///
-/// Il client reale usa due stati ADI distinti (vedi `am-auth/src/fps.rs`,
-/// flusso FairPlay funzionante): quello **store** (`store_device.json`) per la
-/// famiglia `X-Apple-AMD*` e quello **windows/auth** (`auth_device.json`) per
-/// la famiglia `X-Apple-I-MD*`.
+/// The real client uses two separate ADI states (see `am-auth/src/fps.rs`): the
+/// **store** one (`store_device.json`) for the `X-Apple-AMD*` family and the
+/// **windows/auth** one (`auth_device.json`) for the `X-Apple-I-MD*` family.
 #[derive(Debug, Clone)]
 pub struct UcIdentity {
     pub store: StoreSession,
-    /// Stato ADI del dispositivo store (famiglia `X-Apple-AMD*`).
+    /// ADI state of the store device (`X-Apple-AMD*` family).
     pub adi: State,
-    /// Stato ADI del dispositivo windows/auth (famiglia `X-Apple-I-MD*`).
+    /// ADI state of the windows/auth device (`X-Apple-I-MD*` family).
     pub windows_adi: Option<State>,
-    /// Fuso orario IANA dell'utente (es. `Europe/Rome`).
+    /// IANA time zone of the user, such as `Europe/Rome`.
     pub timezone: String,
-    /// Offset UTC locale in secondi (es. `3600`); `X-Apple-Tz`.
+    /// Local UTC offset in seconds, such as `3600`; `X-Apple-Tz`.
     pub tz_offset_seconds: i32,
-    /// Lingua (default `en-US`).
+    /// Language (`en-US` by default).
     pub locale: String,
     /// User-Agent (default `DEFAULT_USER_AGENT`).
     pub user_agent: String,
@@ -103,20 +98,20 @@ impl UcIdentity {
         }
     }
 
-    /// Aggiunge lo stato ADI windows/auth (`auth_device.json`).
+    /// Adds the windows/auth ADI state (`auth_device.json`).
     pub fn with_windows_adi(mut self, state: State) -> Self {
         self.windows_adi = Some(state);
         self
     }
 
-    /// GUID macchina usato sia come `X-Guid` sia come `X-Apple-Cuid`.
+    /// GUID of the machine, used both as `X-Guid` and as `X-Apple-Cuid`.
     pub fn guid(&self) -> &str {
         &self.store.guid
     }
 }
 
-/// Formatta `seconds` (epoch UTC) come `2026-02-06T12:34:56Z`, formato
-/// richiesto dagli header anisette `X-Apple-Client-Time`.
+/// Formats `seconds` (UTC epoch) as `2026-02-06T12:34:56Z`, the format of the
+/// `X-Apple-Client-Time` anisette headers.
 pub fn client_time(seconds: u64) -> String {
     let days = seconds / 86_400;
     let secs_of_day = seconds % 86_400;
@@ -129,7 +124,7 @@ pub fn client_time(seconds: u64) -> String {
     )
 }
 
-/// Conversione giorni dall'epoca → data civile (algoritmo di Hinnant).
+/// Days since the epoch → civil date (Hinnant's algorithm).
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -143,12 +138,11 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// Header di credenziali e contesto (senza anisette): dipendono solo dallo
-/// store e dalla localizzazione, quindi verificabili offline.
+/// Credential and context headers, without anisette: they only depend on the store and
+/// the locale, so they can be checked offline.
 ///
-/// Famiglia e formato ricalcati sul flusso FairPlay funzionante
-/// (`am-auth/src/fps.rs`): `X-Apple-Tz` in secondi, `Cache-Control`, cookie
-/// di sessione.
+/// Same family and format as the playback flow (`am-auth/src/fps.rs`): `X-Apple-Tz` in
+/// seconds, `Cache-Control`, session cookies.
 pub fn store_headers(identity: &UcIdentity) -> Vec<(String, String)> {
     let store = &identity.store;
     let locale_underscore = identity.locale.replace('-', "_");
@@ -178,7 +172,7 @@ pub fn store_headers(identity: &UcIdentity) -> Vec<(String, String)> {
     headers
 }
 
-/// Header da allegare a ogni richiesta UCGovernor/store, nell'ordine di invio.
+/// Headers to attach to every UCGovernor or Store request, in sending order.
 pub fn uc_headers(
     identity: &UcIdentity,
     adi_seconds: u64,
@@ -186,8 +180,8 @@ pub fn uc_headers(
     uc_headers_family(identity, adi_seconds, Family::Both)
 }
 
-/// Variante con famiglia esplicita (`Family::Amd` per i domini store,
-/// `Family::Md` per UCGovernor; `Family::Both` sovra-inclusivo).
+/// The same with an explicit family (`Family::Amd` for Store domains, `Family::Md` for
+/// UCGovernor, `Family::Both` for everything).
 pub fn uc_headers_family(
     identity: &UcIdentity,
     adi_seconds: u64,
@@ -274,7 +268,7 @@ mod tests {
         // 1_800_000_000 = 2027-01-15T08:00:00Z
         assert_eq!(client_time(1_800_000_000), "2027-01-15T08:00:00Z");
         assert_eq!(client_time(0), "1970-01-01T00:00:00Z");
-        // Anno bisestile: 1_709_164_800 = 2024-02-29T00:00:00Z
+        // Leap year: 1_709_164_800 = 2024-02-29T00:00:00Z
         assert_eq!(client_time(1_709_164_800), "2024-02-29T00:00:00Z");
     }
 
@@ -293,7 +287,7 @@ mod tests {
         assert_eq!(get("X-Guid"), Some("ABC123"));
         assert_eq!(get("X-Apple-Cuid"), Some("ABC123"));
         assert_eq!(get("X-Apple-Store-Front"), Some("143450-2,31"));
-        // X-Apple-Tz in secondi (formato del client reale), non IANA.
+        // X-Apple-Tz in seconds, as in the real client, not IANA.
         assert_eq!(get("X-Apple-Tz"), Some("0"));
         assert_eq!(get("X-Apple-I-Time-Zone"), Some("Europe/Rome"));
         assert_eq!(get("X-Apple-I-Locale"), Some(DEFAULT_LOCALE));
@@ -303,7 +297,7 @@ mod tests {
 
     #[test]
     fn uc_headers_propagate_adi_errors() {
-        // Stato ADI vuoto: otp_header deve fallire e l'errore arrivare qui.
+        // Empty ADI state: otp_header must fail and its error must get here.
         let err = uc_headers(&sample_identity(), 1_800_000_000);
         assert!(matches!(err, Err(CloudSyncError::Auth(_))));
     }

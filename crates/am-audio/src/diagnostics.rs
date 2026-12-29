@@ -33,15 +33,15 @@ pub enum Limitation {
 impl Limitation {
     pub const fn label(self) -> &'static str {
         match self {
-            Limitation::SharedMixer => "il mixer di sistema è nel percorso",
-            Limitation::NotExclusive => "il dispositivo non è in accesso esclusivo",
-            Limitation::Resample => "il sample rate viene ricampionato",
-            Limitation::ChannelMap => "il numero di canali viene convertito",
-            Limitation::BitDepth => "la profondità in bit viene convertita",
-            Limitation::Volume => "il volume digitale è applicato ai campioni",
-            Limitation::Automix => "l'Automix elabora i campioni",
-            Limitation::NoExclusiveBackend => "nessun backend esclusivo per questa piattaforma",
-            Limitation::FormatUnsupported => "il dispositivo non accetta il formato della sorgente",
+            Limitation::SharedMixer => "the system mixer is in the path",
+            Limitation::NotExclusive => "the device is not in exclusive mode",
+            Limitation::Resample => "the sample rate is converted",
+            Limitation::ChannelMap => "the number of channels is converted",
+            Limitation::BitDepth => "the bit depth is converted",
+            Limitation::Volume => "the digital volume is applied to the samples",
+            Limitation::Automix => "AutoMix processes the samples",
+            Limitation::NoExclusiveBackend => "no exclusive backend for this platform",
+            Limitation::FormatUnsupported => "the device does not accept the source format",
         }
     }
 }
@@ -78,7 +78,7 @@ impl PathReport {
             return "bit-perfect".to_string();
         }
         if self.limitations.is_empty() {
-            return "percorso non verificato".to_string();
+            return "path not verified".to_string();
         }
         self.limitations
             .iter()

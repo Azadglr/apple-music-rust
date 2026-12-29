@@ -770,10 +770,10 @@ impl AppleClient {
         .await
     }
 
-    /// Risolve un ID catalogho nel corrispondente brano della libreria (`i.*`).
+    /// Finds the library song (`i.*`) of a catalogue ID.
     ///
-    /// Usa il mapping appreso dalle risposte library già lette; se serve, legge
-    /// le pagine della libreria. Restituisce `None` quando il brano non è presente.
+    /// Uses the mapping learnt from the library answers already read; if needed, reads
+    /// the pages of the library. Returns `None` when the song isn't there.
     pub async fn library_id_for_catalog(&self, catalog_id: &str) -> Option<String> {
         crate::webplay::library_id(self, catalog_id).await
     }
@@ -804,8 +804,8 @@ impl AppleClient {
         Ok(())
     }
 
-    /// Rimuove un brano dalla libreria dell'account. È il comando usato dal
-    /// web player ufficiale: per i brani custom l'id è quello resource `i.…`.
+    /// Removes a song from the library of the account. It is what the official web
+    /// player does: for the user's own songs the ID is the resource one, `i.…`.
     pub async fn delete_library_song(&self, id: &str) -> Result<()> {
         let _: serde_json::Value = self
             .request(
@@ -1015,7 +1015,7 @@ mod song_links_tests {
     fn reads_artists_and_album_and_tolerates_their_absence() {
         let body = serde_json::json!({"data": [{"relationships": {
             "artists": {"data": [
-                {"id": "1", "attributes": {"name": "Uno"}},
+                {"id": "1", "attributes": {"name": "One"}},
                 {"id": "2", "attributes": {"name": "Due"}}
             ]},
             "albums": {"data": [{"id": "9"}]}

@@ -36,9 +36,9 @@ pub enum CollectionMessage {
 
 fn songs(count: usize) -> String {
     if count == 1 {
-        tr("1 brano").into()
+        tr("1 song").into()
     } else {
-        fill("{0} brani", &[&count])
+        fill("{0} songs", &[&count])
     }
 }
 
@@ -71,12 +71,12 @@ impl App {
             }
             CollectionMessage::AddedToLibrary { id, result } => match result {
                 Ok(()) => {
-                    self.notify(Icon::Check, tr("Aggiunto alla libreria"));
+                    self.notify(Icon::Check, tr("Added to the library"));
                     return Task::done(Message::SyncAccount);
                 }
                 Err(error) => {
                     self.library_added.remove(&id);
-                    self.error = Some(fill("Aggiunta alla libreria non riuscita: {0}", &[&error]));
+                    self.error = Some(fill("Not added to the library: {0}", &[&error]));
                 }
             },
             CollectionMessage::QueueNext(tracks) => {
@@ -87,14 +87,17 @@ impl App {
                 }
                 self.notify(
                     Icon::Check,
-                    fill("Prossimi nella coda: {0}", &[&songs(count)]),
+                    fill("Next in the queue: {0}", &[&songs(count)]),
                 );
             }
             CollectionMessage::AddToLocal { playlist, tracks } => {
                 let db = self.db();
                 self.notify(
                     Icon::Check,
-                    fill("Aggiunti alla playlist: {0}", &[&songs(tracks.len())]),
+                    fill(
+                        "Added to the playlist: {0}|several",
+                        &[&songs(tracks.len())],
+                    ),
                 );
                 return Task::perform(
                     async move {
@@ -123,7 +126,9 @@ impl App {
                         catalog
                             .add_all_to_apple_playlist(&playlist, &ids)
                             .await
-                            .map(|()| fill("Aggiunti alla playlist: {0}", &[&songs(ids.len())]))
+                            .map(|()| {
+                                fill("Added to the playlist: {0}|several", &[&songs(ids.len())])
+                            })
                             .map_err(|e| e.to_string())
                     },
                     |result| {

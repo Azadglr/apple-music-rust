@@ -13,7 +13,6 @@ am-db.workspace = true
 am-meta.workspace = true
 image.workspace = true
 tokio.workspace = true
-tracing.workspace = true
 walkdir.workspace = true
 thiserror.workspace = true
 

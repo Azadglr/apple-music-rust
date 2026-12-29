@@ -79,18 +79,16 @@ fn created_station_from_body(body: Value) -> Result<CreatedStation> {
         return Err(crate::AppleError::Station(body["errors"].to_string()));
     }
     let station_value = body.pointer("/results/station").ok_or_else(|| {
-        crate::AppleError::Station("Apple non ha restituito la stazione".to_string())
+        crate::AppleError::Station("Apple did not return the station".to_string())
     })?;
     let station = first_resource(station_value).ok_or_else(|| {
-        crate::AppleError::Station("risposta della stazione senza risorse".to_string())
+        crate::AppleError::Station("station answer without resources".to_string())
     })?;
     let id = station
         .get("id")
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
-        .ok_or_else(|| {
-            crate::AppleError::Station("la stazione restituita non ha un ID".to_string())
-        })?
+        .ok_or_else(|| crate::AppleError::Station("the returned station has no ID".to_string()))?
         .to_string();
     let name = station
         .pointer("/attributes/name")
@@ -154,9 +152,8 @@ fn station_details_from_body(body: Value) -> Result<StationDetails> {
         .pointer("/data")
         .or_else(|| body.pointer("/results/station"))
         .unwrap_or(&body);
-    station_details_from_value(value).ok_or_else(|| {
-        crate::AppleError::Station("Apple non ha restituito la stazione".to_string())
-    })
+    station_details_from_value(value)
+        .ok_or_else(|| crate::AppleError::Station("Apple did not return the station".to_string()))
 }
 
 fn continuation_link(value: &Value) -> Option<String> {
@@ -215,7 +212,7 @@ pub struct HomeSection {
     pub title: String,
     /// The web player draws these with larger cards.
     pub hero: bool,
-    /// "Ascoltati di recente", which changes with every play.
+    /// "Recently Played", which changes with every play.
     pub recent: bool,
     pub items: Vec<HomeItem>,
     /// Songs of a chart; empty for the other shelves.
@@ -393,7 +390,7 @@ impl AppleClient {
     pub async fn create_autoplay_station(&self, seed_ids: &[String]) -> Result<CreatedStation> {
         if seed_ids.is_empty() {
             return Err(crate::AppleError::Station(
-                "nessun brano per creare la stazione".to_string(),
+                "no song to make the station from".to_string(),
             ));
         }
         let data: Vec<Value> = seed_ids
@@ -498,7 +495,7 @@ pub(crate) fn item(resource: &Value) -> Option<HomeItem> {
             .unwrap_or(match kind {
                 ItemKind::Album => "Album",
                 ItemKind::Playlist => "Playlist",
-                ItemKind::Station => "Stazione",
+                ItemKind::Station => "Station",
                 ItemKind::Radio { .. } | ItemKind::Link => "Apple Music",
             })
             .to_string(),
@@ -522,7 +519,7 @@ fn personal_sections(body: &Value) -> Vec<HomeSection> {
                 .collect();
             (!items.is_empty()).then(|| HomeSection {
                 title: text(shelf, "/attributes/title/stringForDisplay")
-                    .unwrap_or("Per te")
+                    .unwrap_or("For You")
                     .to_string(),
                 hero: text(shelf, "/attributes/display/kind") == Some("MusicNotesHeroShelf"),
                 recent: text(shelf, "/attributes/kind") == Some("recently-played"),
@@ -555,7 +552,7 @@ fn chart_sections(body: &Value) -> Vec<HomeSection> {
                 (data.iter().filter_map(item).collect(), Vec::new())
             };
             let section = HomeSection {
-                title: text(chart, "/name").unwrap_or("Classifiche").to_string(),
+                title: text(chart, "/name").unwrap_or("Charts").to_string(),
                 hero: false,
                 recent: false,
                 items,
@@ -579,7 +576,7 @@ mod tests {
         let body = json!({"data": [
             {
                 "attributes": {
-                    "title": {"stringForDisplay": "Playlist per te"},
+                    "title": {"stringForDisplay": "Playlists for You"},
                     "display": {"kind": "MusicNotesHeroShelf"}
                 },
                 "relationships": {"contents": {"data": [
@@ -587,7 +584,7 @@ mod tests {
                         "name": "Mix", "curatorName": "Apple Music",
                         "artwork": {"url": "https://a/{w}x{h}{c}.{f}"}
                     }},
-                    {"id": "9", "type": "editorial-items", "attributes": {"name": "Guida"}},
+                    {"id": "9", "type": "editorial-items", "attributes": {"name": "Guide"}},
                     {"id": "ra.live", "type": "stations",
                      "attributes": {"name": "Radio 1", "isLive": true}}
                 ]}}
@@ -620,13 +617,13 @@ mod tests {
         let body = json!({"data": [{
             "attributes": {
                 "kind": "recently-played",
-                "title": {"stringForDisplay": "Ascoltati di recente"}
+                "title": {"stringForDisplay": "Recently Played"}
             },
             "relationships": {"contents": {"data": [
                 {"id": "l.abc", "type": "library-albums", "attributes": {
                     "name": "Gym Class - Single", "artistName": "Lil Peep"
                 }},
-                {"id": "1", "type": "albums", "attributes": {"name": "Altro"}}
+                {"id": "1", "type": "albums", "attributes": {"name": "Other"}}
             ]}}
         }]});
 
@@ -673,8 +670,8 @@ mod tests {
     #[test]
     fn charts_keep_songs_as_tracks() {
         let body = json!({"results": {
-            "songs": [{"name": "Top brani", "data": [
-                {"id": "1", "type": "songs", "attributes": {"name": "Uno"}}
+            "songs": [{"name": "Top Songs", "data": [
+                {"id": "1", "type": "songs", "attributes": {"name": "One"}}
             ]}],
             "playlists": [{"name": "Top playlist", "data": [
                 {"id": "pl.2", "type": "playlists", "attributes": {"name": "Virale"}}
@@ -685,7 +682,7 @@ mod tests {
 
         assert_eq!(sections[0].title, "Top playlist");
         assert_eq!(sections[0].items[0].title, "Virale");
-        assert_eq!(sections[1].tracks[0].title, "Uno");
+        assert_eq!(sections[1].tracks[0].title, "One");
     }
 }
 
@@ -798,7 +795,7 @@ mod station_http_tests {
                     "station": {
                         "id": "ra.created",
                         "type": "stations",
-                        "attributes": {"name": "Stazione di Test"}
+                        "attributes": {"name": "Test Station"}
                     },
                     "tracks": [{
                         "id": "99",
@@ -836,7 +833,7 @@ mod station_http_tests {
             .await
             .expect("created station");
         assert_eq!(created.id, "ra.created");
-        assert_eq!(created.name.as_deref(), Some("Stazione di Test"));
+        assert_eq!(created.name.as_deref(), Some("Test Station"));
         assert_eq!(created.tracks[0].id.as_str(), "99");
 
         let request = server.await.expect("server task");
@@ -865,7 +862,7 @@ mod station_http_tests {
                 "id": "ra.6835545002",
                 "type": "stations",
                 "attributes": {
-                    "name": "Stazione Purosangue",
+                    "name": "Purosangue Station",
                     "kind": "songSeeded",
                     "artwork": {"url": "https://a/{w}x{h}{c}.{f}"},
                     "playParams": {"stationHash": "station-hash"}
@@ -895,7 +892,7 @@ mod station_http_tests {
             .await
             .expect("station details");
         assert_eq!(details.id, "ra.6835545002");
-        assert_eq!(details.name, "Stazione Purosangue");
+        assert_eq!(details.name, "Purosangue Station");
         assert_eq!(details.hash.as_deref(), Some("station-hash"));
         assert_eq!(details.kind.as_deref(), Some("songSeeded"));
         assert_eq!(
@@ -1039,7 +1036,7 @@ mod live {
             Ok(sections) => {
                 for section in &sections {
                     println!(
-                        "{}: {} card, {} brani",
+                        "{}: {} cards, {} songs",
                         section.title,
                         section.items.len(),
                         section.tracks.len()
@@ -1051,8 +1048,8 @@ mod live {
                     .find(|item| item.kind == super::ItemKind::Station);
                 if let Some(station) = station {
                     match client.station_tracks(&station.id).await {
-                        Ok(tracks) => println!("stazione: {} brani", tracks.len()),
-                        Err(error) => println!("stazione: {error}"),
+                        Ok(tracks) => println!("station: {} songs", tracks.len()),
+                        Err(error) => println!("station: {error}"),
                     }
                 }
             }

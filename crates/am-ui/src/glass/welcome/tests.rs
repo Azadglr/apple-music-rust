@@ -230,7 +230,7 @@ async fn a_language_leads_to_the_sign_in_and_its_code() {
     {
         let mut app = stage.app.app.lock();
         app.account_busy = false;
-        app.error = Some("accesso non riuscito".into());
+        app.error = Some("sign-in failed".into());
     }
     stage.wait(1.2);
     assert!(stage.app.welcome.code.is_empty() && !stage.app.welcome.verifying);
@@ -268,7 +268,7 @@ async fn the_app_stays_closed_without_the_library() {
     stage.wait(1.5);
     assert!(stage.app.welcome.covers);
     stage.save("welcome-unreachable");
-    stage.click("Accedi di nuovo");
+    stage.click("Sign in again");
     assert_eq!(stage.app.app.lock().library_link, LibraryLink::SignInNeeded);
     stage.wait(0.5);
     stage.save("welcome-expired");
@@ -307,21 +307,21 @@ async fn render_welcome_previews() {
         stage.app.welcome.step = Step::Theme;
         stage.wait(0.8);
         stage.save(&format!("{name}-theme-light"));
-        stage.click("Automatico");
+        stage.click("Auto");
         stage.wait(0.8);
         stage.save(&format!("{name}-theme-auto"));
-        stage.click("Scuro");
+        stage.click("Dark");
         stage.wait(0.8);
         stage.save(&format!("{name}-theme-dark"));
-        stage.click("Chiaro");
+        stage.click("Light");
         stage.step(&[Event::Key(Key::Enter)]);
         stage.wait(0.12);
         stage.save(&format!("{name}-6-turning"));
         stage.wait(1.2);
         stage.save(&format!("{name}-7-email"));
-        stage.app.welcome.email = "nome@example.com".into();
+        stage.app.welcome.email = "name@example.com".into();
         stage.app.welcome.asks_password = true;
-        stage.app.welcome.password = "segreto".into();
+        stage.app.welcome.password = "secret".into();
         stage.wait(0.6);
         stage.save(&format!("{name}-8-password"));
         stage.app.app.lock().account_busy = true;

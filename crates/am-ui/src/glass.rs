@@ -24,12 +24,12 @@ pub(crate) use welcome::LANGUAGES;
 
 const NAV_ITEMS: [(Icon, &str); 7] = [
     (Icon::Home, "Home"),
-    (Icon::Grid, "Scopri"),
-    (Icon::Music, "Libreria"),
-    (Icon::Flash, "Stazioni"),
-    (Icon::Layers, "Coda"),
-    (Icon::Search, "Cerca"),
-    (Icon::Download, "Scaricate"),
+    (Icon::Grid, "Discover"),
+    (Icon::Music, "Library"),
+    (Icon::Flash, "Stations"),
+    (Icon::Layers, "Queue"),
+    (Icon::Search, "Search"),
+    (Icon::Download, "Downloaded|songs"),
 ];
 
 struct Genre {
@@ -71,7 +71,7 @@ const GENRES: [Genre; 10] = [
         icon: Icon::Music,
     },
     Genre {
-        label: "Classica",
+        label: "Classical",
         query: "Classical",
         color: colors::CONTENT_YELLOW,
         icon: Icon::Layers,
@@ -89,7 +89,7 @@ const GENRES: [Genre; 10] = [
         icon: Icon::Sun,
     },
     Genre {
-        label: "Latina",
+        label: "Latin",
         query: "Latin",
         color: colors::CONTENT_OLIVE,
         icon: Icon::Music,
@@ -633,7 +633,7 @@ impl GlassApp {
                 self.draw_artist(ui, app, metrics, name)
             }
             Screen::Artist(name) if app.artists.loading.as_ref() == Some(name) => {
-                widgets::empty_state(ui, name, tr("Caricamento…"), app.dark)
+                widgets::empty_state(ui, name, tr("Loading…"), app.dark)
             }
             Screen::Album(id) => self.draw_album(ui, app, metrics, id),
             Screen::Playlist(_) | Screen::Artist(_) => self.draw_detail(ui, app, metrics),
@@ -674,10 +674,10 @@ impl GlassApp {
                         .icon(icon_position, 22.0, Icon::Warning, colors::DANGER);
                     ui.allocate(vec2(26.0, 24.0));
                     ui.vertical((ui.available_width() - 110.0).max(100.0), |ui| {
-                        ui.strong(tr("Si è verificato un problema"));
+                        ui.strong(tr("Something Went Wrong"));
                         ui.secondary(error);
                     });
-                    if ui.button(tr("Chiudi")).clicked() {
+                    if ui.button(tr("Close")).clicked() {
                         self.send(Message::DismissStatus);
                     }
                 });
@@ -695,55 +695,55 @@ impl GlassApp {
             return;
         }
         if app.home.loading {
-            ui.secondary(tr("Carico la tua Home…"));
+            ui.secondary(tr("Loading your Home…"));
             return;
         }
         widgets::empty_state(
             ui,
-            tr("La tua Home è vuota"),
-            tr("Collega Apple Music per vedere playlist consigliate e classifiche."),
+            tr("Your Home Is Empty"),
+            tr("Connect Apple Music to see recommended playlists and charts."),
             app.dark,
         );
         ui.space(spacing::MD);
         if ui
-            .add(Button::new(tr("Collega Apple Music")).icon(Icon::User))
+            .add(Button::new(tr("Connect Apple Music")).icon(Icon::User))
             .clicked()
         {
             self.send(Message::Navigate(Screen::Account));
         }
         if !app.library.albums.is_empty() {
             ui.space(spacing::XXL);
-            widgets::section_title(ui, tr("Aggiunti di recente"), app.dark);
+            widgets::section_title(ui, tr("Recently Added"), app.dark);
             self.draw_albums(ui, &app.library.albums, 10, metrics);
         }
     }
 
     fn draw_browse(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        widgets::page_title(ui, tr("Esplora"), None, app.dark);
+        widgets::page_title(ui, tr("New"), None, app.dark);
         if self.draw_browse_blocks(ui, app, metrics) {
             return;
         }
         if app.home.browse_loading {
-            ui.secondary(tr("Carico Esplora…"));
+            ui.secondary(tr("Loading New…"));
             return;
         }
         widgets::empty_state(
             ui,
-            tr("Esplora non è disponibile"),
-            tr("Collega Apple Music per vedere novità e classifiche."),
+            tr("New Is Not Available"),
+            tr("Connect Apple Music to see new releases and charts."),
             app.dark,
         );
         ui.space(spacing::XXL);
-        widgets::section_title(ui, tr("Sfoglia per genere"), app.dark);
+        widgets::section_title(ui, tr("Browse by Genre"), app.dark);
         self.draw_genres(ui, metrics, usize::MAX);
     }
 
     fn draw_library(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         widgets::page_title(
             ui,
-            tr("Libreria"),
+            tr("Library"),
             Some(&fill(
-                "{0} brani · {1} album · {2} artisti",
+                "{0} songs · {1} albums · {2} artists",
                 &[
                     &app.library.tracks.len(),
                     &app.library.albums.len(),
@@ -755,7 +755,7 @@ impl GlassApp {
         ui.horizontal(|ui| {
             ui.segmented(
                 &mut self.library_tab,
-                &[tr("Album"), tr("Brani"), tr("Playlist|più di una")],
+                &[tr("Albums"), tr("Songs"), tr("Playlists")],
             );
             if widgets::plain_icon(ui, Icon::Download).clicked() {
                 self.send(Message::RefreshLibrary);
@@ -773,8 +773,8 @@ impl GlassApp {
         {
             widgets::empty_state(
                 ui,
-                tr("Qui c’è spazio per la tua musica"),
-                tr("Aggiungi una cartella locale dalle impostazioni o collega Apple Music."),
+                tr("There’s Room Here for Your Music"),
+                tr("Add a folder from Settings or connect Apple Music."),
                 app.dark,
             );
         }
@@ -812,7 +812,7 @@ impl GlassApp {
             let mut position = app.position_ms() as f32;
             if app.on_air() {
                 position = 0.0;
-                ui.caption(tr("In diretta"));
+                ui.caption(tr("Live"));
             }
             let scrubber = ui.add_enabled(!app.on_air(), |ui| {
                 ui.add(
@@ -838,7 +838,11 @@ impl GlassApp {
                 let playing = app.transport == am_audio::Transport::Playing;
                 if widgets::solid_button(
                     ui,
-                    if playing { tr("Pausa") } else { tr("Play") },
+                    if playing {
+                        tr("Pause")
+                    } else {
+                        tr("Play|button")
+                    },
                     if playing { Icon::Pause } else { Icon::Play },
                     190.0,
                 )
@@ -853,7 +857,7 @@ impl GlassApp {
             });
             ui.space(spacing::LG);
             let show_lyrics = ui.add_enabled(app.lyrics_available(), |ui| {
-                ui.add(Button::new(tr("Mostra testo")).icon(Icon::Music))
+                ui.add(Button::new(tr("Show Lyrics")).icon(Icon::Music))
                     .clicked()
             });
             if show_lyrics {
@@ -863,8 +867,8 @@ impl GlassApp {
         } else {
             widgets::empty_state(
                 ui,
-                tr("Nessun brano in riproduzione"),
-                tr("Scegli un brano dalla libreria o dalla ricerca."),
+                tr("Nothing Playing"),
+                tr("Choose a song from the library or from search."),
                 app.dark,
             );
         }
@@ -1277,30 +1281,36 @@ impl GlassApp {
         let name;
         let (title, text, action, message) = match confirm {
             Confirm::RemoveDownloads { id, title } => {
-                name = fill("Eliminare «{0}» da questo PC?", &[&title]);
+                name = fill("Delete “{0}” from this PC?", &[&title]);
                 (
                     name.as_str(),
-                    tr("Vengono cancellati solo i file scaricati: la playlist o l'album resta su Apple Music."),
-                    tr("Elimina"),
+                    tr(
+                        "Only the downloaded files are deleted: the playlist or album stays \
+                     on Apple Music.",
+                    ),
+                    tr("Delete"),
                     Message::RemoveDownloadGroup(id),
                 )
             }
             Confirm::SignOut => (
-                tr("Uscire dall'account?"),
-                tr("Per ascoltare Apple Music dovrai accedere di nuovo. La musica di questo PC resta qui."),
-                tr("Esci"),
+                tr("Sign Out?"),
+                tr(
+                    "To listen to Apple Music you will have to sign in again. The music on \
+                 this PC stays here.",
+                ),
+                tr("Sign Out"),
                 Message::DisconnectAccount,
             ),
             Confirm::ClearHistory => (
-                tr("Cancellare la cronologia?"),
-                tr("Gli ascolti contati su questo PC spariscono. L'operazione non può essere annullata."),
-                tr("Cancella"),
+                tr("Clear History?"),
+                tr("The plays counted on this PC disappear. This cannot be undone."),
+                tr("Clear"),
                 Message::ClearHistory,
             ),
         };
         let mut open = true;
         let id = Id::new(("confirmation", title));
-        let choice = alert(ctx, id, &mut open, title, text, &[tr("Annulla"), action]);
+        let choice = alert(ctx, id, &mut open, title, text, &[tr("Cancel"), action]);
         if choice.is_some() || !open {
             self.confirm = None;
         }
@@ -1321,12 +1331,12 @@ impl GlassApp {
             ctx,
             Id::new(("playlist-delete-confirmation", confirmation.id.clone())),
             &mut open,
-            tr("Eliminare playlist?"),
+            tr("Delete Playlist?"),
             &fill(
-                "Eliminare la playlist «{0}»? L’operazione non può essere annullata.",
+                "Delete the playlist “{0}”? This cannot be undone.",
                 &[&confirmation.name],
             ),
-            &[tr("Annulla"), tr("Elimina")],
+            &[tr("Cancel"), tr("Delete")],
         );
         if choice.is_some() || !open {
             self.playlist_deletion = None;
@@ -1357,12 +1367,13 @@ impl GlassApp {
             ctx,
             Id::new(("track-delete-confirmation", confirmation.track.id.0.clone())),
             &mut open,
-            tr("Eliminare brano?"),
+            tr("Delete Song?"),
             &fill(
-                "Eliminare «{0}» dalla libreria? L’operazione non può essere annullata. Il file audio locale non viene cancellato.", &[
-                &confirmation.track.title
-            ]),
-            &[tr("Annulla"), tr("Elimina")],
+                "Delete “{0}” from the library? This cannot be undone. The audio file on \
+                 this PC is not deleted.",
+                &[&confirmation.track.title],
+            ),
+            &[tr("Cancel"), tr("Delete")],
         );
         if choice.is_some() || !open {
             self.track_deletion = None;
@@ -1800,7 +1811,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
     let _ = shutdown.send(());
     dispatcher
         .join()
-        .map_err(|_| "dispatcher asincrono interrotto".to_string())?;
+        .map_err(|_| "asynchronous dispatcher stopped".to_string())?;
     // The dispatcher is stopped: no later tick can overwrite this final state.
     {
         let mut app = session_app.lock();
@@ -1841,7 +1852,7 @@ pub(crate) mod preview_tests {
             is_favourite: false,
             info: am_core::TrackInfo {
                 explicit: index % 3 == 1,
-                genre: Some("Elettronica".into()),
+                genre: Some("Electronic".into()),
                 audio: Some(if index % 4 == 3 {
                     am_core::AudioBadge::DolbyAtmos
                 } else {
@@ -2182,7 +2193,7 @@ pub(crate) mod preview_tests {
             state.favourite_ids = state.favourites.iter().map(|t| t.id.0.clone()).collect();
             state.local_playlists = vec![am_db::Playlist {
                 id: 1,
-                name: "Viaggio d'estate".into(),
+                name: "Summer Trip".into(),
                 description: None,
                 apple_id: None,
                 items: Vec::new(),
@@ -2207,14 +2218,14 @@ pub(crate) mod preview_tests {
         {
             let mut state = app.app.lock();
             state.screen = Screen::Playlist("db:1".into());
-            state.detail_title = "Viaggio d'estate".into();
+            state.detail_title = "Summer Trip".into();
             state.detail_tracks = state.library.tracks.clone();
             state.detail_artwork = Some(artwork());
             state.detail_loading = false;
             state.detail_playlist = Some(am_core::Playlist {
                 id: am_core::Id::new("db:1"),
-                name: "Viaggio d'estate".into(),
-                description: Some("Le canzoni per la strada, dal mattino a notte.".into()),
+                name: "Summer Trip".into(),
+                description: Some("Songs for the road, from morning to night.".into()),
                 artwork: None,
                 track_count: None,
                 curator: Some("Apple Music".into()),
@@ -2275,7 +2286,7 @@ pub(crate) mod preview_tests {
             }
             shots.push(headless.pixels());
         }
-        // The end of "Aggiunti di recente", over the fading picture.
+        // The end of "Recently Added", over the fading picture.
         let words = |pixels: &[u8]| {
             let mut bright = 0;
             for y in 242..258 {
@@ -2406,12 +2417,12 @@ pub(crate) mod preview_tests {
             song.info.explicit = true;
             song.artwork = Some(artwork());
             let words = [
-                "Una luce sul mare",
-                "Quando torna l’estate",
-                "Restiamo svegli fino a domani, tu lo sai",
-                "Sotto un cielo di vetro",
-                "E la notte ci porta lontano",
-                "Come fosse la prima volta",
+                "A light upon the sea",
+                "When the summer comes around",
+                "We will stay awake until tomorrow, as you know",
+                "Under a sky of glass",
+                "And the night takes us far away",
+                "As if it were the first time",
             ];
             state.lyrics = words
                 .iter()
@@ -2472,7 +2483,7 @@ pub(crate) mod preview_tests {
             let audio = &mut services.config.lock().audio;
             audio.effect = Effect::new(0.8, 0.62);
             audio.effects = vec![SavedEffect {
-                name: "Notte in macchina".into(),
+                name: "Night Drive".into(),
                 effect: Effect::new(0.9, 0.3),
             }];
         }
@@ -2673,9 +2684,9 @@ pub(crate) mod preview_tests {
             portrait: Some(artwork()),
             favourite: Some(false),
             url: Some("https://music.apple.com/it/artist/7".into()),
-            bio: Some("Un duo di musica elettronica nato in uno studio di Torino.".into()),
-            origin: Some("Torino, Italia".into()),
-            genre: Some("Elettronica".into()),
+            bio: Some("An electronic music duo born in a studio in Turin.".into()),
+            origin: Some("Turin, Italy".into()),
+            genre: Some("Electronic".into()),
             featured: Some(Featured {
                 card: card("Songs From The Motion Picture", CardLink::Album("1".into())),
                 date: "2026-04-24".into(),
@@ -2684,7 +2695,7 @@ pub(crate) mod preview_tests {
             top: (0..10).map(track).collect(),
             top_years: vec!["1982".into(); 10],
             shelves: vec![ArtistShelf {
-                title: "Album".into(),
+                title: "Albums".into(),
                 shape: CardShape::Cover,
                 cards: (0..9).map(album).collect(),
             }],
@@ -2758,7 +2769,7 @@ pub(crate) mod preview_tests {
             state.detail_album = Some(am_core::Album {
                 id: am_core::Id::new("album-preview"),
                 title: "2026 Megamix: Powered by AutoMix (DJ Mix)".into(),
-                artist: "Artisti Vari".into(),
+                artist: "Various Artists".into(),
                 artwork: Some(artwork()),
                 track_count: Some(21),
                 release_date: Some("2026-12-18".into()),
@@ -2767,10 +2778,9 @@ pub(crate) mod preview_tests {
                     genre: Some("Dance".into()),
                     formats: vec![AudioBadge::DolbyAtmos, AudioBadge::Lossless],
                     description: Some(
-                        "Una selezione dei pi\u{f9} grandi successi dell\u{2019}anno in audio \
-                         spaziale, curata dalla nostra redazione e potenziata dalla tecnologia \
-                         di AutoMix. Un viaggio senza interruzioni tra i brani che hanno segnato \
-                         gli ultimi dodici mesi, mixati uno dopo l\u{2019}altro."
+                        "A selection of the year\u{2019}s biggest hits in spatial audio, picked by our \
+                         editors and powered by AutoMix. A journey without interruptions through \
+                         the songs that marked the last twelve months, mixed one after the other."
                             .into(),
                     ),
                     copyright: Some("\u{2117} 2026 Studio Aurora".into()),
@@ -2788,7 +2798,7 @@ pub(crate) mod preview_tests {
                 kind: am_applemusic::home::ItemKind::Link,
                 id: format!("https://music.apple.com/it/music-video/x/{index}"),
                 title: format!("Video {index}"),
-                subtitle: "Artisti Vari".into(),
+                subtitle: "Various Artists".into(),
                 artwork: Some(artwork()),
                 motion: None,
             };
@@ -2857,7 +2867,7 @@ pub(crate) mod preview_tests {
         {
             let mut state = app.app.lock();
             state.screen = Screen::Playlist("db:1".into());
-            state.detail_title = "Viaggio d'estate".into();
+            state.detail_title = "Summer Trip".into();
             state.detail_artwork = None;
         }
         render(&mut app, 1207, 787, "playlist-local");
@@ -3301,7 +3311,7 @@ pub(crate) mod preview_tests {
         // Thirty songs in a local playlist, so the page has to scroll.
         let db = services.catalog.db().clone();
         let playlist_row = db
-            .create_playlist("Viaggio d'estate", None)
+            .create_playlist("Summer Trip", None)
             .await
             .expect("create playlist");
         for index in 0..30 {
@@ -3312,12 +3322,12 @@ pub(crate) mod preview_tests {
         let (input, mut messages) = tokio::sync::mpsc::unbounded_channel();
         let (mut state, _) = App::new(services.clone());
         state.screen = Screen::Playlist("db:1".into());
-        state.detail_title = "Viaggio d'estate".into();
+        state.detail_title = "Summer Trip".into();
         state.detail_tracks = (0..30).map(track).collect();
         state.detail_loading = false;
         state.detail_playlist = Some(am_core::Playlist {
             id: am_core::Id::new("db:1"),
-            name: "Viaggio d'estate".into(),
+            name: "Summer Trip".into(),
             description: None,
             artwork: None,
             track_count: Some(30),
@@ -3491,8 +3501,8 @@ pub(crate) mod preview_tests {
                 cloud: crate::track_sync::CloudState::Ready(Box::new(
                     am_cloudsync::track_tags::TrackTags {
                         cloud_id: 1,
-                        title: "Titolo sul server".into(),
-                        artist: "Artista sul server".into(),
+                        title: "Title on the server".into(),
+                        artist: "Artist on the server".into(),
                         rating: 80,
                         catalog_id: Some(1),
                         start_ms: 12_000,
@@ -3507,7 +3517,7 @@ pub(crate) mod preview_tests {
                     .dispatch(Message::TrackMenu(TrackMenuMessage::PropertiesLoaded(
                         Box::new(data),
                     )));
-            let text: Vec<String> = (1..=40).map(|n| format!("Riga numero {n}")).collect();
+            let text: Vec<String> = (1..=40).map(|n| format!("Line number {n}")).collect();
             app.app.lock().properties_lyrics = Some((song.id.0.clone(), text.join("\n")));
             let mut window = properties::PropertiesWindow::new(song.clone());
             window.tab = tab;
@@ -3595,7 +3605,7 @@ pub(crate) mod preview_tests {
             let mut state = app.app.lock();
             state.dark = true;
             state.screen = Screen::Settings;
-            state.library.local_folders = vec!["C:/Musica".into(), "D:/Vinili".into()];
+            state.library.local_folders = vec!["C:/Music".into(), "D:/Vinyl".into()];
             state.storage = Some(crate::Storage { covers: 236 << 20 });
             state.services.config.lock().audio.equalizer_on = true;
             state.services.config.lock().audio.equalizer = am_audio::tone::PRESETS[16].1;
@@ -3617,8 +3627,8 @@ pub(crate) mod preview_tests {
                 open_modes: Vec::new(),
             };
             state.devices = vec![
-                device("a", "Altoparlanti (Realtek Audio)", true),
-                device("b", "Cuffie USB", false),
+                device("a", "Speakers (Realtek Audio)", true),
+                device("b", "USB headphones", false),
             ];
         }
         render(&mut app, 1280, 2000, "settings");
@@ -3691,8 +3701,8 @@ pub(crate) mod preview_tests {
         {
             let mut state = app.app.lock();
             for change in [
-                Change::Name("Viaggio d'estate".into()),
-                Change::Description("Per la strada, dal mattino a notte".into()),
+                Change::Name("Summer Trip".into()),
+                Change::Description("For the road, from morning to night".into()),
                 Change::Toggle(Box::new(track(1))),
                 Change::Toggle(Box::new(track(3))),
                 Change::Toggle(Box::new(track(4))),
@@ -3735,8 +3745,8 @@ pub(crate) mod preview_tests {
                 DownloadGroup::new(id, title.into(), Some(artwork()), songs)
             };
             state.download_groups = vec![
-                group("p.1", "Viaggio d'estate", &songs[..12]),
-                group("p.2", "Allenamento", &songs[10..20]),
+                group("p.1", "Summer Trip", &songs[..12]),
+                group("p.2", "Workout", &songs[10..20]),
                 group("album:7", "Chromatic Studies", &songs[14..18]),
             ];
             for (n, song) in songs.iter().enumerate() {
@@ -3802,11 +3812,11 @@ pub(crate) mod preview_tests {
         render(&mut app, 390, 844, "import-empty-compact");
         {
             let mut state = app.app.lock();
-            state.local_editor.audio = "C:/Musica/Estate/03 - Velvet Lights.flac".into();
+            state.local_editor.audio = "C:/Music/Summer/03 - Velvet Lights.flac".into();
             state.local_editor.title = "Velvet Lights".into();
             state.local_editor.artist = "Studio Aurora".into();
             state.local_editor.album = "Chromatic Studies".into();
-            state.local_editor.genre = "Elettronica".into();
+            state.local_editor.genre = "Electronic".into();
             state.local_editor.year = "2026".into();
         }
         render(&mut app, 1280, 800, "import-no-cover");

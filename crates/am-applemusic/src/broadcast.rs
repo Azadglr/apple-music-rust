@@ -51,16 +51,16 @@ pub(crate) async fn find(http: &Client, start: Url) -> Result<Live> {
         } else if text.contains("#EXTINF") && text.contains("#EXT-X-") {
             let media = manifest::parse_media(&text);
             if media.map.is_some() || text.contains("METHOD=AES-128") {
-                return Err(AppleError::Station("formato non supportato".into()));
+                return Err(AppleError::Station("unsupported format".into()));
             }
             return Ok(Live::Packed(base));
         } else {
             let channel = listed(&text)
-                .ok_or_else(|| AppleError::Station("la stazione non trasmette".into()))?;
+                .ok_or_else(|| AppleError::Station("the station is off the air".into()))?;
             url = base.join(channel)?;
         }
     }
-    Err(AppleError::Station("troppi rimandi".into()))
+    Err(AppleError::Station("too many redirects".into()))
 }
 
 /// Asks for `url` without a limit on how long the answer takes to end.
@@ -69,7 +69,7 @@ pub(crate) async fn open(http: &Client, url: &Url) -> Result<Response> {
     let answer = http.get(url.clone()).timeout(FOREVER).send().await?;
     if !answer.status().is_success() {
         return Err(AppleError::Station(format!(
-            "la stazione risponde {}",
+            "the station answers {}",
             answer.status().as_u16()
         )));
     }

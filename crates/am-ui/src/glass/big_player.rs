@@ -108,9 +108,9 @@ impl GlassApp {
         ui.ctx.access_label(
             response.id,
             if self.big_player.open {
-                tr("Chiudi il player grande")
+                tr("Close the Large Player")
             } else {
-                tr("Apri il player grande")
+                tr("Open the Large Player")
             },
         );
         let shown = ui
@@ -230,7 +230,7 @@ impl GlassApp {
         let response = ui.interact(ui.make_id("big-player-close"), close, Sense::Click);
         ui.ctx.focusable(response.id);
         ui.ctx
-            .access_label(response.id, tr("Chiudi il player grande"));
+            .access_label(response.id, tr("Close the Large Player"));
         if response.hovered {
             ui.painter()
                 .fill(close, Corner::Capsule, Color::WHITE.fade(0.14));
@@ -248,7 +248,7 @@ impl GlassApp {
             CONTROLS,
             CONTROLS,
         );
-        let name = tr("Passa al player immersivo");
+        let name = tr("Switch to the Immersive Player");
         let response = ui.interact(ui.make_id("big-player-style"), switch, Sense::Click);
         ui.ctx.focusable(response.id);
         ui.ctx.access_label(response.id, name);

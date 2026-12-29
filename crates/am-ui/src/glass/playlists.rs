@@ -26,8 +26,8 @@ enum Card<'a> {
 
 impl GlassApp {
     pub(super) fn draw_my_playlists(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
-        widgets::page_title(ui, tr("Le mie playlist"), None, app.dark);
-        widgets::section_title(ui, tr("Personalizzate"), app.dark);
+        widgets::page_title(ui, tr("My Playlists"), None, app.dark);
+        widgets::section_title(ui, tr("Created by You"), app.dark);
         let local: Vec<_> = std::iter::once(Card::New)
             .chain(app.local_playlists.iter().map(Card::Local))
             .collect();
@@ -148,22 +148,19 @@ impl GlassApp {
         if app.detail_tracks.is_empty() {
             let (title, subtitle) = if app.detail_loading {
                 (
-                    tr("Caricamento brani…"),
-                    tr("La prima pagina apparirà appena pronta."),
+                    tr("Loading songs…"),
+                    tr("The first page will appear as soon as it is ready."),
                 )
             } else {
-                (
-                    tr("Nessun brano"),
-                    tr("Aggiungi brani dal menu con il tasto destro."),
-                )
+                (tr("No Songs"), tr("Add songs with a right-click."))
             };
             widgets::empty_state(ui, title, subtitle, app.dark);
         } else if let Some((_, _, ordered, shown)) = playlist {
             if shown.is_empty() {
                 widgets::empty_state(
                     ui,
-                    tr("Nessun risultato"),
-                    tr("Prova con un altro titolo, autore o album."),
+                    tr("No Results"),
+                    tr("Try another title, artist or album."),
                     app.dark,
                 );
             } else {
@@ -196,7 +193,7 @@ impl GlassApp {
             let usual = std::mem::replace(&mut ui.ctx.theme.control_height, TOOLS);
             let field = ui.add(
                 TextEdit::new(&mut self.playlist_view.query)
-                    .hint(tr("Cerca nella playlist"))
+                    .hint(tr("Search in Playlist"))
                     .search()
                     .flat(Corner::Capsule, page.ink.alpha(0.1))
                     .width(search.width()),
@@ -260,7 +257,7 @@ impl GlassApp {
             app.detail_title.as_str()
         };
         let subtitle = match &app.screen {
-            Screen::Artist(_) => tr("Artista"),
+            Screen::Artist(_) => tr("Artist"),
             _ => app
                 .detail_tracks
                 .first()
@@ -316,14 +313,14 @@ impl GlassApp {
             ui.add_enabled(!app.detail_tracks.is_empty(), |ui| {
                 if ui
                     .add(
-                        Button::new(tr("Riproduci"))
+                        Button::new(tr("Play"))
                             .icon(Icon::Play)
                             .prominent()
                             .width(150.0),
                     )
                     .clicked()
                 {
-                    // "Riproduci" plays in order; "Casuale" is the other button.
+                    // "Play" plays in order; "Shuffle" is the other button.
                     if app.shuffle {
                         self.send(Message::ToggleShuffle);
                     }
@@ -334,7 +331,7 @@ impl GlassApp {
                 }
                 if ui
                     .add(
-                        Button::new(tr("Casuale"))
+                        Button::new(tr("Shuffle"))
                             .icon(Icon::Flash)
                             .width(130.0)
                             .clear(),
@@ -363,7 +360,7 @@ fn sort_picker(ui: &mut Ui, page: Page, area: Rect, sort: PlaylistSort) -> Playl
     let thumb = rect(area.min.x + width * slot, area.min.y, width, TOOLS);
     ui.painter()
         .fill(thumb.shrink(3.0), Corner::Capsule, page.ink.alpha(0.18));
-    for (index, name) in [tr("Aggiunta"), tr("Titolo"), tr("Autore")]
+    for (index, name) in [tr("Added"), tr("Title"), tr("Artist")]
         .into_iter()
         .enumerate()
     {
@@ -372,14 +369,14 @@ fn sort_picker(ui: &mut Ui, page: Page, area: Rect, sort: PlaylistSort) -> Playl
         ui.ctx.focusable(response.id);
         let active = index == sort.index();
         let order = if sort.descending {
-            tr("decrescente")
+            tr("descending")
         } else {
-            tr("crescente")
+            tr("ascending")
         };
         let label = if active {
-            fill("{0}, ordine {1}: inverti", &[&name, &order])
+            fill("{0}, {1} order: reverse", &[&name, &order])
         } else {
-            fill("Ordina per {0}", &[&name.to_lowercase()])
+            fill("Sort by {0}", &[&name.to_lowercase()])
         };
         ui.ctx.access_label(response.id, &label);
         if response.hovered {
@@ -425,9 +422,9 @@ fn sort_picker(ui: &mut Ui, page: Page, area: Rect, sort: PlaylistSort) -> Playl
 
 pub(super) fn track_count(count: usize) -> String {
     if count == 1 {
-        tr("1 brano").into()
+        tr("1 song").into()
     } else {
-        fill("{0} brani", &[&count])
+        fill("{0} songs", &[&count])
     }
 }
 
@@ -467,21 +464,21 @@ pub(super) fn plain_text(html: &str) -> String {
         .to_string()
 }
 
-/// `2024-05-31T10:00:00Z` as "31 maggio 2024".
+/// `2024-05-31T10:00:00Z` as "31 May 2024".
 pub(super) fn long_date(iso: &str) -> Option<String> {
     const MONTHS: [&str; 12] = [
-        "gennaio",
-        "febbraio",
-        "marzo",
-        "aprile",
-        "maggio",
-        "giugno",
-        "luglio",
-        "agosto",
-        "settembre",
-        "ottobre",
-        "novembre",
-        "dicembre",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
     ];
     let mut parts = iso.get(..10)?.split('-');
     let year: u32 = parts.next()?.parse().ok()?;
@@ -494,9 +491,9 @@ pub(super) fn long_date(iso: &str) -> Option<String> {
 pub(super) fn length(minutes: u64) -> String {
     let (hours, rest) = (minutes / 60, minutes % 60);
     match hours {
-        0 => fill("{0} minuti", &[&rest]),
-        1 => fill("1 ora e {0} minuti", &[&rest]),
-        _ => fill("{0} ore e {1} minuti", &[&hours, &rest]),
+        0 => fill("{0} minutes", &[&rest]),
+        1 => fill("1 hour, {0} minutes", &[&rest]),
+        _ => fill("{0} hours, {1} minutes", &[&hours, &rest]),
     }
 }
 
@@ -523,7 +520,7 @@ fn footer(ui: &mut Ui, app: &App) {
     if let Some(rights) = about.and_then(|p| p.copyright.as_deref()) {
         lines.push(rights.to_string());
     } else if let Some(curator) = about.and_then(|p| p.curator.as_deref()) {
-        lines.push(fill("A cura di {0}", &[&curator]));
+        lines.push(fill("By {0}", &[&curator]));
     }
     ui.space(spacing::MD);
     paragraph(ui, &lines.join("\n"), colors::secondary(app.dark));
@@ -535,9 +532,9 @@ fn summary(app: &App) -> Vec<String> {
     let mut parts = vec![track_count(loaded)];
     if app.detail_loading {
         if let Some(total) = app.detail_total.filter(|total| *total as usize > loaded) {
-            parts = vec![fill("{0} di {1} brani", &[&loaded, &total])];
+            parts = vec![fill("{0} of {1} songs", &[&loaded, &total])];
         }
-        parts.push(tr("caricamento…").into());
+        parts.push(tr("loading…").into());
         return parts;
     }
     let minutes = app
@@ -581,7 +578,7 @@ fn new_playlist_card(ui: &mut Ui, dark: bool) -> Response {
     let width = ui.available_width();
     let response = ui.allocate_response(vec2(width, width + 62.0), Sense::Click);
     ui.ctx.focusable(response.id);
-    ui.ctx.access_label(response.id, tr("Nuova playlist"));
+    ui.ctx.access_label(response.id, tr("New Playlist"));
     let tile = rect(response.rect.min.x, response.rect.min.y, width, width);
     let fill = if response.hovered {
         colors::label(dark).alpha(0.10)
@@ -599,7 +596,7 @@ fn new_playlist_card(ui: &mut Ui, dark: bool) -> Response {
     widgets::text(
         ui,
         response.rect.min + vec2(0.0, width + 10.0),
-        tr("Nuova playlist"),
+        tr("New Playlist"),
         15.0,
         Weight::Semibold,
         colors::label(dark),
@@ -614,10 +611,10 @@ mod tests {
     fn footer_and_description_text() {
         assert_eq!(
             super::long_date("2024-05-31T10:00:00Z").as_deref(),
-            Some("31 maggio 2024")
+            Some("31 May 2024")
         );
-        assert_eq!(super::long_date("boh"), None);
-        assert_eq!(super::length(135), "2 ore e 15 minuti");
+        assert_eq!(super::long_date("unknown"), None);
+        assert_eq!(super::length(135), "2 hours, 15 minutes");
         assert_eq!(super::plain_text("<b>A &amp; B</b><br/>C"), "A & B\nC");
     }
 }

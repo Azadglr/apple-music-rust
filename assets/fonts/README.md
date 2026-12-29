@@ -1,7 +1,7 @@
-Font Apple da compilare dentro il programma.
+# Fonts compiled into the app
 
-Ogni file `.otf`, `.ttf` o `.ttc` messo in questa cartella viene incluso
-nell'eseguibile alla compilazione successiva. I file non vanno su git.
+Every `.otf`, `.ttf` or `.ttc` file in this folder is included in the program at the next build.
+The files are not in the repository, because Apple doesn't allow them to be redistributed.
 
-- SF Pro, SF Compact, SF Mono, New York e gli altri: https://developer.apple.com/fonts/
-- Apple Color Emoji: Apple non lo distribuisce per il download.
+- SF Pro, SF Compact, SF Mono, New York and the others: <https://developer.apple.com/fonts/>
+- Apple Color Emoji: Apple doesn't offer it for download.

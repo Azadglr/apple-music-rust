@@ -309,7 +309,7 @@ pub(super) fn songs() -> &'static [Track] {
             "Black Out Days",
             "AUTORITÀ",
             "Bodies",
-            "Adesso",
+            "Now",
             "A Milli",
             "Afterglow",
             "BEG FORGIVENESS",

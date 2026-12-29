@@ -1,4 +1,4 @@
-//! The language of the interface. Texts are written in Italian in the code, and
+//! The language of the interface. Texts are written in English in the code, and
 //! `translations.txt` holds them in the other languages of the sign-in screen.
 
 use std::collections::HashMap;
@@ -6,13 +6,13 @@ use std::fmt::Display;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
-/// One text per paragraph: the Italian one, then a line for each language as
+/// One text per paragraph: the English one, then a line for each language as
 /// `tag text`. A text without a language is shown in English.
 const FILE: &str = include_str!("translations.txt");
 
-/// Tags of the sign-in languages other than Italian, in the order of a row.
+/// Tags of the sign-in languages other than English, in the order of a row.
 const TAGS: [&str; 10] = [
-    "en-GB",
+    "it",
     "zh-Hans-CN",
     "zh-Hant-TW",
     "ja",
@@ -24,13 +24,12 @@ const TAGS: [&str; 10] = [
     "ko",
 ];
 /// The language of the texts in the code.
-pub(crate) const DEFAULT: &str = "it";
-const ENGLISH: usize = 0;
-const ITALIAN: usize = usize::MAX;
+pub(crate) const DEFAULT: &str = "en-GB";
+const ENGLISH: usize = usize::MAX;
 
 type Table = HashMap<&'static str, [Option<&'static str>; TAGS.len()]>;
 
-static CURRENT: AtomicUsize = AtomicUsize::new(ITALIAN);
+static CURRENT: AtomicUsize = AtomicUsize::new(ENGLISH);
 
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
@@ -55,14 +54,14 @@ fn table() -> &'static Table {
     })
 }
 
-/// Shows the interface in the language with this `tag`, Italian if unknown.
+/// Shows the interface in the language with this `tag`, English if unknown.
 pub(crate) fn set(tag: &str) {
     let language = TAGS.iter().position(|known| *known == tag);
-    CURRENT.store(language.unwrap_or(ITALIAN), Ordering::Relaxed);
+    CURRENT.store(language.unwrap_or(ENGLISH), Ordering::Relaxed);
 }
 
-/// The Italian `text` in the language chosen by the user. What follows a `|`
-/// is never shown: it tells apart words that are the same only in Italian.
+/// The English `text` in the language chosen by the user. What follows a `|`
+/// is never shown: it tells apart words that are the same only in English.
 pub(crate) fn tr(text: &'static str) -> &'static str {
     #[cfg(test)]
     if let Some(language) = tests::LANGUAGE.get() {
@@ -74,17 +73,16 @@ pub(crate) fn tr(text: &'static str) -> &'static str {
 /// [`tr`] for a text that comes from elsewhere, unchanged if it is not known.
 pub(crate) fn known(text: String) -> String {
     let found = table().get_key_value(text.as_str());
-    found.map_or(text, |(italian, _)| tr(italian).to_string())
+    found.map_or(text, |(english, _)| tr(english).to_string())
 }
 
 fn translated(text: &'static str, language: usize) -> &'static str {
-    let italian = text.split('|').next().unwrap_or(text);
-    if language == ITALIAN {
-        return italian;
+    let english = text.split('|').next().unwrap_or(text);
+    if language == ENGLISH {
+        return english;
     }
     let row = table().get(text);
-    row.and_then(|row| row[language].or(row[ENGLISH]))
-        .unwrap_or(italian)
+    row.and_then(|row| row[language]).unwrap_or(english)
 }
 
 /// [`tr`], with `{0}`, `{1}`… replaced by `values`.
@@ -117,14 +115,16 @@ pub(crate) mod tests {
     use std::cell::Cell;
     use std::path::Path;
 
+    const ITALIAN: usize = 0;
+
     thread_local! {
-        /// Language of this test alone, while the others run in Italian.
+        /// Language of this test alone, while the others run in English.
         pub(crate) static LANGUAGE: Cell<Option<usize>> = const { Cell::new(None) };
     }
 
     pub(crate) fn only_here(tag: &str) {
         let language = TAGS.iter().position(|known| *known == tag);
-        LANGUAGE.set(Some(language.unwrap_or(ITALIAN)));
+        LANGUAGE.set(Some(language.unwrap_or(ENGLISH)));
     }
 
     /// Every text given to `tr` or `fill` in the file.
@@ -182,7 +182,7 @@ pub(crate) mod tests {
         missing(&source, &mut lost);
         assert!(lost.is_empty(), "without translation: {lost:#?}");
         for (text, row) in table() {
-            assert!(row[ENGLISH].is_some(), "no English for {text}");
+            assert!(row[ITALIAN].is_some(), "no Italian for {text}");
         }
     }
 
@@ -198,10 +198,10 @@ pub(crate) mod tests {
     #[test]
     fn values_follow_the_order_of_the_language() {
         only_here("ja");
-        assert_eq!(fill("{0} di {1} brani", &[&2, &9]), "9曲中2曲");
+        assert_eq!(fill("{0} of {1} songs", &[&2, &9]), "9曲中2曲");
         // Without a word in that language, English is used.
-        assert_eq!(tr("Stazione non trovata."), "Station not found.");
+        assert_eq!(tr("Station not found."), "Station not found.");
         only_here(DEFAULT);
-        assert_eq!(fill("{0} di {1} brani", &[&2, &9]), "2 di 9 brani");
+        assert_eq!(fill("{0} of {1} songs", &[&2, &9]), "2 of 9 songs");
     }
 }

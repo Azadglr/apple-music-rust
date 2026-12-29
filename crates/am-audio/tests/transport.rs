@@ -111,7 +111,7 @@ fn playback_advances_on_a_real_device() {
                 break;
             }
             Ok(Event::Error(message)) => {
-                device_error = message.contains("dispositivo") || message.contains("device");
+                device_error = message.contains("device") || message.contains("device");
                 break;
             }
             Ok(_) => {}

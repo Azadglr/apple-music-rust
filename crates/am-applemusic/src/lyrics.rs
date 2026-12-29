@@ -333,13 +333,13 @@ mod tests {
     #[test]
     fn apple_clock_values_and_entities_are_decoded() {
         let lines = parse_ttml(
-            r#"<p begin="9.5" end="12.0">a &amp; b</p><p begin="1:02.250" end="1:04">l&apos;ora</p>"#,
+            r#"<p begin="9.5" end="12.0">a &amp; b</p><p begin="1:02.250" end="1:04">it&apos;s</p>"#,
         );
         assert_eq!(lines[0].begin, 9.5);
         assert_eq!(lines[0].text, "a & b");
         assert_eq!(lines[1].begin, 62.25);
         assert_eq!(lines[1].end, Some(64.0));
-        assert_eq!(lines[1].text, "l'ora");
+        assert_eq!(lines[1].text, "it's");
     }
 
     #[test]

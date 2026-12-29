@@ -149,19 +149,19 @@ impl App {
         self.artists.favouring = None;
         match result {
             Ok(()) if favourite => {
-                self.notify(Icon::Star, fill("{0} è tra i preferiti", &[&name]));
+                self.notify(Icon::Star, fill("{0} is in your favourites", &[&name]));
             }
             Ok(()) => {
                 self.notify(
                     Icon::StarOutline,
-                    fill("{0} non è più tra i preferiti", &[&name]),
+                    fill("{0} is no longer in your favourites", &[&name]),
                 );
             }
             Err(error) => {
                 if let Some(page) = self.artists.pages.get_mut(&name) {
                     page.favourite = Some(!favourite);
                 }
-                self.error = Some(fill("Preferiti non aggiornati: {0}", &[&error]));
+                self.error = Some(fill("Favourites not updated: {0}", &[&error]));
             }
         }
     }
@@ -176,25 +176,25 @@ mod tests {
         let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
         let page = ArtistPage {
             id: "7".into(),
-            name: "Nome".into(),
+            name: "Name".into(),
             favourite: Some(false),
             ..ArtistPage::default()
         };
-        app.artists.pages.insert("Nome".into(), page);
-        let state = |app: &App| app.artists.pages["Nome"].favourite;
+        app.artists.pages.insert("Name".into(), page);
+        let state = |app: &App| app.artists.pages["Name"].favourite;
 
-        let _ = app.toggle_favourite_artist("Nome".into());
+        let _ = app.toggle_favourite_artist("Name".into());
         assert_eq!(state(&app), Some(true));
         // A second click waits for the answer to the first one.
-        let _ = app.toggle_favourite_artist("Nome".into());
+        let _ = app.toggle_favourite_artist("Name".into());
         assert_eq!(state(&app), Some(true));
 
-        app.artist_favourited("Nome".into(), true, Err("no".into()));
+        app.artist_favourited("Name".into(), true, Err("no".into()));
         assert_eq!(state(&app), Some(false));
         assert!(app.error.is_some());
 
-        let _ = app.toggle_favourite_artist("Nome".into());
-        app.artist_favourited("Nome".into(), true, Ok(()));
+        let _ = app.toggle_favourite_artist("Name".into());
+        app.artist_favourited("Name".into(), true, Ok(()));
         assert_eq!(state(&app), Some(true));
     }
 }

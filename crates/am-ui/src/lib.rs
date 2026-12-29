@@ -351,7 +351,7 @@ pub enum Message {
     Navigate(Screen),
 
     Editor(local_editor::EditorMessage),
-    /// Confermata dal dialog: rimuove il brano locale e il suo gemello cloud.
+    /// Confirmed in the dialog: removes the local song and its cloud twin.
     RemoveTrackFromLibrary(Box<Track>),
     TrackRemovalFinished {
         id: String,
@@ -1220,8 +1220,8 @@ impl App {
         let (stations, station_error) = match stations::load(&services.paths.data_dir) {
             Ok(stations) => (stations, None),
             Err(error) => {
-                tracing::warn!(%error, "stazioni non leggibili");
-                (Vec::new(), Some(fill("Stazioni non lette: {0}", &[&error])))
+                tracing::warn!(%error, "the stations can't be read");
+                (Vec::new(), Some(fill("Stations not read: {0}", &[&error])))
             }
         };
         let resume = config.audio.resume_last_queue;
@@ -1476,12 +1476,12 @@ impl App {
         // A file that does not parse was loaded as defaults: keep a copy of it.
         if path.exists() && am_config::Config::load_strict(path).is_err() {
             if let Err(error) = std::fs::copy(path, path.with_extension("toml.bak")) {
-                self.error = Some(fill("Impostazioni non salvate: {0}", &[&error]));
+                self.error = Some(fill("Settings not saved: {0}", &[&error]));
                 return;
             }
         }
         if let Err(error) = config.save(path) {
-            self.error = Some(fill("Impostazioni non salvate: {0}", &[&error]));
+            self.error = Some(fill("Settings not saved: {0}", &[&error]));
         }
     }
 
@@ -1512,8 +1512,8 @@ impl App {
         match session::save(&self.services.paths.data_dir, &state) {
             Ok(()) => self.session_saved = Some(state),
             Err(error) => {
-                tracing::warn!(%error, "salvataggio dello stato UI non riuscito");
-                self.error = Some(fill("Stato UI non salvato: {0}", &[&error]));
+                tracing::warn!(%error, "saving the UI state failed");
+                self.error = Some(fill("Window state not saved: {0}", &[&error]));
             }
         }
     }
@@ -1536,7 +1536,7 @@ impl App {
         match session::save(&self.services.paths.data_dir, &state) {
             Ok(()) => self.session_saved = Some(state),
             Err(error) => {
-                tracing::warn!(%error, "salvataggio periodico dello stato UI non riuscito")
+                tracing::warn!(%error, "periodic saving of the UI state failed")
             }
         }
     }
@@ -1768,7 +1768,7 @@ impl App {
                     Err(_) => (
                         am_cloudsync::daap::DaapWatcher::new(),
                         Err(WatchFailure {
-                            reason: tr("nessuna risposta in tempo").into(),
+                            reason: tr("no answer in time").into(),
                             needs_sign_in: false,
                             busy: false,
                         }),
@@ -1869,7 +1869,7 @@ impl App {
     }
 
     fn open_playlist(&mut self, id: String, from_home: bool) -> Task<Message> {
-        tracing::info!(playlist_id = %id, from_home, "apertura playlist");
+        tracing::info!(playlist_id = %id, from_home, "opening playlist");
         self.detail_from_home = from_home;
         self.detail_next = None;
         self.detail_loading = true;
@@ -2079,10 +2079,7 @@ impl App {
                 self.detail_tracks.clear();
                 self.detail_loading = false;
                 self.detail_playlist = None;
-                self.status = Some(fill(
-                    "Playlist rimossa da un altro dispositivo: {0}",
-                    &[&title],
-                ));
+                self.status = Some(fill("Playlist removed by another device: {0}", &[&title]));
                 tasks.push(Task::done(Message::Navigate(Screen::Playlists)));
             } else if self.open_playlist_changed(&open)
                 || (open.result.is_err() && self.detail_playlist.is_none())
@@ -2107,7 +2104,7 @@ impl App {
             Message::RemoveTrackFromLibrary(track) => {
                 let id = track.id.0.clone();
                 self.removal_pending.insert(id.clone());
-                self.status = Some(fill("Rimozione di «{0}» dalla libreria…", &[&track.title]));
+                self.status = Some(fill("Removing “{0}” from the library…", &[&track.title]));
                 self.error = None;
                 let catalog = self.services.catalog.clone_refs();
                 let title = track.title.clone();
@@ -2117,7 +2114,7 @@ impl App {
                             .remove_track_from_library(&track)
                             .await
                             .map_err(|error| error.to_string())?;
-                        Ok(fill("Brano «{0}» rimosso dalla libreria", &[&title]))
+                        Ok(fill("“{0}” removed from the library", &[&title]))
                     },
                     move |result| Message::TrackRemovalFinished { id, result },
                 );
@@ -2149,14 +2146,17 @@ impl App {
             } => {
                 self.uploads
                     .insert(track.id.0.clone(), UploadPhase::Running);
-                self.status = Some(fill("Carico «{0}» nella libreria cloud…", &[&track.title]));
+                self.status = Some(fill(
+                    "Uploading “{0}” to your cloud library…",
+                    &[&track.title],
+                ));
                 let catalog = self.services.catalog.clone_refs();
                 let data_dir = self.services.paths.data_dir.clone();
                 let local_id = track.id.0.clone();
                 return Task::perform(
                     async move {
-                        // Il gemello restituito ha l'id di libreria (`i.…`)
-                        // quando Apple ha già preso il brano.
+                        // The twin has the library ID (`i.…`) once Apple has taken the
+                        // song.
                         match catalog.upload_track_to_cloud(&track, &data_dir).await {
                             Ok(cloud) => (Box::new(cloud), playlist, Ok(())),
                             Err(error) => (track, playlist, Err(error.to_string())),
@@ -2182,8 +2182,8 @@ impl App {
             } => {
                 match result {
                     Ok(()) => {
-                        // Un gemello con id di libreria (`i.…`) significa che
-                        // Apple ha già il brano: si comporta come un normale.
+                        // A twin with a library ID (`i.…`) means that Apple already has
+                        // the song: it behaves like a normal one.
                         let cloud_twin = track.id.0 != id;
                         if cloud_twin {
                             // Known at once, without reading the account again.
@@ -2198,19 +2198,20 @@ impl App {
                         self.status = Some(if cloud_twin {
                             match &playlist {
                                 Some(name) => fill(
-                                    "«{0}» è nella libreria cloud e in «{1}»",
+                                    "“{0}” is in your cloud library and in “{1}”",
                                     &[&track.title, &name],
                                 ),
                                 None => fill(
-                                    "«{0}» è nella libreria cloud: trattato come un brano normale",
+                                    "“{0}” is in your cloud library: it works like any other song",
                                     &[&track.title],
                                 ),
                             }
                         } else {
                             fill(
-                                "«{0}» inviato: sarà tra i Brani libreria quando Apple avrà finito di elaborarlo", &[
-                                &track.title
-                            ])
+                                "“{0}” sent: it will appear in your songs when Apple has \
+                                 finished processing it",
+                                &[&track.title],
+                            )
                         });
                         if let Some(status) = self.status.clone() {
                             self.notify(Icon::Check, status);
@@ -2411,7 +2412,7 @@ impl App {
                         needs_sign_in,
                         busy,
                     }) => {
-                        tracing::warn!(%reason, needs_sign_in, "DAAP non risponde");
+                        tracing::warn!(%reason, needs_sign_in, "DAAP does not answer");
                         self.daap_watch_healthy = false;
                         self.library_link = self.library_link.failed(needs_sign_in, busy);
                         let delay = if let LibraryLink::Delayed(tries) = self.library_link {
@@ -2479,7 +2480,7 @@ impl App {
                     tracing::info!(
                         count = playlists.len(),
                         pins = pins.as_ref().map_or(0, Vec::len),
-                        "playlist account caricate"
+                        "account playlists loaded"
                     );
                     let artworks: Vec<Artwork> = playlists
                         .iter()
@@ -2494,7 +2495,7 @@ impl App {
                     return Task::batch([self.prefetch_artworks(artworks), self.load_song_pins()]);
                 }
                 Err(error) => {
-                    tracing::error!(%error, "caricamento playlist account fallito");
+                    tracing::error!(%error, "loading the account playlists failed");
                     self.error = Some(error);
                 }
             },
@@ -2693,7 +2694,7 @@ impl App {
                     self.track_links.insert(id, links);
                 }
                 // The names stay usable through their local fallbacks.
-                Err(error) => tracing::warn!(%error, "collegamenti del brano non disponibili"),
+                Err(error) => tracing::warn!(%error, "links of the song unavailable"),
             },
             Message::OpenTrackArtist { id, name } => {
                 if am_catalog::is_local(&id) {
@@ -2723,7 +2724,7 @@ impl App {
                 if let Some(error) = error {
                     tracing::warn!(%error, "album of the song not found");
                 }
-                self.error = Some(tr("L'album di questo brano non è disponibile.").into());
+                self.error = Some(tr("The album of this song is not available.").into());
             }
             Message::OpenArtistPage { id, name } => return self.open_artist_page(id, name),
             Message::ArtistLoaded { name, result } => self.artist_loaded(name, result),
@@ -2832,7 +2833,7 @@ impl App {
                             playlist_id = %id,
                             count = tracks.len(),
                             has_more = next.is_some(),
-                            "prima pagina playlist caricata"
+                            "first playlist page loaded"
                         );
                         self.replace_detail(Some(id.clone()));
                         let generation = self.detail_generation;
@@ -2878,7 +2879,7 @@ impl App {
                     }
                     Err(error) => {
                         self.detail_loading = false;
-                        tracing::error!(playlist_id = %id, %error, "caricamento playlist fallito");
+                        tracing::error!(playlist_id = %id, %error, "loading the playlist failed");
                         self.error = Some(error);
                     }
                 }
@@ -2929,7 +2930,7 @@ impl App {
                             playlist_id = %id,
                             count = tracks.len(),
                             has_more = next.is_some(),
-                            "pagina playlist aggiunta"
+                            "playlist page added"
                         );
                         self.detail_next = next.clone();
                         self.detail_tracks.extend(tracks);
@@ -2944,7 +2945,7 @@ impl App {
                     }
                     Err(error) => {
                         self.detail_loading = false;
-                        tracing::error!(playlist_id = %id, %error, "pagina playlist fallita");
+                        tracing::error!(playlist_id = %id, %error, "playlist page failed");
                         self.error = Some(error);
                     }
                 }
@@ -3007,35 +3008,38 @@ impl App {
                 let count = tracks.len();
                 self.enqueue(tracks);
                 let status = if count == 1 {
-                    tr("Brano aggiunto come ultimo alla coda").into()
+                    tr("Song added to the end of the queue").into()
                 } else {
-                    fill("{0} brani aggiunti come ultimi alla coda", &[&count])
+                    fill("{0} songs added to the end of the queue", &[&count])
                 };
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
             }
             Message::QueueAddFirst(track) => {
                 self.enqueue_first(track.clone());
-                let status = fill("«{0}» sarà il prossimo nella coda", &[&track.title]);
+                let status = fill("“{0}” will play next", &[&track.title]);
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
             }
             Message::QueueAddRandom(track) => {
                 self.enqueue_random(track.clone());
-                let status = fill("«{0}» aggiunto casualmente alla coda", &[&track.title]);
+                let status = fill(
+                    "“{0}” added to a random place in the queue",
+                    &[&track.title],
+                );
                 self.status = Some(status.clone());
                 self.notify(Icon::Check, status);
             }
             Message::QueueRemove(id) => {
                 if self.remove_upcoming(&id) {
-                    let status = tr("Brano rimosso dalla coda").to_string();
+                    let status = tr("Song removed from the queue").to_string();
                     self.status = Some(status.clone());
                     self.notify(Icon::Check, status);
                 }
             }
             Message::QueueClear => {
                 if self.clear_upcoming() {
-                    let status = tr("Coda cancellata").to_string();
+                    let status = tr("Queue cleared").to_string();
                     self.status = Some(status.clone());
                     self.notify(Icon::Check, status);
                 }
@@ -3594,7 +3598,7 @@ impl App {
                 let cookie = self.cookie_input.trim().to_string();
                 if cookie.is_empty() {
                     self.account_busy = false;
-                    self.error = Some("incolla il valore del cookie media-user-token".into());
+                    self.error = Some("paste the value of the media-user-token cookie".into());
                     return Task::none();
                 }
                 let pending_store = self.pending_store.clone();
@@ -3611,7 +3615,7 @@ impl App {
                     .and_then(|session| session.store_windows);
                 let language = config.apple_music.language.clone();
                 self.account_busy = true;
-                self.account_note = Some(tr("accesso in corso…").into());
+                self.account_note = Some(tr("signing in…").into());
                 return Task::perform(
                     async move {
                         let client_config = am_applemusic::ClientConfig {
@@ -3649,8 +3653,8 @@ impl App {
                         );
                         session.storefront = Some(info.storefront.clone());
                         session.store = pending_store.or(previous_store);
-                        // La sessione Windows coniata al login (cookie MZFinance)
-                        // e' quella che enable/cloud-info e l'upload richiedono.
+                        // The Windows session made at sign-in (MZFinance cookies) is the
+                        // one that enable/cloud-info and uploads need.
                         session.store_windows = pending_store_windows.or(previous_windows);
                         store.save(&session).map_err(|e| e.to_string())?;
 
@@ -3684,7 +3688,7 @@ impl App {
                 match payload.failure.clone() {
                     Some(reason) => {
                         self.account_note = None;
-                        self.error = Some(fill("accesso non riuscito: {0}", &[&reason]));
+                        self.error = Some(fill("sign-in failed: {0}", &[&reason]));
                     }
                     None => {
                         *self.services.apple.write() = payload.client.clone();
@@ -3693,8 +3697,8 @@ impl App {
                         *self.services.storefront.lock() =
                             am_core::Storefront::new(payload.storefront.clone());
                         self.account_note =
-                            Some(fill("connesso · storefront {0}", &[&payload.storefront]));
-                        self.status = Some(tr("Account connesso").into());
+                            Some(fill("connected · storefront {0}", &[&payload.storefront]));
+                        self.status = Some(tr("Account connected").into());
                         self.cookie_input.clear();
                         self.home = Default::default();
                         let link = self.start_daap_watch().unwrap_or_else(Task::none);
@@ -3740,8 +3744,8 @@ impl App {
                 let _ = self.services.session.clear();
                 // Drop every trace, otherwise the field would offer the old token back.
                 self.cookie_input.clear();
-                self.account_note = Some(tr("disconnesso: nessuna sessione salvata").into());
-                self.status = Some(tr("Sessione rimossa").into());
+                self.account_note = Some(tr("signed out: no saved session").into());
+                self.status = Some(tr("Signed out").into());
             }
             Message::LoginEmailChanged(value) => self.login_email = value,
             Message::LoginPasswordChanged(value) => self.login_password = value,
@@ -3750,12 +3754,12 @@ impl App {
                 let email = self.login_email.trim().to_string();
                 let password = self.login_password.clone();
                 if email.is_empty() || password.is_empty() {
-                    self.error = Some(tr("servono email e password").into());
+                    self.error = Some(tr("email and password are needed").into());
                     return Task::none();
                 }
                 self.account_busy = true;
                 self.error = None;
-                tracing::info!(email = %email, "tentativo di login in corso");
+                tracing::info!(email = %email, "signing in");
                 let data_dir = self.services.paths.data_dir.clone();
                 let storefront = self.services.storefront.lock().clone();
                 let language = self.config().apple_music.language;
@@ -3785,11 +3789,11 @@ impl App {
                             *self.services.storefront.lock() = am_core::Storefront::new(country);
                         }
                         if let Some(warning) = &signed.store_warning {
-                            tracing::warn!(%warning, "login Store con ripiego");
+                            tracing::warn!(%warning, "Store sign-in with a fallback");
                         }
                         self.error = signed
                             .store_warning
-                            .map(|warning| fill("Accesso riuscito, ma {0}", &[&warning]));
+                            .map(|warning| fill("Signed in, but {0}", &[&warning]));
                         self.pending_store = signed.store;
                         self.pending_store_windows = signed.store_windows;
                         self.cookie_input = signed.media_user_token;
@@ -3797,18 +3801,16 @@ impl App {
                     }
                     Ok(am_auth::Outcome::NeedsSetup(step)) => {
                         self.pending_2fa = None;
-                        self.error = Some(fill(
-                            "Apple chiede un passaggio di configurazione del dispositivo ({0})",
-                            &[&step],
-                        ));
+                        self.error =
+                            Some(fill("Apple asks for a device setup step ({0})", &[&step]));
                     }
                     Ok(am_auth::Outcome::TwoFactor(pending)) => {
                         self.pending_2fa = Some(pending);
-                        self.status = Some(tr("inserisci il codice a due fattori").into());
+                        self.status = Some(tr("enter the two-factor code").into());
                     }
                     Err(error) => {
                         self.pending_2fa = None;
-                        tracing::warn!(%error, "login fallito");
+                        tracing::warn!(%error, "sign-in failed");
                         self.error = Some(lang::known(error));
                     }
                 }
@@ -3933,7 +3935,7 @@ impl App {
                 }
                 Event::OutputFailed(reason) => {
                     self.cancel_restore();
-                    tracing::warn!(%reason, "uscita audio non disponibile");
+                    tracing::warn!(%reason, "audio output unavailable");
                     self.error = Some(reason.clone());
                     self.stop_playback();
                     return Task::none();
@@ -4052,7 +4054,7 @@ impl App {
             Event::Error(text) => self.error = Some(text),
             Event::TrackFailed(reason) => return self.skip_failed(&reason),
             Event::OutputFailed(reason) => {
-                tracing::warn!(%reason, "uscita audio non disponibile");
+                tracing::warn!(%reason, "audio output unavailable");
                 self.error = Some(reason);
                 self.stop_playback();
             }
@@ -4067,7 +4069,7 @@ impl App {
             self.error = Some(reason.to_string());
             return Task::none();
         };
-        tracing::warn!(track_id = %track.id.0, %reason, "brano non riproducibile");
+        tracing::warn!(track_id = %track.id.0, %reason, "the song can't be played");
         self.error = Some(format!("{}: {reason}", track.title));
         if self.skipped < MAX_CONSECUTIVE_SKIPS {
             if let Some(next) = self.queue.get(self.queue_index + 1).cloned() {
@@ -4081,7 +4083,7 @@ impl App {
             }
         } else {
             self.error = Some(fill(
-                "Riproduzione interrotta: troppi brani non riproducibili di seguito. {0}: {1}",
+                "Playback stopped: too many songs in a row cannot be played. {0}: {1}",
                 &[&track.title, &reason],
             ));
         }
@@ -4170,7 +4172,7 @@ impl App {
                 async move {
                     match catalog.offline_path(&id).await {
                         Ok(Some(path)) => Ok(path),
-                        Ok(None) => Err(fill("Download non più disponibile per {0}", &[&id])),
+                        Ok(None) => Err(fill("Download no longer available for {0}", &[&id])),
                         Err(error) => Err(error.to_string()),
                     }
                 },
@@ -4199,9 +4201,9 @@ impl App {
                 if let Some(pending) = self.pending_restore.as_mut() {
                     pending.started = false;
                 }
-                self.status = Some(tr("Ripristino in attesa di connessione Apple Music…").into());
+                self.status = Some(tr("Waiting for Apple Music to resume…").into());
             } else {
-                self.error = Some(tr("Apple Music non è connesso").into());
+                self.error = Some(tr("Apple Music is not connected").into());
             }
             return shown;
         };
@@ -4640,7 +4642,7 @@ impl App {
         }
         let reasons = [
             am_catalog::CatalogError::NotConnected.to_string(),
-            tr("Apple Music non è connesso").to_string(),
+            tr("Apple Music is not connected").to_string(),
         ];
         let expected = |text: &str| reasons.iter().any(|reason| text.contains(reason));
         self.error.take_if(|error| expected(error));
@@ -4864,16 +4866,16 @@ async fn login_client(
 ) -> Result<am_auth::SignIn, String> {
     let report = am_auth::provision::ensure_device_state(&data_dir)
         .await
-        .map_err(|error| fill("preparazione dispositivo non riuscita: {0}", &[&error]))?;
+        .map_err(|error| fill("device preparation failed: {0}", &[&error]))?;
     if report.windows_provisioned || report.store_provisioned {
         tracing::info!(
             windows = report.windows_provisioned,
             store = report.store_provisioned,
-            "profili ADI preparati"
+            "ADI profiles prepared"
         );
     }
     let state = std::fs::read_to_string(data_dir.join("auth_device.json"))
-        .map_err(|_| "stato del dispositivo mancante".to_string())?;
+        .map_err(|_| "the device state is missing".to_string())?;
     let device = am_auth::adi::State::from_json(&state).map_err(|e| e.to_string())?;
     let mut sign_in = am_auth::SignIn::new(email, password)
         .map_err(|e| e.to_string())?

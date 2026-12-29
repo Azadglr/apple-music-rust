@@ -42,7 +42,7 @@ fn names(quality: &SourceQuality) -> (Option<&'static Glyph>, String, String) {
         (Some(&LOSSLESS), "Lossless".into(), "Lossless".into())
     } else {
         let codec = quality.codec.as_str().to_uppercase();
-        (None, codec, tr("Normale").into())
+        (None, codec, tr("Normal").into())
     }
 }
 
@@ -179,18 +179,30 @@ impl GlassApp {
         line(ui, &measures(quality), 12.5, Weight::Regular, soft);
         let output = app.path.sink_format.map(|format| format.sample_rate);
         if let Some(rate) = output {
-            let text = fill("Uscita a {0} kHz", &[&kilohertz(rate)]);
+            let text = fill("Output at {0} kHz", &[&kilohertz(rate)]);
             line(ui, &text, 12.5, Weight::Regular, soft);
         }
         let song = app.now.as_ref().map(|track| track.id.0.as_str());
         let song = song.filter(|id| !am_catalog::is_local(id) && !app.on_radio());
         let wanted = app.config().apple_music.format;
         let note = if output.is_some_and(|rate| rate < quality.sample_rate) {
-            Some(tr("Windows abbassa il suono: per sentirlo intero alza la frequenza del dispositivo nelle sue impostazioni audio.").to_string())
+            Some(
+                tr(
+                    "Windows lowers the sound: to hear all of it, raise the device's sample rate \
+             in its sound settings.",
+                )
+                .to_string(),
+            )
         } else if song.is_some_and(|id| app.is_downloaded(id)) {
-            Some(tr("È scaricata in questo formato.").to_string())
+            Some(tr("It was downloaded in this format.").to_string())
         } else if song.is_some() && !as_wanted(quality, wanted) {
-            Some(tr("Questa canzone non c'è nel formato che hai scelto: ascolti il migliore che ha.").to_string())
+            Some(
+                tr(
+                    "This song isn't available in the format you chose: you're hearing the best \
+             one it has.",
+                )
+                .to_string(),
+            )
         } else {
             None
         };
@@ -199,7 +211,7 @@ impl GlassApp {
             line(ui, &note, 12.0, Weight::Regular, soft);
         }
         ui.space(6.0);
-        if ui.add(Button::new(tr("Cambia formato"))).clicked() {
+        if ui.add(Button::new(tr("Change format"))).clicked() {
             ui.ctx.set_popup(menu, false);
             self.send(Message::Navigate(Screen::Settings));
         }

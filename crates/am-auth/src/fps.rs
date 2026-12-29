@@ -22,13 +22,13 @@ pub async fn fetch_certificate(http: &reqwest::Client) -> Result<Vec<u8>, AuthEr
     let response = http.get(FPS_CERT_URL).send().await?;
     let status = response.status().as_u16();
     if status != 200 {
-        return Err(AuthError::Unexpected(status, "certificato FPS".to_string()));
+        return Err(AuthError::Unexpected(status, "FPS certificate".to_string()));
     }
     let bytes = response.bytes().await?;
     if bytes.is_empty() {
         return Err(AuthError::Unexpected(
             200,
-            "certificato FPS vuoto".to_string(),
+            "empty FPS certificate".to_string(),
         ));
     }
     Ok(bytes.to_vec())
@@ -72,14 +72,13 @@ pub async fn fetch_content_key(
 ) -> Result<ContentKey, AuthError> {
     let now = now_seconds();
     let windows = session.windows;
-    let windows_state =
-        if windows {
-            Some(windows_device.ok_or_else(|| {
-                AuthError::Unexpected(200, "FPS: manca lo stato ADI Windows".into())
-            })?)
-        } else {
-            None
-        };
+    let windows_state = if windows {
+        Some(windows_device.ok_or_else(|| {
+            AuthError::Unexpected(200, "FPS: the Windows ADI state is missing".into())
+        })?)
+    } else {
+        None
+    };
     let agent = if windows {
         crate::token::WINDOWS_AGENT.to_string()
     } else {
@@ -189,7 +188,7 @@ pub async fn fetch_content_key(
         return Err(AuthError::Unexpected(
             200,
             format!(
-                "FPS ha rifiutato l'SPC: status={rejection} errorCode={}",
+                "FPS refused the SPC: status={rejection} errorCode={}",
                 reply
                     .get("errorCode")
                     .map(|value| value.to_string())
@@ -200,7 +199,7 @@ pub async fn fetch_content_key(
     let ckc = reply
         .get("ckc")
         .and_then(|value| value.as_str())
-        .ok_or_else(|| AuthError::Unexpected(200, "FPS senza CKC".into()))?;
+        .ok_or_else(|| AuthError::Unexpected(200, "FPS without CKC".into()))?;
     let blob = base64::engine::general_purpose::STANDARD
         .decode(ckc.trim())
         .map_err(|error| AuthError::Unexpected(200, format!("CKC base64: {error}")))?;

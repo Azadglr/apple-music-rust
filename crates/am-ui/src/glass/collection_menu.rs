@@ -85,9 +85,9 @@ impl GlassApp {
         if catalog && !owned && app.connected() {
             if app.added_to_library(id) {
                 ui.add_enabled(false, |ui| {
-                    item(ui, tr("Aggiunto alla libreria"), Icon::Check);
+                    item(ui, tr("Added to the library"), Icon::Check);
                 });
-            } else if item(ui, tr("Aggiungi alla libreria"), Icon::Plus) {
+            } else if item(ui, tr("Add to Library"), Icon::Plus) {
                 self.send(Message::Collection(CollectionMessage::AddToLibrary {
                     kind: if album { "albums" } else { "playlists" },
                     id: id.to_string(),
@@ -100,7 +100,7 @@ impl GlassApp {
         ui.add_enabled(ready, |ui| {
             if ui
                 .add(
-                    MenuItem::new(tr("Aggiungi a playlist"))
+                    MenuItem::new(tr("Add to Playlist"))
                         .icon(Icon::Folder)
                         .shortcut(">"),
                 )
@@ -109,13 +109,13 @@ impl GlassApp {
                 ui.ctx.set(face, 1u8);
                 ui.ctx.request_repaint();
             }
-            if item(ui, tr("Riproduci dopo"), Icon::Forward) {
+            if item(ui, tr("Play Next"), Icon::Forward) {
                 self.send(Message::Collection(CollectionMessage::QueueNext(
                     tracks.to_vec(),
                 )));
                 close(ui);
             }
-            if item(ui, tr("Aggiungi alla coda"), Icon::Layers) {
+            if item(ui, tr("Add to Queue"), Icon::Layers) {
                 self.send(Message::QueueAdd(tracks.to_vec()));
                 close(ui);
             }
@@ -129,9 +129,9 @@ impl GlassApp {
             let busy = app.playlist_download().is_some();
             ui.add_enabled(!busy, |ui| {
                 let label = if busy {
-                    tr("Download in corso…")
+                    tr("Downloading…")
                 } else {
-                    tr("Scarica")
+                    tr("Download")
                 };
                 if item(ui, label, Icon::Download) {
                     self.send(Message::DownloadPlaylist(if album {
@@ -146,9 +146,9 @@ impl GlassApp {
         if owned {
             let pinned = app.pinned_playlists.iter().any(|(pin, _)| pin == id);
             let label = if pinned {
-                tr("Rimuovi pin")
+                tr("Unpin")
             } else {
-                tr("Pinna playlist")
+                tr("Pin Playlist")
             };
             if item(ui, label, Icon::Pin) {
                 self.send(Message::PlaylistEdit(PlaylistEdit::TogglePin {
@@ -159,42 +159,38 @@ impl GlassApp {
             }
         }
         if let Some(track) = album.then(|| album_artist_track(app)).flatten() {
-            if item(ui, tr("Mostra autore"), Icon::User) {
+            if item(ui, tr("Show Artist"), Icon::User) {
                 self.open_track_artist(track);
                 close(ui);
             }
         }
         if let Some(link) = public_link(app) {
-            if item(ui, tr("Condividi"), Icon::Share) {
+            if item(ui, tr("Share"), Icon::Share) {
                 ui.ctx.copy_text(link);
-                ui.ctx
-                    .toast(Some(Icon::Check), tr("Link copiato negli appunti"));
+                ui.ctx.toast(Some(Icon::Check), tr("Link copied"));
                 close(ui);
             }
         }
         ui.add_enabled(ready, |ui| {
-            if item(ui, tr("Copia elenco brani"), Icon::Copy) {
+            if item(ui, tr("Copy Song List"), Icon::Copy) {
                 let lines: Vec<String> = tracks
                     .iter()
                     .map(|track| format!("{} — {}", track.title, track.artist))
                     .collect();
                 ui.ctx.copy_text(lines.join("\n"));
-                ui.ctx.toast(
-                    Some(Icon::Check),
-                    tr("Elenco dei brani copiato negli appunti"),
-                );
+                ui.ctx.toast(Some(Icon::Check), tr("Song list copied"));
                 close(ui);
             }
         });
         let local = !album && local_playlist_row(id).is_some();
         let editable = owned && app.playlists.iter().any(|p| p.id.0 == id && p.editable);
-        if (local || editable) && item(ui, tr("Cambia copertina…"), Icon::Camera) {
+        if (local || editable) && item(ui, tr("Change cover…"), Icon::Camera) {
             self.send(Message::PlaylistCover(crate::CoverMessage::Change(
                 id.to_string(),
             )));
             close(ui);
         }
-        if (local || editable) && item(ui, tr("Incolla copertina"), Icon::Photo) {
+        if (local || editable) && item(ui, tr("Paste cover"), Icon::Photo) {
             self.send(Message::PlaylistCover(crate::CoverMessage::PasteTo(
                 id.to_string(),
             )));
@@ -204,7 +200,7 @@ impl GlassApp {
         if (local || owned)
             && ui
                 .add(
-                    MenuItem::new(tr("Elimina playlist"))
+                    MenuItem::new(tr("Delete Playlist"))
                         .icon(Icon::Trash)
                         .destructive(),
                 )
@@ -275,7 +271,7 @@ impl GlassApp {
                 });
         }
         if ui
-            .add(MenuItem::new(tr("Nuova playlist…")).icon(Icon::Star))
+            .add(MenuItem::new(tr("New Playlist…")).icon(Icon::Star))
             .clicked()
         {
             self.send(Message::Navigate(Screen::NewPlaylist));

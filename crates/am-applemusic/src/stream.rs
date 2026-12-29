@@ -460,7 +460,7 @@ impl Worker {
                 }
             }
             if failures >= PATIENCE {
-                let gone = StreamItem::Error("la stazione non trasmette più".into());
+                let gone = StreamItem::Error("the station went off the air".into());
                 let _ = self.sender.send(gone).await;
                 return;
             }

@@ -514,7 +514,7 @@ pub fn search_field(ui: &mut Ui, query: &mut String, width: f32) -> SearchEdit {
     let fill = colors::label(ui.ctx.theme.dark).alpha(0.1);
     let response = ui.add(
         TextEdit::new(query)
-            .hint(tr("Artisti, brani, testi e altro"))
+            .hint(tr("Artists, Songs, Lyrics and More"))
             .search()
             .flat(Corner::Capsule, fill)
             .width(width),
@@ -745,6 +745,6 @@ mod tests {
         // Wide letters take their room, and no letter is split.
         assert!(fitted("夜に駆ける夜に駆ける", 80.0, 15.0).chars().count() <= 6);
         assert_eq!(fitted("", 0.0, 15.0), "");
-        assert_eq!(fitted("Titolo", 0.0, 15.0), "…");
+        assert_eq!(fitted("Title", 0.0, 15.0), "…");
     }
 }

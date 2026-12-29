@@ -96,9 +96,8 @@ impl App {
                     || !self.download_pending.is_empty()
                     || !self.download_removing.is_empty()
                 {
-                    self.error = Some(
-                        tr("Attendi la fine del download in corso prima di eliminare.").into(),
-                    );
+                    self.error =
+                        Some(tr("Wait for the current download to finish before deleting.").into());
                     return Task::none();
                 }
                 let songs = self.songs_only_in(&id);
@@ -122,7 +121,7 @@ impl App {
             Message::DownloadGroupRemoved(result) => {
                 self.download_removing.clear();
                 match result {
-                    Ok(()) => self.notify(rust_glass::icon::Icon::Check, tr("Download eliminati")),
+                    Ok(()) => self.notify(rust_glass::icon::Icon::Check, tr("Downloads deleted")),
                     Err(error) => self.error = Some(error),
                 }
                 Task::done(Message::LoadDownloads)
@@ -150,7 +149,7 @@ impl App {
                 let id = track.id.0.clone();
                 if am_catalog::is_local(&id) {
                     self.error =
-                        Some(tr("I brani locali non richiedono un download Apple Music.").into());
+                        Some(tr("Songs from this PC do not need to be downloaded.").into());
                     return Task::none();
                 }
                 if self.is_downloaded(&id) {
@@ -160,7 +159,7 @@ impl App {
                     || !self.download_pending.is_empty()
                     || !self.download_removing.is_empty()
                 {
-                    self.error = Some(tr("Attendi il completamento del download in corso.").into());
+                    self.error = Some(tr("Wait for the current download to finish.").into());
                     return Task::none();
                 }
                 if !self.download_pending.insert(id.clone()) {
@@ -186,7 +185,7 @@ impl App {
                         tracing::warn!(%error, id = %download_id, "cannot cache track metadata");
                     }
                     let apple =
-                        apple.ok_or_else(|| tr("Apple Music non è connesso").to_string())?;
+                        apple.ok_or_else(|| tr("Apple Music is not connected").to_string())?;
                     manager
                         .download_with_progress(
                             &apple,
@@ -229,8 +228,8 @@ impl App {
                     Ok(record) => {
                         self.upsert_download_record(record.clone());
                         let title = self.download_metadata.get(&record.apple_id);
-                        let title = title.map_or(tr("un brano"), |track| track.title.as_str());
-                        let status = fill("Scaricato: {0}", &[&title]);
+                        let title = title.map_or(tr("a song"), |track| track.title.as_str());
+                        let status = fill("Downloaded: {0}", &[&title]);
                         self.status = Some(status.clone());
                         self.notify(rust_glass::icon::Icon::Download, status);
                     }
@@ -284,14 +283,14 @@ impl App {
                         let status = format!(
                             "{}: {completed} {}",
                             if playlist.starts_with(ALBUM_DOWNLOAD) {
-                                tr("Album scaricato")
+                                tr("Album downloaded")
                             } else {
-                                tr("Playlist scaricata")
+                                tr("Playlist downloaded")
                             },
                             if completed == 1 {
-                                tr("brano")
+                                tr("song")
                             } else {
-                                tr("brani")
+                                tr("songs")
                             }
                         );
                         self.status = Some(status.clone());
@@ -308,7 +307,7 @@ impl App {
                     || self.download_removing.contains(&id)
                 {
                     self.error =
-                        Some(tr("Non è possibile eliminare un download mentre è in corso.").into());
+                        Some(tr("A download cannot be deleted while it is running.").into());
                     return Task::none();
                 }
                 if !self.download_removing.insert(id.clone()) {
@@ -336,7 +335,7 @@ impl App {
                 match result {
                     Ok(()) => {
                         self.remove_download_record(&id);
-                        let status = tr("Download rimosso").to_string();
+                        let status = tr("Download removed").to_string();
                         self.status = Some(status.clone());
                         self.notify(rust_glass::icon::Icon::Check, status);
                     }
@@ -416,12 +415,12 @@ impl App {
             || !self.download_pending.is_empty()
             || !self.download_removing.is_empty()
         {
-            self.error = Some(tr("Attendi il completamento del download in corso.").into());
+            self.error = Some(tr("Wait for the current download to finish.").into());
             return Task::none();
         }
         let apple = self.services.apple.read().clone();
         let Some(apple) = apple else {
-            self.error = Some(tr("Apple Music non è connesso").into());
+            self.error = Some(tr("Apple Music is not connected").into());
             return Task::none();
         };
 
@@ -497,29 +496,20 @@ impl App {
             && self.detail_loading
             && self.detail_playlist.is_none()
         {
-            return Some(
-                tr("Attendi il caricamento dei dettagli della playlist prima di scaricarla.")
-                    .into(),
-            );
+            return Some(tr("Wait for the playlist to load before downloading it.").into());
         }
         if self
             .stations
             .iter()
             .any(|station| station.apple_station_id().as_deref() == Some(playlist))
         {
-            return Some(
-                tr("Le stazioni generate e open-ended non possono essere scaricate come playlist finita.")
-                    .into(),
-            );
+            return Some(tr("Endless stations cannot be downloaded.").into());
         }
         let generated = self.detail_playlist.as_ref().is_some_and(|item| {
             item.id.0 == playlist && crate::is_generated_station_title(&item.name)
         }) || (self.detail_owner.as_deref() == Some(playlist)
             && crate::is_generated_station_title(&self.detail_title));
-        generated.then(|| {
-            tr("Le stazioni generate e open-ended non possono essere scaricate come playlist finita.")
-                .into()
-        })
+        generated.then(|| tr("Endless stations cannot be downloaded.").into())
     }
 }
 
@@ -595,12 +585,7 @@ async fn run_playlist_download(
                 (group, tracks)
             }),
     }
-    .map_err(|error| {
-        fill(
-            "Impossibile leggere tutti i brani da scaricare: {0}",
-            &[&error],
-        )
-    })?;
+    .map_err(|error| fill("Can’t read all the songs to download: {0}", &[&error]))?;
 
     // Cache real metadata before starting I/O. Failure to write this optional
     // cache must not prevent the actual download.
@@ -615,7 +600,8 @@ async fn run_playlist_download(
         .find(|track| am_catalog::is_local(&track.id.0))
     {
         return Err(fill(
-            "La playlist contiene il brano locale «{0}»: non è un download Apple Music valido.",
+            "The playlist contains “{0}”, a song from this PC: it cannot be downloaded \
+             from Apple Music.",
             &[&track.title],
         ));
     }
@@ -683,7 +669,7 @@ async fn run_playlist_download(
                     track.title
                 };
                 return Err(fill(
-                    "Download di «{0}» fallito ({1}/{2}): {3}",
+                    "Download of “{0}” failed ({1}/{2}): {3}",
                     &[&name, &completed, &total, &error],
                 ));
             }
@@ -695,12 +681,10 @@ async fn run_playlist_download(
 fn unsupported_playlist_id(id: &str) -> Option<&'static str> {
     if id.starts_with("db:") {
         Some(tr(
-            "Le playlist locali db: non possono essere scaricate come playlist Apple Music.",
+            "Playlists of this PC cannot be downloaded from Apple Music.",
         ))
     } else if id.starts_with("ra.") || id.starts_with("station-") {
-        Some(tr(
-            "Le stazioni generate e open-ended non possono essere scaricate come playlist finita.",
-        ))
+        Some(tr("Endless stations cannot be downloaded."))
     } else {
         None
     }

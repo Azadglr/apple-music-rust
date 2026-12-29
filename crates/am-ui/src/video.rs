@@ -122,10 +122,8 @@ impl App {
             }
             VideoMsg::Unavailable => {
                 let closed = self.update_video(VideoMsg::Close);
-                self.error = Some(
-                    tr("Per vedere i video serve WebView2 di Microsoft, che manca su questo PC.")
-                        .into(),
-                );
+                self.error =
+                    Some(tr("Videos need Microsoft WebView2, which is missing on this PC.").into());
                 return closed;
             }
             VideoMsg::Close => {

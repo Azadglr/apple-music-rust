@@ -155,7 +155,7 @@ impl GlassApp {
         let id = ui.make_id("video-back");
         let back = ui.interact(id, disc, Sense::Click);
         ui.ctx.focusable(id);
-        ui.ctx.access_label(id, tr("Chiudi il video"));
+        ui.ctx.access_label(id, tr("Close the video"));
         if back.hovered {
             ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
         }
@@ -172,7 +172,7 @@ impl GlassApp {
             name = format!("{name} — {}", request.artist);
         }
         if self.video.preview {
-            name = format!("{name} · {}", tr("Anteprima"));
+            name = format!("{name} · {}", tr("Preview"));
         }
         let name = widgets::fitted(&name, (width - 290.0).max(40.0), 13.0);
         let layout = ui.layout_text(&name, &TextStyle::new(13.0).weight(Weight::Semibold));
@@ -365,16 +365,16 @@ fn asked(request: &Request) -> String {
 
 fn script(request: &Request) -> String {
     let words = serde_json::json!({
-        "play": tr("Riproduci"),
-        "pause": tr("Pausa"),
-        "seek": tr("Posizione nel video"),
-        "mute": tr("Audio"),
+        "play": tr("Play"),
+        "pause": tr("Pause"),
+        "seek": tr("Position in the video"),
+        "mute": tr("Sound"),
         "volume": tr("Volume"),
-        "full": tr("Schermo intero"),
-        "quality": tr("Qualità del video"),
-        "high": tr("Alta · fino a 1080p"),
-        "low": tr("Compatibile · fino a 480p"),
-        "failed": tr("Questo video non si può vedere ora."),
+        "full": tr("Full Screen"),
+        "quality": tr("Video quality"),
+        "high": tr("High · up to 1080p"),
+        "low": tr("Compatible · up to 480p"),
+        "failed": tr("This video can’t be played right now."),
     });
     let keys = serde_json::json!({
         "token": request.developer,

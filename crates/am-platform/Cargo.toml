@@ -8,7 +8,5 @@ repository.workspace = true
 description = "Platform integration: paths, media controls, single instance."
 
 [dependencies]
-am-core.workspace = true
-serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

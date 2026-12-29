@@ -1,5 +1,5 @@
-{0} è tra i preferiti
-en {0} is in your favourites
+{0} is in your favourites
+it {0} è tra i preferiti
 zh-Hans {0} 已加入喜爱项
 zh-Hant {0} 已加入喜好項目
 ja {0}をお気に入りに追加しました
@@ -10,8 +10,8 @@ ru {0} в избранном
 pt {0} está nos favoritos
 ko {0}을(를) 즐겨찾기에 추가함
 
-{0} non è più tra i preferiti
-en {0} is no longer in your favourites
+{0} is no longer in your favourites
+it {0} non è più tra i preferiti
 zh-Hans {0} 已从喜爱项移除
 zh-Hant {0} 已從喜好項目移除
 ja {0}をお気に入りから削除しました
@@ -22,11 +22,11 @@ ru {0} больше не в избранном
 pt {0} não está mais nos favoritos
 ko {0}을(를) 즐겨찾기에서 제거함
 
-Preferiti non aggiornati: {0}
-en Favourites not updated: {0}
+Favourites not updated: {0}
+it Preferiti non aggiornati: {0}
 
 Playlist
-en Playlist
+it Playlist
 zh-Hans 歌单
 zh-Hant 播放列表
 ja プレイリスト
@@ -37,8 +37,8 @@ ru Плейлист
 pt Playlist
 ko 플레이리스트
 
-Playlist «{0}» sincronizzata con il cloud
-en Playlist “{0}” synced with the cloud
+Playlist “{0}” synced with the cloud
+it Playlist «{0}» sincronizzata con il cloud
 zh-Hans 歌单“{0}”已与云端同步
 zh-Hant 播放列表「{0}」已與雲端同步
 ja プレイリスト「{0}」をクラウドと同期しました
@@ -49,11 +49,11 @@ ru Плейлист «{0}» синхронизирован с облаком
 pt Playlist “{0}” sincronizada com a nuvem
 ko 플레이리스트 ‘{0}’을(를) 클라우드와 동기화함
 
-Playlist locale salvata, ma sincronizzazione cloud non riuscita: {0}
-en Playlist saved here, but not synced with the cloud: {0}
+Playlist saved here, but not synced with the cloud: {0}
+it Playlist locale salvata, ma sincronizzazione cloud non riuscita: {0}
 
-Aggiunto ai preferiti: {0}
-en Added to favourites: {0}
+Added to favourites: {0}
+it Aggiunto ai preferiti: {0}
 zh-Hans 已加入喜爱项：{0}
 zh-Hant 已加入喜好項目：{0}
 ja お気に入りに追加：{0}
@@ -64,8 +64,8 @@ ru Добавлено в избранное: {0}
 pt Adicionado aos favoritos: {0}
 ko 즐겨찾기에 추가함: {0}
 
-Rimosso dai preferiti: {0}
-en Removed from favourites: {0}
+Removed from favourites: {0}
+it Rimosso dai preferiti: {0}
 zh-Hans 已从喜爱项移除：{0}
 zh-Hant 已從喜好項目移除：{0}
 ja お気に入りから削除：{0}
@@ -76,8 +76,8 @@ ru Удалено из избранного: {0}
 pt Removido dos favoritos: {0}
 ko 즐겨찾기에서 제거함: {0}
 
-Playlist «{0}» creata
-en Playlist “{0}” created
+Playlist “{0}” created
+it Playlist «{0}» creata
 zh-Hans 已创建歌单“{0}”
 zh-Hant 已建立播放列表「{0}」
 ja プレイリスト「{0}」を作成しました
@@ -88,8 +88,8 @@ ru Плейлист «{0}» создан
 pt Playlist “{0}” criada
 ko 플레이리스트 ‘{0}’ 생성됨
 
-Playlist «{0}» creata ovunque
-en Playlist “{0}” created on all your devices
+Playlist “{0}” created on all your devices
+it Playlist «{0}» creata ovunque
 zh-Hans 已在所有设备上创建歌单“{0}”
 zh-Hant 已在所有裝置上建立播放列表「{0}」
 ja プレイリスト「{0}」をすべてのデバイスに作成しました
@@ -100,11 +100,11 @@ ru Плейлист «{0}» создан на всех устройствах
 pt Playlist “{0}” criada em todos os dispositivos
 ko 모든 기기에 플레이리스트 ‘{0}’ 생성됨
 
-Playlist locale creata, ma sul cloud: {0}
-en Playlist created here, but not in the cloud: {0}
+Playlist created here, but not in the cloud: {0}
+it Playlist locale creata, ma sul cloud: {0}
 
-Aggiunto alla playlist: {0}
-en Added to the playlist: {0}
+Added to the playlist: {0}
+it Aggiunto alla playlist: {0}
 zh-Hans 已添加到歌单：{0}
 zh-Hant 已加入播放列表：{0}
 ja プレイリストに追加：{0}
@@ -115,8 +115,8 @@ ru Добавлено в плейлист: {0}
 pt Adicionado à playlist: {0}
 ko 플레이리스트에 추가함: {0}
 
-1 brano
-en 1 song
+1 song
+it 1 brano
 zh-Hans 1 首歌曲
 zh-Hant 1 首歌曲
 ja 1曲
@@ -127,8 +127,8 @@ ru 1 песня
 pt 1 música
 ko 1곡
 
-{0} brani
-en {0} songs
+{0} songs
+it {0} brani
 zh-Hans {0} 首歌曲
 zh-Hant {0} 首歌曲
 ja {0}曲
@@ -139,8 +139,8 @@ ru Песни: {0}
 pt {0} músicas
 ko {0}곡
 
-Aggiunto alla libreria
-en Added to the library
+Added to the library
+it Aggiunto alla libreria
 zh-Hans 已添加到资料库
 zh-Hant 已加入資料庫
 ja ライブラリに追加しました
@@ -151,11 +151,11 @@ ru Добавлено в медиатеку
 pt Adicionado à biblioteca
 ko 보관함에 추가함
 
-Aggiunta alla libreria non riuscita: {0}
-en Not added to the library: {0}
+Not added to the library: {0}
+it Aggiunta alla libreria non riuscita: {0}
 
-Prossimi nella coda: {0}
-en Next in the queue: {0}
+Next in the queue: {0}
+it Prossimi nella coda: {0}
 zh-Hans 即将播放：{0}
 zh-Hant 即將播放：{0}
 ja 次に再生：{0}
@@ -166,8 +166,8 @@ ru Далее в очереди: {0}
 pt Próximas na fila: {0}
 ko 다음 재생: {0}
 
-Aggiunti alla playlist: {0}
-en Added to the playlist: {0}
+Added to the playlist: {0}|several
+it Aggiunti alla playlist: {0}
 zh-Hans 已添加到歌单：{0}
 zh-Hant 已加入播放列表：{0}
 ja プレイリストに追加：{0}
@@ -178,8 +178,8 @@ ru Добавлено в плейлист: {0}
 pt Adicionadas à playlist: {0}
 ko 플레이리스트에 추가함: {0}
 
-Attendi la fine del download in corso prima di eliminare.
-en Wait for the current download to finish before deleting.
+Wait for the current download to finish before deleting.
+it Attendi la fine del download in corso prima di eliminare.
 zh-Hans 请等待当前下载完成后再删除。
 zh-Hant 請等待目前的下載完成後再刪除。
 ja 現在のダウンロードが終わってから削除してください。
@@ -190,8 +190,8 @@ ru Дождитесь окончания загрузки, прежде чем �
 pt Aguarde o fim do download antes de apagar.
 ko 삭제하기 전에 다운로드가 끝날 때까지 기다리세요.
 
-Download eliminati
-en Downloads deleted
+Downloads deleted
+it Download eliminati
 zh-Hans 已删除下载项
 zh-Hant 已刪除下載項目
 ja ダウンロードを削除しました
@@ -202,11 +202,11 @@ ru Загрузки удалены
 pt Downloads apagados
 ko 다운로드 삭제됨
 
-I brani locali non richiedono un download Apple Music.
-en Songs from this PC do not need to be downloaded.
+Songs from this PC do not need to be downloaded.
+it I brani locali non richiedono un download Apple Music.
 
-Attendi il completamento del download in corso.
-en Wait for the current download to finish.
+Wait for the current download to finish.
+it Attendi il completamento del download in corso.
 zh-Hans 请等待当前下载完成。
 zh-Hant 請等待目前的下載完成。
 ja 現在のダウンロードが終わるまでお待ちください。
@@ -217,8 +217,8 @@ ru Дождитесь окончания текущей загрузки.
 pt Aguarde o fim do download atual.
 ko 현재 다운로드가 끝날 때까지 기다리세요.
 
-Apple Music non è connesso
-en Apple Music is not connected
+Apple Music is not connected
+it Apple Music non è connesso
 zh-Hans 未连接 Apple Music
 zh-Hant 未連接 Apple Music
 ja Apple Musicに接続していません
@@ -229,8 +229,8 @@ ru Apple Music не подключен
 pt O Apple Music não está conectado
 ko Apple Music에 연결되어 있지 않음
 
-un brano
-en a song
+a song
+it un brano
 zh-Hans 一首歌曲
 zh-Hant 一首歌曲
 ja 1曲
@@ -241,8 +241,8 @@ ru песня
 pt uma música
 ko 노래
 
-Scaricato: {0}
-en Downloaded: {0}
+Downloaded: {0}
+it Scaricato: {0}
 zh-Hans 已下载：{0}
 zh-Hant 已下載：{0}
 ja ダウンロード完了：{0}
@@ -253,8 +253,8 @@ ru Загружено: {0}
 pt Baixado: {0}
 ko 다운로드됨: {0}
 
-Album scaricato
-en Album downloaded
+Album downloaded
+it Album scaricato
 zh-Hans 专辑已下载
 zh-Hant 專輯已下載
 ja アルバムをダウンロードしました
@@ -265,8 +265,8 @@ ru Альбом загружен
 pt Álbum baixado
 ko 앨범 다운로드됨
 
-Playlist scaricata
-en Playlist downloaded
+Playlist downloaded
+it Playlist scaricata
 zh-Hans 歌单已下载
 zh-Hant 播放列表已下載
 ja プレイリストをダウンロードしました
@@ -277,8 +277,8 @@ ru Плейлист загружен
 pt Playlist baixada
 ko 플레이리스트 다운로드됨
 
-brano
-en song
+song
+it brano
 zh-Hans 首歌曲
 zh-Hant 首歌曲
 ja 曲
@@ -289,8 +289,8 @@ ru песня
 pt música
 ko 곡
 
-brani
-en songs
+songs
+it brani
 zh-Hans 首歌曲
 zh-Hant 首歌曲
 ja 曲
@@ -301,8 +301,8 @@ ru песен
 pt músicas
 ko 곡
 
-Non è possibile eliminare un download mentre è in corso.
-en A download cannot be deleted while it is running.
+A download cannot be deleted while it is running.
+it Non è possibile eliminare un download mentre è in corso.
 zh-Hans 无法删除正在进行的下载。
 zh-Hant 無法刪除進行中的下載。
 ja ダウンロード中は削除できません。
@@ -313,8 +313,8 @@ ru Нельзя удалить загрузку, пока она идет.
 pt Não é possível apagar um download em andamento.
 ko 진행 중인 다운로드는 삭제할 수 없습니다.
 
-Download rimosso
-en Download removed
+Download removed
+it Download rimosso
 zh-Hans 已移除下载项
 zh-Hant 已移除下載項目
 ja ダウンロードを削除しました
@@ -325,26 +325,26 @@ ru Загрузка удалена
 pt Download removido
 ko 다운로드 제거됨
 
-Attendi il caricamento dei dettagli della playlist prima di scaricarla.
-en Wait for the playlist to load before downloading it.
+Wait for the playlist to load before downloading it.
+it Attendi il caricamento dei dettagli della playlist prima di scaricarla.
 
-Le stazioni generate e open-ended non possono essere scaricate come playlist finita.
-en Endless stations cannot be downloaded.
+Endless stations cannot be downloaded.
+it Le stazioni generate e open-ended non possono essere scaricate come playlist finita.
 
-Impossibile leggere tutti i brani da scaricare: {0}
-en Can’t read all the songs to download: {0}
+Can’t read all the songs to download: {0}
+it Impossibile leggere tutti i brani da scaricare: {0}
 
-La playlist contiene il brano locale «{0}»: non è un download Apple Music valido.
-en The playlist contains “{0}”, a song from this PC: it cannot be downloaded from Apple Music.
+The playlist contains “{0}”, a song from this PC: it cannot be downloaded from Apple Music.
+it La playlist contiene il brano locale «{0}»: non è un download Apple Music valido.
 
-Download di «{0}» fallito ({1}/{2}): {3}
-en Download of “{0}” failed ({1}/{2}): {3}
+Download of “{0}” failed ({1}/{2}): {3}
+it Download di «{0}» fallito ({1}/{2}): {3}
 
-Le playlist locali db: non possono essere scaricate come playlist Apple Music.
-en Playlists of this PC cannot be downloaded from Apple Music.
+Playlists of this PC cannot be downloaded from Apple Music.
+it Le playlist locali db: non possono essere scaricate come playlist Apple Music.
 
-Brano senza titolo
-en Untitled song
+Untitled song
+it Brano senza titolo
 zh-Hans 无标题歌曲
 zh-Hant 無標題歌曲
 ja タイトルなし
@@ -356,7 +356,7 @@ pt Música sem título
 ko 제목 없는 노래
 
 Home
-en Home
+it Home
 zh-Hans 主页
 zh-Hant 首頁
 ja ホーム
@@ -367,8 +367,8 @@ ru Главная
 pt Início
 ko 홈
 
-Scopri
-en Discover
+Discover
+it Scopri
 zh-Hans 发现
 zh-Hant 探索
 ja 見つける
@@ -379,8 +379,8 @@ ru Обзор
 pt Descobrir
 ko 둘러보기
 
-Libreria
-en Library
+Library
+it Libreria
 zh-Hans 资料库
 zh-Hant 資料庫
 ja ライブラリ
@@ -391,8 +391,8 @@ ru Медиатека
 pt Biblioteca
 ko 보관함
 
-Stazioni
-en Stations
+Stations
+it Stazioni
 zh-Hans 电台
 zh-Hant 電台
 ja ステーション
@@ -403,8 +403,8 @@ ru Станции
 pt Estações
 ko 스테이션
 
-Coda
-en Queue
+Queue
+it Coda
 zh-Hans 播放队列
 zh-Hant 播放佇列
 ja キュー
@@ -415,8 +415,8 @@ ru Очередь
 pt Fila
 ko 대기 목록
 
-Cerca
-en Search
+Search
+it Cerca
 zh-Hans 搜索
 zh-Hant 搜尋
 ja 検索
@@ -427,8 +427,8 @@ ru Поиск
 pt Buscar
 ko 검색
 
-Scaricate
-en Downloaded
+Downloaded|songs
+it Scaricate
 zh-Hans 已下载
 zh-Hant 已下載
 ja ダウンロード済み
@@ -439,8 +439,8 @@ ru Загружено
 pt Baixadas
 ko 다운로드됨
 
-Classica
-en Classical
+Classical
+it Classica
 zh-Hans 古典
 zh-Hant 古典
 ja クラシック
@@ -451,8 +451,8 @@ ru Классика
 pt Clássica
 ko 클래식
 
-Latina
-en Latin
+Latin
+it Latina
 zh-Hans 拉丁
 zh-Hant 拉丁
 ja ラテン
@@ -464,7 +464,7 @@ pt Latina
 ko 라틴
 
 Account
-en Account
+it Account
 zh-Hans 账户
 zh-Hant 帳號
 ja アカウント
@@ -475,8 +475,8 @@ ru Аккаунт
 pt Conta
 ko 계정
 
-Caricamento…
-en Loading…
+Loading…
+it Caricamento…
 zh-Hans 正在载入…
 zh-Hant 正在載入…
 ja 読み込み中…
@@ -487,8 +487,8 @@ ru Загрузка…
 pt Carregando…
 ko 로드 중…
 
-Si è verificato un problema
-en Something Went Wrong
+Something Went Wrong
+it Si è verificato un problema
 zh-Hans 出错了
 zh-Hant 發生問題
 ja 問題が起きました
@@ -499,8 +499,8 @@ ru Возникла проблема
 pt Ocorreu um problema
 ko 문제가 발생했습니다
 
-Chiudi
-en Close
+Close
+it Chiudi
 zh-Hans 关闭
 zh-Hant 關閉
 ja 閉じる
@@ -511,8 +511,8 @@ ru Закрыть
 pt Fechar
 ko 닫기
 
-Carico la tua Home…
-en Loading your Home…
+Loading your Home…
+it Carico la tua Home…
 zh-Hans 正在载入主页…
 zh-Hant 正在載入首頁…
 ja ホームを読み込み中…
@@ -523,8 +523,8 @@ ru Загрузка главной…
 pt Carregando seu Início…
 ko 홈 로드 중…
 
-La tua Home è vuota
-en Your Home Is Empty
+Your Home Is Empty
+it La tua Home è vuota
 zh-Hans 主页为空
 zh-Hant 首頁是空的
 ja ホームは空です
@@ -535,8 +535,8 @@ ru На главной пусто
 pt Seu Início está vazio
 ko 홈이 비어 있음
 
-Collega Apple Music per vedere playlist consigliate e classifiche.
-en Connect Apple Music to see recommended playlists and charts.
+Connect Apple Music to see recommended playlists and charts.
+it Collega Apple Music per vedere playlist consigliate e classifiche.
 zh-Hans 连接 Apple Music 以查看推荐歌单和排行榜。
 zh-Hant 連接 Apple Music 以查看推薦播放列表和排行榜。
 ja Apple Musicに接続すると、おすすめのプレイリストやランキングが表示されます。
@@ -547,8 +547,8 @@ ru Подключите Apple Music, чтобы видеть рекоменда�
 pt Conecte o Apple Music para ver playlists recomendadas e paradas.
 ko 추천 플레이리스트와 차트를 보려면 Apple Music에 연결하세요.
 
-Collega Apple Music
-en Connect Apple Music
+Connect Apple Music
+it Collega Apple Music
 zh-Hans 连接 Apple Music
 zh-Hant 連接 Apple Music
 ja Apple Musicに接続
@@ -559,8 +559,8 @@ ru Подключить Apple Music
 pt Conectar o Apple Music
 ko Apple Music 연결
 
-Aggiunti di recente
-en Recently Added
+Recently Added
+it Aggiunti di recente
 zh-Hans 最近添加
 zh-Hant 最近加入
 ja 最近追加した項目
@@ -571,8 +571,8 @@ ru Недавно добавленные
 pt Adições recentes
 ko 최근 추가된 항목
 
-Esplora
-en New
+New
+it Esplora
 zh-Hans 新发现
 zh-Hant 新發現
 ja 新着
@@ -583,8 +583,8 @@ ru Новинки
 pt Novidades
 ko 새로운 음악
 
-Carico Esplora…
-en Loading New…
+Loading New…
+it Carico Esplora…
 zh-Hans 正在载入新发现…
 zh-Hant 正在載入新發現…
 ja 新着を読み込み中…
@@ -595,8 +595,8 @@ ru Загрузка новинок…
 pt Carregando Novidades…
 ko 새로운 음악 로드 중…
 
-Esplora non è disponibile
-en New Is Not Available
+New Is Not Available
+it Esplora non è disponibile
 zh-Hans 新发现不可用
 zh-Hant 無法使用新發現
 ja 新着を利用できません
@@ -607,8 +607,8 @@ ru Новинки недоступны
 pt Novidades não está disponível
 ko 새로운 음악을 사용할 수 없음
 
-Collega Apple Music per vedere novità e classifiche.
-en Connect Apple Music to see new releases and charts.
+Connect Apple Music to see new releases and charts.
+it Collega Apple Music per vedere novità e classifiche.
 zh-Hans 连接 Apple Music 以查看新歌和排行榜。
 zh-Hant 連接 Apple Music 以查看新歌和排行榜。
 ja Apple Musicに接続すると、新着やランキングが表示されます。
@@ -619,8 +619,8 @@ ru Подключите Apple Music, чтобы видеть новинки и �
 pt Conecte o Apple Music para ver novidades e paradas.
 ko 새로운 음악과 차트를 보려면 Apple Music에 연결하세요.
 
-Sfoglia per genere
-en Browse by Genre
+Browse by Genre
+it Sfoglia per genere
 zh-Hans 按类型浏览
 zh-Hant 依類型瀏覽
 ja ジャンルから探す
@@ -631,8 +631,8 @@ ru По жанрам
 pt Explorar por gênero
 ko 장르별로 둘러보기
 
-{0} brani · {1} album · {2} artisti
-en {0} songs · {1} albums · {2} artists
+{0} songs · {1} albums · {2} artists
+it {0} brani · {1} album · {2} artisti
 zh-Hans {0} 首歌曲 · {1} 张专辑 · {2} 位艺人
 zh-Hant {0} 首歌曲 · {1} 張專輯 · {2} 位藝人
 ja {0}曲・アルバム{1}枚・アーティスト{2}組
@@ -644,7 +644,19 @@ pt {0} músicas · {1} álbuns · {2} artistas
 ko {0}곡 · 앨범 {1}개 · 아티스트 {2}명
 
 Album
-en Albums
+it Album
+zh-Hans 专辑
+zh-Hant 專輯
+ja アルバム
+es Álbum
+fr Album
+de Album
+ru Альбом
+pt Álbum
+ko 앨범
+
+Albums
+it Album
 zh-Hans 专辑
 zh-Hant 專輯
 ja アルバム
@@ -655,8 +667,8 @@ ru Альбомы
 pt Álbuns
 ko 앨범
 
-Brani
-en Songs
+Songs
+it Brani
 zh-Hans 歌曲
 zh-Hant 歌曲
 ja 曲
@@ -667,8 +679,8 @@ ru Песни
 pt Músicas
 ko 노래
 
-Qui c’è spazio per la tua musica
-en There’s Room Here for Your Music
+There’s Room Here for Your Music
+it Qui c’è spazio per la tua musica
 zh-Hans 这里等待你的音乐
 zh-Hant 這裡等著你的音樂
 ja ここにあなたの音楽を
@@ -679,8 +691,8 @@ ru Здесь есть место для Вашей музыки
 pt Aqui há espaço para sua música
 ko 음악을 담을 공간이 있어요
 
-Aggiungi una cartella locale dalle impostazioni o collega Apple Music.
-en Add a folder from Settings or connect Apple Music.
+Add a folder from Settings or connect Apple Music.
+it Aggiungi una cartella locale dalle impostazioni o collega Apple Music.
 zh-Hans 在设置中添加文件夹，或连接 Apple Music。
 zh-Hant 在設定中加入檔案夾，或連接 Apple Music。
 ja 設定でフォルダを追加するか、Apple Musicに接続してください。
@@ -691,8 +703,8 @@ ru Добавьте папку в настройках или подключит
 pt Adicione uma pasta nos Ajustes ou conecte o Apple Music.
 ko 설정에서 폴더를 추가하거나 Apple Music에 연결하세요.
 
-In diretta
-en Live
+Live
+it In diretta
 zh-Hans 直播
 zh-Hant 直播
 ja ライブ
@@ -703,8 +715,8 @@ ru Эфир
 pt Ao vivo
 ko 라이브
 
-Pausa
-en Pause
+Pause
+it Pausa
 zh-Hans 暂停
 zh-Hant 暫停
 ja 一時停止
@@ -715,8 +727,8 @@ ru Пауза
 pt Pausar
 ko 일시 정지
 
-Play
-en Play
+Play|button
+it Play
 zh-Hans 播放
 zh-Hant 播放
 ja 再生
@@ -727,8 +739,8 @@ ru Слушать
 pt Reproduzir
 ko 재생
 
-Mostra testo
-en Show Lyrics
+Show Lyrics
+it Mostra testo
 zh-Hans 显示歌词
 zh-Hant 顯示歌詞
 ja 歌詞を表示
@@ -739,8 +751,8 @@ ru Показать текст
 pt Mostrar letra
 ko 가사 보기
 
-Nessun brano in riproduzione
-en Nothing Playing
+Nothing Playing
+it Nessun brano in riproduzione
 zh-Hans 未在播放
 zh-Hant 未在播放
 ja 再生中の曲はありません
@@ -751,8 +763,8 @@ ru Ничего не играет
 pt Nada em reprodução
 ko 재생 중인 노래 없음
 
-Scegli un brano dalla libreria o dalla ricerca.
-en Choose a song from the library or from search.
+Choose a song from the library or from search.
+it Scegli un brano dalla libreria o dalla ricerca.
 zh-Hans 从资料库或搜索中选择一首歌曲。
 zh-Hant 從資料庫或搜尋中選擇一首歌曲。
 ja ライブラリまたは検索から曲を選んでください。
@@ -763,8 +775,8 @@ ru Выберите песню в медиатеке или через поис�
 pt Escolha uma música da biblioteca ou da busca.
 ko 보관함이나 검색에서 노래를 선택하세요.
 
-Eliminare «{0}» da questo PC?
-en Delete “{0}” from this PC?
+Delete “{0}” from this PC?
+it Eliminare «{0}» da questo PC?
 zh-Hans 要从这台电脑删除“{0}”吗？
 zh-Hant 要從這部電腦刪除「{0}」嗎？
 ja 「{0}」をこのPCから削除しますか？
@@ -775,8 +787,8 @@ ru Удалить «{0}» с этого ПК?
 pt Apagar “{0}” deste PC?
 ko 이 PC에서 ‘{0}’을(를) 삭제하겠습니까?
 
-Vengono cancellati solo i file scaricati: la playlist o l'album resta su Apple Music.
-en Only the downloaded files are deleted: the playlist or album stays on Apple Music.
+Only the downloaded files are deleted: the playlist or album stays on Apple Music.
+it Vengono cancellati solo i file scaricati: la playlist o l'album resta su Apple Music.
 zh-Hans 仅删除已下载的文件：歌单或专辑仍保留在 Apple Music 中。
 zh-Hant 只會刪除已下載的檔案：播放列表或專輯仍保留在 Apple Music。
 ja 削除されるのはダウンロードしたファイルだけです。Apple Musicには残ります。
@@ -787,8 +799,8 @@ ru Удаляются только загруженные файлы: плейл
 pt Só os arquivos baixados são apagados: a playlist ou o álbum continua no Apple Music.
 ko 다운로드한 파일만 삭제됩니다. 플레이리스트나 앨범은 Apple Music에 남아 있습니다.
 
-Elimina
-en Delete
+Delete
+it Elimina
 zh-Hans 删除
 zh-Hant 刪除
 ja 削除
@@ -799,8 +811,8 @@ ru Удалить
 pt Apagar
 ko 삭제
 
-Uscire dall'account?
-en Sign Out?
+Sign Out?
+it Uscire dall'account?
 zh-Hans 要退出登录吗？
 zh-Hant 要登出嗎？
 ja サインアウトしますか？
@@ -811,8 +823,8 @@ ru Выйти из аккаунта?
 pt Finalizar a sessão?
 ko 로그아웃하겠습니까?
 
-Per ascoltare Apple Music dovrai accedere di nuovo. La musica di questo PC resta qui.
-en To listen to Apple Music you will have to sign in again. The music on this PC stays here.
+To listen to Apple Music you will have to sign in again. The music on this PC stays here.
+it Per ascoltare Apple Music dovrai accedere di nuovo. La musica di questo PC resta qui.
 zh-Hans 再次收听 Apple Music 需要重新登录。这台电脑上的音乐会保留。
 zh-Hant 再次聆聽 Apple Music 需要重新登入。這部電腦上的音樂會保留。
 ja Apple Musicを聴くにはもう一度サインインが必要です。このPCの音楽は残ります。
@@ -823,8 +835,8 @@ ru Чтобы слушать Apple Music, нужно будет войти сн�
 pt Para ouvir o Apple Music, será preciso iniciar a sessão novamente. A música deste PC continua aqui.
 ko Apple Music을 들으려면 다시 로그인해야 합니다. 이 PC의 음악은 그대로 유지됩니다.
 
-Esci
-en Sign Out
+Sign Out
+it Esci
 zh-Hans 退出登录
 zh-Hant 登出
 ja サインアウト
@@ -835,8 +847,8 @@ ru Выйти
 pt Finalizar sessão
 ko 로그아웃
 
-Cancellare la cronologia?
-en Clear History?
+Clear History?
+it Cancellare la cronologia?
 zh-Hans 要清除历史记录吗？
 zh-Hant 要清除記錄嗎？
 ja 履歴を消去しますか？
@@ -847,8 +859,8 @@ ru Очистить историю?
 pt Limpar o histórico?
 ko 기록을 지우겠습니까?
 
-Gli ascolti contati su questo PC spariscono. L'operazione non può essere annullata.
-en The plays counted on this PC disappear. This cannot be undone.
+The plays counted on this PC disappear. This cannot be undone.
+it Gli ascolti contati su questo PC spariscono. L'operazione non può essere annullata.
 zh-Hans 这台电脑上的播放次数将被清除，且无法撤销。
 zh-Hant 這部電腦上的播放次數將被清除，且無法還原。
 ja このPCで数えた再生回数が消えます。取り消せません。
@@ -859,8 +871,8 @@ ru Счетчики прослушиваний на этом ПК исчезну
 pt As reproduções contadas neste PC desaparecem. Não é possível desfazer.
 ko 이 PC에서 집계한 재생 횟수가 사라집니다. 되돌릴 수 없습니다.
 
-Cancella
-en Clear
+Clear
+it Cancella
 zh-Hans 清除
 zh-Hant 清除
 ja 消去
@@ -871,8 +883,8 @@ ru Очистить
 pt Limpar
 ko 지우기
 
-Annulla
-en Cancel
+Cancel
+it Annulla
 zh-Hans 取消
 zh-Hant 取消
 ja キャンセル
@@ -883,8 +895,8 @@ ru Отмена
 pt Cancelar
 ko 취소
 
-Eliminare playlist?
-en Delete Playlist?
+Delete Playlist?
+it Eliminare playlist?
 zh-Hans 要删除歌单吗？
 zh-Hant 要刪除播放列表嗎？
 ja プレイリストを削除しますか？
@@ -895,8 +907,8 @@ ru Удалить плейлист?
 pt Apagar a playlist?
 ko 플레이리스트를 삭제하겠습니까?
 
-Eliminare la playlist «{0}»? L’operazione non può essere annullata.
-en Delete the playlist “{0}”? This cannot be undone.
+Delete the playlist “{0}”? This cannot be undone.
+it Eliminare la playlist «{0}»? L’operazione non può essere annullata.
 zh-Hans 要删除歌单“{0}”吗？此操作无法撤销。
 zh-Hant 要刪除播放列表「{0}」嗎？此操作無法還原。
 ja プレイリスト「{0}」を削除しますか？取り消せません。
@@ -907,8 +919,8 @@ ru Удалить плейлист «{0}»? Отменить это нельзя
 pt Apagar a playlist “{0}”? Não é possível desfazer.
 ko 플레이리스트 ‘{0}’을(를) 삭제하겠습니까? 되돌릴 수 없습니다.
 
-Eliminare brano?
-en Delete Song?
+Delete Song?
+it Eliminare brano?
 zh-Hans 要删除歌曲吗？
 zh-Hant 要刪除歌曲嗎？
 ja 曲を削除しますか？
@@ -919,8 +931,8 @@ ru Удалить песню?
 pt Apagar a música?
 ko 노래를 삭제하겠습니까?
 
-Eliminare «{0}» dalla libreria? L’operazione non può essere annullata. Il file audio locale non viene cancellato.
-en Delete “{0}” from the library? This cannot be undone. The audio file on this PC is not deleted.
+Delete “{0}” from the library? This cannot be undone. The audio file on this PC is not deleted.
+it Eliminare «{0}» dalla libreria? L’operazione non può essere annullata. Il file audio locale non viene cancellato.
 zh-Hans 要从资料库删除“{0}”吗？此操作无法撤销。这台电脑上的音频文件不会被删除。
 zh-Hant 要從資料庫刪除「{0}」嗎？此操作無法還原。這部電腦上的音訊檔不會刪除。
 ja 「{0}」をライブラリから削除しますか？取り消せません。このPCのオーディオファイルは削除されません。
@@ -931,8 +943,8 @@ ru Удалить «{0}» из медиатеки? Отменить это не�
 pt Apagar “{0}” da biblioteca? Não é possível desfazer. O arquivo de áudio deste PC não é apagado.
 ko 보관함에서 ‘{0}’을(를) 삭제하겠습니까? 되돌릴 수 없습니다. 이 PC의 오디오 파일은 삭제되지 않습니다.
 
-Radio in diretta
-en Live Radio
+Live Radio
+it Radio in diretta
 zh-Hans 直播电台
 zh-Hant 直播廣播
 ja ラジオ生放送
@@ -944,7 +956,7 @@ pt Rádio ao vivo
 ko 라이브 라디오
 
 Radio
-en Radio
+it Radio
 zh-Hans 广播
 zh-Hant 廣播
 ja ラジオ
@@ -955,11 +967,11 @@ ru Радио
 pt Rádio
 ko 라디오
 
-Stazione non salvata: {0}
-en Station not saved: {0}
+Station not saved: {0}
+it Stazione non salvata: {0}
 
-Stazione «{0}» creata
-en Station “{0}” created
+Station “{0}” created
+it Stazione «{0}» creata
 zh-Hans 已创建电台“{0}”
 zh-Hant 已建立電台「{0}」
 ja ステーション「{0}」を作成しました
@@ -970,8 +982,8 @@ ru Станция «{0}» создана
 pt Estação “{0}” criada
 ko 스테이션 ‘{0}’ 생성됨
 
-Creazione della stazione…
-en Creating the station…
+Creating the station…
+it Creazione della stazione…
 zh-Hans 正在创建电台…
 zh-Hant 正在建立電台…
 ja ステーションを作成中…
@@ -982,26 +994,26 @@ ru Создание станции…
 pt Criando a estação…
 ko 스테이션 생성 중…
 
-Stazione non creata: {0}
-en Station not created: {0}
+Station not created: {0}
+it Stazione non creata: {0}
 
-Stazione creata, ma non salvata localmente: {0}
-en Station created, but not saved on this PC: {0}
+Station created, but not saved on this PC: {0}
+it Stazione creata, ma non salvata localmente: {0}
 
-Stazione «{0}» creata sul server
-en Station “{0}” created on the server
+Station “{0}” created on the server
+it Stazione «{0}» creata sul server
 
-Stazione non trovata.
-en Station not found.
+Station not found.
+it Stazione non trovata.
 
-Seed Apple non valido.
-en This song cannot start a station.
+This song cannot start a station.
+it Seed Apple non valido.
 
-ID DAAP della stazione mancante.
-en The station has no identifier.
+The station has no identifier.
+it ID DAAP della stazione mancante.
 
-Eliminazione di «{0}»…
-en Deleting “{0}”…
+Deleting “{0}”…
+it Eliminazione di «{0}»…
 zh-Hans 正在删除“{0}”…
 zh-Hant 正在刪除「{0}」…
 ja 「{0}」を削除中…
@@ -1012,11 +1024,11 @@ ru Удаление «{0}»…
 pt Apagando “{0}”…
 ko ‘{0}’ 삭제 중…
 
-Stazione non eliminata: {0}
-en Station not deleted: {0}
+Station not deleted: {0}
+it Stazione non eliminata: {0}
 
-Stazione eliminata
-en Station deleted
+Station deleted
+it Stazione eliminata
 zh-Hans 电台已删除
 zh-Hant 電台已刪除
 ja ステーションを削除しました
@@ -1027,20 +1039,17 @@ ru Станция удалена
 pt Estação apagada
 ko 스테이션 삭제됨
 
-Stazione eliminata sul server, ma non salvata localmente: {0}
-en Station deleted on the server, but not on this PC: {0}
+Station deleted on the server, but not on this PC: {0}
+it Stazione eliminata sul server, ma non salvata localmente: {0}
 
-Stazione DAAP eliminata sul server
-en Station deleted on the server
+Station deleted on the server
+it Stazione DAAP eliminata sul server
 
-Stazione DAAP non eliminata: {0}
-en Station not deleted: {0}
+The station has no cloud identifier.
+it ID cloud DAAP della stazione mancante.
 
-ID cloud DAAP della stazione mancante.
-en The station has no cloud identifier.
-
-Nessun brano simile trovato.
-en No similar songs found.
+No similar songs found.
+it Nessun brano simile trovato.
 zh-Hans 未找到相似歌曲。
 zh-Hant 找不到類似歌曲。
 ja 似た曲が見つかりません。
@@ -1051,8 +1060,8 @@ ru Похожих песен не найдено.
 pt Nenhuma música parecida encontrada.
 ko 비슷한 노래가 없습니다.
 
-Nessun brano simile trovato
-en No Similar Songs Found
+No Similar Songs Found
+it Nessun brano simile trovato
 zh-Hans 未找到相似歌曲
 zh-Hant 找不到類似歌曲
 ja 似た曲が見つかりません
@@ -1063,11 +1072,11 @@ ru Похожих песен не найдено
 pt Nenhuma música parecida encontrada
 ko 비슷한 노래 없음
 
-Definizione della stazione locale non trovata.
-en The station saved on this PC was not found.
+The station saved on this PC was not found.
+it Definizione della stazione locale non trovata.
 
-Carico altri brani…
-en Loading more songs…
+Loading more songs…
+it Carico altri brani…
 zh-Hans 正在载入更多歌曲…
 zh-Hant 正在載入更多歌曲…
 ja さらに曲を読み込み中…
@@ -1078,17 +1087,17 @@ ru Загрузка песен…
 pt Carregando mais músicas…
 ko 노래 더 로드 중…
 
-ID cloud DAAP non numerico nella stazione
-en The station’s cloud identifier is not a number
+The station’s cloud identifier is not a number
+it ID cloud DAAP non numerico nella stazione
 
-offset DAAP non numerico nella stazione
-en The station’s position is not a number
+The station’s position is not a number
+it offset DAAP non numerico nella stazione
 
-Definizione locale mancante.
-en The station is not saved on this PC.
+The station is not saved on this PC.
+it Definizione locale mancante.
 
-La fonte non ha altri brani.
-en There are no more songs.
+There are no more songs.
+it La fonte non ha altri brani.
 zh-Hans 没有更多歌曲了。
 zh-Hant 沒有更多歌曲了。
 ja これ以上曲はありません。
@@ -1099,8 +1108,8 @@ ru Больше песен нет.
 pt Não há mais músicas.
 ko 더 이상 노래가 없습니다.
 
-La fonte non ha brani da riprodurre.
-en There are no songs to play.
+There are no songs to play.
+it La fonte non ha brani da riprodurre.
 zh-Hans 没有可播放的歌曲。
 zh-Hant 沒有可播放的歌曲。
 ja 再生できる曲がありません。
@@ -1111,20 +1120,20 @@ ru Нет песен для воспроизведения.
 pt Não há músicas para reproduzir.
 ko 재생할 노래가 없습니다.
 
-Stazioni non lette: {0}
-en Stations not read: {0}
+Stations not read: {0}
+it Stazioni non lette: {0}
 
-Impostazioni non salvate: {0}
-en Settings not saved: {0}
+Settings not saved: {0}
+it Impostazioni non salvate: {0}
 
-Stato UI non salvato: {0}
-en Window state not saved: {0}
+Window state not saved: {0}
+it Stato UI non salvato: {0}
 
-nessuna risposta in tempo
-en no answer in time
+no answer in time
+it nessuna risposta in tempo
 
-Playlist rimossa da un altro dispositivo: {0}
-en Playlist removed by another device: {0}
+Playlist removed by another device: {0}
+it Playlist rimossa da un altro dispositivo: {0}
 zh-Hans 歌单已被其他设备移除：{0}
 zh-Hant 播放列表已由其他裝置移除：{0}
 ja 別のデバイスで削除されたプレイリスト：{0}
@@ -1135,8 +1144,8 @@ ru Плейлист удален с другого устройства: {0}
 pt Playlist removida em outro dispositivo: {0}
 ko 다른 기기에서 제거한 플레이리스트: {0}
 
-Rimozione di «{0}» dalla libreria…
-en Removing “{0}” from the library…
+Removing “{0}” from the library…
+it Rimozione di «{0}» dalla libreria…
 zh-Hans 正在从资料库移除“{0}”…
 zh-Hant 正在從資料庫移除「{0}」…
 ja 「{0}」をライブラリから削除中…
@@ -1147,8 +1156,8 @@ ru Удаление «{0}» из медиатеки…
 pt Removendo “{0}” da biblioteca…
 ko 보관함에서 ‘{0}’ 제거 중…
 
-Brano «{0}» rimosso dalla libreria
-en “{0}” removed from the library
+“{0}” removed from the library
+it Brano «{0}» rimosso dalla libreria
 zh-Hans 已从资料库移除“{0}”
 zh-Hant 已從資料庫移除「{0}」
 ja 「{0}」をライブラリから削除しました
@@ -1159,8 +1168,8 @@ ru «{0}» удалена из медиатеки
 pt “{0}” removida da biblioteca
 ko 보관함에서 ‘{0}’ 제거됨
 
-Carico «{0}» nella libreria cloud…
-en Uploading “{0}” to your cloud library…
+Uploading “{0}” to your cloud library…
+it Carico «{0}» nella libreria cloud…
 zh-Hans 正在将“{0}”上传到云端资料库…
 zh-Hant 正在將「{0}」上傳到雲端資料庫…
 ja 「{0}」をクラウドライブラリにアップロード中…
@@ -1171,8 +1180,8 @@ ru Загрузка «{0}» в облачную медиатеку…
 pt Enviando “{0}” para sua biblioteca na nuvem…
 ko 클라우드 보관함에 ‘{0}’ 업로드 중…
 
-«{0}» è nella libreria cloud e in «{1}»
-en “{0}” is in your cloud library and in “{1}”
+“{0}” is in your cloud library and in “{1}”
+it «{0}» è nella libreria cloud e in «{1}»
 zh-Hans “{0}”已在云端资料库和“{1}”中
 zh-Hant 「{0}」已在雲端資料庫和「{1}」中
 ja 「{0}」はクラウドライブラリと「{1}」にあります
@@ -1183,8 +1192,8 @@ ru «{0}» в облачной медиатеке и в «{1}»
 pt “{0}” está na sua biblioteca na nuvem e em “{1}”
 ko ‘{0}’이(가) 클라우드 보관함과 ‘{1}’에 있음
 
-«{0}» è nella libreria cloud: trattato come un brano normale
-en “{0}” is in your cloud library: it works like any other song
+“{0}” is in your cloud library: it works like any other song
+it «{0}» è nella libreria cloud: trattato come un brano normale
 zh-Hans “{0}”已在云端资料库中，可像其他歌曲一样使用
 zh-Hant 「{0}」已在雲端資料庫中，可像其他歌曲一樣使用
 ja 「{0}」はクラウドライブラリに入りました。ほかの曲と同じように使えます
@@ -1195,8 +1204,8 @@ ru «{0}» в облачной медиатеке и работает как о�
 pt “{0}” está na sua biblioteca na nuvem: funciona como qualquer outra música
 ko ‘{0}’이(가) 클라우드 보관함에 있으며 다른 노래처럼 사용할 수 있음
 
-«{0}» inviato: sarà tra i Brani libreria quando Apple avrà finito di elaborarlo
-en “{0}” sent: it will appear in your songs when Apple has finished processing it
+“{0}” sent: it will appear in your songs when Apple has finished processing it
+it «{0}» inviato: sarà tra i Brani libreria quando Apple avrà finito di elaborarlo
 zh-Hans “{0}”已发送：Apple 处理完成后将出现在你的歌曲中
 zh-Hant 「{0}」已傳送：Apple 處理完成後會出現在你的歌曲中
 ja 「{0}」を送信しました。Appleの処理が終わると曲に表示されます
@@ -1207,8 +1216,8 @@ ru «{0}» отправлена: она появится в песнях, ког
 pt “{0}” enviada: vai aparecer nas suas músicas quando a Apple terminar de processá-la
 ko ‘{0}’ 전송됨: Apple이 처리를 마치면 노래에 표시됩니다
 
-L'album di questo brano non è disponibile.
-en The album of this song is not available.
+The album of this song is not available.
+it L'album di questo brano non è disponibile.
 zh-Hans 这首歌曲的专辑不可用。
 zh-Hant 無法取得這首歌曲的專輯。
 ja この曲のアルバムは利用できません。
@@ -1219,8 +1228,8 @@ ru Альбом этой песни недоступен.
 pt O álbum desta música não está disponível.
 ko 이 노래의 앨범을 사용할 수 없습니다.
 
-Brano aggiunto come ultimo alla coda
-en Song added to the end of the queue
+Song added to the end of the queue
+it Brano aggiunto come ultimo alla coda
 zh-Hans 歌曲已添加到队列末尾
 zh-Hant 歌曲已加入佇列尾端
 ja 曲をキューの最後に追加しました
@@ -1231,8 +1240,8 @@ ru Песня добавлена в конец очереди
 pt Música adicionada ao fim da fila
 ko 대기 목록 끝에 노래를 추가함
 
-{0} brani aggiunti come ultimi alla coda
-en {0} songs added to the end of the queue
+{0} songs added to the end of the queue
+it {0} brani aggiunti come ultimi alla coda
 zh-Hans 已将 {0} 首歌曲添加到队列末尾
 zh-Hant 已將 {0} 首歌曲加入佇列尾端
 ja {0}曲をキューの最後に追加しました
@@ -1243,8 +1252,8 @@ ru Добавлено в конец очереди: {0}
 pt {0} músicas adicionadas ao fim da fila
 ko 대기 목록 끝에 {0}곡을 추가함
 
-«{0}» sarà il prossimo nella coda
-en “{0}” will play next
+“{0}” will play next
+it «{0}» sarà il prossimo nella coda
 zh-Hans 接下来播放“{0}”
 zh-Hant 接下來播放「{0}」
 ja 次に「{0}」を再生します
@@ -1255,8 +1264,8 @@ ru Следующей будет «{0}»
 pt “{0}” será a próxima
 ko 다음에 ‘{0}’ 재생
 
-«{0}» aggiunto casualmente alla coda
-en “{0}” added to a random place in the queue
+“{0}” added to a random place in the queue
+it «{0}» aggiunto casualmente alla coda
 zh-Hans “{0}”已随机加入队列
 zh-Hant 「{0}」已隨機加入佇列
 ja 「{0}」をキューのランダムな位置に追加しました
@@ -1267,8 +1276,8 @@ ru «{0}» добавлена в случайное место очереди
 pt “{0}” adicionada em um ponto aleatório da fila
 ko ‘{0}’을(를) 대기 목록의 임의 위치에 추가함
 
-Brano rimosso dalla coda
-en Song removed from the queue
+Song removed from the queue
+it Brano rimosso dalla coda
 zh-Hans 已从队列移除歌曲
 zh-Hant 已從佇列移除歌曲
 ja 曲をキューから削除しました
@@ -1279,8 +1288,8 @@ ru Песня удалена из очереди
 pt Música removida da fila
 ko 대기 목록에서 노래를 제거함
 
-Coda cancellata
-en Queue cleared
+Queue cleared
+it Coda cancellata
 zh-Hans 队列已清空
 zh-Hant 佇列已清除
 ja キューを消去しました
@@ -1291,8 +1300,8 @@ ru Очередь очищена
 pt Fila limpa
 ko 대기 목록을 지움
 
-accesso in corso…
-en signing in…
+signing in…
+it accesso in corso…
 zh-Hans 正在登录…
 zh-Hant 正在登入…
 ja サインイン中…
@@ -1303,8 +1312,8 @@ ru вход…
 pt iniciando a sessão…
 ko 로그인 중…
 
-accesso non riuscito: {0}
-en sign-in failed: {0}
+sign-in failed: {0}
+it accesso non riuscito: {0}
 zh-Hans 登录失败：{0}
 zh-Hant 登入失敗：{0}
 ja サインインできませんでした：{0}
@@ -1315,11 +1324,11 @@ ru не удалось войти: {0}
 pt falha ao iniciar a sessão: {0}
 ko 로그인 실패: {0}
 
-connesso · storefront {0}
-en connected · storefront {0}
+connected · storefront {0}
+it connesso · storefront {0}
 
-Account connesso
-en Account connected
+Account connected
+it Account connesso
 zh-Hans 账户已连接
 zh-Hant 帳號已連接
 ja アカウントに接続しました
@@ -1330,11 +1339,11 @@ ru Аккаунт подключен
 pt Conta conectada
 ko 계정 연결됨
 
-disconnesso: nessuna sessione salvata
-en signed out: no saved session
+signed out: no saved session
+it disconnesso: nessuna sessione salvata
 
-Sessione rimossa
-en Signed out
+Signed out
+it Sessione rimossa
 zh-Hans 已退出登录
 zh-Hant 已登出
 ja サインアウトしました
@@ -1345,8 +1354,8 @@ ru Вы вышли
 pt Sessão finalizada
 ko 로그아웃됨
 
-servono email e password
-en email and password are needed
+email and password are needed
+it servono email e password
 zh-Hans 需要电子邮件和密码
 zh-Hant 需要電子郵件和密碼
 ja メールアドレスとパスワードが必要です
@@ -1357,14 +1366,14 @@ ru нужны e-mail и пароль
 pt informe o e-mail e a senha
 ko 이메일과 암호가 필요합니다
 
-Accesso riuscito, ma {0}
-en Signed in, but {0}
+Signed in, but {0}
+it Accesso riuscito, ma {0}
 
-Apple chiede un passaggio di configurazione del dispositivo ({0})
-en Apple asks for a device setup step ({0})
+Apple asks for a device setup step ({0})
+it Apple chiede un passaggio di configurazione del dispositivo ({0})
 
-inserisci il codice a due fattori
-en enter the two-factor code
+enter the two-factor code
+it inserisci il codice a due fattori
 zh-Hans 输入双重认证验证码
 zh-Hant 輸入雙重認證驗證碼
 ja 2ファクタ認証コードを入力してください
@@ -1375,8 +1384,8 @@ ru введите код двухфакторной аутентификации
 pt digite o código de dois fatores
 ko 이중 인증 코드를 입력하세요
 
-Riproduzione interrotta: troppi brani non riproducibili di seguito. {0}: {1}
-en Playback stopped: too many songs in a row cannot be played. {0}: {1}
+Playback stopped: too many songs in a row cannot be played. {0}: {1}
+it Riproduzione interrotta: troppi brani non riproducibili di seguito. {0}: {1}
 zh-Hans 播放已停止：连续多首歌曲无法播放。{0}：{1}
 zh-Hant 播放已停止：連續多首歌曲無法播放。{0}：{1}
 ja 再生を停止しました：再生できない曲が続いています。{0}：{1}
@@ -1387,20 +1396,20 @@ ru Воспроизведение остановлено: слишком мно�
 pt Reprodução interrompida: muitas músicas seguidas não puderam ser reproduzidas. {0}: {1}
 ko 재생 중단됨: 연속으로 여러 노래를 재생할 수 없습니다. {0}: {1}
 
-Download non più disponibile per {0}
-en Download no longer available for {0}
+Download no longer available for {0}
+it Download non più disponibile per {0}
 
-Ripristino in attesa di connessione Apple Music…
-en Waiting for Apple Music to resume…
+Waiting for Apple Music to resume…
+it Ripristino in attesa di connessione Apple Music…
 
-preparazione dispositivo non riuscita: {0}
-en device preparation failed: {0}
+device preparation failed: {0}
+it preparazione dispositivo non riuscita: {0}
 
-{0}: scrivi solo un numero
-en {0}: numbers only
+{0}: numbers only
+it {0}: scrivi solo un numero
 
-Scegli un file audio
-en Choose an audio file
+Choose an audio file
+it Scegli un file audio
 zh-Hans 选取音频文件
 zh-Hant 選擇音訊檔
 ja オーディオファイルを選択
@@ -1411,8 +1420,8 @@ ru Выберите аудиофайл
 pt Escolha um arquivo de áudio
 ko 오디오 파일 선택
 
-Anno
-en Year
+Year
+it Anno
 zh-Hans 年份
 zh-Hant 年份
 ja 年
@@ -1423,8 +1432,8 @@ ru Год
 pt Ano
 ko 연도
 
-Numero traccia
-en Track number
+Track number
+it Numero traccia
 zh-Hans 音轨编号
 zh-Hant 音軌編號
 ja トラック番号
@@ -1435,8 +1444,8 @@ ru Номер дорожки
 pt Número da faixa
 ko 트랙 번호
 
-Numero disco
-en Disc number
+Disc number
+it Numero disco
 zh-Hans 光盘编号
 zh-Hant 光碟編號
 ja ディスク番号
@@ -1447,8 +1456,8 @@ ru Номер диска
 pt Número do disco
 ko 디스크 번호
 
-Scegli la canzone
-en Choose the song
+Choose the song
+it Scegli la canzone
 zh-Hans 选取歌曲
 zh-Hant 選擇歌曲
 ja 曲を選択
@@ -1459,8 +1468,8 @@ ru Выберите песню
 pt Escolha a música
 ko 노래 선택
 
-Brano salvato nella libreria
-en Song saved in the library
+Song saved in the library
+it Brano salvato nella libreria
 zh-Hans 歌曲已存储到资料库
 zh-Hant 歌曲已儲存到資料庫
 ja 曲をライブラリに保存しました
@@ -1471,8 +1480,8 @@ ru Песня сохранена в медиатеке
 pt Música salva na biblioteca
 ko 노래를 보관함에 저장함
 
-Brano salvato solo su questo PC
-en Song saved only on this PC
+Song saved only on this PC
+it Brano salvato solo su questo PC
 zh-Hans 歌曲仅存储在这台电脑上
 zh-Hant 歌曲僅儲存在這部電腦上
 ja 曲をこのPCだけに保存しました
@@ -1483,8 +1492,8 @@ ru Песня сохранена только на этом ПК
 pt Música salva só neste PC
 ko 노래를 이 PC에만 저장함
 
-brano non trovato
-en song not found
+song not found
+it brano non trovato
 zh-Hans 未找到歌曲
 zh-Hant 找不到歌曲
 ja 曲が見つかりません
@@ -1495,8 +1504,8 @@ ru песня не найдена
 pt música não encontrada
 ko 노래를 찾을 수 없음
 
-Brano rimosso dalla libreria
-en Song removed from the library
+Song removed from the library
+it Brano rimosso dalla libreria
 zh-Hans 已从资料库移除歌曲
 zh-Hant 已從資料庫移除歌曲
 ja 曲をライブラリから削除しました
@@ -1507,8 +1516,8 @@ ru Песня удалена из медиатеки
 pt Música removida da biblioteca
 ko 보관함에서 노래를 제거함
 
-Scegli la copertina
-en Choose the cover
+Choose the cover
+it Scegli la copertina
 zh-Hans 选取封面
 zh-Hant 選擇封面
 ja カバーを選択
@@ -1519,11 +1528,11 @@ ru Выберите обложку
 pt Escolha a capa
 ko 커버 선택
 
-Non riesco a leggere l'immagine: {0}
-en Can’t read the picture: {0}
+Can’t read the picture: {0}
+it Non riesco a leggere l'immagine: {0}
 
-Questa immagine non si può aprire: scegline una JPEG, PNG o WebP
-en This picture cannot be opened: choose a JPEG, PNG or WebP
+This picture cannot be opened: choose a JPEG, PNG or WebP
+it Questa immagine non si può aprire: scegline una JPEG, PNG o WebP
 zh-Hans 无法打开此图片：请选取 JPEG、PNG 或 WebP
 zh-Hant 無法打開此圖片：請選擇 JPEG、PNG 或 WebP
 ja この画像は開けません。JPEG、PNG、WebPを選んでください
@@ -1534,11 +1543,11 @@ ru Не удается открыть изображение: выберите J
 pt Não é possível abrir esta imagem: escolha JPEG, PNG ou WebP
 ko 이 이미지를 열 수 없습니다. JPEG, PNG, WebP를 선택하세요
 
-Non riesco a salvare la copertina: {0}
-en Can’t save the cover: {0}
+Can’t save the cover: {0}
+it Non riesco a salvare la copertina: {0}
 
-Rimosso dalla playlist: {0}
-en Removed from the playlist: {0}
+Removed from the playlist: {0}
+it Rimosso dalla playlist: {0}
 zh-Hans 已从歌单移除：{0}
 zh-Hant 已從播放列表移除：{0}
 ja プレイリストから削除：{0}
@@ -1549,8 +1558,8 @@ ru Удалено из плейлиста: {0}
 pt Removido da playlist: {0}
 ko 플레이리스트에서 제거함: {0}
 
-Ordine della playlist aggiornato: {0}
-en Playlist order updated: {0}
+Playlist order updated: {0}
+it Ordine della playlist aggiornato: {0}
 zh-Hans 歌单顺序已更新：{0}
 zh-Hant 播放列表順序已更新：{0}
 ja プレイリストの順番を更新しました：{0}
@@ -1561,8 +1570,8 @@ ru Порядок плейлиста обновлен: {0}
 pt Ordem da playlist atualizada: {0}
 ko 플레이리스트 순서 업데이트됨: {0}
 
-Ordine della playlist aggiornato
-en Playlist order updated
+Playlist order updated
+it Ordine della playlist aggiornato
 zh-Hans 歌单顺序已更新
 zh-Hant 播放列表順序已更新
 ja プレイリストの順番を更新しました
@@ -1573,11 +1582,11 @@ ru Порядок плейлиста обновлен
 pt Ordem da playlist atualizada
 ko 플레이리스트 순서 업데이트됨
 
-Playlist locale non trovata
-en Playlist not found on this PC
+Playlist not found on this PC
+it Playlist locale non trovata
 
-Playlist eliminata: {0}
-en Playlist deleted: {0}
+Playlist deleted: {0}
+it Playlist eliminata: {0}
 zh-Hans 歌单已删除：{0}
 zh-Hant 播放列表已刪除：{0}
 ja プレイリストを削除しました：{0}
@@ -1588,11 +1597,11 @@ ru Плейлист удален: {0}
 pt Playlist apagada: {0}
 ko 플레이리스트 삭제됨: {0}
 
-Eliminata in locale, ma sul cloud: {0}
-en Deleted on this PC, but not in the cloud: {0}
+Deleted on this PC, but not in the cloud: {0}
+it Eliminata in locale, ma sul cloud: {0}
 
-Playlist pinnata: {0}
-en Playlist pinned: {0}
+Playlist pinned: {0}
+it Playlist pinnata: {0}
 zh-Hans 已置顶歌单：{0}
 zh-Hant 已釘選播放列表：{0}
 ja プレイリストをピン固定しました：{0}
@@ -1603,8 +1612,8 @@ ru Плейлист закреплен: {0}
 pt Playlist fixada: {0}
 ko 플레이리스트 고정됨: {0}
 
-Pin rimosso: {0}
-en Unpinned: {0}
+Unpinned: {0}
+it Pin rimosso: {0}
 zh-Hans 已取消置顶：{0}
 zh-Hant 已取消釘選：{0}
 ja ピン固定を解除しました：{0}
@@ -1615,11 +1624,11 @@ ru Откреплено: {0}
 pt Desafixado: {0}
 ko 고정 해제됨: {0}
 
-Ordine dei pin aggiornato: {0} ({1})
-en Order of the pins updated: {0} ({1})
+Order of the pins updated: {0} ({1})
+it Ordine dei pin aggiornato: {0} ({1})
 
-Non ripetere
-en Don’t Repeat
+Don’t Repeat
+it Non ripetere
 zh-Hans 不重复
 zh-Hant 不重複
 ja リピートしない
@@ -1630,8 +1639,8 @@ ru Не повторять
 pt Não repetir
 ko 반복 안 함
 
-Ripeti tutto
-en Repeat All
+Repeat All
+it Ripeti tutto
 zh-Hans 重复全部
 zh-Hant 全部重複
 ja すべてリピート
@@ -1642,8 +1651,8 @@ ru Повторять все
 pt Repetir tudo
 ko 전체 반복
 
-Ripeti brano
-en Repeat Song
+Repeat Song
+it Ripeti brano
 zh-Hans 单曲重复
 zh-Hant 重複單曲
 ja 1曲リピート
@@ -1654,8 +1663,8 @@ ru Повторять песню
 pt Repetir música
 ko 한 곡 반복
 
-Scegli una cartella di musica
-en Choose a music folder
+Choose a music folder
+it Scegli una cartella di musica
 zh-Hans 选取音乐文件夹
 zh-Hant 選擇音樂檔案夾
 ja 音楽フォルダを選択
@@ -1666,8 +1675,8 @@ ru Выберите папку с музыкой
 pt Escolha uma pasta de música
 ko 음악 폴더 선택
 
-Nessun brano nuovo
-en No new songs
+No new songs
+it Nessun brano nuovo
 zh-Hans 没有新歌曲
 zh-Hant 沒有新歌曲
 ja 新しい曲はありません
@@ -1678,8 +1687,8 @@ ru Новых песен нет
 pt Nenhuma música nova
 ko 새로운 노래 없음
 
-Trovato 1 brano
-en 1 song found
+1 song found
+it Trovato 1 brano
 zh-Hans 找到 1 首歌曲
 zh-Hant 找到 1 首歌曲
 ja 1曲見つかりました
@@ -1690,8 +1699,8 @@ ru Найдена 1 песня
 pt 1 música encontrada
 ko 1곡 찾음
 
-Trovati {0} brani
-en {0} songs found
+{0} songs found
+it Trovati {0} brani
 zh-Hans 找到 {0} 首歌曲
 zh-Hant 找到 {0} 首歌曲
 ja {0}曲見つかりました
@@ -1702,8 +1711,8 @@ ru Найдено песен: {0}
 pt {0} músicas encontradas
 ko {0}곡 찾음
 
-Stazione
-en Station
+Station
+it Stazione
 zh-Hans 电台
 zh-Hant 電台
 ja ステーション
@@ -1714,8 +1723,8 @@ ru Станция
 pt Estação
 ko 스테이션
 
-Stazione di {0}
-en {0} Station
+{0} Station
+it Stazione di {0}
 zh-Hans {0} 电台
 zh-Hant {0} 電台
 ja {0}のステーション
@@ -1726,8 +1735,8 @@ ru Станция «{0}»
 pt Estação de {0}
 ko {0} 스테이션
 
-Stazione DAAP
-en Cloud Station
+Cloud Station
+it Stazione DAAP
 zh-Hans 云端电台
 zh-Hant 雲端電台
 ja クラウドステーション
@@ -1738,8 +1747,8 @@ ru Облачная станция
 pt Estação da nuvem
 ko 클라우드 스테이션
 
-Riproduci
-en Play
+Play
+it Riproduci
 zh-Hans 播放
 zh-Hant 播放
 ja 再生
@@ -1750,8 +1759,8 @@ ru Воспроизвести
 pt Reproduzir
 ko 재생
 
-Precedente
-en Previous
+Previous
+it Precedente
 zh-Hans 上一首
 zh-Hant 上一首
 ja 前へ
@@ -1762,8 +1771,8 @@ ru Предыдущая
 pt Anterior
 ko 이전
 
-Successivo
-en Next
+Next
+it Successivo
 zh-Hans 下一首
 zh-Hant 下一首
 ja 次へ
@@ -1774,8 +1783,8 @@ ru Следующая
 pt Próxima
 ko 다음
 
-Totale tracce
-en Track count
+Track count
+it Totale tracce
 zh-Hans 音轨总数
 zh-Hant 音軌總數
 ja トラック数
@@ -1786,8 +1795,8 @@ ru Всего дорожек
 pt Total de faixas
 ko 총 트랙 수
 
-Totale dischi
-en Disc count
+Disc count
+it Totale dischi
 zh-Hans 光盘总数
 zh-Hant 光碟總數
 ja ディスク数
@@ -1798,20 +1807,20 @@ ru Всего дисков
 pt Total de discos
 ko 총 디스크 수
 
-{0}: scrivi solo un numero oppure lascia vuoto il campo
-en {0}: numbers only, or leave the field empty
+{0}: numbers only, or leave the field empty
+it {0}: scrivi solo un numero oppure lascia vuoto il campo
 
-Inizio: usa il formato m:ss (o i secondi)
-en Start: use the m:ss format (or seconds)
+Start: use the m:ss format (or seconds)
+it Inizio: usa il formato m:ss (o i secondi)
 
-Fine: usa il formato m:ss (o i secondi)
-en End: use the m:ss format (or seconds)
+End: use the m:ss format (or seconds)
+it Fine: usa il formato m:ss (o i secondi)
 
-Fine deve essere successiva all'inizio
-en The end must come after the start
+The end must come after the start
+it Fine deve essere successiva all'inizio
 
-Brano pinnato
-en Song pinned
+Song pinned
+it Brano pinnato
 zh-Hans 歌曲已置顶
 zh-Hant 歌曲已釘選
 ja 曲をピン固定しました
@@ -1822,8 +1831,8 @@ ru Песня закреплена
 pt Música fixada
 ko 노래 고정됨
 
-Pin rimosso
-en Unpinned
+Unpinned
+it Pin rimosso
 zh-Hans 已取消置顶
 zh-Hant 已取消釘選
 ja ピン固定を解除しました
@@ -1834,11 +1843,11 @@ ru Откреплено
 pt Desafixado
 ko 고정 해제됨
 
-Pin del brano non riuscito: {0}
-en Song not pinned: {0}
+Song not pinned: {0}
+it Pin del brano non riuscito: {0}
 
-Te ne suggeriremo meno come «{0}»
-en We’ll suggest fewer songs like “{0}”
+We’ll suggest fewer songs like “{0}”
+it Te ne suggeriremo meno come «{0}»
 zh-Hans 将减少推荐类似“{0}”的歌曲
 zh-Hant 將減少推薦類似「{0}」的歌曲
 ja 「{0}」に似た曲のおすすめを減らします
@@ -1849,11 +1858,11 @@ ru Будем реже предлагать песни вроде «{0}»
 pt Vamos sugerir menos músicas como “{0}”
 ko ‘{0}’ 같은 노래를 덜 추천합니다
 
-Suggerisci meno non riuscito: {0}
-en Suggest Less failed: {0}
+Suggest Less failed: {0}
+it Suggerisci meno non riuscito: {0}
 
-Elettronica
-en Electronic
+Electronic
+it Elettronica
 zh-Hans 电子
 zh-Hant 電子
 ja エレクトロニック
@@ -1864,14 +1873,14 @@ ru Электронная
 pt Eletrônica
 ko 일렉트로닉
 
-{0}: scrivi un numero intero tra 0 e 65535
-en {0}: enter a whole number between 0 and 65535
+{0}: enter a whole number between 0 and 65535
+it {0}: scrivi un numero intero tra 0 e 65535
 
-{0}: usa il formato m:ss (o i secondi)
-en {0}: use the m:ss format (or seconds)
+{0}: use the m:ss format (or seconds)
+it {0}: usa il formato m:ss (o i secondi)
 
-Inizio
-en Start
+Start
+it Inizio
 zh-Hans 开始
 zh-Hant 開始
 ja 開始
@@ -1882,8 +1891,8 @@ ru Начало
 pt Início
 ko 시작
 
-Fine
-en End
+End
+it Fine
 zh-Hans 结束
 zh-Hant 結束
 ja 終了
@@ -1894,26 +1903,26 @@ ru Конец
 pt Fim
 ko 끝
 
-il server Apple non risponde
-en the Apple server does not answer
+the Apple server does not answer
+it il server Apple non risponde
 
-Copertina non leggibile: {0}
-en Can’t read the cover: {0}
+Can’t read the cover: {0}
+it Copertina non leggibile: {0}
 
-Copertina: scegli un'immagine JPEG o PNG
-en Cover: choose a JPEG or PNG picture
+Cover: choose a JPEG or PNG picture
+it Copertina: scegli un'immagine JPEG o PNG
 
-Copertina: l'immagine supera i 10 MB
-en Cover: the picture is larger than 10 MB
+Cover: the picture is larger than 10 MB
+it Copertina: l'immagine supera i 10 MB
 
-Titolo: non può essere vuoto
-en Title: it cannot be empty
+Title: it cannot be empty
+it Titolo: non può essere vuoto
 
-Proprietà salvate solo su questo computer: libreria Apple non raggiungibile
-en Properties saved only on this computer: Apple library not reachable
+Properties saved only on this computer: Apple library not reachable
+it Proprietà salvate solo su questo computer: libreria Apple non raggiungibile
 
-Modifiche salvate su questo computer
-en Changes saved on this computer
+Changes saved on this computer
+it Modifiche salvate su questo computer
 zh-Hans 更改已存储在这台电脑上
 zh-Hant 更改已儲存在這部電腦上
 ja 変更をこのコンピュータに保存しました
@@ -1924,8 +1933,8 @@ ru Изменения сохранены на этом компьютере
 pt Alterações salvas neste computador
 ko 변경 사항을 이 컴퓨터에 저장함
 
-Proprietà salvate
-en Properties saved
+Properties saved
+it Proprietà salvate
 zh-Hans 属性已存储
 zh-Hant 屬性已儲存
 ja プロパティを保存しました
@@ -1936,8 +1945,8 @@ ru Свойства сохранены
 pt Propriedades salvas
 ko 속성 저장됨
 
-Testo salvato su questo computer
-en Lyrics saved on this computer
+Lyrics saved on this computer
+it Testo salvato su questo computer
 zh-Hans 歌词已存储在这台电脑上
 zh-Hant 歌詞已儲存在這部電腦上
 ja 歌詞をこのコンピュータに保存しました
@@ -1948,14 +1957,14 @@ ru Текст сохранен на этом компьютере
 pt Letra salva neste computador
 ko 가사를 이 컴퓨터에 저장함
 
-testo: {0}
-en lyrics: {0}
+lyrics: {0}
+it testo: {0}
 
-copertina: {0}
-en cover: {0}
+cover: {0}
+it copertina: {0}
 
-Proprietà sincronizzate con la tua libreria Apple
-en Properties synced with your Apple library
+Properties synced with your Apple library
+it Proprietà sincronizzate con la tua libreria Apple
 zh-Hans 属性已与 Apple 资料库同步
 zh-Hant 屬性已與 Apple 資料庫同步
 ja プロパティをAppleライブラリと同期しました
@@ -1966,14 +1975,14 @@ ru Свойства синхронизированы с медиатекой App
 pt Propriedades sincronizadas com sua biblioteca Apple
 ko 속성을 Apple 보관함과 동기화함
 
-Proprietà non sincronizzate del tutto: {0}. Le modifiche sono salvate su questo computer: riapri la finestra e premi Salva per riprovare.
-en Properties not fully synced: {0}. The changes are saved on this computer: reopen the window and press Save to try again.
+Properties not fully synced: {0}. The changes are saved on this computer: reopen the window and press Save to try again.
+it Proprietà non sincronizzate del tutto: {0}. Le modifiche sono salvate su questo computer: riapri la finestra e premi Salva per riprovare.
 
-il brano non è nel catalogo Apple Music
-en the song is not in the Apple Music catalogue
+the song is not in the Apple Music catalogue
+it il brano non è nel catalogo Apple Music
 
 Volume
-en Volume
+it Volume
 zh-Hans 音量
 zh-Hant 音量
 ja 音量
@@ -1984,8 +1993,8 @@ ru Громкость
 pt Volume
 ko 음량
 
-Artisti, brani, testi e altro
-en Artists, Songs, Lyrics and More
+Artists, Songs, Lyrics and More
+it Artisti, brani, testi e altro
 zh-Hans 艺人、歌曲、歌词等
 zh-Hant 藝人、歌曲、歌詞等
 ja アーティスト、曲、歌詞など
@@ -1996,8 +2005,8 @@ ru Артисты, песни, тексты и другое
 pt Artistas, músicas, letras e mais
 ko 아티스트, 노래, 가사 등
 
-Italia
-en Italy
+Italy
+it Italia
 zh-Hans 意大利
 zh-Hant 義大利
 ja イタリア
@@ -2008,8 +2017,8 @@ ru Италия
 pt Itália
 ko 이탈리아
 
-Stati Uniti
-en United States
+United States
+it Stati Uniti
 zh-Hans 美国
 zh-Hant 美國
 ja アメリカ合衆国
@@ -2020,8 +2029,8 @@ ru США
 pt Estados Unidos
 ko 미국
 
-Regno Unito
-en United Kingdom
+United Kingdom
+it Regno Unito
 zh-Hans 英国
 zh-Hant 英國
 ja イギリス
@@ -2032,8 +2041,8 @@ ru Великобритания
 pt Reino Unido
 ko 영국
 
-Francia
-en France
+France
+it Francia
 zh-Hans 法国
 zh-Hant 法國
 ja フランス
@@ -2044,8 +2053,8 @@ ru Франция
 pt França
 ko 프랑스
 
-Germania
-en Germany
+Germany
+it Germania
 zh-Hans 德国
 zh-Hant 德國
 ja ドイツ
@@ -2056,8 +2065,8 @@ ru Германия
 pt Alemanha
 ko 독일
 
-Spagna
-en Spain
+Spain
+it Spagna
 zh-Hans 西班牙
 zh-Hant 西班牙
 ja スペイン
@@ -2068,8 +2077,8 @@ ru Испания
 pt Espanha
 ko 스페인
 
-Svizzera
-en Switzerland
+Switzerland
+it Svizzera
 zh-Hans 瑞士
 zh-Hant 瑞士
 ja スイス
@@ -2081,7 +2090,7 @@ pt Suíça
 ko 스위스
 
 Austria
-en Austria
+it Austria
 zh-Hans 奥地利
 zh-Hant 奧地利
 ja オーストリア
@@ -2092,8 +2101,8 @@ ru Австрия
 pt Áustria
 ko 오스트리아
 
-Belgio
-en Belgium
+Belgium
+it Belgio
 zh-Hans 比利时
 zh-Hant 比利時
 ja ベルギー
@@ -2104,8 +2113,8 @@ ru Бельгия
 pt Bélgica
 ko 벨기에
 
-Paesi Bassi
-en Netherlands
+Netherlands
+it Paesi Bassi
 zh-Hans 荷兰
 zh-Hant 荷蘭
 ja オランダ
@@ -2116,8 +2125,8 @@ ru Нидерланды
 pt Países Baixos
 ko 네덜란드
 
-Portogallo
-en Portugal
+Portugal
+it Portogallo
 zh-Hans 葡萄牙
 zh-Hant 葡萄牙
 ja ポルトガル
@@ -2128,8 +2137,8 @@ ru Португалия
 pt Portugal
 ko 포르투갈
 
-Polonia
-en Poland
+Poland
+it Polonia
 zh-Hans 波兰
 zh-Hant 波蘭
 ja ポーランド
@@ -2141,7 +2150,7 @@ pt Polônia
 ko 폴란드
 
 Romania
-en Romania
+it Romania
 zh-Hans 罗马尼亚
 zh-Hant 羅馬尼亞
 ja ルーマニア
@@ -2152,8 +2161,8 @@ ru Румыния
 pt Romênia
 ko 루마니아
 
-Ucraina
-en Ukraine
+Ukraine
+it Ucraina
 zh-Hans 乌克兰
 zh-Hant 烏克蘭
 ja ウクライナ
@@ -2165,7 +2174,7 @@ pt Ucrânia
 ko 우크라이나
 
 Canada
-en Canada
+it Canada
 zh-Hans 加拿大
 zh-Hant 加拿大
 ja カナダ
@@ -2176,8 +2185,8 @@ ru Канада
 pt Canadá
 ko 캐나다
 
-Brasile
-en Brazil
+Brazil
+it Brasile
 zh-Hans 巴西
 zh-Hant 巴西
 ja ブラジル
@@ -2188,8 +2197,8 @@ ru Бразилия
 pt Brasil
 ko 브라질
 
-Giappone
-en Japan
+Japan
+it Giappone
 zh-Hans 日本
 zh-Hant 日本
 ja 日本
@@ -2200,8 +2209,8 @@ ru Япония
 pt Japão
 ko 일본
 
-Aggiornata adesso
-en Updated just now
+Updated just now
+it Aggiornata adesso
 zh-Hans 刚刚更新
 zh-Hant 剛剛更新
 ja たった今更新
@@ -2212,8 +2221,8 @@ ru Обновлено только что
 pt Atualizada agora
 ko 방금 업데이트됨
 
-Aggiornata un minuto fa
-en Updated a minute ago
+Updated a minute ago
+it Aggiornata un minuto fa
 zh-Hans 1 分钟前更新
 zh-Hant 1 分鐘前更新
 ja 1分前に更新
@@ -2224,8 +2233,8 @@ ru Обновлено минуту назад
 pt Atualizada há um minuto
 ko 1분 전 업데이트됨
 
-Aggiornata {0} minuti fa
-en Updated {0} minutes ago
+Updated {0} minutes ago
+it Aggiornata {0} minuti fa
 zh-Hans {0} 分钟前更新
 zh-Hant {0} 分鐘前更新
 ja {0}分前に更新
@@ -2236,8 +2245,8 @@ ru Обновлено {0} мин назад
 pt Atualizada há {0} minutos
 ko {0}분 전 업데이트됨
 
-Aggiornata un'ora fa
-en Updated an hour ago
+Updated an hour ago
+it Aggiornata un'ora fa
 zh-Hans 1 小时前更新
 zh-Hant 1 小時前更新
 ja 1時間前に更新
@@ -2248,8 +2257,8 @@ ru Обновлено час назад
 pt Atualizada há uma hora
 ko 1시간 전 업데이트됨
 
-Aggiornata {0} ore fa
-en Updated {0} hours ago
+Updated {0} hours ago
+it Aggiornata {0} ore fa
 zh-Hans {0} 小时前更新
 zh-Hant {0} 小時前更新
 ja {0}時間前に更新
@@ -2260,8 +2269,8 @@ ru Обновлено {0} ч назад
 pt Atualizada há {0} horas
 ko {0}시간 전 업데이트됨
 
-Accedi per cercare e ascoltare il catalogo Apple Music.
-en Sign in to search and listen to the Apple Music catalogue.
+Sign in to search and listen to the Apple Music catalogue.
+it Accedi per cercare e ascoltare il catalogo Apple Music.
 zh-Hans 登录以搜索并收听 Apple Music 目录。
 zh-Hant 登入以搜尋並聆聽 Apple Music 目錄。
 ja サインインすると、Apple Musicを検索して聴くことができます。
@@ -2272,8 +2281,8 @@ ru Войдите, чтобы искать и слушать музыку в к�
 pt Inicie a sessão para buscar e ouvir o catálogo do Apple Music.
 ko Apple Music 카탈로그를 검색하고 들으려면 로그인하세요.
 
-Preferiti
-en Favourites
+Favourites
+it Preferiti
 zh-Hans 喜爱项
 zh-Hant 喜好項目
 ja お気に入り
@@ -2284,8 +2293,8 @@ ru Избранное
 pt Favoritos
 ko 즐겨찾기
 
-Ascolti qui
-en Plays Here
+Plays Here
+it Ascolti qui
 zh-Hans 此处播放
 zh-Hant 此處播放
 ja ここでの再生
@@ -2296,8 +2305,8 @@ ru Прослушано здесь
 pt Reproduções aqui
 ko 여기서 재생
 
-Aggiornamento in corso…
-en Updating…
+Updating…
+it Aggiornamento in corso…
 zh-Hans 正在更新…
 zh-Hant 正在更新…
 ja 更新中…
@@ -2308,8 +2317,8 @@ ru Обновление…
 pt Atualizando…
 ko 업데이트 중…
 
-In attesa del primo aggiornamento.
-en Waiting for the first update.
+Waiting for the first update.
+it In attesa del primo aggiornamento.
 zh-Hans 等待首次更新。
 zh-Hant 等待首次更新。
 ja 最初の更新を待っています。
@@ -2320,8 +2329,8 @@ ru Ожидание первого обновления.
 pt Aguardando a primeira atualização.
 ko 첫 업데이트를 기다리는 중입니다.
 
-Libreria di Apple Music
-en Apple Music Library
+Apple Music Library
+it Libreria di Apple Music
 zh-Hans Apple Music 资料库
 zh-Hant Apple Music 資料庫
 ja Apple Musicライブラリ
@@ -2332,8 +2341,8 @@ ru Медиатека Apple Music
 pt Biblioteca do Apple Music
 ko Apple Music 보관함
 
-Aggiorna
-en Update
+Update
+it Aggiorna
 zh-Hans 更新
 zh-Hant 更新
 ja 更新
@@ -2344,8 +2353,8 @@ ru Обновить
 pt Atualizar
 ko 업데이트
 
-Piano, rinnovo e pagamenti, sul sito di Apple.
-en Plan, renewal and payments, on Apple’s website.
+Plan, renewal and payments, on Apple’s website.
+it Piano, rinnovo e pagamenti, sul sito di Apple.
 zh-Hans 方案、续订和付款，请前往 Apple 网站。
 zh-Hant 方案、續訂和付款，請前往 Apple 網站。
 ja プラン、更新、支払い（Appleのサイト）。
@@ -2356,8 +2365,8 @@ ru Тариф, продление и платежи на сайте Apple.
 pt Plano, renovação e pagamentos, no site da Apple.
 ko 요금제, 갱신 및 결제(Apple 웹사이트).
 
-Abbonamento
-en Subscription
+Subscription
+it Abbonamento
 zh-Hans 订阅
 zh-Hant 訂閱項目
 ja サブスクリプション
@@ -2368,8 +2377,8 @@ ru Подписка
 pt Assinatura
 ko 구독
 
-Gestisci
-en Manage
+Manage
+it Gestisci
 zh-Hans 管理
 zh-Hant 管理
 ja 管理
@@ -2380,8 +2389,8 @@ ru Управлять
 pt Gerenciar
 ko 관리
 
-Dati personali, password e dispositivi.
-en Personal details, password and devices.
+Personal details, password and devices.
+it Dati personali, password e dispositivi.
 zh-Hans 个人信息、密码和设备。
 zh-Hant 個人資訊、密碼和裝置。
 ja 個人情報、パスワード、デバイス。
@@ -2392,8 +2401,8 @@ ru Личные данные, пароль и устройства.
 pt Dados pessoais, senha e dispositivos.
 ko 개인 정보, 암호 및 기기.
 
-Account Apple
-en Apple Account
+Apple Account
+it Account Apple
 zh-Hans Apple 账户
 zh-Hant Apple 帳號
 ja Apple Account
@@ -2404,8 +2413,8 @@ ru Аккаунт Apple
 pt Conta Apple
 ko Apple 계정
 
-Apri
-en Open
+Open
+it Apri
 zh-Hans 打开
 zh-Hant 打開
 ja 開く
@@ -2416,8 +2425,8 @@ ru Открыть
 pt Abrir
 ko 열기
 
-La musica di questo PC resta qui.
-en The music on this PC stays here.
+The music on this PC stays here.
+it La musica di questo PC resta qui.
 zh-Hans 这台电脑上的音乐会保留。
 zh-Hant 這部電腦上的音樂會保留。
 ja このPCの音楽は残ります。
@@ -2428,8 +2437,8 @@ ru Музыка на этом ПК останется.
 pt A música deste PC continua aqui.
 ko 이 PC의 음악은 그대로 유지됩니다.
 
-Esci da questo PC
-en Sign Out on This PC
+Sign Out on This PC
+it Esci da questo PC
 zh-Hans 在这台电脑上退出登录
 zh-Hant 在這部電腦上登出
 ja このPCからサインアウト
@@ -2440,8 +2449,8 @@ ru Выйти на этом ПК
 pt Finalizar sessão neste PC
 ko 이 PC에서 로그아웃
 
-Il tuo account
-en Your Account
+Your Account
+it Il tuo account
 zh-Hans 你的账户
 zh-Hant 你的帳號
 ja あなたのアカウント
@@ -2452,8 +2461,8 @@ ru Ваш аккаунт
 pt Sua conta
 ko 내 계정
 
-Abbonamento attivo
-en Active subscription
+Active subscription
+it Abbonamento attivo
 zh-Hans 订阅有效
 zh-Hant 訂閱有效
 ja サブスクリプション有効
@@ -2464,8 +2473,8 @@ ru Подписка активна
 pt Assinatura ativa
 ko 구독 중
 
-Nessun abbonamento
-en No subscription
+No subscription
+it Nessun abbonamento
 zh-Hans 无订阅
 zh-Hant 無訂閱
 ja サブスクリプションなし
@@ -2476,8 +2485,8 @@ ru Нет подписки
 pt Sem assinatura
 ko 구독 없음
 
-I più ascoltati su questo PC
-en Most Played on This PC
+Most Played on This PC
+it I più ascoltati su questo PC
 zh-Hans 这台电脑上播放最多
 zh-Hant 這部電腦上最常播放
 ja このPCでよく聴いた曲
@@ -2488,8 +2497,8 @@ ru Чаще всего на этом ПК
 pt Mais tocadas neste PC
 ko 이 PC에서 많이 재생한 노래
 
-1 ascolto
-en 1 play
+1 play
+it 1 ascolto
 zh-Hans 播放 1 次
 zh-Hant 播放 1 次
 ja 1回再生
@@ -2500,8 +2509,8 @@ ru 1 прослушивание
 pt 1 reprodução
 ko 1회 재생
 
-{0} ascolti
-en {0} plays
+{0} plays
+it {0} ascolti
 zh-Hans 播放 {0} 次
 zh-Hant 播放 {0} 次
 ja {0}回再生
@@ -2512,8 +2521,8 @@ ru Прослушиваний: {0}
 pt {0} reproduções
 ko {0}회 재생
 
-Caricamento brani…
-en Loading songs…
+Loading songs…
+it Caricamento brani…
 zh-Hans 正在载入歌曲…
 zh-Hant 正在載入歌曲…
 ja 曲を読み込み中…
@@ -2524,8 +2533,8 @@ ru Загрузка песен…
 pt Carregando músicas…
 ko 노래 로드 중…
 
-Compariranno appena pronti.
-en They will appear as soon as they are ready.
+They will appear as soon as they are ready.
+it Compariranno appena pronti.
 zh-Hans 准备好后即会显示。
 zh-Hant 準備好後即會顯示。
 ja 準備ができ次第表示されます。
@@ -2536,8 +2545,8 @@ ru Они появятся, как только будут готовы.
 pt Elas aparecerão assim que estiverem prontas.
 ko 준비되는 대로 표시됩니다.
 
-Nessun brano
-en No Songs
+No Songs
+it Nessun brano
 zh-Hans 没有歌曲
 zh-Hant 沒有歌曲
 ja 曲なし
@@ -2548,8 +2557,8 @@ ru Нет песен
 pt Nenhuma música
 ko 노래 없음
 
-Questo album non ha brani da mostrare.
-en This album has no songs to show.
+This album has no songs to show.
+it Questo album non ha brani da mostrare.
 zh-Hans 此专辑没有可显示的歌曲。
 zh-Hant 此專輯沒有可顯示的歌曲。
 ja このアルバムには表示できる曲がありません。
@@ -2560,8 +2569,8 @@ ru В этом альбоме нет песен.
 pt Este álbum não tem músicas para mostrar.
 ko 이 앨범에는 표시할 노래가 없습니다.
 
-Indietro
-en Back
+Back
+it Indietro
 zh-Hans 返回
 zh-Hant 返回
 ja 戻る
@@ -2572,8 +2581,8 @@ ru Назад
 pt Voltar
 ko 뒤로
 
-Casuale
-en Shuffle
+Shuffle
+it Casuale
 zh-Hans 随机播放
 zh-Hant 隨機播放
 ja シャッフル
@@ -2584,8 +2593,8 @@ ru Перемешать
 pt Aleatório
 ko 임의 재생
 
-Aggiungi alla libreria
-en Add to Library
+Add to Library
+it Aggiungi alla libreria
 zh-Hans 添加到资料库
 zh-Hant 加入資料庫
 ja ライブラリに追加
@@ -2596,8 +2605,8 @@ ru Добавить в медиатеку
 pt Adicionar à biblioteca
 ko 보관함에 추가
 
-Download in corso…
-en Downloading…
+Downloading…
+it Download in corso…
 zh-Hans 正在下载…
 zh-Hant 正在下載…
 ja ダウンロード中…
@@ -2608,8 +2617,8 @@ ru Загрузка…
 pt Baixando…
 ko 다운로드 중…
 
-Scarica
-en Download
+Download
+it Scarica
 zh-Hans 下载
 zh-Hant 下載
 ja ダウンロード
@@ -2620,8 +2629,8 @@ ru Загрузить
 pt Baixar
 ko 다운로드
 
-Altre opzioni
-en More Options
+More Options
+it Altre opzioni
 zh-Hans 更多选项
 zh-Hant 更多選項
 ja その他のオプション
@@ -2632,8 +2641,8 @@ ru Другие параметры
 pt Mais opções
 ko 추가 옵션
 
-Disco {0}
-en Disc {0}
+Disc {0}
+it Disco {0}
 zh-Hans 光盘 {0}
 zh-Hant 光碟 {0}
 ja ディスク {0}
@@ -2644,8 +2653,8 @@ ru Диск {0}
 pt Disco {0}
 ko 디스크 {0}
 
-Opzioni di {0}
-en Options for {0}
+Options for {0}
+it Opzioni di {0}
 zh-Hans {0} 的选项
 zh-Hant {0} 的選項
 ja {0}のオプション
@@ -2656,8 +2665,8 @@ ru Параметры: {0}
 pt Opções de {0}
 ko {0} 옵션
 
-Mostra tutta la descrizione
-en Show the whole description
+Show the whole description
+it Mostra tutta la descrizione
 zh-Hans 显示完整描述
 zh-Hant 顯示完整說明
 ja 説明をすべて表示
@@ -2668,8 +2677,8 @@ ru Показать описание полностью
 pt Mostrar a descrição completa
 ko 전체 설명 보기
 
-ALTRO
-en MORE
+MORE
+it ALTRO
 zh-Hans 更多
 zh-Hant 更多
 ja さらに見る
@@ -2680,8 +2689,8 @@ ru ЕЩЕ
 pt MAIS
 ko 더 보기
 
-Condividi
-en Share
+Share
+it Condividi
 zh-Hans 共享
 zh-Hant 分享
 ja 共有
@@ -2692,8 +2701,8 @@ ru Поделиться
 pt Compartilhar
 ko 공유
 
-Informazioni
-en Info
+Info
+it Informazioni
 zh-Hans 简介
 zh-Hant 簡介
 ja 情報
@@ -2704,8 +2713,8 @@ ru Информация
 pt Informações
 ko 정보
 
-Riproduci in ordine casuale
-en Play Shuffled
+Play Shuffled
+it Riproduci in ordine casuale
 zh-Hans 随机播放
 zh-Hant 隨機播放
 ja シャッフル再生
@@ -2716,8 +2725,8 @@ ru Воспроизвести вперемешку
 pt Reproduzir em ordem aleatória
 ko 임의 재생
 
-Riproduci dopo
-en Play Next
+Play Next
+it Riproduci dopo
 zh-Hans 接下来播放
 zh-Hant 接著播放
 ja 次に再生
@@ -2728,8 +2737,8 @@ ru Воспроизвести следующей
 pt Reproduzir a seguir
 ko 다음에 재생
 
-Aggiungi alla coda
-en Add to Queue
+Add to Queue
+it Aggiungi alla coda
 zh-Hans 添加到队列
 zh-Hant 加入佇列
 ja キューに追加
@@ -2740,8 +2749,8 @@ ru Добавить в очередь
 pt Adicionar à fila
 ko 대기 목록에 추가
 
-Apri sul sito Apple Music
-en Open on the Apple Music Website
+Open on the Apple Music Website
+it Apri sul sito Apple Music
 zh-Hans 在 Apple Music 网站打开
 zh-Hant 在 Apple Music 網站打開
 ja Apple Musicのサイトで開く
@@ -2752,8 +2761,8 @@ ru Открыть на сайте Apple Music
 pt Abrir no site do Apple Music
 ko Apple Music 웹사이트에서 열기
 
-Top brani
-en Top Songs
+Top Songs
+it Top brani
 zh-Hans 热门歌曲
 zh-Hant 熱門歌曲
 ja トップソング
@@ -2764,8 +2773,8 @@ ru Топ-песни
 pt Top músicas
 ko 인기곡
 
-Togli dai preferiti
-en Remove from Favourites
+Remove from Favourites
+it Togli dai preferiti
 zh-Hans 从喜爱项移除
 zh-Hant 從喜好項目移除
 ja お気に入りから削除
@@ -2776,8 +2785,8 @@ ru Удалить из избранного
 pt Remover dos favoritos
 ko 즐겨찾기에서 제거
 
-Aggiungi ai preferiti
-en Add to Favourites
+Add to Favourites
+it Aggiungi ai preferiti
 zh-Hans 添加到喜爱项
 zh-Hant 加入喜好項目
 ja お気に入りに追加
@@ -2788,8 +2797,8 @@ ru Добавить в избранное
 pt Adicionar aos favoritos
 ko 즐겨찾기에 추가
 
-Link copiato negli appunti
-en Link copied
+Link copied
+it Link copiato negli appunti
 zh-Hans 链接已拷贝
 zh-Hant 已拷貝連結
 ja リンクをコピーしました
@@ -2800,8 +2809,8 @@ ru Ссылка скопирована
 pt Link copiado
 ko 링크 복사됨
 
-Informazioni su {0}
-en About {0}
+About {0}
+it Informazioni su {0}
 zh-Hans 关于 {0}
 zh-Hant 關於 {0}
 ja {0}について
@@ -2812,8 +2821,8 @@ ru О {0}
 pt Sobre {0}
 ko {0} 정보
 
-Origine
-en From
+From
+it Origine
 zh-Hans 来自
 zh-Hant 來自
 ja 出身地
@@ -2824,8 +2833,8 @@ ru Откуда
 pt Origem
 ko 출신
 
-Data di nascita
-en Born
+Born
+it Data di nascita
 zh-Hans 出生日期
 zh-Hant 出生日期
 ja 生年月日
@@ -2836,8 +2845,8 @@ ru Дата рождения
 pt Data de nascimento
 ko 생년월일
 
-Genere
-en Genre
+Genre
+it Genere
 zh-Hans 类型
 zh-Hant 類型
 ja ジャンル
@@ -2848,8 +2857,8 @@ ru Жанр
 pt Gênero
 ko 장르
 
-Chiudi il player grande
-en Close the Large Player
+Close the Large Player
+it Chiudi il player grande
 zh-Hans 关闭大播放器
 zh-Hant 關閉大型播放器
 ja 大きいプレーヤーを閉じる
@@ -2860,8 +2869,8 @@ ru Закрыть большой плеер
 pt Fechar o player grande
 ko 큰 플레이어 닫기
 
-Apri il player grande
-en Open the Large Player
+Open the Large Player
+it Apri il player grande
 zh-Hans 打开大播放器
 zh-Hant 打開大型播放器
 ja 大きいプレーヤーを開く
@@ -2872,8 +2881,8 @@ ru Открыть большой плеер
 pt Abrir o player grande
 ko 큰 플레이어 열기
 
-Passa al player immersivo
-en Switch to the Immersive Player
+Switch to the Immersive Player
+it Passa al player immersivo
 zh-Hans 切换到沉浸式播放器
 zh-Hant 切換到沉浸式播放器
 ja 没入型プレーヤーに切り替え
@@ -2884,8 +2893,8 @@ ru Перейти к иммерсивному плееру
 pt Mudar para o player imersivo
 ko 몰입형 플레이어로 전환
 
-Nessun brano importato
-en No Imported Songs
+No Imported Songs
+it Nessun brano importato
 zh-Hans 没有导入的歌曲
 zh-Hant 沒有輸入的歌曲
 ja 読み込んだ曲はありません
@@ -2896,8 +2905,8 @@ ru Нет импортированных песен
 pt Nenhuma música importada
 ko 가져온 노래 없음
 
-Nessun preferito
-en No Favourites
+No Favourites
+it Nessun preferito
 zh-Hans 没有喜爱项
 zh-Hant 沒有喜好項目
 ja お気に入りはありません
@@ -2908,8 +2917,8 @@ ru Нет избранного
 pt Nenhum favorito
 ko 즐겨찾기 없음
 
-Cronologia
-en History
+History
+it Cronologia
 zh-Hans 历史记录
 zh-Hant 記錄
 ja 履歴
@@ -2920,8 +2929,8 @@ ru История
 pt Histórico
 ko 기록
 
-Non hai ancora ascoltato nulla
-en You Haven’t Listened to Anything Yet
+You Haven’t Listened to Anything Yet
+it Non hai ancora ascoltato nulla
 zh-Hans 你还没有听过任何内容
 zh-Hant 你還沒聽過任何內容
 ja まだ何も聴いていません
@@ -2932,8 +2941,8 @@ ru Вы пока ничего не слушали
 pt Você ainda não ouviu nada
 ko 아직 들은 노래가 없음
 
-Aggiungi brano
-en Add Song
+Add Song
+it Aggiungi brano
 zh-Hans 添加歌曲
 zh-Hant 加入歌曲
 ja 曲を追加
@@ -2944,8 +2953,8 @@ ru Добавить песню
 pt Adicionar música
 ko 노래 추가
 
-Nessun brano nella libreria
-en No Songs in the Library
+No Songs in the Library
+it Nessun brano nella libreria
 zh-Hans 资料库中没有歌曲
 zh-Hant 資料庫中沒有歌曲
 ja ライブラリに曲がありません
@@ -2956,8 +2965,8 @@ ru В медиатеке нет песен
 pt Nenhuma música na biblioteca
 ko 보관함에 노래 없음
 
-Le canzoni aggiunte dai file di questo computer.
-en Songs added from the files on this computer.
+Songs added from the files on this computer.
+it Le canzoni aggiunte dai file di questo computer.
 zh-Hans 从这台电脑的文件添加的歌曲。
 zh-Hant 從這部電腦的檔案加入的歌曲。
 ja このコンピュータのファイルから追加した曲です。
@@ -2968,8 +2977,8 @@ ru Песни, добавленные из файлов на этом компь
 pt Músicas adicionadas dos arquivos deste computador.
 ko 이 컴퓨터의 파일에서 추가한 노래입니다.
 
-Brani locali
-en Local Songs
+Local Songs
+it Brani locali
 zh-Hans 本地歌曲
 zh-Hant 本機歌曲
 ja ローカルの曲
@@ -2980,8 +2989,8 @@ ru Локальные песни
 pt Músicas locais
 ko 로컬 노래
 
-Tutti
-en All
+All
+it Tutti
 zh-Hans 全部
 zh-Hant 全部
 ja すべて
@@ -2992,8 +3001,8 @@ ru Все
 pt Todas
 ko 전체
 
-Solo questo PC
-en Only This PC
+Only This PC
+it Solo questo PC
 zh-Hans 仅这台电脑
 zh-Hant 僅這部電腦
 ja このPCのみ
@@ -3004,8 +3013,8 @@ ru Только этот ПК
 pt Só este PC
 ko 이 PC만
 
-Tutti i dispositivi
-en All Devices
+All Devices
+it Tutti i dispositivi
 zh-Hans 所有设备
 zh-Hant 所有裝置
 ja すべてのデバイス
@@ -3016,8 +3025,8 @@ ru Все устройства
 pt Todos os dispositivos
 ko 모든 기기
 
-Nessun brano locale
-en No Local Songs
+No Local Songs
+it Nessun brano locale
 zh-Hans 没有本地歌曲
 zh-Hant 沒有本機歌曲
 ja ローカルの曲はありません
@@ -3028,8 +3037,8 @@ ru Нет локальных песен
 pt Nenhuma música local
 ko 로컬 노래 없음
 
-Nessun brano solo su questo PC
-en No Songs Only on This PC
+No Songs Only on This PC
+it Nessun brano solo su questo PC
 zh-Hans 没有仅在这台电脑上的歌曲
 zh-Hant 沒有僅在這部電腦上的歌曲
 ja このPCだけにある曲はありません
@@ -3040,8 +3049,8 @@ ru Нет песен только на этом ПК
 pt Nenhuma música só neste PC
 ko 이 PC에만 있는 노래 없음
 
-I tuoi brani locali sono su tutti i dispositivi.
-en Your local songs are on all your devices.
+Your local songs are on all your devices.
+it I tuoi brani locali sono su tutti i dispositivi.
 zh-Hans 你的本地歌曲已在所有设备上。
 zh-Hant 你的本機歌曲已在所有裝置上。
 ja ローカルの曲はすべてのデバイスにあります。
@@ -3052,8 +3061,8 @@ ru Ваши локальные песни есть на всех устройс�
 pt Suas músicas locais estão em todos os dispositivos.
 ko 로컬 노래가 모든 기기에 있습니다.
 
-Nessun brano condiviso
-en No Shared Songs
+No Shared Songs
+it Nessun brano condiviso
 zh-Hans 没有共享的歌曲
 zh-Hant 沒有共享的歌曲
 ja 共有した曲はありません
@@ -3064,8 +3073,8 @@ ru Нет общих песен
 pt Nenhuma música compartilhada
 ko 공유한 노래 없음
 
-Per averne uno ovunque, scegli «Carica su tutti i dispositivi» dal suo menu.
-en To have one everywhere, choose “Upload to All Devices” from its menu.
+To have one everywhere, choose “Upload to All Devices” from its menu.
+it Per averne uno ovunque, scegli «Carica su tutti i dispositivi» dal suo menu.
 zh-Hans 要在所有设备上使用，请从歌曲菜单中选取“上传到所有设备”。
 zh-Hant 要在所有裝置上使用，請從歌曲選單選擇「上傳到所有裝置」。
 ja どこでも聴くには、曲のメニューから「すべてのデバイスにアップロード」を選びます。
@@ -3076,8 +3085,8 @@ ru Чтобы песня была везде, выберите в ее меню 
 pt Para ter uma em todo lugar, escolha “Enviar para todos os dispositivos” no menu dela.
 ko 어디서나 들으려면 노래 메뉴에서 ‘모든 기기에 업로드’를 선택하세요.
 
-Ascolta, aggiungi ai preferiti o importa musica per riempire questa pagina.
-en Listen, add favourites or import music to fill this page.
+Listen, add favourites or import music to fill this page.
+it Ascolta, aggiungi ai preferiti o importa musica per riempire questa pagina.
 zh-Hans 播放、添加喜爱项或导入音乐，即可充实此页面。
 zh-Hant 播放、加入喜好項目或輸入音樂，即可充實此頁面。
 ja 音楽を聴く、お気に入りに追加する、読み込むと、このページに表示されます。
@@ -3088,8 +3097,8 @@ ru Слушайте, добавляйте в избранное или импо�
 pt Ouça, adicione favoritos ou importe músicas para preencher esta página.
 ko 음악을 듣거나 즐겨찾기에 추가하거나 가져와서 이 페이지를 채우세요.
 
-Nessun album
-en No Albums
+No Albums
+it Nessun album
 zh-Hans 没有专辑
 zh-Hant 沒有專輯
 ja アルバムなし
@@ -3100,8 +3109,8 @@ ru Нет альбомов
 pt Nenhum álbum
 ko 앨범 없음
 
-Importa la tua musica dalle impostazioni.
-en Import your music from Settings.
+Import your music from Settings.
+it Importa la tua musica dalle impostazioni.
 zh-Hans 从设置中导入你的音乐。
 zh-Hant 從設定中輸入你的音樂。
 ja 設定から音楽を読み込んでください。
@@ -3112,8 +3121,8 @@ ru Импортируйте музыку в настройках.
 pt Importe suas músicas nos Ajustes.
 ko 설정에서 음악을 가져오세요.
 
-Artisti
-en Artists
+Artists
+it Artisti
 zh-Hans 艺人
 zh-Hant 藝人
 ja アーティスト
@@ -3124,8 +3133,8 @@ ru Артисты
 pt Artistas
 ko 아티스트
 
-Nessun artista
-en No Artists
+No Artists
+it Nessun artista
 zh-Hans 没有艺人
 zh-Hant 沒有藝人
 ja アーティストなし
@@ -3136,8 +3145,8 @@ ru Нет артистов
 pt Nenhum artista
 ko 아티스트 없음
 
-Rimuovi pin dal brano
-en Unpin Song
+Unpin Song
+it Rimuovi pin dal brano
 zh-Hans 取消置顶歌曲
 zh-Hant 取消釘選歌曲
 ja 曲のピン固定を解除
@@ -3148,8 +3157,8 @@ ru Открепить песню
 pt Desafixar música
 ko 노래 고정 해제
 
-Pinna brano
-en Pin Song
+Pin Song
+it Pinna brano
 zh-Hans 置顶歌曲
 zh-Hant 釘選歌曲
 ja 曲をピン固定
@@ -3160,8 +3169,8 @@ ru Закрепить песню
 pt Fixar música
 ko 노래 고정
 
-Carica su tutti i dispositivi
-en Upload to All Devices
+Upload to All Devices
+it Carica su tutti i dispositivi
 zh-Hans 上传到所有设备
 zh-Hant 上傳到所有裝置
 ja すべてのデバイスにアップロード
@@ -3172,8 +3181,8 @@ ru Загрузить на все устройства
 pt Enviar para todos os dispositivos
 ko 모든 기기에 업로드
 
-Rimuovi download
-en Remove Download
+Remove Download
+it Rimuovi download
 zh-Hans 移除下载项
 zh-Hant 移除下載項目
 ja ダウンロードを削除
@@ -3184,20 +3193,8 @@ ru Удалить загрузку
 pt Remover download
 ko 다운로드 제거
 
-Scaricamento…
-en Downloading…
-zh-Hans 正在下载…
-zh-Hant 正在下載…
-ja ダウンロード中…
-es Descargando…
-fr Téléchargement…
-de Wird geladen …
-ru Загрузка…
-pt Baixando…
-ko 다운로드 중…
-
-Aggiungi a playlist
-en Add to Playlist
+Add to Playlist
+it Aggiungi a playlist
 zh-Hans 添加到歌单
 zh-Hant 加入播放列表
 ja プレイリストに追加
@@ -3208,8 +3205,8 @@ ru Добавить в плейлист
 pt Adicionar a uma playlist
 ko 플레이리스트에 추가
 
-Ferma
-en Stop
+Stop
+it Ferma
 zh-Hans 停止
 zh-Hant 停止
 ja 停止
@@ -3220,8 +3217,8 @@ ru Остановить
 pt Parar
 ko 중단
 
-Rimuovi dalla coda
-en Remove from Queue
+Remove from Queue
+it Rimuovi dalla coda
 zh-Hans 从队列移除
 zh-Hant 從佇列移除
 ja キューから削除
@@ -3232,8 +3229,8 @@ ru Удалить из очереди
 pt Remover da fila
 ko 대기 목록에서 제거
 
-Crea stazione
-en Create Station
+Create Station
+it Crea stazione
 zh-Hans 创建电台
 zh-Hant 建立電台
 ja ステーションを作成
@@ -3244,20 +3241,8 @@ ru Создать станцию
 pt Criar estação
 ko 스테이션 생성
 
-Rimuovi dai preferiti
-en Remove from Favourites
-zh-Hans 从喜爱项移除
-zh-Hant 從喜好項目移除
-ja お気に入りから削除
-es Quitar de favoritos
-fr Retirer des favoris
-de Aus Favoriten entfernen
-ru Удалить из избранного
-pt Remover dos favoritos
-ko 즐겨찾기에서 제거
-
-Suggerisci meno
-en Suggest Less
+Suggest Less
+it Suggerisci meno
 zh-Hans 减少此类推荐
 zh-Hant 減少建議
 ja おすすめを減らす
@@ -3268,8 +3253,8 @@ ru Предлагать реже
 pt Sugerir menos
 ko 덜 추천
 
-Proprietà…
-en Properties…
+Properties…
+it Proprietà…
 zh-Hans 属性…
 zh-Hant 屬性…
 ja プロパティ…
@@ -3280,8 +3265,8 @@ ru Свойства…
 pt Propriedades…
 ko 속성…
 
-Mostra autore
-en Show Artist
+Show Artist
+it Mostra autore
 zh-Hans 显示艺人
 zh-Hant 顯示藝人
 ja アーティストを表示
@@ -3292,8 +3277,8 @@ ru Показать артиста
 pt Mostrar artista
 ko 아티스트 보기
 
-Mostra album
-en Show Album
+Show Album
+it Mostra album
 zh-Hans 显示专辑
 zh-Hant 顯示專輯
 ja アルバムを表示
@@ -3304,8 +3289,8 @@ ru Показать альбом
 pt Mostrar álbum
 ko 앨범 보기
 
-Link del brano copiato negli appunti
-en Song link copied
+Song link copied
+it Link del brano copiato negli appunti
 zh-Hans 歌曲链接已拷贝
 zh-Hant 已拷貝歌曲連結
 ja 曲のリンクをコピーしました
@@ -3316,8 +3301,8 @@ ru Ссылка на песню скопирована
 pt Link da música copiado
 ko 노래 링크 복사됨
 
-Rimuovi dalla playlist
-en Remove from Playlist
+Remove from Playlist
+it Rimuovi dalla playlist
 zh-Hans 从歌单移除
 zh-Hant 從播放列表移除
 ja プレイリストから削除
@@ -3328,8 +3313,8 @@ ru Удалить из плейлиста
 pt Remover da playlist
 ko 플레이리스트에서 제거
 
-Elimina dalla libreria
-en Delete from Library
+Delete from Library
+it Elimina dalla libreria
 zh-Hans 从资料库删除
 zh-Hant 從資料庫刪除
 ja ライブラリから削除
@@ -3340,8 +3325,8 @@ ru Удалить из медиатеки
 pt Apagar da biblioteca
 ko 보관함에서 삭제
 
-Come ultimo
-en Last
+Last
+it Come ultimo
 zh-Hans 放在最后
 zh-Hant 放在最後
 ja 最後に
@@ -3352,8 +3337,8 @@ ru В конец
 pt Por último
 ko 마지막에
 
-Come primo
-en First
+First
+it Come primo
 zh-Hans 放在最前
 zh-Hant 放在最前
 ja 最初に
@@ -3364,8 +3349,8 @@ ru В начало
 pt Primeiro
 ko 처음에
 
-Casualmente
-en At Random
+At Random
+it Casualmente
 zh-Hans 随机位置
 zh-Hant 隨機位置
 ja ランダムな位置に
@@ -3376,8 +3361,8 @@ ru В случайное место
 pt Em ponto aleatório
 ko 임의 위치에
 
-Autori non disponibili
-en Artists not available
+Artists not available
+it Autori non disponibili
 zh-Hans 艺人不可用
 zh-Hant 無法取得藝人
 ja アーティストを利用できません
@@ -3388,8 +3373,8 @@ ru Артисты недоступны
 pt Artistas não disponíveis
 ko 아티스트를 사용할 수 없음
 
-Per ultimo
-en At the end
+At the end
+it Per ultimo
 zh-Hans 放在最后
 zh-Hant 放在最後
 ja 最後に
@@ -3400,8 +3385,8 @@ ru В конец
 pt No fim
 ko 마지막에
 
-Per primo
-en At the start
+At the start
+it Per primo
 zh-Hans 放在最前
 zh-Hant 放在最前
 ja 最初に
@@ -3412,8 +3397,8 @@ ru В начало
 pt No início
 ko 처음에
 
-  nella playlist:
-en   in the playlist:
+  in the playlist:
+it   nella playlist:
 zh-Hans   在歌单中：
 zh-Hant   在播放列表中：
 ja   プレイリスト内：
@@ -3424,8 +3409,8 @@ ru   в плейлисте:
 pt   na playlist:
 ko   플레이리스트에:
 
-  Quelle dell'account (♥) la caricano su Apple.
-en   Those of your account (♥) upload it to Apple.
+  Those of your account (♥) upload it to Apple.
+it   Quelle dell'account (♥) la caricano su Apple.
 zh-Hans   账户歌单（♥）会将其上传到 Apple。
 zh-Hant   帳號播放列表（♥）會將其上傳到 Apple。
 ja   アカウントのプレイリスト（♥）ではAppleにアップロードされます。
@@ -3436,8 +3421,8 @@ ru   Плейлисты аккаунта (♥) отправят ее в Apple.
 pt   As da sua conta (♥) enviam a música à Apple.
 ko   계정 플레이리스트(♥)는 Apple에 업로드합니다.
 
-Nuova playlist…
-en New Playlist…
+New Playlist…
+it Nuova playlist…
 zh-Hans 新建歌单…
 zh-Hant 新增播放列表…
 ja 新規プレイリスト…
@@ -3448,8 +3433,8 @@ ru Новый плейлист…
 pt Nova playlist…
 ko 새로운 플레이리스트…
 
-Rimuovi pin
-en Unpin
+Unpin
+it Rimuovi pin
 zh-Hans 取消置顶
 zh-Hant 取消釘選
 ja ピン固定を解除
@@ -3460,8 +3445,8 @@ ru Открепить
 pt Desafixar
 ko 고정 해제
 
-Pinna playlist
-en Pin Playlist
+Pin Playlist
+it Pinna playlist
 zh-Hans 置顶歌单
 zh-Hant 釘選播放列表
 ja プレイリストをピン固定
@@ -3472,8 +3457,8 @@ ru Закрепить плейлист
 pt Fixar playlist
 ko 플레이리스트 고정
 
-Copia elenco brani
-en Copy Song List
+Copy Song List
+it Copia elenco brani
 zh-Hans 拷贝歌曲列表
 zh-Hant 拷貝歌曲列表
 ja 曲のリストをコピー
@@ -3484,8 +3469,8 @@ ru Скопировать список песен
 pt Copiar lista de músicas
 ko 노래 목록 복사
 
-Elenco dei brani copiato negli appunti
-en Song list copied
+Song list copied
+it Elenco dei brani copiato negli appunti
 zh-Hans 歌曲列表已拷贝
 zh-Hant 已拷貝歌曲列表
 ja 曲のリストをコピーしました
@@ -3496,8 +3481,8 @@ ru Список песен скопирован
 pt Lista de músicas copiada
 ko 노래 목록 복사됨
 
-Elimina playlist
-en Delete Playlist
+Delete Playlist
+it Elimina playlist
 zh-Hans 删除歌单
 zh-Hant 刪除播放列表
 ja プレイリストを削除
@@ -3508,8 +3493,8 @@ ru Удалить плейлист
 pt Apagar playlist
 ko 플레이리스트 삭제
 
-{0} su questo PC
-en {0} on this PC
+{0} on this PC
+it {0} su questo PC
 zh-Hans 这台电脑上有 {0}
 zh-Hant 這部電腦上有 {0}
 ja このPCに{0}
@@ -3520,8 +3505,8 @@ ru На этом ПК: {0}
 pt {0} neste PC
 ko 이 PC에 {0}
 
-Scaricati
-en Downloaded
+Downloaded
+it Scaricati
 zh-Hans 已下载
 zh-Hant 已下載
 ja ダウンロード済み
@@ -3532,8 +3517,8 @@ ru Загружено
 pt Baixados
 ko 다운로드됨
 
-Nessun download
-en No Downloads
+No Downloads
+it Nessun download
 zh-Hans 没有下载项
 zh-Hant 沒有下載項目
 ja ダウンロードなし
@@ -3544,8 +3529,8 @@ ru Нет загрузок
 pt Nenhum download
 ko 다운로드 없음
 
-Apri una playlist, un album o il menu di un brano e scegli “Scarica”: lo ascolterai anche senza rete.
-en Open a playlist, an album or the menu of a song and choose “Download”: you can then listen without a connection.
+Open a playlist, an album or the menu of a song and choose “Download”: you can then listen without a connection.
+it Apri una playlist, un album o il menu di un brano e scegli “Scarica”: lo ascolterai anche senza rete.
 zh-Hans 打开歌单、专辑或歌曲菜单并选取“下载”，即可离线收听。
 zh-Hant 打開播放列表、專輯或歌曲選單並選擇「下載」，即可離線聆聽。
 ja プレイリスト、アルバム、または曲のメニューから「ダウンロード」を選ぶと、オフラインで聴けます。
@@ -3556,8 +3541,8 @@ ru Откройте плейлист, альбом или меню песни и
 pt Abra uma playlist, um álbum ou o menu de uma música e escolha “Baixar” para ouvir sem conexão.
 ko 플레이리스트, 앨범 또는 노래 메뉴에서 ‘다운로드’를 선택하면 오프라인으로 들을 수 있습니다.
 
-Playlist e album
-en Playlists and Albums
+Playlists and Albums
+it Playlist e album
 zh-Hans 歌单和专辑
 zh-Hant 播放列表和專輯
 ja プレイリストとアルバム
@@ -3568,8 +3553,8 @@ ru Плейлисты и альбомы
 pt Playlists e álbuns
 ko 플레이리스트 및 앨범
 
-{2} · {0} di {1} brani
-en {2} · {0} of {1} songs
+{2} · {0} of {1} songs
+it {2} · {0} di {1} brani
 zh-Hans {2} · {0}/{1} 首歌曲
 zh-Hant {2} · {0}/{1} 首歌曲
 ja {2}・{1}曲中{0}曲
@@ -3580,8 +3565,8 @@ ru {2} · {0} из {1} песен
 pt {2} · {0} de {1} músicas
 ko {2} · {1}곡 중 {0}곡
 
-Brani singoli
-en Single Songs
+Single Songs
+it Brani singoli
 zh-Hans 单曲
 zh-Hant 單曲
 ja 個別の曲
@@ -3592,8 +3577,8 @@ ru Отдельные песни
 pt Músicas avulsas
 ko 개별 노래
 
-Non riusciti
-en Failed
+Failed
+it Non riusciti
 zh-Hans 失败
 zh-Hant 失敗
 ja 失敗
@@ -3604,8 +3589,8 @@ ru Не удалось
 pt Falharam
 ko 실패
 
-Riprova
-en Try Again
+Try Again
+it Riprova
 zh-Hans 重试
 zh-Hant 再試一次
 ja 再試行
@@ -3616,8 +3601,8 @@ ru Повторить
 pt Tentar novamente
 ko 다시 시도
 
-Rimuovi
-en Remove
+Remove
+it Rimuovi
 zh-Hans 移除
 zh-Hant 移除
 ja 削除
@@ -3628,8 +3613,8 @@ ru Удалить
 pt Remover
 ko 제거
 
-Questi brani non sono più su questo PC.
-en These songs are no longer on this PC.
+These songs are no longer on this PC.
+it Questi brani non sono più su questo PC.
 zh-Hans 这些歌曲已不在这台电脑上。
 zh-Hant 這些歌曲已不在這部電腦上。
 ja これらの曲はもうこのPCにありません。
@@ -3640,8 +3625,8 @@ ru Этих песен больше нет на этом ПК.
 pt Estas músicas não estão mais neste PC.
 ko 이 노래들은 더 이상 이 PC에 없습니다.
 
-Niente da ascoltare
-en Nothing to Play
+Nothing to Play
+it Niente da ascoltare
 zh-Hans 没有可播放的内容
 zh-Hant 沒有可播放的內容
 ja 再生するものがありません
@@ -3652,8 +3637,8 @@ ru Нечего слушать
 pt Nada para ouvir
 ko 재생할 항목 없음
 
-{0} · {1} non scaricati
-en {0} · {1} not downloaded
+{0} · {1} not downloaded
+it {0} · {1} non scaricati
 zh-Hans {0} · {1} 首未下载
 zh-Hant {0} · {1} 首未下載
 ja {0}・未ダウンロード{1}曲
@@ -3664,8 +3649,8 @@ ru {0} · Не загружено: {1}
 pt {0} · {1} não baixadas
 ko {0} · {1}곡 다운로드 안 됨
 
-Completa
-en Complete
+Complete
+it Completa
 zh-Hans 补全
 zh-Hant 補齊
 ja 残りをダウンロード
@@ -3676,8 +3661,8 @@ ru Догрузить
 pt Completar
 ko 나머지 받기
 
-Sto scaricando {0}
-en Downloading {0}
+Downloading {0}
+it Sto scaricando {0}
 zh-Hans 正在下载 {0}
 zh-Hant 正在下載 {0}
 ja {0}をダウンロード中
@@ -3688,8 +3673,8 @@ ru Загружается: {0}
 pt Baixando {0}
 ko {0} 다운로드 중
 
-Preparo l'elenco dei brani…
-en Preparing the list of songs…
+Preparing the list of songs…
+it Preparo l'elenco dei brani…
 zh-Hans 正在准备歌曲列表…
 zh-Hant 正在準備歌曲列表…
 ja 曲のリストを準備中…
@@ -3700,8 +3685,8 @@ ru Подготовка списка песен…
 pt Preparando a lista de músicas…
 ko 노래 목록 준비 중…
 
-{0} di {1} brani
-en {0} of {1} songs
+{0} of {1} songs
+it {0} di {1} brani
 zh-Hans {0}/{1} 首歌曲
 zh-Hant {0}/{1} 首歌曲
 ja {1}曲中{0}曲
@@ -3712,8 +3697,8 @@ ru {0} из {1} песен
 pt {0} de {1} músicas
 ko {1}곡 중 {0}곡
 
-Un brano
-en A song
+A song
+it Un brano
 zh-Hans 一首歌曲
 zh-Hant 一首歌曲
 ja 1曲
@@ -3724,8 +3709,8 @@ ru Песня
 pt Uma música
 ko 노래
 
-{0} di {1}
-en {0} of {1}
+{0} of {1}
+it {0} di {1}
 zh-Hans {0}/{1}
 zh-Hant {0}/{1}
 ja {0}/{1}
@@ -3736,8 +3721,8 @@ ru {0} из {1}
 pt {0} de {1}
 ko {0}/{1}
 
-Cambia copertina
-en Change Cover
+Change Cover
+it Cambia copertina
 zh-Hans 更改封面
 zh-Hant 更改封面
 ja カバーを変更
@@ -3748,8 +3733,8 @@ ru Изменить обложку
 pt Trocar capa
 ko 커버 변경
 
-Scegli copertina
-en Choose Cover
+Choose Cover
+it Scegli copertina
 zh-Hans 选取封面
 zh-Hant 選擇封面
 ja カバーを選択
@@ -3760,8 +3745,8 @@ ru Выбрать обложку
 pt Escolher capa
 ko 커버 선택
 
-o trascina un'immagine
-en or drop a picture
+or drop a picture
+it o trascina un'immagine
 zh-Hans 或拖入图片
 zh-Hant 或拖入圖片
 ja または画像をドロップ
@@ -3772,8 +3757,8 @@ ru или перетащите картинку
 pt ou arraste uma imagem
 ko 또는 이미지를 드래그
 
-{0} stelle
-en {0} stars
+{0} stars
+it {0} stelle
 zh-Hans {0} 星
 zh-Hant {0} 顆星
 ja 星{0}
@@ -3784,8 +3769,8 @@ ru Звезды: {0}
 pt {0} estrelas
 ko 별 {0}개
 
-Carico la Radio…
-en Loading Radio…
+Loading Radio…
+it Carico la Radio…
 zh-Hans 正在载入广播…
 zh-Hant 正在載入廣播…
 ja ラジオを読み込み中…
@@ -3796,8 +3781,8 @@ ru Загрузка радио…
 pt Carregando Rádio…
 ko 라디오 로드 중…
 
-Collega Apple Music per ascoltare Apple Music 1, i programmi e le emittenti.
-en Connect Apple Music to listen to Apple Music 1, the shows and the broadcasters.
+Connect Apple Music to listen to Apple Music 1, the shows and the broadcasters.
+it Collega Apple Music per ascoltare Apple Music 1, i programmi e le emittenti.
 zh-Hans 连接 Apple Music 以收听 Apple Music 1、节目和电台。
 zh-Hant 連接 Apple Music 以聆聽 Apple Music 1、節目和電台。
 ja Apple Musicに接続すると、Apple Music 1、番組、放送局を聴けます。
@@ -3808,8 +3793,8 @@ ru Подключите Apple Music, чтобы слушать Apple Music 1, п
 pt Conecte o Apple Music para ouvir o Apple Music 1, os programas e as emissoras.
 ko Apple Music 1, 프로그램 및 방송국을 들으려면 Apple Music에 연결하세요.
 
-La Radio non è disponibile
-en Radio Is Not Available
+Radio Is Not Available
+it La Radio non è disponibile
 zh-Hans 广播不可用
 zh-Hant 無法使用廣播
 ja ラジオを利用できません
@@ -3820,8 +3805,8 @@ ru Радио недоступно
 pt Rádio não está disponível
 ko 라디오를 사용할 수 없음
 
-Vedi tutte
-en See All
+See All
+it Vedi tutte
 zh-Hans 查看全部
 zh-Hant 顯示全部
 ja すべて見る
@@ -3832,8 +3817,8 @@ ru Все
 pt Ver tudo
 ko 모두 보기
 
-Le stazioni create da te sono salvate su questo dispositivo.
-en The stations you create are saved on this device.
+The stations you create are saved on this device.
+it Le stazioni create da te sono salvate su questo dispositivo.
 zh-Hans 你创建的电台存储在这台设备上。
 zh-Hant 你建立的電台會儲存在這部裝置上。
 ja 作成したステーションはこのデバイスに保存されます。
@@ -3844,8 +3829,8 @@ ru Созданные Вами станции хранятся на этом у�
 pt As estações que você cria ficam salvas neste dispositivo.
 ko 만든 스테이션은 이 기기에 저장됩니다.
 
-Nessuna stazione salvata
-en No Saved Stations
+No Saved Stations
+it Nessuna stazione salvata
 zh-Hans 没有存储的电台
 zh-Hant 沒有儲存的電台
 ja 保存したステーションはありません
@@ -3856,8 +3841,8 @@ ru Нет сохраненных станций
 pt Nenhuma estação salva
 ko 저장된 스테이션 없음
 
-Apri il menu di un brano e scegli “Crea stazione”.
-en Open the menu of a song and choose “Create Station”.
+Open the menu of a song and choose “Create Station”.
+it Apri il menu di un brano e scegli “Crea stazione”.
 zh-Hans 打开歌曲菜单并选取“创建电台”。
 zh-Hant 打開歌曲選單並選擇「建立電台」。
 ja 曲のメニューから「ステーションを作成」を選びます。
@@ -3868,8 +3853,8 @@ ru Откройте меню песни и выберите «Создать с�
 pt Abra o menu de uma música e escolha “Criar estação”.
 ko 노래 메뉴를 열고 ‘스테이션 생성’을 선택하세요.
 
-Chiudi il player
-en Close the Player
+Close the Player
+it Chiudi il player
 zh-Hans 关闭播放器
 zh-Hant 關閉播放器
 ja プレーヤーを閉じる
@@ -3880,8 +3865,8 @@ ru Закрыть плеер
 pt Fechar o player
 ko 플레이어 닫기
 
-Passa al player classico
-en Switch to the Classic Player
+Switch to the Classic Player
+it Passa al player classico
 zh-Hans 切换到经典播放器
 zh-Hant 切換到經典播放器
 ja クラシックプレーヤーに切り替え
@@ -3892,8 +3877,8 @@ ru Перейти к классическому плееру
 pt Mudar para o player clássico
 ko 클래식 플레이어로 전환
 
-Mostra la coda
-en Show Queue
+Show Queue
+it Mostra la coda
 zh-Hans 显示队列
 zh-Hant 顯示佇列
 ja キューを表示
@@ -3904,8 +3889,8 @@ ru Показать очередь
 pt Mostrar a fila
 ko 대기 목록 보기
 
-Nascondi la coda
-en Hide Queue
+Hide Queue
+it Nascondi la coda
 zh-Hans 隐藏队列
 zh-Hant 隱藏佇列
 ja キューを隠す
@@ -3916,8 +3901,8 @@ ru Скрыть очередь
 pt Ocultar a fila
 ko 대기 목록 가리기
 
-Esci da schermo intero
-en Exit Full Screen
+Exit Full Screen
+it Esci da schermo intero
 zh-Hans 退出全屏幕
 zh-Hant 離開全螢幕
 ja フルスクリーンを解除
@@ -3928,8 +3913,8 @@ ru Выйти из полноэкранного режима
 pt Sair da tela cheia
 ko 전체 화면 종료
 
-Schermo intero
-en Full Screen
+Full Screen
+it Schermo intero
 zh-Hans 全屏幕
 zh-Hant 全螢幕
 ja フルスクリーン
@@ -3940,8 +3925,8 @@ ru Во весь экран
 pt Tela cheia
 ko 전체 화면
 
-Mostra i prossimi brani
-en Show Next Songs
+Show Next Songs
+it Mostra i prossimi brani
 zh-Hans 显示接下来的歌曲
 zh-Hant 顯示接下來的歌曲
 ja 次の曲を表示
@@ -3952,8 +3937,8 @@ ru Показать следующие песни
 pt Mostrar as próximas músicas
 ko 다음 노래 보기
 
-Nascondi i prossimi brani
-en Hide Next Songs
+Hide Next Songs
+it Nascondi i prossimi brani
 zh-Hans 隐藏接下来的歌曲
 zh-Hant 隱藏接下來的歌曲
 ja 次の曲を隠す
@@ -3964,8 +3949,8 @@ ru Скрыть следующие песни
 pt Ocultar as próximas músicas
 ko 다음 노래 가리기
 
-Continua l’ascolto
-en Keep Listening
+Keep Listening
+it Continua l’ascolto
 zh-Hans 继续收听
 zh-Hant 繼續聆聽
 ja 続けて聴く
@@ -3976,8 +3961,8 @@ ru Продолжить
 pt Continuar ouvindo
 ko 계속 듣기
 
-In coda su Apple Music
-en Up Next on Apple Music
+Up Next on Apple Music
+it In coda su Apple Music
 zh-Hans Apple Music 待播
 zh-Hant Apple Music 待播
 ja Apple Musicの次の曲
@@ -3988,8 +3973,8 @@ ru Далее в Apple Music
 pt A seguir no Apple Music
 ko Apple Music 다음 재생
 
-mar
-en Mar
+Mar
+it mar
 zh-Hans 3月
 zh-Hant 3月
 ja 3月
@@ -4000,8 +3985,8 @@ ru мар
 pt mar
 ko 3월
 
-gen
-en Jan
+Jan
+it gen
 zh-Hans 1月
 zh-Hant 1月
 ja 1月
@@ -4012,8 +3997,8 @@ ru янв
 pt jan
 ko 1월
 
-feb
-en Feb
+Feb
+it feb
 zh-Hans 2月
 zh-Hant 2月
 ja 2月
@@ -4024,8 +4009,8 @@ ru фев
 pt fev
 ko 2월
 
-apr
-en Apr
+Apr
+it apr
 zh-Hans 4月
 zh-Hant 4月
 ja 4月
@@ -4036,8 +4021,8 @@ ru апр
 pt abr
 ko 4월
 
-mag
-en May
+May|short
+it mag
 zh-Hans 5月
 zh-Hant 5月
 ja 5月
@@ -4048,8 +4033,8 @@ ru мая
 pt mai
 ko 5월
 
-giu
-en Jun
+Jun
+it giu
 zh-Hans 6月
 zh-Hant 6月
 ja 6月
@@ -4060,8 +4045,8 @@ ru июн
 pt jun
 ko 6월
 
-lug
-en Jul
+Jul
+it lug
 zh-Hans 7月
 zh-Hant 7月
 ja 7月
@@ -4072,8 +4057,8 @@ ru июл
 pt jul
 ko 7월
 
-ago
-en Aug
+Aug
+it ago
 zh-Hans 8月
 zh-Hant 8月
 ja 8月
@@ -4084,8 +4069,8 @@ ru авг
 pt ago
 ko 8월
 
-set
-en Sep
+Sep
+it set
 zh-Hans 9月
 zh-Hant 9月
 ja 9月
@@ -4096,8 +4081,8 @@ ru сен
 pt set
 ko 9월
 
-ott
-en Oct
+Oct
+it ott
 zh-Hans 10月
 zh-Hant 10月
 ja 10月
@@ -4108,8 +4093,8 @@ ru окт
 pt out
 ko 10월
 
-nov
-en Nov
+Nov
+it nov
 zh-Hans 11月
 zh-Hant 11月
 ja 11月
@@ -4120,8 +4105,8 @@ ru ноя
 pt nov
 ko 11월
 
-dic
-en Dec
+Dec
+it dic
 zh-Hans 12月
 zh-Hant 12月
 ja 12月
@@ -4132,8 +4117,8 @@ ru дек
 pt dez
 ko 12월
 
-Controlla i dati e aggiungila: puoi cambiare tutto anche dopo.
-en Check the details and add it: you can change everything later too.
+Check the details and add it: you can change everything later too.
+it Controlla i dati e aggiungila: puoi cambiare tutto anche dopo.
 zh-Hans 检查信息后添加：之后仍可更改。
 zh-Hant 檢查資訊後加入：之後仍可更改。
 ja 内容を確認して追加してください。あとで変更できます。
@@ -4144,8 +4129,8 @@ ru Проверьте данные и добавьте песню: все мож
 pt Confira os dados e adicione: dá para mudar tudo depois.
 ko 정보를 확인하고 추가하세요. 나중에 모두 변경할 수 있습니다.
 
-Dalle canzoni del tuo computer alla tua libreria.
-en From the songs on your computer to your library.
+From the songs on your computer to your library.
+it Dalle canzoni del tuo computer alla tua libreria.
 zh-Hans 将电脑上的歌曲添加到资料库。
 zh-Hant 將電腦上的歌曲加入資料庫。
 ja コンピュータの曲をライブラリに追加します。
@@ -4156,8 +4141,8 @@ ru Из файлов на компьютере в Вашу медиатеку.
 pt Das músicas do computador para sua biblioteca.
 ko 컴퓨터의 노래를 보관함으로 가져옵니다.
 
-Trascina qui una canzone
-en Drop a song here
+Drop a song here
+it Trascina qui una canzone
 zh-Hans 将歌曲拖到这里
 zh-Hant 將歌曲拖到這裡
 ja ここに曲をドロップ
@@ -4168,8 +4153,8 @@ ru Перетащите песню сюда
 pt Arraste uma música para cá
 ko 여기로 노래를 드래그하세요
 
-Scegli un file
-en Choose a File
+Choose a File
+it Scegli un file
 zh-Hans 选取文件
 zh-Hant 選擇檔案
 ja ファイルを選択
@@ -4180,8 +4165,8 @@ ru Выбрать файл
 pt Escolher um arquivo
 ko 파일 선택
 
-Percorso del file
-en File path
+File path
+it Percorso del file
 zh-Hans 文件路径
 zh-Hant 檔案路徑
 ja ファイルのパス
@@ -4192,8 +4177,8 @@ ru Путь к файлу
 pt Caminho do arquivo
 ko 파일 경로
 
-Annulla copertina
-en Undo Cover
+Undo Cover
+it Annulla copertina
 zh-Hans 还原封面
 zh-Hant 還原封面
 ja カバーを元に戻す
@@ -4204,8 +4189,8 @@ ru Вернуть обложку
 pt Desfazer capa
 ko 커버 되돌리기
 
-Titolo
-en Title
+Title
+it Titolo
 zh-Hans 标题
 zh-Hant 標題
 ja タイトル
@@ -4216,8 +4201,8 @@ ru Название
 pt Título
 ko 제목
 
-Artista
-en Artist
+Artist
+it Artista
 zh-Hans 艺人
 zh-Hant 藝人
 ja アーティスト
@@ -4228,8 +4213,8 @@ ru Артист
 pt Artista
 ko 아티스트
 
-Altri dettagli
-en More Details
+More Details
+it Altri dettagli
 zh-Hans 更多信息
 zh-Hant 更多資訊
 ja その他の情報
@@ -4240,8 +4225,8 @@ ru Другие данные
 pt Mais detalhes
 ko 추가 정보
 
-Artista dell'album
-en Album artist
+Album artist
+it Artista dell'album
 zh-Hans 专辑艺人
 zh-Hant 專輯藝人
 ja アルバムアーティスト
@@ -4252,8 +4237,8 @@ ru Артист альбома
 pt Artista do álbum
 ko 앨범 아티스트
 
-Compositore
-en Composer
+Composer
+it Compositore
 zh-Hans 作曲者
 zh-Hant 作曲者
 ja 作曲者
@@ -4264,8 +4249,8 @@ ru Композитор
 pt Compositor
 ko 작곡가
 
-Traccia
-en Track
+Track
+it Traccia
 zh-Hans 音轨
 zh-Hant 音軌
 ja トラック
@@ -4276,8 +4261,8 @@ ru Дорожка
 pt Faixa
 ko 트랙
 
-Disco
-en Disc
+Disc
+it Disco
 zh-Hans 光盘
 zh-Hant 光碟
 ja ディスク
@@ -4288,8 +4273,8 @@ ru Диск
 pt Disco
 ko 디스크
 
-Commento
-en Comment
+Comment
+it Commento
 zh-Hans 注释
 zh-Hant 註解
 ja コメント
@@ -4300,8 +4285,8 @@ ru Комментарий
 pt Comentário
 ko 설명
 
-Resta su questo PC. Con l'accesso ad Apple Music puoi averla ovunque.
-en It stays on this PC. Signed in to Apple Music, you can have it everywhere.
+It stays on this PC. Signed in to Apple Music, you can have it everywhere.
+it Resta su questo PC. Con l'accesso ad Apple Music puoi averla ovunque.
 zh-Hans 保留在这台电脑上。登录 Apple Music 后可在所有设备上使用。
 zh-Hant 保留在這部電腦上。登入 Apple Music 後可在所有裝置上使用。
 ja このPCに残ります。Apple Musicにサインインすると、どこでも聴けます。
@@ -4312,8 +4297,8 @@ ru Останется на этом ПК. Войдя в Apple Music, Вы смо
 pt Fica neste PC. Com a sessão do Apple Music, você pode tê-la em todo lugar.
 ko 이 PC에 저장됩니다. Apple Music에 로그인하면 어디서나 들을 수 있습니다.
 
-Dove vuoi trovarla
-en Where you want to find it
+Where you want to find it
+it Dove vuoi trovarla
 zh-Hans 你想在哪里使用
 zh-Hant 你想在哪裡使用
 ja どこで聴きますか
@@ -4324,8 +4309,8 @@ ru Где она будет доступна
 pt Onde você quer encontrá-la
 ko 어디서 들을까요
 
-Solo su questo PC
-en Only on This PC
+Only on This PC
+it Solo su questo PC
 zh-Hans 仅在这台电脑上
 zh-Hant 僅在這部電腦上
 ja このPCのみ
@@ -4336,8 +4321,8 @@ ru Только на этом ПК
 pt Só neste PC
 ko 이 PC에만
 
-Non viene inviata ad Apple
-en Not sent to Apple
+Not sent to Apple
+it Non viene inviata ad Apple
 zh-Hans 不会发送给 Apple
 zh-Hant 不會傳送給 Apple
 ja Appleには送信されません
@@ -4348,8 +4333,8 @@ ru Не отправляется в Apple
 pt Não é enviada à Apple
 ko Apple에 전송되지 않음
 
-Va nella tua libreria Apple
-en Goes to your Apple library
+Goes to your Apple library
+it Va nella tua libreria Apple
 zh-Hans 会添加到你的 Apple 资料库
 zh-Hant 會加入你的 Apple 資料庫
 ja Appleのライブラリに入ります
@@ -4360,8 +4345,8 @@ ru Попадет в Вашу медиатеку Apple
 pt Vai para sua biblioteca Apple
 ko Apple 보관함에 추가됨
 
-Cambia file
-en Change File
+Change File
+it Cambia file
 zh-Hans 更改文件
 zh-Hant 更改檔案
 ja ファイルを変更
@@ -4372,8 +4357,8 @@ ru Сменить файл
 pt Trocar arquivo
 ko 파일 변경
 
-Testo non disponibile per questo brano
-en Lyrics not available for this song
+Lyrics not available for this song
+it Testo non disponibile per questo brano
 zh-Hans 这首歌曲没有歌词
 zh-Hant 這首歌曲沒有歌詞
 ja この曲の歌詞はありません
@@ -4384,8 +4369,8 @@ ru Текст этой песни недоступен
 pt Letra não disponível para esta música
 ko 이 노래의 가사를 사용할 수 없음
 
-Crea playlist
-en Create Playlist
+Create Playlist
+it Crea playlist
 zh-Hans 创建歌单
 zh-Hant 建立播放列表
 ja プレイリストを作成
@@ -4396,8 +4381,8 @@ ru Создать плейлист
 pt Criar playlist
 ko 플레이리스트 생성
 
-Non va su Apple Music
-en Doesn’t go to Apple Music
+Doesn’t go to Apple Music
+it Non va su Apple Music
 zh-Hans 不会添加到 Apple Music
 zh-Hant 不會加入 Apple Music
 ja Apple Musicには入りません
@@ -4408,8 +4393,8 @@ ru Не попадает в Apple Music
 pt Não vai para o Apple Music
 ko Apple Music에 추가되지 않음
 
-Su Apple Music
-en On Apple Music
+On Apple Music
+it Su Apple Music
 zh-Hans 在 Apple Music 上
 zh-Hant 在 Apple Music 上
 ja Apple Musicに保存
@@ -4420,8 +4405,8 @@ ru В Apple Music
 pt No Apple Music
 ko Apple Music에
 
-Crea con 1 brano
-en Create with 1 Song
+Create with 1 Song
+it Crea con 1 brano
 zh-Hans 用 1 首歌曲创建
 zh-Hant 用 1 首歌曲建立
 ja 1曲で作成
@@ -4432,8 +4417,8 @@ ru Создать с 1 песней
 pt Criar com 1 música
 ko 1곡으로 생성
 
-Crea con {0} brani
-en Create with {0} Songs
+Create with {0} Songs
+it Crea con {0} brani
 zh-Hans 用 {0} 首歌曲创建
 zh-Hant 用 {0} 首歌曲建立
 ja {0}曲で作成
@@ -4444,8 +4429,8 @@ ru Создать (песен: {0})
 pt Criar com {0} músicas
 ko {0}곡으로 생성
 
-Aggiungi qualche brano
-en Add Some Songs
+Add Some Songs
+it Aggiungi qualche brano
 zh-Hans 添加一些歌曲
 zh-Hant 加入一些歌曲
 ja 曲を追加
@@ -4456,8 +4441,8 @@ ru Добавьте песни
 pt Adicione algumas músicas
 ko 노래 추가
 
-Nessun brano trovato nella tua musica.
-en No songs found in your music.
+No songs found in your music.
+it Nessun brano trovato nella tua musica.
 zh-Hans 未在你的音乐中找到歌曲。
 zh-Hant 在你的音樂中找不到歌曲。
 ja あなたの音楽に該当する曲はありません。
@@ -4468,8 +4453,8 @@ ru В Вашей музыке песен не найдено.
 pt Nenhuma música encontrada na sua biblioteca.
 ko 내 음악에서 노래를 찾을 수 없습니다.
 
-IN DIRETTA
-en LIVE
+LIVE
+it IN DIRETTA
 zh-Hans 直播
 zh-Hant 直播
 ja ライブ
@@ -4480,8 +4465,8 @@ ru ЭФИР
 pt AO VIVO
 ko 라이브
 
-Scegli un brano per iniziare
-en Choose a song to start
+Choose a song to start
+it Scegli un brano per iniziare
 zh-Hans 选择一首歌曲开始
 zh-Hant 選擇一首歌曲開始
 ja 曲を選んで始めましょう
@@ -4492,8 +4477,8 @@ ru Выберите песню, чтобы начать
 pt Escolha uma música para começar
 ko 노래를 선택해 시작하세요
 
-Testo
-en Lyrics
+Lyrics
+it Testo
 zh-Hans 歌词
 zh-Hant 歌詞
 ja 歌詞
@@ -4504,8 +4489,8 @@ ru Текст
 pt Letra
 ko 가사
 
-Casuale attivo
-en Shuffle On
+Shuffle On
+it Casuale attivo
 zh-Hans 随机播放已打开
 zh-Hant 隨機播放已開啟
 ja シャッフルオン
@@ -4516,8 +4501,8 @@ ru Перемешивание включено
 pt Aleatório ativado
 ko 임의 재생 켬
 
-Posizione
-en Position
+Position
+it Posizione
 zh-Hans 播放进度
 zh-Hant 播放進度
 ja 再生位置
@@ -4528,8 +4513,8 @@ ru Позиция
 pt Posição
 ko 재생 위치
 
-Le mie playlist
-en My Playlists
+My Playlists
+it Le mie playlist
 zh-Hans 我的歌单
 zh-Hant 我的播放列表
 ja マイプレイリスト
@@ -4540,8 +4525,8 @@ ru Мои плейлисты
 pt Minhas playlists
 ko 나의 플레이리스트
 
-Personalizzate
-en Created by You
+Created by You
+it Personalizzate
 zh-Hans 由你创建
 zh-Hant 由你建立
 ja 自分で作成
@@ -4552,8 +4537,8 @@ ru Созданные Вами
 pt Criadas por você
 ko 내가 만든 항목
 
-La prima pagina apparirà appena pronta.
-en The first page will appear as soon as it is ready.
+The first page will appear as soon as it is ready.
+it La prima pagina apparirà appena pronta.
 zh-Hans 第一页准备好后即会显示。
 zh-Hant 第一頁準備好後即會顯示。
 ja 準備ができ次第表示されます。
@@ -4564,8 +4549,8 @@ ru Первая страница появится, как только буде�
 pt A primeira página aparecerá assim que estiver pronta.
 ko 첫 페이지는 준비되는 대로 표시됩니다.
 
-Aggiungi brani dal menu con il tasto destro.
-en Add songs with a right-click.
+Add songs with a right-click.
+it Aggiungi brani dal menu con il tasto destro.
 zh-Hans 点按右键菜单添加歌曲。
 zh-Hant 以右鍵選單加入歌曲。
 ja 右クリックメニューから曲を追加します。
@@ -4576,8 +4561,8 @@ ru Добавляйте песни через меню правой кнопки
 pt Adicione músicas com o botão direito.
 ko 마우스 오른쪽 버튼 메뉴로 노래를 추가하세요.
 
-Nessun risultato
-en No Results
+No Results
+it Nessun risultato
 zh-Hans 没有结果
 zh-Hant 沒有結果
 ja 結果なし
@@ -4588,8 +4573,8 @@ ru Ничего не найдено
 pt Nenhum resultado
 ko 결과 없음
 
-Prova con un altro titolo, autore o album.
-en Try another title, artist or album.
+Try another title, artist or album.
+it Prova con un altro titolo, autore o album.
 zh-Hans 尝试其他标题、艺人或专辑。
 zh-Hant 試試其他標題、藝人或專輯。
 ja 別のタイトル、アーティスト、アルバムをお試しください。
@@ -4600,8 +4585,8 @@ ru Попробуйте другое название, артиста или а�
 pt Tente outro título, artista ou álbum.
 ko 다른 제목, 아티스트 또는 앨범을 입력해 보세요.
 
-Cerca nella playlist
-en Search in Playlist
+Search in Playlist
+it Cerca nella playlist
 zh-Hans 在歌单中搜索
 zh-Hant 在播放列表中搜尋
 ja プレイリスト内を検索
@@ -4612,8 +4597,8 @@ ru Поиск в плейлисте
 pt Buscar na playlist
 ko 플레이리스트에서 검색
 
-Aggiunta
-en Added
+Added
+it Aggiunta
 zh-Hans 添加时间
 zh-Hant 加入時間
 ja 追加日
@@ -4624,20 +4609,8 @@ ru Добавлено
 pt Adicionada
 ko 추가됨
 
-Autore
-en Artist
-zh-Hans 艺人
-zh-Hant 藝人
-ja アーティスト
-es Artista
-fr Artiste
-de Künstler
-ru Артист
-pt Artista
-ko 아티스트
-
-decrescente
-en descending
+descending
+it decrescente
 zh-Hans 降序
 zh-Hant 降序
 ja 降順
@@ -4648,8 +4621,8 @@ ru по убыванию
 pt decrescente
 ko 내림차순
 
-crescente
-en ascending
+ascending
+it crescente
 zh-Hans 升序
 zh-Hant 升序
 ja 昇順
@@ -4660,8 +4633,8 @@ ru по возрастанию
 pt crescente
 ko 오름차순
 
-{0}, ordine {1}: inverti
-en {0}, {1} order: reverse
+{0}, {1} order: reverse
+it {0}, ordine {1}: inverti
 zh-Hans {0}，{1}：反转
 zh-Hant {0}，{1}：反轉
 ja {0}、{1}：逆にする
@@ -4672,8 +4645,8 @@ ru {0}, {1}: обратить
 pt {0}, ordem {1}: inverter
 ko {0}, {1}: 반대로
 
-Ordina per {0}
-en Sort by {0}
+Sort by {0}
+it Ordina per {0}
 zh-Hans 按{0}排序
 zh-Hant 依{0}排序
 ja {0}で並べ替え
@@ -4684,8 +4657,8 @@ ru Сортировка: {0}
 pt Ordenar por {0}
 ko {0} 기준 정렬
 
-gennaio
-en January
+January
+it gennaio
 zh-Hans 1月
 zh-Hant 1月
 ja 1月
@@ -4696,8 +4669,8 @@ ru января
 pt janeiro
 ko 1월
 
-febbraio
-en February
+February
+it febbraio
 zh-Hans 2月
 zh-Hant 2月
 ja 2月
@@ -4708,8 +4681,8 @@ ru февраля
 pt fevereiro
 ko 2월
 
-marzo
-en March
+March
+it marzo
 zh-Hans 3月
 zh-Hant 3月
 ja 3月
@@ -4720,8 +4693,8 @@ ru марта
 pt março
 ko 3월
 
-aprile
-en April
+April
+it aprile
 zh-Hans 4月
 zh-Hant 4月
 ja 4月
@@ -4732,8 +4705,8 @@ ru апреля
 pt abril
 ko 4월
 
-maggio
-en May
+May
+it maggio
 zh-Hans 5月
 zh-Hant 5月
 ja 5月
@@ -4744,8 +4717,8 @@ ru мая
 pt maio
 ko 5월
 
-giugno
-en June
+June
+it giugno
 zh-Hans 6月
 zh-Hant 6月
 ja 6月
@@ -4756,8 +4729,8 @@ ru июня
 pt junho
 ko 6월
 
-luglio
-en July
+July
+it luglio
 zh-Hans 7月
 zh-Hant 7月
 ja 7月
@@ -4768,8 +4741,8 @@ ru июля
 pt julho
 ko 7월
 
-agosto
-en August
+August
+it agosto
 zh-Hans 8月
 zh-Hant 8月
 ja 8月
@@ -4780,8 +4753,8 @@ ru августа
 pt agosto
 ko 8월
 
-settembre
-en September
+September
+it settembre
 zh-Hans 9月
 zh-Hant 9月
 ja 9月
@@ -4792,8 +4765,8 @@ ru сентября
 pt setembro
 ko 9월
 
-ottobre
-en October
+October
+it ottobre
 zh-Hans 10月
 zh-Hant 10月
 ja 10月
@@ -4804,8 +4777,8 @@ ru октября
 pt outubro
 ko 10월
 
-novembre
-en November
+November
+it novembre
 zh-Hans 11月
 zh-Hant 11月
 ja 11月
@@ -4816,8 +4789,8 @@ ru ноября
 pt novembro
 ko 11월
 
-dicembre
-en December
+December
+it dicembre
 zh-Hans 12月
 zh-Hant 12月
 ja 12月
@@ -4828,8 +4801,8 @@ ru декабря
 pt dezembro
 ko 12월
 
-{0} minuti
-en {0} minutes
+{0} minutes
+it {0} minuti
 zh-Hans {0} 分钟
 zh-Hant {0} 分鐘
 ja {0}分
@@ -4840,8 +4813,8 @@ ru {0} мин
 pt {0} minutos
 ko {0}분
 
-1 ora e {0} minuti
-en 1 hour, {0} minutes
+1 hour, {0} minutes
+it 1 ora e {0} minuti
 zh-Hans 1 小时 {0} 分钟
 zh-Hant 1 小時 {0} 分鐘
 ja 1時間{0}分
@@ -4852,8 +4825,8 @@ ru 1 ч {0} мин
 pt 1 hora e {0} minutos
 ko 1시간 {0}분
 
-{0} ore e {1} minuti
-en {0} hours, {1} minutes
+{0} hours, {1} minutes
+it {0} ore e {1} minuti
 zh-Hans {0} 小时 {1} 分钟
 zh-Hant {0} 小時 {1} 分鐘
 ja {0}時間{1}分
@@ -4864,8 +4837,8 @@ ru {0} ч {1} мин
 pt {0} horas e {1} minutos
 ko {0}시간 {1}분
 
-A cura di {0}
-en By {0}
+By {0}
+it A cura di {0}
 zh-Hans 由 {0} 编选
 zh-Hant 由 {0} 編選
 ja 作成者：{0}
@@ -4876,8 +4849,8 @@ ru Автор: {0}
 pt Por {0}
 ko {0} 제공
 
-caricamento…
-en loading…
+loading…
+it caricamento…
 zh-Hans 正在载入…
 zh-Hant 正在載入…
 ja 読み込み中…
@@ -4889,7 +4862,7 @@ pt carregando…
 ko 로드 중…
 
 {0} min
-en {0} min
+it {0} min
 zh-Hans {0} 分钟
 zh-Hant {0} 分鐘
 ja {0}分
@@ -4900,8 +4873,8 @@ ru {0} мин
 pt {0} min
 ko {0}분
 
-Nuova playlist
-en New Playlist
+New Playlist
+it Nuova playlist
 zh-Hans 新建歌单
 zh-Hant 新增播放列表
 ja 新規プレイリスト
@@ -4912,8 +4885,8 @@ ru Новый плейлист
 pt Nova playlist
 ko 새로운 플레이리스트
 
-Dettagli
-en Details
+Details
+it Dettagli
 zh-Hans 详细信息
 zh-Hant 詳細資訊
 ja 詳細
@@ -4924,8 +4897,8 @@ ru Сведения
 pt Detalhes
 ko 세부사항
 
-Proprietà
-en Properties
+Properties
+it Proprietà
 zh-Hans 属性
 zh-Hant 屬性
 ja プロパティ
@@ -4936,8 +4909,8 @@ ru Свойства
 pt Propriedades
 ko 속성
 
-Leggo le proprietà dalla tua libreria Apple…
-en Reading the properties from your Apple library…
+Reading the properties from your Apple library…
+it Leggo le proprietà dalla tua libreria Apple…
 zh-Hans 正在从 Apple 资料库读取属性…
 zh-Hant 正在從 Apple 資料庫讀取屬性…
 ja Appleライブラリからプロパティを読み込み中…
@@ -4948,8 +4921,8 @@ ru Чтение свойств из медиатеки Apple…
 pt Lendo as propriedades da sua biblioteca Apple…
 ko Apple 보관함에서 속성 읽는 중…
 
-La correzione resta su questo computer: sugli altri dispositivi c'è il testo animato di Apple Music.
-en The correction stays on this computer: other devices show the animated lyrics of Apple Music.
+The correction stays on this computer: other devices show the animated lyrics of Apple Music.
+it La correzione resta su questo computer: sugli altri dispositivi c'è il testo animato di Apple Music.
 zh-Hans 更正仅保留在这台电脑上：其他设备显示 Apple Music 的动态歌词。
 zh-Hant 更正僅保留在這部電腦上：其他裝置顯示 Apple Music 的動態歌詞。
 ja 修正はこのコンピュータだけに残ります。ほかのデバイスではApple Musicの歌詞が表示されます。
@@ -4960,8 +4933,8 @@ ru Исправление останется на этом компьютере:
 pt A correção fica neste computador: os outros dispositivos mostram a letra animada do Apple Music.
 ko 수정 내용은 이 컴퓨터에만 남습니다. 다른 기기에는 Apple Music의 움직이는 가사가 표시됩니다.
 
-Salva
-en Save
+Save
+it Salva
 zh-Hans 存储
 zh-Hant 儲存
 ja 保存
@@ -4972,8 +4945,8 @@ ru Сохранить
 pt Salvar
 ko 저장
 
-La tua valutazione
-en Your rating
+Your rating
+it La tua valutazione
 zh-Hans 你的评分
 zh-Hant 你的評分
 ja あなたの評価
@@ -4984,32 +4957,8 @@ ru Ваша оценка
 pt Sua avaliação
 ko 내 평가
 
-Tracce in tutto
-en Track count
-zh-Hans 音轨总数
-zh-Hant 音軌總數
-ja トラック数
-es Total de pistas
-fr Nombre de pistes
-de Titelanzahl
-ru Всего дорожек
-pt Total de faixas
-ko 총 트랙 수
-
-Dischi in tutto
-en Disc count
-zh-Hans 光盘总数
-zh-Hant 光碟總數
-ja ディスク数
-es Total de discos
-fr Nombre de disques
-de CD-Anzahl
-ru Всего дисков
-pt Total de discos
-ko 총 디스크 수
-
-L'album è una raccolta di artisti vari
-en The album is a compilation by various artists
+The album is a compilation by various artists
+it L'album è una raccolta di artisti vari
 zh-Hans 该专辑是多位艺人的合辑
 zh-Hant 此專輯是多位藝人的合輯
 ja さまざまなアーティストのコンピレーション
@@ -5020,8 +4969,8 @@ ru Альбом — сборник разных артистов
 pt O álbum é uma coletânea de vários artistas
 ko 여러 아티스트의 컴필레이션 앨범
 
- (file non trovato)
-en  (file not found)
+ (file not found)
+it  (file non trovato)
 zh-Hans  （未找到文件）
 zh-Hant  （找不到檔案）
 ja  （ファイルが見つかりません）
@@ -5032,8 +4981,8 @@ ru  (файл не найден)
 pt  (arquivo não encontrado)
 ko  (파일을 찾을 수 없음)
 
-Tornerà quella di Apple Music.
-en Apple Music’s one will come back.
+Apple Music’s one will come back.
+it Tornerà quella di Apple Music.
 zh-Hans 将恢复 Apple Music 的封面。
 zh-Hant 將恢復 Apple Music 的封面。
 ja Apple Musicのものに戻ります。
@@ -5044,8 +4993,8 @@ ru Вернется обложка Apple Music.
 pt A do Apple Music vai voltar.
 ko Apple Music 커버로 돌아갑니다.
 
-Rimetti l'originale
-en Restore Original
+Restore Original
+it Rimetti l'originale
 zh-Hans 恢复原始封面
 zh-Hant 恢復原始封面
 ja 元に戻す
@@ -5056,8 +5005,8 @@ ru Вернуть исходную
 pt Restaurar original
 ko 원본 복원
 
-Le modifiche arrivano su tutti i tuoi dispositivi.
-en Changes reach all your devices.
+Changes reach all your devices.
+it Le modifiche arrivano su tutti i tuoi dispositivi.
 zh-Hans 更改会同步到你的所有设备。
 zh-Hant 更改會同步到你的所有裝置。
 ja 変更はすべてのデバイスに反映されます。
@@ -5068,8 +5017,8 @@ ru Изменения появятся на всех Ваших устройст
 pt As alterações chegam a todos os seus dispositivos.
 ko 변경 사항이 모든 기기에 적용됩니다.
 
-Le modifiche restano su questo computer. Il file non viene toccato.
-en Changes stay on this computer. The file is not touched.
+Changes stay on this computer. The file is not touched.
+it Le modifiche restano su questo computer. Il file non viene toccato.
 zh-Hans 更改保留在这台电脑上，不会改动文件。
 zh-Hant 更改保留在這部電腦上，不會改動檔案。
 ja 変更はこのコンピュータに残ります。ファイルは変わりません。
@@ -5080,8 +5029,8 @@ ru Изменения останутся на этом компьютере. Ф�
 pt As alterações ficam neste computador. O arquivo não é modificado.
 ko 변경 사항은 이 컴퓨터에만 남습니다. 파일은 바뀌지 않습니다.
 
-Il brano non è nella tua libreria: le modifiche restano su questo computer.
-en The song is not in your library: the changes stay on this computer.
+The song is not in your library: the changes stay on this computer.
+it Il brano non è nella tua libreria: le modifiche restano su questo computer.
 zh-Hans 歌曲不在你的资料库中：更改保留在这台电脑上。
 zh-Hant 歌曲不在你的資料庫中：更改保留在這部電腦上。
 ja 曲がライブラリにないため、変更はこのコンピュータに残ります。
@@ -5092,8 +5041,8 @@ ru Песни нет в Вашей медиатеке: изменения ост
 pt A música não está na sua biblioteca: as alterações ficam neste computador.
 ko 노래가 보관함에 없으므로 변경 사항은 이 컴퓨터에만 남습니다.
 
-Libreria Apple non raggiungibile, le modifiche restano qui: {0}
-en Apple library not reachable, the changes stay here: {0}
+Apple library not reachable, the changes stay here: {0}
+it Libreria Apple non raggiungibile, le modifiche restano qui: {0}
 zh-Hans 无法连接 Apple 资料库，更改保留在此处：{0}
 zh-Hant 無法連接 Apple 資料庫，更改保留在此處：{0}
 ja Appleライブラリに接続できないため、変更はここに残ります：{0}
@@ -5104,8 +5053,8 @@ ru Медиатека Apple недоступна, изменения остан�
 pt Biblioteca Apple inacessível, as alterações ficam aqui: {0}
 ko Apple 보관함에 연결할 수 없어 변경 사항이 여기에 남습니다: {0}
 
-Hai cambiato il testo di Apple Music: con le stesse righe resta a tempo.
-en You changed the Apple Music lyrics: with the same lines they stay in time.
+You changed the Apple Music lyrics: with the same lines they stay in time.
+it Hai cambiato il testo di Apple Music: con le stesse righe resta a tempo.
 zh-Hans 你更改了 Apple Music 歌词：行数不变即可保持同步。
 zh-Hant 你更改了 Apple Music 歌詞：行數不變即可保持同步。
 ja Apple Musicの歌詞を変更しました。行数が同じなら同期されます。
@@ -5116,8 +5065,8 @@ ru Вы изменили текст Apple Music: если строки те же
 pt Você mudou a letra do Apple Music: com as mesmas linhas, ela continua no tempo.
 ko Apple Music 가사를 변경했습니다. 줄 수가 같으면 싱크가 유지됩니다.
 
-Il tuo testo: le righe scorrono a stima.
-en Your lyrics: the timing of the lines is estimated.
+Your lyrics: the timing of the lines is estimated.
+it Il tuo testo: le righe scorrono a stima.
 zh-Hans 你的歌词：各行时间为估算。
 zh-Hant 你的歌詞：各行時間為估算。
 ja あなたの歌詞：行のタイミングは推定です。
@@ -5128,8 +5077,8 @@ ru Ваш текст: время строк рассчитано примерн�
 pt Sua letra: o tempo das linhas é estimado.
 ko 내 가사: 줄의 타이밍은 추정치입니다.
 
-Il testo di Apple Music. Correggilo qui, una riga per verso.
-en The Apple Music lyrics. Correct them here, one line per verse.
+The Apple Music lyrics. Correct them here, one line per verse.
+it Il testo di Apple Music. Correggilo qui, una riga per verso.
 zh-Hans Apple Music 歌词。在此更正，每句一行。
 zh-Hant Apple Music 歌詞。在此更正，每句一行。
 ja Apple Musicの歌詞です。1行ずつここで修正できます。
@@ -5140,8 +5089,8 @@ ru Текст Apple Music. Исправьте его здесь, по строк
 pt A letra do Apple Music. Corrija aqui, uma linha por verso.
 ko Apple Music 가사입니다. 여기서 한 줄씩 수정하세요.
 
-Cerco il testo della canzone…
-en Looking for the lyrics…
+Looking for the lyrics…
+it Cerco il testo della canzone…
 zh-Hans 正在查找歌词…
 zh-Hant 正在尋找歌詞…
 ja 歌詞を検索中…
@@ -5152,8 +5101,8 @@ ru Поиск текста…
 pt Procurando a letra…
 ko 가사 찾는 중…
 
-Questa canzone non ha un testo: puoi scriverlo tu.
-en This song has no lyrics: you can write them.
+This song has no lyrics: you can write them.
+it Questa canzone non ha un testo: puoi scriverlo tu.
 zh-Hans 这首歌曲没有歌词：你可以自己填写。
 zh-Hant 這首歌曲沒有歌詞：你可以自己填寫。
 ja この曲には歌詞がありません。自分で書けます。
@@ -5164,8 +5113,8 @@ ru У этой песни нет текста: его можно написат�
 pt Esta música não tem letra: você pode escrevê-la.
 ko 이 노래에는 가사가 없습니다. 직접 쓸 수 있습니다.
 
-Scrivi o incolla il testo, una riga per verso
-en Write or paste the lyrics, one line per verse
+Write or paste the lyrics, one line per verse
+it Scrivi o incolla il testo, una riga per verso
 zh-Hans 填写或粘贴歌词，每句一行
 zh-Hant 填寫或貼上歌詞，每句一行
 ja 歌詞を1行ずつ入力またはペースト
@@ -5176,8 +5125,8 @@ ru Введите или вставьте текст, по строке на с�
 pt Escreva ou cole a letra, uma linha por verso
 ko 가사를 한 줄씩 입력하거나 붙여넣으세요
 
-Rimetti il testo di Apple Music
-en Restore the Apple Music Lyrics
+Restore the Apple Music Lyrics
+it Rimetti il testo di Apple Music
 zh-Hans 恢复 Apple Music 歌词
 zh-Hant 恢復 Apple Music 歌詞
 ja Apple Musicの歌詞に戻す
@@ -5188,8 +5137,8 @@ ru Вернуть текст Apple Music
 pt Restaurar a letra do Apple Music
 ko Apple Music 가사 복원
 
-Cancella il testo
-en Clear Lyrics
+Clear Lyrics
+it Cancella il testo
 zh-Hans 清除歌词
 zh-Hant 清除歌詞
 ja 歌詞を消去
@@ -5200,8 +5149,8 @@ ru Очистить текст
 pt Limpar letra
 ko 가사 지우기
 
-In coda
-en Up Next
+Up Next
+it In coda
 zh-Hans 待播清单
 zh-Hant 待播清單
 ja 次に再生
@@ -5212,8 +5161,8 @@ ru На очереди
 pt A seguir
 ko 다음 재생
 
-La coda è vuota
-en The Queue Is Empty
+The Queue Is Empty
+it La coda è vuota
 zh-Hans 队列为空
 zh-Hant 佇列是空的
 ja キューは空です
@@ -5224,8 +5173,8 @@ ru Очередь пуста
 pt A fila está vazia
 ko 대기 목록이 비어 있음
 
-Apri un album e premi Play oppure aggiungilo con il pulsante +.
-en Open an album and press Play, or add it with the + button.
+Open an album and press Play, or add it with the + button.
+it Apri un album e premi Play oppure aggiungilo con il pulsante +.
 zh-Hans 打开专辑并按播放，或用 + 按钮添加。
 zh-Hant 打開專輯並按播放，或用 + 按鈕加入。
 ja アルバムを開いて再生するか、＋ボタンで追加してください。
@@ -5236,8 +5185,8 @@ ru Откройте альбом и нажмите кнопку воспроиз
 pt Abra um álbum e toque em Reproduzir ou adicione com o botão +.
 ko 앨범을 열고 재생을 누르거나 + 버튼으로 추가하세요.
 
-Scopri musica
-en Discover Music
+Discover Music
+it Scopri musica
 zh-Hans 发现音乐
 zh-Hant 探索音樂
 ja 音楽を見つける
@@ -5248,8 +5197,8 @@ ru Найти музыку
 pt Descobrir músicas
 ko 음악 둘러보기
 
-Da {0}
-en From {0}
+From {0}
+it Da {0}
 zh-Hans 来自 {0}
 zh-Hant 來自 {0}
 ja {0}から
@@ -5260,8 +5209,8 @@ ru Из: {0}
 pt De {0}
 ko {0}에서
 
-Continuano da soli quando la coda finisce
-en They go on by themselves when the queue ends
+They go on by themselves when the queue ends
+it Continuano da soli quando la coda finisce
 zh-Hans 队列结束后自动继续播放
 zh-Hant 佇列結束後自動繼續播放
 ja キューが終わると自動で続きます
@@ -5272,8 +5221,8 @@ ru Продолжатся сами, когда очередь закончитс
 pt Continuam sozinhas quando a fila termina
 ko 대기 목록이 끝나면 자동으로 이어집니다
 
-Continuano da soli dopo questo brano
-en They go on by themselves after this song
+They go on by themselves after this song
+it Continuano da soli dopo questo brano
 zh-Hans 这首歌曲后自动继续播放
 zh-Hant 這首歌曲後自動繼續播放
 ja この曲のあと自動で続きます
@@ -5284,8 +5233,8 @@ ru Продолжатся сами после этой песни
 pt Continuam sozinhas depois desta música
 ko 이 노래 다음에 자동으로 이어집니다
 
-Brani simili
-en Similar Songs
+Similar Songs
+it Brani simili
 zh-Hans 相似歌曲
 zh-Hant 類似歌曲
 ja 似た曲
@@ -5296,8 +5245,8 @@ ru Похожие песни
 pt Músicas parecidas
 ko 비슷한 노래
 
-Ripetizione attiva
-en Repeat On
+Repeat On
+it Ripetizione attiva
 zh-Hans 重复播放已打开
 zh-Hant 重複播放已開啟
 ja リピートオン
@@ -5308,8 +5257,8 @@ ru Повтор включен
 pt Repetição ativada
 ko 반복 켬
 
-La musica ricomincia quando la coda finisce
-en The music starts again when the queue ends
+The music starts again when the queue ends
+it La musica ricomincia quando la coda finisce
 zh-Hans 队列结束后重新播放
 zh-Hant 佇列結束後重新播放
 ja キューが終わると最初から再生します
@@ -5320,8 +5269,8 @@ ru Музыка начнется снова, когда очередь зако�
 pt A música recomeça quando a fila termina
 ko 대기 목록이 끝나면 처음부터 다시 재생합니다
 
-Cerco cosa mettere dopo questo brano…
-en Looking for what to play after this song…
+Looking for what to play after this song…
+it Cerco cosa mettere dopo questo brano…
 zh-Hans 正在查找这首歌曲之后播放的内容…
 zh-Hant 正在尋找這首歌曲之後播放的內容…
 ja この曲の次に再生する曲を探しています…
@@ -5332,8 +5281,8 @@ ru Подбираем, что включить после этой песни…
 pt Procurando o que tocar depois desta música…
 ko 이 노래 다음에 재생할 곡을 찾는 중…
 
-Ultimo brano della coda
-en Last song in the queue
+Last song in the queue
+it Ultimo brano della coda
 zh-Hans 队列中的最后一首歌曲
 zh-Hant 佇列中的最後一首歌曲
 ja キューの最後の曲
@@ -5344,8 +5293,8 @@ ru Последняя песня в очереди
 pt Última música da fila
 ko 대기 목록의 마지막 노래
 
-Poi continuo con brani simili, se Apple Music ne ha
-en Then similar songs follow, if Apple Music has any
+Then similar songs follow, if Apple Music has any
+it Poi continuo con brani simili, se Apple Music ne ha
 zh-Hans 随后播放相似歌曲（如 Apple Music 有提供）
 zh-Hant 隨後播放類似歌曲（如 Apple Music 有提供）
 ja 続けてApple Musicにある似た曲を再生します
@@ -5356,8 +5305,8 @@ ru Затем похожие песни, если они есть в Apple Music
 pt Depois vêm músicas parecidas, se o Apple Music tiver
 ko 이후 Apple Music에 있는 비슷한 노래가 이어집니다
 
-Attiva ∞ per continuare con brani simili
-en Turn on ∞ to go on with similar songs
+Turn on ∞ to go on with similar songs
+it Attiva ∞ per continuare con brani simili
 zh-Hans 打开 ∞ 以继续播放相似歌曲
 zh-Hant 開啟 ∞ 以繼續播放類似歌曲
 ja ∞をオンにすると似た曲が続きます
@@ -5368,8 +5317,8 @@ ru Включите ∞, чтобы продолжить похожими пес
 pt Ative ∞ para continuar com músicas parecidas
 ko ∞를 켜면 비슷한 노래가 이어집니다
 
-Cancella coda
-en Clear Queue
+Clear Queue
+it Cancella coda
 zh-Hans 清空队列
 zh-Hant 清除佇列
 ja キューを消去
@@ -5380,8 +5329,8 @@ ru Очистить очередь
 pt Limpar a fila
 ko 대기 목록 지우기
 
-Brani simili a fine coda: attivi
-en Similar songs after the queue: on
+Similar songs after the queue: on
+it Brani simili a fine coda: attivi
 zh-Hans 队列后的相似歌曲：开
 zh-Hant 佇列後的類似歌曲：開
 ja キューのあとの似た曲：オン
@@ -5392,8 +5341,8 @@ ru Похожие песни после очереди: вкл.
 pt Músicas parecidas após a fila: ativadas
 ko 대기 목록 후 비슷한 노래: 켬
 
-Brani simili a fine coda: spenti
-en Similar songs after the queue: off
+Similar songs after the queue: off
+it Brani simili a fine coda: spenti
 zh-Hans 队列后的相似歌曲：关
 zh-Hant 佇列後的類似歌曲：關
 ja キューのあとの似た曲：オフ
@@ -5404,8 +5353,8 @@ ru Похожие песни после очереди: выкл.
 pt Músicas parecidas após a fila: desativadas
 ko 대기 목록 후 비슷한 노래: 끔
 
-Sfoglia le categorie
-en Browse Categories
+Browse Categories
+it Sfoglia le categorie
 zh-Hans 浏览类别
 zh-Hant 瀏覽類別
 ja カテゴリをブラウズ
@@ -5416,8 +5365,8 @@ ru Категории
 pt Explorar categorias
 ko 카테고리 둘러보기
 
-Prova con un artista, un brano o un genere diverso.
-en Try a different artist, song or genre.
+Try a different artist, song or genre.
+it Prova con un artista, un brano o un genere diverso.
 zh-Hans 尝试其他艺人、歌曲或类型。
 zh-Hant 試試其他藝人、歌曲或類型。
 ja 別のアーティスト、曲、ジャンルをお試しください。
@@ -5428,8 +5377,8 @@ ru Попробуйте другого артиста, песню или жан�
 pt Tente outro artista, música ou gênero.
 ko 다른 아티스트, 노래 또는 장르를 입력해 보세요.
 
-Tutto
-en All
+All|everything
+it Tutto
 zh-Hans 全部
 zh-Hant 全部
 ja すべて
@@ -5440,8 +5389,8 @@ ru Все
 pt Tudo
 ko 전체
 
-Nella tua libreria
-en In Your Library
+In Your Library
+it Nella tua libreria
 zh-Hans 在你的资料库中
 zh-Hant 在你的資料庫中
 ja ライブラリ内
@@ -5452,8 +5401,8 @@ ru В Вашей медиатеке
 pt Na sua biblioteca
 ko 내 보관함
 
-Cercati di recente
-en Recently Searched
+Recently Searched
+it Cercati di recente
 zh-Hans 最近搜索
 zh-Hant 最近搜尋
 ja 最近の検索
@@ -5464,8 +5413,8 @@ ru Недавно искали
 pt Buscas recentes
 ko 최근 검색
 
-Cancella le ricerche recenti
-en Clear Recent Searches
+Clear Recent Searches
+it Cancella le ricerche recenti
 zh-Hans 清除最近搜索
 zh-Hant 清除最近搜尋
 ja 最近の検索を消去
@@ -5476,8 +5425,8 @@ ru Очистить недавние запросы
 pt Limpar buscas recentes
 ko 최근 검색 지우기
 
-Mostra tutto: {0}
-en Show all: {0}
+Show all: {0}
+it Mostra tutto: {0}
 zh-Hans 显示全部：{0}
 zh-Hant 顯示全部：{0}
 ja すべて表示：{0}
@@ -5488,8 +5437,8 @@ ru Показать все: {0}
 pt Mostrar tudo: {0}
 ko 모두 보기: {0}
 
-Precedenti
-en Previous
+Previous|several
+it Precedenti
 zh-Hans 上一页
 zh-Hant 上一頁
 ja 前へ
@@ -5500,8 +5449,8 @@ ru Предыдущие
 pt Anteriores
 ko 이전
 
-Successivi
-en Next
+Next|several
+it Successivi
 zh-Hans 下一页
 zh-Hant 下一頁
 ja 次へ
@@ -5512,8 +5461,8 @@ ru Следующие
 pt Próximos
 ko 다음
 
-Torna alle categorie
-en Back to Categories
+Back to Categories
+it Torna alle categorie
 zh-Hans 返回类别
 zh-Hant 返回類別
 ja カテゴリに戻る
@@ -5524,8 +5473,8 @@ ru Назад к категориям
 pt Voltar às categorias
 ko 카테고리로 돌아가기
 
-Brano
-en Song
+Song
+it Brano
 zh-Hans 歌曲
 zh-Hant 歌曲
 ja 曲
@@ -5536,8 +5485,8 @@ ru Песня
 pt Música
 ko 노래
 
-Video musicale
-en Music Video
+Music Video
+it Video musicale
 zh-Hans 音乐视频
 zh-Hant 音樂錄影帶
 ja ミュージックビデオ
@@ -5548,8 +5497,8 @@ ru Видеоклип
 pt Videoclipe
 ko 뮤직비디오
 
-Categoria
-en Category
+Category
+it Categoria
 zh-Hans 类别
 zh-Hant 類別
 ja カテゴリ
@@ -5560,8 +5509,8 @@ ru Категория
 pt Categoria
 ko 카테고리
 
-Normale
-en Normal
+Normal
+it Normale
 zh-Hans 标准
 zh-Hant 標準
 ja 標準
@@ -5572,8 +5521,8 @@ ru Обычный
 pt Normal
 ko 일반
 
-AAC a 256 kbps: consuma meno dati.
-en AAC at 256 kbps: uses less data.
+AAC at 256 kbps: uses less data.
+it AAC a 256 kbps: consuma meno dati.
 zh-Hans AAC 256 kbps：使用较少数据。
 zh-Hant AAC 256 kbps：使用較少數據。
 ja AAC 256 kbps：データ量を抑えます。
@@ -5584,8 +5533,8 @@ ru AAC 256 кбит/с: меньше трафика.
 pt AAC a 256 kbps: usa menos dados.
 ko AAC 256kbps: 데이터를 적게 사용합니다.
 
-Senza perdita, fino a 48 kHz: come il CD o meglio.
-en Without loss, up to 48 kHz: like a CD or better.
+Without loss, up to 48 kHz: like a CD or better.
+it Senza perdita, fino a 48 kHz: come il CD o meglio.
 zh-Hans 无损，最高 48 kHz：达到或超过 CD 音质。
 zh-Hant 無損，最高 48 kHz：達到或超過 CD 音質。
 ja ロスレス、最大48 kHz：CD以上の音質です。
@@ -5596,8 +5545,8 @@ ru Без потерь, до 48 кГц: как CD или лучше.
 pt Sem perdas, até 48 kHz: como um CD ou melhor.
 ko 무손실, 최대 48kHz: CD 이상의 음질입니다.
 
-Senza perdita, fino a 192 kHz: il massimo per ogni canzone.
-en Without loss, up to 192 kHz: the best of every song.
+Without loss, up to 192 kHz: the best of every song.
+it Senza perdita, fino a 192 kHz: il massimo per ogni canzone.
 zh-Hans 无损，最高 192 kHz：每首歌曲的最佳音质。
 zh-Hant 無損，最高 192 kHz：每首歌曲的最佳音質。
 ja ロスレス、最大192 kHz：各曲の最高音質です。
@@ -5608,8 +5557,8 @@ ru Без потерь, до 192 кГц: максимум для каждой п
 pt Sem perdas, até 192 kHz: o melhor de cada música.
 ko 무손실, 최대 192kHz: 각 노래의 최고 음질입니다.
 
-Il mix Dolby Atmos preparato da Apple per le cuffie.
-en The Dolby Atmos mix that Apple prepares for headphones.
+The Dolby Atmos mix that Apple prepares for headphones.
+it Il mix Dolby Atmos preparato da Apple per le cuffie.
 zh-Hans Apple 为耳机准备的杜比全景声混音。
 zh-Hant Apple 為耳機準備的杜比全景聲混音。
 ja Appleがヘッドフォン向けに用意したドルビーアトモスのミックスです。
@@ -5620,8 +5569,8 @@ ru Микс Dolby Atmos, подготовленный Apple для наушни�
 pt A mixagem Dolby Atmos que a Apple prepara para fones.
 ko Apple이 헤드폰용으로 준비한 Dolby Atmos 믹스입니다.
 
-Impostazioni
-en Settings
+Settings
+it Impostazioni
 zh-Hans 设置
 zh-Hant 設定
 ja 設定
@@ -5632,8 +5581,8 @@ ru Настройки
 pt Ajustes
 ko 설정
 
-Versione
-en Version
+Version
+it Versione
 zh-Hans 版本
 zh-Hant 版本
 ja バージョン
@@ -5644,8 +5593,8 @@ ru Версия
 pt Versão
 ko 버전
 
-Spazio: play e pausa. N e P: canzone dopo e prima. + e −: volume. Frecce: avanti e indietro di 5 secondi.
-en Space: play and pause. N and P: next and previous song. + and −: volume. Arrows: back and forward 5 seconds.
+Space: play and pause. N and P: next and previous song. + and −: volume. Arrows: back and forward 5 seconds.
+it Spazio: play e pausa. N e P: canzone dopo e prima. + e −: volume. Frecce: avanti e indietro di 5 secondi.
 zh-Hans 空格键：播放和暂停。N 和 P：下一首和上一首。+ 和 −：音量。箭头键：后退和前进 5 秒。
 zh-Hant 空白鍵：播放和暫停。N 和 P：下一首和上一首。+ 和 −：音量。箭頭鍵：倒轉和快轉 5 秒。
 ja スペース：再生と一時停止。NとP：次の曲と前の曲。＋と−：音量。矢印：5秒戻る／進む。
@@ -5656,8 +5605,8 @@ ru Пробел: пуск и пауза. N и P: следующая и пред�
 pt Espaço: reproduzir e pausar. N e P: próxima e anterior. + e −: volume. Setas: voltar e avançar 5 segundos.
 ko 스페이스: 재생 및 일시 정지. N과 P: 다음 및 이전 노래. +와 −: 음량. 화살표: 5초 뒤로 및 앞으로.
 
-Scorciatoie da tastiera
-en Keyboard Shortcuts
+Keyboard Shortcuts
+it Scorciatoie da tastiera
 zh-Hans 键盘快捷键
 zh-Hant 鍵盤快速鍵
 ja キーボードショートカット
@@ -5668,8 +5617,8 @@ ru Сочетания клавиш
 pt Atalhos de teclado
 ko 키보드 단축키
 
-Cosa sta facendo il motore audio, in tempo reale.
-en What the audio engine is doing, in real time.
+What the audio engine is doing, in real time.
+it Cosa sta facendo il motore audio, in tempo reale.
 zh-Hans 实时查看音频引擎的状态。
 zh-Hant 即時查看音訊引擎的狀態。
 ja オーディオエンジンの状態をリアルタイムで表示します。
@@ -5680,8 +5629,8 @@ ru Что делает звуковой движок в реальном вре�
 pt O que o motor de áudio está fazendo, em tempo real.
 ko 오디오 엔진의 상태를 실시간으로 봅니다.
 
-Diagnostica audio
-en Audio Diagnostics
+Audio Diagnostics
+it Diagnostica audio
 zh-Hans 音频诊断
 zh-Hant 音訊診斷
 ja オーディオ診断
@@ -5692,8 +5641,8 @@ ru Диагностика звука
 pt Diagnóstico de áudio
 ko 오디오 진단
 
-Il registro dell'app, utile se qualcosa non va.
-en The app’s log, useful if something goes wrong.
+The app’s log, useful if something goes wrong.
+it Il registro dell'app, utile se qualcosa non va.
 zh-Hans App 的日志，出现问题时很有用。
 zh-Hant App 的記錄檔，發生問題時很有用。
 ja 問題があるときに役立つアプリのログです。
@@ -5704,8 +5653,8 @@ ru Журнал приложения: пригодится, если что-то
 pt O registro do app, útil se algo der errado.
 ko 문제가 있을 때 유용한 앱 로그입니다.
 
-File di registro
-en Log File
+Log File
+it File di registro
 zh-Hans 日志文件
 zh-Hant 記錄檔
 ja ログファイル
@@ -5716,8 +5665,8 @@ ru Файл журнала
 pt Arquivo de registro
 ko 로그 파일
 
-Apri cartella
-en Open Folder
+Open Folder
+it Apri cartella
 zh-Hans 打开文件夹
 zh-Hant 打開檔案夾
 ja フォルダを開く
@@ -5728,8 +5677,8 @@ ru Открыть папку
 pt Abrir pasta
 ko 폴더 열기
 
-Aspetto
-en Appearance
+Appearance
+it Aspetto
 zh-Hans 外观
 zh-Hant 外觀
 ja 外観
@@ -5740,8 +5689,8 @@ ru Оформление
 pt Aparência
 ko 화면 모드
 
-Chiaro
-en Light
+Light
+it Chiaro
 zh-Hans 浅色
 zh-Hant 淺色
 ja ライト
@@ -5752,8 +5701,8 @@ ru Светлая
 pt Claro
 ko 라이트
 
-Scuro
-en Dark
+Dark
+it Scuro
 zh-Hans 深色
 zh-Hant 深色
 ja ダーク
@@ -5764,8 +5713,8 @@ ru Темная
 pt Escuro
 ko 다크
 
-Automatico
-en Auto
+Auto
+it Automatico
 zh-Hans 自动
 zh-Hant 自動
 ja 自動
@@ -5776,8 +5725,8 @@ ru Авто
 pt Automático
 ko 자동
 
-Automatico segue quello di Windows.
-en Auto follows Windows.
+Auto follows Windows.
+it Automatico segue quello di Windows.
 zh-Hans “自动”会跟随 Windows。
 zh-Hant 「自動」會跟隨 Windows。
 ja 「自動」はWindowsの設定に従います。
@@ -5788,8 +5737,8 @@ ru «Авто» следует настройке Windows.
 pt Automático segue o Windows.
 ko ‘자동’은 Windows 설정을 따릅니다.
 
-Tema
-en Theme
+Theme
+it Tema
 zh-Hans 主题
 zh-Hant 主題
 ja テーマ
@@ -5800,8 +5749,8 @@ ru Тема
 pt Tema
 ko 테마
 
-Si apre dalla copertina nella barra in basso.
-en It opens from the cover in the bar below.
+It opens from the cover in the bar below.
+it Si apre dalla copertina nella barra in basso.
 zh-Hans 点按底部栏中的封面打开。
 zh-Hant 點按底部列中的封面打開。
 ja 下のバーのカバーから開きます。
@@ -5812,8 +5761,8 @@ ru Открывается по обложке на нижней панели.
 pt Abre pela capa na barra inferior.
 ko 아래 막대의 커버를 눌러 엽니다.
 
-Classico
-en Classic
+Classic
+it Classico
 zh-Hans 经典
 zh-Hant 經典
 ja クラシック
@@ -5824,8 +5773,8 @@ ru Простой
 pt Clássico
 ko 클래식
 
-Immersivo
-en Immersive
+Immersive
+it Immersivo
 zh-Hans 沉浸式
 zh-Hant 沉浸式
 ja 没入型
@@ -5836,8 +5785,8 @@ ru Иммерсивный
 pt Imersivo
 ko 몰입형
 
-Player grande
-en Large Player
+Large Player
+it Player grande
 zh-Hans 大播放器
 zh-Hant 大型播放器
 ja 大きいプレーヤー
@@ -5848,8 +5797,8 @@ ru Большой плеер
 pt Player grande
 ko 큰 플레이어
 
-Riproduzione
-en Playback
+Playback
+it Riproduzione
 zh-Hans 播放
 zh-Hant 播放
 ja 再生
@@ -5860,8 +5809,8 @@ ru Воспроизведение
 pt Reprodução
 ko 재생
 
-Formato delle canzoni
-en Song Format
+Song Format
+it Formato delle canzoni
 zh-Hans 歌曲格式
 zh-Hant 歌曲格式
 ja 曲の形式
@@ -5872,8 +5821,8 @@ ru Формат песен
 pt Formato das músicas
 ko 노래 포맷
 
-Con la dissolvenza una canzone sfuma mentre inizia la successiva.
-en With the fade, a song fades out while the next one starts.
+With the fade, a song fades out while the next one starts.
+it Con la dissolvenza una canzone sfuma mentre inizia la successiva.
 zh-Hans 使用淡入淡出时，一首歌曲渐弱，同时下一首开始。
 zh-Hant 使用淡入淡出時，一首歌曲漸弱，同時下一首開始。
 ja フェードでは、曲が小さくなりながら次の曲が始まります。
@@ -5884,8 +5833,8 @@ ru С затуханием одна песня стихает, пока начи
 pt Com o fade, uma música some enquanto a próxima começa.
 ko 페이드를 사용하면 노래가 작아지는 동안 다음 노래가 시작됩니다.
 
-Nessuna
-en None
+None|transition
+it Nessuna
 zh-Hans 无
 zh-Hant 無
 ja なし
@@ -5896,8 +5845,8 @@ ru Нет
 pt Nenhuma
 ko 없음
 
-Dissolvenza
-en Fade
+Fade
+it Dissolvenza
 zh-Hans 淡入淡出
 zh-Hant 淡入淡出
 ja フェード
@@ -5908,8 +5857,8 @@ ru Затухание
 pt Fade
 ko 페이드
 
-Transizione tra le canzoni
-en Transition Between Songs
+Transition Between Songs
+it Transizione tra le canzoni
 zh-Hans 歌曲之间的过渡
 zh-Hant 歌曲之間的過場
 ja 曲間のつなぎ
@@ -5920,8 +5869,8 @@ ru Переход между песнями
 pt Transição entre as músicas
 ko 노래 간 전환
 
-Finita la coda, continua con canzoni che le somigliano.
-en When the queue ends, it goes on with songs that resemble it.
+When the queue ends, it goes on with songs that resemble it.
+it Finita la coda, continua con canzoni che le somigliano.
 zh-Hans 队列结束后，继续播放相似的歌曲。
 zh-Hant 佇列結束後，繼續播放類似的歌曲。
 ja キューが終わると、似た曲を続けて再生します。
@@ -5932,20 +5881,8 @@ ru Когда очередь закончится, продолжатся пох
 pt Quando a fila termina, continua com músicas parecidas.
 ko 대기 목록이 끝나면 비슷한 노래로 이어집니다.
 
-Canzoni simili
-en Similar Songs
-zh-Hans 相似歌曲
-zh-Hant 類似歌曲
-ja 似た曲
-es Canciones similares
-fr Morceaux similaires
-de Ähnliche Titel
-ru Похожие песни
-pt Músicas parecidas
-ko 비슷한 노래
-
-All'avvio ritrovi la coda e la canzone di prima.
-en At startup you find the queue and the song from before.
+At startup you find the queue and the song from before.
+it All'avvio ritrovi la coda e la canzone di prima.
 zh-Hans 启动时恢复之前的队列和歌曲。
 zh-Hant 啟動時恢復之前的佇列和歌曲。
 ja 起動時に前回のキューと曲を復元します。
@@ -5956,8 +5893,8 @@ ru При запуске вернутся прежняя очередь и пе�
 pt Ao abrir, você encontra a fila e a música de antes.
 ko 시작할 때 이전 대기 목록과 노래를 복원합니다.
 
-Riprendi da dove eri rimasto
-en Resume Where You Left Off
+Resume Where You Left Off
+it Riprendi da dove eri rimasto
 zh-Hans 从上次位置继续
 zh-Hant 從上次位置繼續
 ja 前回の続きから再開
@@ -5968,8 +5905,8 @@ ru Продолжать с того же места
 pt Continuar de onde parou
 ko 멈춘 곳부터 이어 듣기
 
-Tiene in memoria la canzone, così spostarti avanti e indietro non la riscarica.
-en Keeps the song in memory, so moving back and forth doesn’t download it again.
+Keeps the song in memory, so moving back and forth doesn’t download it again.
+it Tiene in memoria la canzone, così spostarti avanti e indietro non la riscarica.
 zh-Hans 将歌曲保留在内存中，前后跳转时无需重新下载。
 zh-Hant 將歌曲保留在記憶體中，前後跳轉時無需重新下載。
 ja 曲をメモリに保持し、前後に移動しても再ダウンロードしません。
@@ -5980,8 +5917,8 @@ ru Хранит песню в памяти, чтобы перемотка не �
 pt Mantém a música na memória: avançar e voltar não baixa de novo.
 ko 노래를 메모리에 보관하여 앞뒤로 이동해도 다시 다운로드하지 않습니다.
 
-Connessione lenta
-en Slow Connection
+Slow Connection
+it Connessione lenta
 zh-Hans 慢速网络
 zh-Hant 慢速網路
 ja 低速の接続
@@ -5992,8 +5929,8 @@ ru Медленное соединение
 pt Conexão lenta
 ko 느린 연결
 
-Per quanto le due canzoni suonano insieme. Vale quando la canzone finisce da sola, non quando la salti.
-en How long the two songs play together. It applies when a song ends by itself, not when you skip it.
+How long the two songs play together. It applies when a song ends by itself, not when you skip it.
+it Per quanto le due canzoni suonano insieme. Vale quando la canzone finisce da sola, non quando la salti.
 zh-Hans 两首歌曲同时播放的时长。仅在歌曲自然结束时生效，跳过时不生效。
 zh-Hant 兩首歌曲同時播放的時間。僅在歌曲自然結束時生效，跳過時不生效。
 ja 2曲が重なる長さです。曲が自然に終わるときに適用され、スキップ時には適用されません。
@@ -6004,8 +5941,8 @@ ru Сколько две песни звучат вместе. Действуе�
 pt Por quanto tempo as duas músicas tocam juntas. Vale quando a música termina sozinha, não quando você a pula.
 ko 두 노래가 함께 재생되는 시간입니다. 노래가 끝까지 재생될 때 적용되며 건너뛸 때는 적용되지 않습니다.
 
-Durata della dissolvenza
-en Fade Length
+Fade Length
+it Durata della dissolvenza
 zh-Hans 淡入淡出时长
 zh-Hant 淡入淡出時間
 ja フェードの長さ
@@ -6016,8 +5953,8 @@ ru Длительность затухания
 pt Duração do fade
 ko 페이드 길이
 
-Uscita audio
-en Audio Output
+Audio Output
+it Uscita audio
 zh-Hans 音频输出
 zh-Hant 音訊輸出
 ja オーディオ出力
@@ -6028,8 +5965,8 @@ ru Аудиовыход
 pt Saída de áudio
 ko 오디오 출력
 
-Predefinita di sistema
-en System Default
+System Default
+it Predefinita di sistema
 zh-Hans 系统默认
 zh-Hant 系統預設
 ja システムデフォルト
@@ -6040,8 +5977,8 @@ ru По умолчанию
 pt Padrão do sistema
 ko 시스템 기본값
 
-Quanto cambia con la rotellina e con i tasti + e −.
-en How much it changes with the wheel and with the + and − keys.
+How much it changes with the wheel and with the + and − keys.
+it Quanto cambia con la rotellina e con i tasti + e −.
 zh-Hans 使用滚轮以及 + 和 − 键时的变化幅度。
 zh-Hant 使用滾輪以及 + 和 − 鍵時的變化幅度。
 ja ホイールと＋／−キーでの変化量です。
@@ -6052,8 +5989,8 @@ ru Насколько меняется колесиком и клавишами 
 pt Quanto muda com a roda do mouse e com as teclas + e −.
 ko 휠과 + 및 − 키로 바뀌는 정도입니다.
 
-Passo del volume
-en Volume Step
+Volume Step
+it Passo del volume
 zh-Hans 音量步进
 zh-Hant 音量級距
 ja 音量の刻み
@@ -6064,8 +6001,8 @@ ru Шаг громкости
 pt Passo do volume
 ko 음량 단계
 
-Musica di questo PC
-en Music on This PC
+Music on This PC
+it Musica di questo PC
 zh-Hans 这台电脑上的音乐
 zh-Hant 這部電腦上的音樂
 ja このPCの音楽
@@ -6076,8 +6013,8 @@ ru Музыка на этом ПК
 pt Música deste PC
 ko 이 PC의 음악
 
-Aggiunge alla libreria i brani che contiene.
-en Adds the songs it contains to the library.
+Adds the songs it contains to the library.
+it Aggiunge alla libreria i brani che contiene.
 zh-Hans 将其中的歌曲添加到资料库。
 zh-Hant 將其中的歌曲加入資料庫。
 ja 中の曲をライブラリに追加します。
@@ -6088,8 +6025,8 @@ ru Добавляет в медиатеку песни из папки.
 pt Adiciona à biblioteca as músicas que ela contém.
 ko 폴더에 있는 노래를 보관함에 추가합니다.
 
-Cartelle di musica
-en Music Folders
+Music Folders
+it Cartelle di musica
 zh-Hans 音乐文件夹
 zh-Hant 音樂檔案夾
 ja 音楽フォルダ
@@ -6100,8 +6037,8 @@ ru Папки с музыкой
 pt Pastas de música
 ko 음악 폴더
 
-Aggiungi
-en Add
+Add
+it Aggiungi
 zh-Hans 添加
 zh-Hant 加入
 ja 追加
@@ -6112,8 +6049,8 @@ ru Добавить
 pt Adicionar
 ko 추가
 
-Scrivi il percorso e premi Invio.
-en Type the path and press Enter.
+Type the path and press Enter.
+it Scrivi il percorso e premi Invio.
 zh-Hans 输入路径并按回车键。
 zh-Hant 輸入路徑並按 Enter 鍵。
 ja パスを入力してEnterを押します。
@@ -6124,8 +6061,8 @@ ru Введите путь и нажмите Enter.
 pt Digite o caminho e pressione Enter.
 ko 경로를 입력하고 Enter를 누르세요.
 
-Percorso
-en Path
+Path
+it Percorso
 zh-Hans 路径
 zh-Hant 路徑
 ja パス
@@ -6136,8 +6073,8 @@ ru Путь
 pt Caminho
 ko 경로
 
-Cerca brani nuovi
-en Look for New Songs
+Look for New Songs
+it Cerca brani nuovi
 zh-Hans 查找新歌曲
 zh-Hant 尋找新歌曲
 ja 新しい曲を探す
@@ -6148,8 +6085,8 @@ ru Найти новые песни
 pt Procurar músicas novas
 ko 새로운 노래 찾기
 
-La scelta già pronta quando aggiungi un brano.
-en The choice already made when you add a song.
+The choice already made when you add a song.
+it La scelta già pronta quando aggiungi un brano.
 zh-Hans 添加歌曲时的默认选项。
 zh-Hant 加入歌曲時的預設選項。
 ja 曲を追加するときの初期設定です。
@@ -6160,8 +6097,8 @@ ru Что выбрано заранее при добавлении песни.
 pt A opção já marcada quando você adiciona uma música.
 ko 노래를 추가할 때 미리 선택되는 항목입니다.
 
-Ovunque
-en Everywhere
+Everywhere
+it Ovunque
 zh-Hans 所有设备
 zh-Hant 所有裝置
 ja どこでも
@@ -6172,8 +6109,8 @@ ru Везде
 pt Em todo lugar
 ko 모든 곳
 
-Solo qui
-en Only Here
+Only Here
+it Solo qui
 zh-Hans 仅此处
 zh-Hant 僅此處
 ja ここだけ
@@ -6184,8 +6121,8 @@ ru Только здесь
 pt Só aqui
 ko 여기만
 
-Brani aggiunti
-en Added Songs
+Added Songs
+it Brani aggiunti
 zh-Hans 添加的歌曲
 zh-Hant 加入的歌曲
 ja 追加した曲
@@ -6196,8 +6133,8 @@ ru Добавленные песни
 pt Músicas adicionadas
 ko 추가한 노래
 
-Spazio e dati
-en Storage and Data
+Storage and Data
+it Spazio e dati
 zh-Hans 储存空间与数据
 zh-Hant 儲存空間與資料
 ja ストレージとデータ
@@ -6208,8 +6145,8 @@ ru Хранилище и данные
 pt Armazenamento e dados
 ko 저장 공간 및 데이터
 
-{0} sul disco. Si riscaricano quando servono.
-en {0} on disk. They are downloaded again when needed.
+{0} on disk. They are downloaded again when needed.
+it {0} sul disco. Si riscaricano quando servono.
 zh-Hans 占用 {0}。需要时会重新下载。
 zh-Hant 佔用 {0}。需要時會重新下載。
 ja ディスク上に{0}。必要なときに再ダウンロードします。
@@ -6220,8 +6157,8 @@ ru {0} на диске. При необходимости загрузятся �
 pt {0} no disco. São baixadas de novo quando necessário.
 ko 디스크에 {0}. 필요할 때 다시 다운로드합니다.
 
-Calcolo lo spazio…
-en Measuring the space…
+Measuring the space…
+it Calcolo lo spazio…
 zh-Hans 正在计算空间…
 zh-Hant 正在計算空間…
 ja 容量を計算中…
@@ -6232,8 +6169,8 @@ ru Подсчет места…
 pt Calculando o espaço…
 ko 공간 계산 중…
 
-Copertine salvate
-en Saved Covers
+Saved Covers
+it Copertine salvate
 zh-Hans 存储的封面
 zh-Hant 儲存的封面
 ja 保存したカバー
@@ -6244,8 +6181,8 @@ ru Сохраненные обложки
 pt Capas salvas
 ko 저장된 커버
 
-Svuota
-en Empty
+Empty
+it Svuota
 zh-Hans 清空
 zh-Hant 清空
 ja 空にする
@@ -6256,8 +6193,8 @@ ru Очистить
 pt Esvaziar
 ko 비우기
 
-Nessuna canzone scaricata.
-en No songs downloaded.
+No songs downloaded.
+it Nessuna canzone scaricata.
 zh-Hans 没有下载的歌曲。
 zh-Hant 沒有下載的歌曲。
 ja ダウンロードした曲はありません。
@@ -6268,8 +6205,8 @@ ru Нет загруженных песен.
 pt Nenhuma música baixada.
 ko 다운로드한 노래가 없습니다.
 
-1 canzone, {0}.
-en 1 song, {0}.
+1 song, {0}.
+it 1 canzone, {0}.
 zh-Hans 1 首歌曲，{0}。
 zh-Hant 1 首歌曲，{0}。
 ja 1曲、{0}。
@@ -6280,8 +6217,8 @@ ru 1 песня, {0}.
 pt 1 música, {0}.
 ko 1곡, {0}.
 
-{1} canzoni, {0}.
-en {1} songs, {0}.
+{1} songs, {0}.
+it {1} canzoni, {0}.
 zh-Hans {1} 首歌曲，{0}。
 zh-Hant {1} 首歌曲，{0}。
 ja {1}曲、{0}。
@@ -6292,8 +6229,8 @@ ru Песни: {1}, {0}.
 pt {1} músicas, {0}.
 ko {1}곡, {0}.
 
-Canzoni scaricate
-en Downloaded Songs
+Downloaded Songs
+it Canzoni scaricate
 zh-Hans 已下载的歌曲
 zh-Hant 已下載的歌曲
 ja ダウンロードした曲
@@ -6304,8 +6241,8 @@ ru Загруженные песни
 pt Músicas baixadas
 ko 다운로드한 노래
 
-Gli ascolti contati su questo PC.
-en The plays counted on this PC.
+The plays counted on this PC.
+it Gli ascolti contati su questo PC.
 zh-Hans 这台电脑上的播放次数。
 zh-Hant 這部電腦上的播放次數。
 ja このPCで数えた再生回数です。
@@ -6316,8 +6253,8 @@ ru Прослушивания, посчитанные на этом ПК.
 pt As reproduções contadas neste PC.
 ko 이 PC에서 집계한 재생 횟수입니다.
 
-Dettagli aggiornati dal motore di riproduzione.
-en Details updated by the playback engine.
+Details updated by the playback engine.
+it Dettagli aggiornati dal motore di riproduzione.
 zh-Hans 由播放引擎更新的详细信息。
 zh-Hant 由播放引擎更新的詳細資訊。
 ja 再生エンジンが更新する詳細です。
@@ -6328,8 +6265,8 @@ ru Данные от движка воспроизведения.
 pt Detalhes atualizados pelo motor de reprodução.
 ko 재생 엔진이 업데이트하는 정보입니다.
 
-Torna alle impostazioni
-en Back to Settings
+Back to Settings
+it Torna alle impostazioni
 zh-Hans 返回设置
 zh-Hant 返回設定
 ja 設定に戻る
@@ -6340,8 +6277,8 @@ ru Назад к настройкам
 pt Voltar aos Ajustes
 ko 설정으로 돌아가기
 
-Percorso audio
-en Audio Path
+Audio Path
+it Percorso audio
 zh-Hans 音频路径
 zh-Hant 音訊路徑
 ja オーディオの経路
@@ -6352,8 +6289,8 @@ ru Путь звука
 pt Caminho do áudio
 ko 오디오 경로
 
-Statistiche in tempo reale
-en Live Statistics
+Live Statistics
+it Statistiche in tempo reale
 zh-Hans 实时统计
 zh-Hant 即時統計
 ja リアルタイム統計
@@ -6364,8 +6301,8 @@ ru Статистика в реальном времени
 pt Estatísticas em tempo real
 ko 실시간 통계
 
-Download
-en Downloads
+Downloads
+it Download
 zh-Hans 下载
 zh-Hant 下載
 ja ダウンロード
@@ -6376,8 +6313,8 @@ ru Загрузки
 pt Downloads
 ko 다운로드
 
-Le mie stazioni
-en My Stations
+My Stations
+it Le mie stazioni
 zh-Hans 我的电台
 zh-Hant 我的電台
 ja マイステーション
@@ -6388,8 +6325,8 @@ ru Мои станции
 pt Minhas estações
 ko 나의 스테이션
 
-Riproduci in casuale
-en Shuffle
+Shuffle|action
+it Riproduci in casuale
 zh-Hans 随机播放
 zh-Hant 隨機播放
 ja シャッフル再生
@@ -6400,8 +6337,8 @@ ru Перемешать
 pt Reproduzir no aleatório
 ko 임의 재생
 
-Sposta in cima
-en Move to Top
+Move to Top
+it Sposta in cima
 zh-Hans 移到顶部
 zh-Hant 移到頂部
 ja 一番上に移動
@@ -6412,8 +6349,8 @@ ru Переместить наверх
 pt Mover para o topo
 ko 맨 위로 이동
 
-Sposta su
-en Move Up
+Move Up
+it Sposta su
 zh-Hans 上移
 zh-Hant 上移
 ja 上に移動
@@ -6424,8 +6361,8 @@ ru Выше
 pt Mover para cima
 ko 위로 이동
 
-Sposta giù
-en Move Down
+Move Down
+it Sposta giù
 zh-Hans 下移
 zh-Hant 下移
 ja 下に移動
@@ -6436,8 +6373,8 @@ ru Ниже
 pt Mover para baixo
 ko 아래로 이동
 
-Riduci a icona
-en Minimise
+Minimise
+it Riduci a icona
 zh-Hans 最小化
 zh-Hant 縮到最小
 ja しまう
@@ -6448,8 +6385,8 @@ ru Свернуть
 pt Minimizar
 ko 최소화
 
-Ripristina
-en Restore
+Restore
+it Ripristina
 zh-Hans 还原
 zh-Hant 還原
 ja 元のサイズに戻す
@@ -6460,8 +6397,8 @@ ru Восстановить
 pt Restaurar
 ko 복원
 
-Ingrandisci
-en Maximise
+Maximise
+it Ingrandisci
 zh-Hans 最大化
 zh-Hant 放到最大
 ja 最大化
@@ -6472,8 +6409,8 @@ ru Развернуть
 pt Maximizar
 ko 최대화
 
-lunedì
-en Mon
+Mon
+it lunedì
 zh-Hans 周一
 zh-Hant 週一
 ja 月
@@ -6484,8 +6421,8 @@ ru пн
 pt seg
 ko 월
 
-martedì
-en Tue
+Tue
+it martedì
 zh-Hans 周二
 zh-Hant 週二
 ja 火
@@ -6496,8 +6433,8 @@ ru вт
 pt ter
 ko 화
 
-mercoledì
-en Wed
+Wed
+it mercoledì
 zh-Hans 周三
 zh-Hant 週三
 ja 水
@@ -6508,8 +6445,8 @@ ru ср
 pt qua
 ko 수
 
-giovedì
-en Thu
+Thu
+it giovedì
 zh-Hans 周四
 zh-Hant 週四
 ja 木
@@ -6520,8 +6457,8 @@ ru чт
 pt qui
 ko 목
 
-venerdì
-en Fri
+Fri
+it venerdì
 zh-Hans 周五
 zh-Hant 週五
 ja 金
@@ -6532,8 +6469,8 @@ ru пт
 pt sex
 ko 금
 
-sabato
-en Sat
+Sat
+it sabato
 zh-Hans 周六
 zh-Hant 週六
 ja 土
@@ -6544,8 +6481,8 @@ ru сб
 pt sáb
 ko 토
 
-domenica
-en Sun
+Sun
+it domenica
 zh-Hans 周日
 zh-Hant 週日
 ja 日
@@ -6557,7 +6494,7 @@ pt dom
 ko 일
 
 {0} {1}
-en {0} {1}
+it {0} {1}
 zh-Hans {1}{0}日
 zh-Hant {1}{0}日
 ja {1}{0}日
@@ -6569,7 +6506,7 @@ pt {0} {1}
 ko {1} {0}일
 
 {0} {1} {2}
-en {0} {1} {2}
+it {0} {1} {2}
 zh-Hans {2}年{1}{0}日
 zh-Hant {2}年{1}{0}日
 ja {2}年{1}{0}日
@@ -6580,8 +6517,8 @@ ru {0} {1} {2} г.
 pt {0} de {1} de {2}
 ko {2}년 {1} {0}일
 
-File supportati
-en Supported files
+Supported files
+it File supportati
 zh-Hans 支持的文件
 zh-Hant 支援的檔案
 ja 対応ファイル
@@ -6592,8 +6529,8 @@ ru Поддерживаемые файлы
 pt Arquivos compatíveis
 ko 지원되는 파일
 
-Lingua
-en Language
+Language
+it Lingua
 zh-Hans 语言
 zh-Hant 語言
 ja 言語
@@ -6604,8 +6541,8 @@ ru Язык
 pt Idioma
 ko 언어
 
-Vale per l'app e, dove Apple Music la offre, anche per i suoi titoli.
-en It applies to the app and, where Apple Music offers it, to its titles too.
+It applies to the app and, where Apple Music offers it, to its titles too.
+it Vale per l'app e, dove Apple Music la offre, anche per i suoi titoli.
 zh-Hans 适用于 App，以及 Apple Music 提供该语言的标题。
 zh-Hant 適用於 App，以及 Apple Music 提供該語言的標題。
 ja アプリと、Apple Musicが対応している場合はそのタイトルにも適用されます。
@@ -6616,8 +6553,8 @@ ru Действует для приложения и, где Apple Music это 
 pt Vale para o app e, onde o Apple Music oferece, também para os títulos dele.
 ko 앱에 적용되며, Apple Music이 지원하는 경우 제목에도 적용됩니다.
 
-Playlist|più di una
-en Playlists
+Playlists
+it Playlist
 zh-Hans 歌单
 zh-Hant 播放列表
 ja プレイリスト
@@ -6628,8 +6565,8 @@ ru Плейлисты
 pt Playlists
 ko 플레이리스트
 
-Nome
-en Name
+Name
+it Nome
 zh-Hans 名称
 zh-Hant 名稱
 ja 名前
@@ -6640,8 +6577,8 @@ ru Название
 pt Nome
 ko 이름
 
-La mia playlist
-en My Playlist
+My Playlist
+it La mia playlist
 zh-Hans 我的歌单
 zh-Hant 我的播放列表
 ja マイプレイリスト
@@ -6652,8 +6589,8 @@ ru Мой плейлист
 pt Minha playlist
 ko 나의 플레이리스트
 
-Descrizione
-en Description
+Description
+it Descrizione
 zh-Hans 描述
 zh-Hant 說明
 ja 説明
@@ -6664,8 +6601,8 @@ ru Описание
 pt Descrição
 ko 설명
 
-Facoltativa
-en Optional
+Optional
+it Facoltativa
 zh-Hans 可选
 zh-Hant 選填
 ja 任意
@@ -6676,8 +6613,8 @@ ru Необязательно
 pt Opcional
 ko 선택 사항
 
-Cerca tra i tuoi brani
-en Search your songs
+Search your songs
+it Cerca tra i tuoi brani
 zh-Hans 搜索你的歌曲
 zh-Hant 搜尋你的歌曲
 ja あなたの曲を検索
@@ -6688,8 +6625,8 @@ ru Поиск по Вашим песням
 pt Buscar nas suas músicas
 ko 내 노래 검색
 
-credenziali rifiutate
-en wrong email or password
+wrong email or password
+it credenziali rifiutate
 zh-Hans 电子邮件或密码错误
 zh-Hant 電子郵件或密碼錯誤
 ja メールアドレスまたはパスワードが違います
@@ -6700,8 +6637,8 @@ ru неверный e-mail или пароль
 pt e-mail ou senha incorretos
 ko 이메일 또는 암호가 잘못되었습니다
 
-codice a due fattori errato o scaduto
-en the two-factor code is wrong or has expired
+the two-factor code is wrong or has expired
+it codice a due fattori errato o scaduto
 zh-Hans 验证码错误或已过期
 zh-Hant 驗證碼錯誤或已過期
 ja 確認コードが違うか、期限切れです
@@ -6712,8 +6649,8 @@ ru код неверный или устарел
 pt o código está incorreto ou expirou
 ko 코드가 잘못되었거나 만료되었습니다
 
-In mix
-en Mixing
+Mixing
+it In mix
 zh-Hans 混音中
 zh-Hant 混音中
 ja ミックス中
@@ -6724,8 +6661,8 @@ ru Микширование
 pt Mixando
 ko 믹스 중
 
-Le canzoni si susseguono senza passaggi.
-en Songs follow one another with no transition.
+Songs follow one another with no transition.
+it Le canzoni si susseguono senza passaggi.
 zh-Hans 歌曲依次播放，没有过渡。
 zh-Hant 歌曲依序播放，沒有過場。
 ja 曲は切り替え効果なしで続きます。
@@ -6736,8 +6673,8 @@ ru Песни идут друг за другом без перехода.
 pt As músicas seguem sem transição.
 ko 노래가 전환 효과 없이 이어집니다.
 
-Questo link non porta a nulla di Apple Music.
-en This link doesn’t lead to anything on Apple Music.
+This link doesn’t lead to anything on Apple Music.
+it Questo link non porta a nulla di Apple Music.
 zh-Hans 此链接未指向 Apple Music 的任何内容。
 zh-Hant 此連結未指向 Apple Music 的任何內容。
 ja このリンクはApple Musicの項目につながっていません。
@@ -6748,8 +6685,8 @@ ru Эта ссылка не ведёт ни к чему в Apple Music.
 pt Este link não leva a nada do Apple Music.
 ko 이 링크는 Apple Music의 항목으로 연결되지 않습니다.
 
-Per vedere i video serve WebView2 di Microsoft, che manca su questo PC.
-en Videos need Microsoft WebView2, which is missing on this PC.
+Videos need Microsoft WebView2, which is missing on this PC.
+it Per vedere i video serve WebView2 di Microsoft, che manca su questo PC.
 zh-Hans 观看视频需要 Microsoft WebView2，但此电脑上没有安装。
 zh-Hant 觀看影片需要 Microsoft WebView2，但此電腦尚未安裝。
 ja ビデオの再生にはMicrosoft WebView2が必要ですが、このPCにはありません。
@@ -6760,8 +6697,8 @@ ru Для просмотра клипов нужен Microsoft WebView2, кот�
 pt Para ver os vídeos é preciso o Microsoft WebView2, que falta neste PC.
 ko 비디오를 보려면 Microsoft WebView2가 필요하지만 이 PC에 없습니다.
 
-Chiudi il video
-en Close the video
+Close the video
+it Chiudi il video
 zh-Hans 关闭视频
 zh-Hant 關閉影片
 ja ビデオを閉じる
@@ -6772,8 +6709,8 @@ ru Закрыть клип
 pt Fechar o vídeo
 ko 비디오 닫기
 
-Anteprima
-en Preview
+Preview
+it Anteprima
 zh-Hans 预览
 zh-Hant 預覽
 ja プレビュー
@@ -6784,8 +6721,8 @@ ru Предпросмотр
 pt Prévia
 ko 미리보기
 
-Posizione nel video
-en Position in the video
+Position in the video
+it Posizione nel video
 zh-Hans 视频位置
 zh-Hant 影片位置
 ja ビデオの再生位置
@@ -6796,8 +6733,8 @@ ru Позиция в клипе
 pt Posição no vídeo
 ko 비디오 재생 위치
 
-Audio
-en Sound
+Sound
+it Audio
 zh-Hans 声音
 zh-Hant 聲音
 ja サウンド
@@ -6808,8 +6745,8 @@ ru Звук
 pt Som
 ko 소리
 
-Questo video non si può vedere ora.
-en This video can’t be played right now.
+This video can’t be played right now.
+it Questo video non si può vedere ora.
 zh-Hans 目前无法播放此视频。
 zh-Hant 目前無法播放此影片。
 ja 現在このビデオは再生できません。
@@ -6820,8 +6757,8 @@ ru Сейчас этот клип нельзя посмотреть.
 pt Este vídeo não pode ser exibido agora.
 ko 지금은 이 비디오를 재생할 수 없습니다.
 
-Guarda il video
-en Watch the video
+Watch the video
+it Guarda il video
 zh-Hans 观看视频
 zh-Hant 觀看影片
 ja ビデオを見る
@@ -6832,8 +6769,8 @@ ru Смотреть клип
 pt Ver o vídeo
 ko 비디오 보기
 
-Video musicali
-en Music videos
+Music videos
+it Video musicali
 zh-Hans 音乐视频
 zh-Hant 音樂錄影帶
 ja ミュージックビデオ
@@ -6844,8 +6781,8 @@ ru Музыкальные клипы
 pt Videoclipes
 ko 뮤직비디오
 
-Link di Apple Music
-en Apple Music links
+Apple Music links
+it Link di Apple Music
 zh-Hans Apple Music 链接
 zh-Hant Apple Music 連結
 ja Apple Musicのリンク
@@ -6856,8 +6793,8 @@ ru Ссылки Apple Music
 pt Links do Apple Music
 ko Apple Music 링크
 
-I link di Apple Music si aprono in quest’app.
-en Apple Music links open in this app.
+Apple Music links open in this app.
+it I link di Apple Music si aprono in quest’app.
 zh-Hans Apple Music 链接会在此应用中打开。
 zh-Hant Apple Music 連結會在此 App 中打開。
 ja Apple Musicのリンクはこのアプリで開きます。
@@ -6868,8 +6805,8 @@ ru Ссылки Apple Music открываются в этом приложен�
 pt Os links do Apple Music abrem neste app.
 ko Apple Music 링크가 이 앱에서 열립니다.
 
-Cambia
-en Change
+Change
+it Cambia
 zh-Hans 更改
 zh-Hant 更改
 ja 変更
@@ -6880,8 +6817,8 @@ ru Изменить
 pt Alterar
 ko 변경
 
-Scegli “Apple Music Rust” nella pagina di Windows che si apre: i link degli altri programmi arriveranno qui e non all’app originale.
-en Choose “Apple Music Rust” on the Windows page that opens: links from other programs will come here instead of the original app.
+Choose “Apple Music Rust” on the Windows page that opens: links from other programs will come here instead of the original app.
+it Scegli “Apple Music Rust” nella pagina di Windows che si apre: i link degli altri programmi arriveranno qui e non all’app originale.
 zh-Hans 在打开的 Windows 页面中选择“Apple Music Rust”：其他程序的链接将在这里打开，而不是原版应用。
 zh-Hant 在開啟的 Windows 頁面中選擇「Apple Music Rust」：其他程式的連結將在這裡打開，而非原版 App。
 ja 開いたWindowsのページで「Apple Music Rust」を選ぶと、ほかのプログラムのリンクが元のアプリではなくここで開きます。
@@ -6892,8 +6829,8 @@ ru Выберите «Apple Music Rust» на открывшейся стран�
 pt Escolha “Apple Music Rust” na página do Windows que se abre: os links de outros programas virão para cá, e não para o app original.
 ko 열리는 Windows 페이지에서 ‘Apple Music Rust’를 선택하면 다른 프로그램의 링크가 원래 앱 대신 여기에서 열립니다.
 
-Scegli
-en Choose
+Choose
+it Scegli
 zh-Hans 选择
 zh-Hant 選擇
 ja 選択
@@ -6904,8 +6841,8 @@ ru Выбрать
 pt Escolher
 ko 선택
 
-Apri i link in quest’app
-en Open links in this app
+Open links in this app
+it Apri i link in quest’app
 zh-Hans 在此应用中打开链接
 zh-Hant 在此 App 中打開連結
 ja このアプリでリンクを開く
@@ -6916,8 +6853,8 @@ ru Открывать ссылки здесь
 pt Abrir os links neste app
 ko 이 앱에서 링크 열기
 
-Windows non ha accettato la richiesta.
-en Windows didn’t accept the request.
+Windows didn’t accept the request.
+it Windows non ha accettato la richiesta.
 zh-Hans Windows 未接受该请求。
 zh-Hant Windows 未接受此要求。
 ja Windowsがリクエストを受け付けませんでした。
@@ -6928,8 +6865,8 @@ ru Windows не принял запрос.
 pt O Windows não aceitou o pedido.
 ko Windows가 요청을 받아들이지 않았습니다.
 
-Qualità del video
-en Video quality
+Video quality
+it Qualità del video
 zh-Hans 视频质量
 zh-Hant 影片品質
 ja ビデオの画質
@@ -6940,8 +6877,8 @@ ru Качество видео
 pt Qualidade do vídeo
 ko 비디오 화질
 
-Alta · fino a 1080p
-en High · up to 1080p
+High · up to 1080p
+it Alta · fino a 1080p
 zh-Hans 高 · 最高 1080p
 zh-Hant 高 · 最高 1080p
 ja 高 · 最大1080p
@@ -6952,8 +6889,8 @@ ru Высокое · до 1080p
 pt Alta · até 1080p
 ko 높음 · 최대 1080p
 
-Compatibile · fino a 480p
-en Compatible · up to 480p
+Compatible · up to 480p
+it Compatibile · fino a 480p
 zh-Hans 兼容 · 最高 480p
 zh-Hant 相容 · 最高 480p
 ja 互換 · 最大480p
@@ -6964,8 +6901,8 @@ ru Совместимое · до 480p
 pt Compatível · até 480p
 ko 호환 · 최대 480p
 
-AutoMix trova i punti giusti delle due canzoni e le unisce come un DJ, con bassi, filtri, loop e riverbero, seguendo il tempo e la tonalità. Gli album in ordine restano come sono.
-en AutoMix finds the right spots in both songs and blends them like a DJ, with bass swaps, filters, loops and reverb, matching tempo and key. Albums played in order stay as they are.
+AutoMix finds the right spots in both songs and blends them like a DJ, with bass swaps, filters, loops and reverb, matching tempo and key. Albums played in order stay as they are.
+it AutoMix trova i punti giusti delle due canzoni e le unisce come un DJ, con bassi, filtri, loop e riverbero, seguendo il tempo e la tonalità. Gli album in ordine restano come sono.
 zh-Hans AutoMix 会找到两首歌的合适位置，像 DJ 一样用低音切换、滤波、循环和混响衔接，并匹配节奏与调性。按顺序播放的专辑保持原样。
 zh-Hant AutoMix 會找到兩首歌的合適位置，像 DJ 一樣用低音切換、濾波、循環和殘響銜接，並配合節奏與調性。依序播放的專輯維持原樣。
 ja AutoMixが2曲の最適なポイントを見つけ、低音の入れ替え、フィルター、ループ、リバーブでDJのようにつなぎ、テンポとキーも合わせます。順番に再生するアルバムはそのままです。
@@ -6976,8 +6913,8 @@ ru AutoMix находит нужные места двух песен и сво�
 pt O AutoMix encontra os pontos certos das duas músicas e une-as como um DJ, com graves, filtros, loops e reverberação, seguindo o andamento e o tom. Álbuns em ordem ficam como são.
 ko AutoMix가 두 곡의 알맞은 지점을 찾아 저음 전환, 필터, 루프, 리버브로 DJ처럼 이어 주고 템포와 조성도 맞춥니다. 순서대로 듣는 앨범은 그대로 둡니다.
 
-Durata del mix
-en Mix Length
+Mix Length
+it Durata del mix
 zh-Hans 混音时长
 zh-Hant 混音時間
 ja ミックスの長さ
@@ -6988,8 +6925,8 @@ ru Длительность микса
 pt Duração da mixagem
 ko 믹스 길이
 
-Breve
-en Short
+Short
+it Breve
 zh-Hans 短
 zh-Hant 短
 ja 短い
@@ -7000,8 +6937,8 @@ ru Короткий
 pt Curta
 ko 짧게
 
-Media
-en Medium
+Medium
+it Media
 zh-Hans 中
 zh-Hant 中
 ja 普通
@@ -7012,8 +6949,8 @@ ru Средний
 pt Média
 ko 보통
 
-Lunga
-en Long
+Long
+it Lunga
 zh-Hans 长
 zh-Hant 長
 ja 長い
@@ -7024,8 +6961,8 @@ ru Длинный
 pt Longa
 ko 길게
 
-Circa 10 secondi: si passa subito alla canzone dopo.
-en About 10 seconds: a quick change to the next song.
+About 10 seconds: a quick change to the next song.
+it Circa 10 secondi: si passa subito alla canzone dopo.
 zh-Hans 约 10 秒：快速切换到下一首歌。
 zh-Hant 約 10 秒：快速切換到下一首歌。
 ja 約10秒。すぐに次の曲へ切り替わります。
@@ -7036,8 +6973,8 @@ ru Около 10 секунд: быстрый переход к следующе
 pt Cerca de 10 segundos: passa logo para a próxima música.
 ko 약 10초: 다음 곡으로 빠르게 넘어갑니다.
 
-Circa 20 secondi: il tempo di sentire bene entrambe le canzoni.
-en About 20 seconds: time to hear both songs well.
+About 20 seconds: time to hear both songs well.
+it Circa 20 secondi: il tempo di sentire bene entrambe le canzoni.
 zh-Hans 约 20 秒：足以听清两首歌。
 zh-Hant 約 20 秒：足以聽清兩首歌。
 ja 約20秒。両方の曲をしっかり楽しめます。
@@ -7048,8 +6985,8 @@ ru Около 20 секунд: хватает, чтобы хорошо расс�
 pt Cerca de 20 segundos: o tempo de ouvir bem as duas músicas.
 ko 약 20초: 두 곡을 모두 충분히 들을 수 있습니다.
 
-Circa 30 secondi: le due canzoni restano insieme a lungo.
-en About 30 seconds: the two songs stay together longer.
+About 30 seconds: the two songs stay together longer.
+it Circa 30 secondi: le due canzoni restano insieme a lungo.
 zh-Hans 约 30 秒：两首歌重叠的时间更长。
 zh-Hant 約 30 秒：兩首歌重疊的時間更長。
 ja 約30秒。2曲がより長く重なります。
@@ -7060,8 +6997,8 @@ ru Около 30 секунд: две песни дольше звучат вм�
 pt Cerca de 30 segundos: as duas músicas ficam juntas por mais tempo.
 ko 약 30초: 두 곡이 더 오래 함께 재생됩니다.
 
-Copertina di «{0}» su tutti i dispositivi
-en Cover of “{0}” on all your devices
+Cover of “{0}” on all your devices
+it Copertina di «{0}» su tutti i dispositivi
 zh-Hans “{0}”的封面已在所有设备上显示
 zh-Hant 「{0}」的封面已在所有裝置上顯示
 ja 「{0}」のカバーをすべてのデバイスに反映しました
@@ -7072,8 +7009,8 @@ ru Обложка «{0}» на всех устройствах
 pt Capa de “{0}” em todos os dispositivos
 ko ‘{0}’의 커버가 모든 기기에 표시됩니다
 
-La copertina di «{0}» non è arrivata su Apple Music: {1}
-en The cover of “{0}” did not reach Apple Music: {1}
+The cover of “{0}” did not reach Apple Music: {1}
+it La copertina di «{0}» non è arrivata su Apple Music: {1}
 zh-Hans “{0}”的封面未能上传到 Apple Music：{1}
 zh-Hant 「{0}」的封面未能上傳到 Apple Music：{1}
 ja 「{0}」のカバーを Apple Music に送れませんでした: {1}
@@ -7084,8 +7021,8 @@ ru Обложка «{0}» не дошла до Apple Music: {1}
 pt A capa de “{0}” não chegou ao Apple Music: {1}
 ko ‘{0}’의 커버를 Apple Music에 보내지 못했습니다: {1}
 
-Togli copertina
-en Remove cover
+Remove cover
+it Togli copertina
 zh-Hans 移除封面
 zh-Hant 移除封面
 ja カバーを外す
@@ -7096,8 +7033,8 @@ ru Убрать обложку
 pt Remover capa
 ko 커버 제거
 
-Cambia copertina…
-en Change cover…
+Change cover…
+it Cambia copertina…
 zh-Hans 更换封面…
 zh-Hant 更換封面…
 ja カバーを変更…
@@ -7108,8 +7045,8 @@ ru Сменить обложку…
 pt Alterar capa…
 ko 커버 변경…
 
-Negli appunti non c'è un'immagine: copiane una e riprova
-en There is no picture on the clipboard: copy one and try again
+There is no picture on the clipboard: copy one and try again
+it Negli appunti non c'è un'immagine: copiane una e riprova
 zh-Hans 剪贴板中没有图片：请先复制一张再试
 zh-Hant 剪貼簿中沒有圖片：請先複製一張再試
 ja クリップボードに画像がありません。コピーしてからもう一度お試しください
@@ -7120,8 +7057,8 @@ ru В буфере обмена нет изображения: скопируй�
 pt Não há imagem na área de transferência: copie uma e tente novamente
 ko 클립보드에 이미지가 없습니다. 이미지를 복사한 후 다시 시도하세요
 
-Incolla dagli appunti
-en Paste from clipboard
+Paste from clipboard
+it Incolla dagli appunti
 zh-Hans 从剪贴板粘贴
 zh-Hant 從剪貼簿貼上
 ja クリップボードから貼り付け
@@ -7132,8 +7069,8 @@ ru Вставить из буфера обмена
 pt Colar da área de transferência
 ko 클립보드에서 붙여넣기
 
-Incolla copertina
-en Paste cover
+Paste cover
+it Incolla copertina
 zh-Hans 粘贴封面
 zh-Hant 貼上封面
 ja カバーを貼り付け
@@ -7144,8 +7081,8 @@ ru Вставить обложку
 pt Colar capa
 ko 커버 붙여넣기
 
-{0} Se una canzone non ce l'ha, suona nel migliore disponibile. Vale subito; le canzoni già scaricate restano nel loro formato.
-en {0} If a song doesn't have it, it plays in the best one available. It applies right away; songs already downloaded keep their format.
+{0} If a song doesn't have it, it plays in the best one available. It applies right away; songs already downloaded keep their format.
+it {0} Se una canzone non ce l'ha, suona nel migliore disponibile. Vale subito; le canzoni già scaricate restano nel loro formato.
 zh-Hans {0}如果歌曲没有该格式，将以可用的最佳格式播放。立即生效；已下载的歌曲保持原有格式。
 zh-Hant {0}如果歌曲沒有該格式，將以可用的最佳格式播放。立即生效；已下載的歌曲會維持原有格式。
 ja {0}曲にその形式がない場合は、利用できる最良の形式で再生します。すぐに反映され、ダウンロード済みの曲は元の形式のままです。
@@ -7156,8 +7093,8 @@ ru {0} Если у песни его нет, она звучит в лучшем
 pt {0} Se uma música não o tiver, toca no melhor disponível. Vale imediatamente; as músicas já baixadas mantêm seu formato.
 ko {0} 노래에 이 형식이 없으면 사용 가능한 최상의 형식으로 재생됩니다. 바로 적용되며, 이미 다운로드한 노래는 기존 형식을 유지합니다.
 
-Uscita a {0} kHz
-en Output at {0} kHz
+Output at {0} kHz
+it Uscita a {0} kHz
 zh-Hans 输出 {0} kHz
 zh-Hant 輸出 {0} kHz
 ja 出力 {0} kHz
@@ -7168,8 +7105,8 @@ ru Вывод {0} кГц
 pt Saída a {0} kHz
 ko 출력 {0} kHz
 
-Windows abbassa il suono: per sentirlo intero alza la frequenza del dispositivo nelle sue impostazioni audio.
-en Windows lowers the sound: to hear all of it, raise the device's sample rate in its sound settings.
+Windows lowers the sound: to hear all of it, raise the device's sample rate in its sound settings.
+it Windows abbassa il suono: per sentirlo intero alza la frequenza del dispositivo nelle sue impostazioni audio.
 zh-Hans Windows 降低了音质：要完整聆听，请在其声音设置中提高设备的采样率。
 zh-Hant Windows 降低了音質：若要完整聆聽，請在其音效設定中提高裝置的取樣率。
 ja Windowsが音質を下げています。そのまま聴くには、サウンド設定でデバイスのサンプルレートを上げてください。
@@ -7180,8 +7117,8 @@ ru Windows понижает качество звука: чтобы слышат
 pt O Windows reduz o som: para ouvi-lo por inteiro, aumente a frequência do dispositivo nas configurações de som.
 ko Windows가 음질을 낮추고 있습니다. 그대로 들으려면 소리 설정에서 기기의 샘플 속도를 높이세요.
 
-È scaricata in questo formato.
-en It was downloaded in this format.
+It was downloaded in this format.
+it È scaricata in questo formato.
 zh-Hans 已以此格式下载。
 zh-Hant 已以此格式下載。
 ja この形式でダウンロードされています。
@@ -7192,8 +7129,8 @@ ru Песня загружена в этом формате.
 pt Foi baixada neste formato.
 ko 이 형식으로 다운로드되었습니다.
 
-Questa canzone non c'è nel formato che hai scelto: ascolti il migliore che ha.
-en This song isn't available in the format you chose: you're hearing the best one it has.
+This song isn't available in the format you chose: you're hearing the best one it has.
+it Questa canzone non c'è nel formato che hai scelto: ascolti il migliore che ha.
 zh-Hans 这首歌没有你选择的格式：正在播放它的最佳格式。
 zh-Hant 這首歌沒有你選擇的格式：正在播放它的最佳格式。
 ja この曲には選んだ形式がないため、最良の形式で再生しています。
@@ -7204,8 +7141,8 @@ ru Этой песни нет в выбранном формате: звучит
 pt Esta música não existe no formato escolhido: você ouve o melhor que ela tem.
 ko 이 노래는 선택한 형식을 지원하지 않아 가장 좋은 형식으로 재생 중입니다.
 
-Cambia formato
-en Change format
+Change format
+it Cambia formato
 zh-Hans 更改格式
 zh-Hant 更改格式
 ja 形式を変更
@@ -7216,8 +7153,8 @@ ru Изменить формат
 pt Mudar formato
 ko 형식 변경
 
-Suono
-en Sound
+Sound|section
+it Suono
 zh-Hans 声音
 zh-Hant 聲音
 ja サウンド
@@ -7228,8 +7165,8 @@ ru Звук
 pt Som
 ko 사운드
 
-Volume uniforme
-en Even volume
+Even volume
+it Volume uniforme
 zh-Hans 音量均衡
 zh-Hant 音量平衡
 ja 音量を自動調整
@@ -7240,8 +7177,8 @@ ru Ровная громкость
 pt Volume uniforme
 ko 균일한 음량
 
-Le canzoni forti si abbassano e quelle piano si alzano, così non devi toccare il volume. Usa la misura fatta da Apple per ogni canzone.
-en Loud songs are turned down and quiet ones up, so you can leave the volume alone. It uses Apple's own measure of each song.
+Loud songs are turned down and quiet ones up, so you can leave the volume alone. It uses Apple's own measure of each song.
+it Le canzoni forti si abbassano e quelle piano si alzano, così non devi toccare il volume. Usa la misura fatta da Apple per ogni canzone.
 zh-Hans 响亮的歌曲会调低，安静的歌曲会调高，无需再动音量。使用 Apple 对每首歌曲的测量值。
 zh-Hant 大聲的歌曲會調低，小聲的歌曲會調高，不必再動音量。使用 Apple 對每首歌曲的測量值。
 ja 大きい曲は下げ、小さい曲は上げるので、音量を触る必要がありません。Appleが曲ごとに測定した値を使います。
@@ -7252,8 +7189,8 @@ ru Громкие песни становятся тише, а тихие гро
 pt As músicas altas baixam e as baixas sobem, sem você precisar mexer no volume. Usa a medição da Apple para cada música.
 ko 큰 소리의 노래는 낮추고 작은 소리의 노래는 높여 음량을 조절할 필요가 없습니다. Apple이 노래마다 측정한 값을 사용합니다.
 
-Si sente subito. Le canzoni con un equalizzatore proprio tengono il loro.
-en Heard at once. Songs with an equalizer of their own keep it.
+Heard at once. Songs with an equalizer of their own keep it.
+it Si sente subito. Le canzoni con un equalizzatore proprio tengono il loro.
 zh-Hans 立即生效。自带均衡器设置的歌曲保持不变。
 zh-Hant 立即生效。自帶等化器設定的歌曲維持不變。
 ja すぐに反映されます。独自のイコライザが設定された曲はそのままです。
@@ -7264,8 +7201,8 @@ ru Слышно сразу. Песни со своим эквалайзером 
 pt O efeito é imediato. As músicas com equalizador próprio mantêm o seu.
 ko 바로 적용됩니다. 자체 이퀄라이저가 있는 노래는 그대로 유지됩니다.
 
-Preimpostazione
-en Preset
+Preset
+it Preimpostazione
 zh-Hans 预设
 zh-Hant 預設
 ja プリセット
@@ -7276,8 +7213,8 @@ ru Пресет
 pt Predefinição
 ko 프리셋
 
-Personalizzato
-en Custom
+Custom
+it Personalizzato
 zh-Hans 自定义
 zh-Hant 自訂
 ja カスタム
@@ -7288,8 +7225,8 @@ ru Свой
 pt Personalizado
 ko 사용자 설정
 
-La musica si ferma tra {0} minuti
-en Music stops in {0} minutes
+Music stops in {0} minutes
+it La musica si ferma tra {0} minuti
 zh-Hans 音乐将在 {0} 分钟后停止
 zh-Hant 音樂將在 {0} 分鐘後停止
 ja {0}分後に音楽が止まります
@@ -7300,8 +7237,8 @@ ru Музыка остановится через {0} мин.
 pt A música para em {0} minutos
 ko {0}분 후 음악이 멈춥니다
 
-La musica si ferma alla fine di questa canzone
-en Music stops at the end of this song
+Music stops at the end of this song
+it La musica si ferma alla fine di questa canzone
 zh-Hans 音乐将在这首歌结束后停止
 zh-Hant 音樂將在這首歌結束後停止
 ja この曲の終わりで音楽が止まります
@@ -7312,8 +7249,8 @@ ru Музыка остановится в конце этой песни
 pt A música para no fim desta música
 ko 이 노래가 끝나면 음악이 멈춥니다
 
-Timer spento
-en Timer off
+Timer off
+it Timer spento
 zh-Hans 定时器已关闭
 zh-Hant 計時器已關閉
 ja タイマーをオフにしました
@@ -7324,8 +7261,8 @@ ru Таймер выключен
 pt Temporizador desligado
 ko 타이머 꺼짐
 
-Timer di spegnimento
-en Sleep timer
+Sleep timer
+it Timer di spegnimento
 zh-Hans 睡眠定时器
 zh-Hant 睡眠計時器
 ja スリープタイマー
@@ -7336,8 +7273,8 @@ ru Таймер сна
 pt Temporizador para dormir
 ko 취침 타이머
 
-Fine della canzone
-en End of the song
+End of the song
+it Fine della canzone
 zh-Hans 歌曲结束时
 zh-Hant 歌曲結束時
 ja 曲の終わり
@@ -7348,8 +7285,8 @@ ru Конец песни
 pt Fim da música
 ko 노래가 끝날 때
 
-Spegni il timer
-en Turn off the timer
+Turn off the timer
+it Spegni il timer
 zh-Hans 关闭定时器
 zh-Hant 關閉計時器
 ja タイマーをオフにする
@@ -7360,8 +7297,8 @@ ru Выключить таймер
 pt Desligar o temporizador
 ko 타이머 끄기
 
-M: muto. S: casuale. R: ripeti. Ctrl+F: cerca. Funzionano anche i tasti multimediali della tastiera e delle cuffie.
-en M: mute. S: shuffle. R: repeat. Ctrl+F: search. The media keys of keyboards and headphones work too.
+M: mute. S: shuffle. R: repeat. Ctrl+F: search. The media keys of keyboards and headphones work too.
+it M: muto. S: casuale. R: ripeti. Ctrl+F: cerca. Funzionano anche i tasti multimediali della tastiera e delle cuffie.
 zh-Hans M：静音。S：随机播放。R：重复。Ctrl+F：搜索。键盘和耳机的媒体键也可使用。
 zh-Hant M：靜音。S：隨機播放。R：重複。Ctrl+F：搜尋。鍵盤和耳機的媒體鍵也可使用。
 ja M：消音。S：シャッフル。R：リピート。Ctrl+F：検索。キーボードやヘッドフォンのメディアキーも使えます。
@@ -7372,8 +7309,8 @@ ru M: без звука. S: случайный порядок. R: повтор. 
 pt M: mudo. S: aleatório. R: repetir. Ctrl+F: buscar. As teclas multimídia do teclado e dos fones também funcionam.
 ko M: 음소거. S: 셔플. R: 반복. Ctrl+F: 검색. 키보드와 헤드폰의 미디어 키도 작동합니다.
 
-Equalizzatore
-en Equalizer
+Equalizer
+it Equalizzatore
 zh-Hans 均衡器
 zh-Hant 等化器
 ja イコライザ
@@ -7384,8 +7321,8 @@ ru Эквалайзер
 pt Equalizador
 ko 이퀄라이저
 
-Nessuno
-en None
+None
+it Nessuno
 zh-Hans 无
 zh-Hant 無
 ja なし
@@ -7396,8 +7333,8 @@ ru Нет
 pt Nenhum
 ko 없음
 
-Acustico
-en Acoustic
+Acoustic
+it Acustico
 zh-Hans 原声
 zh-Hant 原聲
 ja アコースティック
@@ -7408,8 +7345,8 @@ ru Акустика
 pt Acústico
 ko 어쿠스틱
 
-Aumenta bassi
-en Bass booster
+Bass booster
+it Aumenta bassi
 zh-Hans 低音增强
 zh-Hant 低音增強
 ja 低音を強調
@@ -7420,8 +7357,8 @@ ru Больше басов
 pt Mais graves
 ko 저음 강화
 
-Riduci bassi
-en Bass reducer
+Bass reducer
+it Riduci bassi
 zh-Hans 低音减弱
 zh-Hant 低音減弱
 ja 低音を弱める
@@ -7433,7 +7370,7 @@ pt Menos graves
 ko 저음 감소
 
 Dance
-en Dance
+it Dance
 zh-Hans 舞曲
 zh-Hant 舞曲
 ja ダンス
@@ -7445,7 +7382,7 @@ pt Dance
 ko 댄스
 
 Hip-hop
-en Hip-hop
+it Hip-hop
 zh-Hans 嘻哈
 zh-Hant 嘻哈
 ja ヒップホップ
@@ -7457,7 +7394,7 @@ pt Hip-hop
 ko 힙합
 
 Jazz
-en Jazz
+it Jazz
 zh-Hans 爵士
 zh-Hant 爵士
 ja ジャズ
@@ -7469,7 +7406,7 @@ pt Jazz
 ko 재즈
 
 Lounge
-en Lounge
+it Lounge
 zh-Hans 沙发音乐
 zh-Hant 沙發音樂
 ja ラウンジ
@@ -7480,8 +7417,8 @@ ru Лаундж
 pt Lounge
 ko 라운지
 
-Pianoforte
-en Piano
+Piano
+it Pianoforte
 zh-Hans 钢琴
 zh-Hant 鋼琴
 ja ピアノ
@@ -7493,7 +7430,7 @@ pt Piano
 ko 피아노
 
 Pop
-en Pop
+it Pop
 zh-Hans 流行
 zh-Hant 流行
 ja ポップ
@@ -7505,7 +7442,7 @@ pt Pop
 ko 팝
 
 R&B
-en R&B
+it R&B
 zh-Hans R&B
 zh-Hant R&B
 ja R&B
@@ -7517,7 +7454,7 @@ pt R&B
 ko R&B
 
 Rock
-en Rock
+it Rock
 zh-Hans 摇滚
 zh-Hant 搖滾
 ja ロック
@@ -7528,8 +7465,8 @@ ru Рок
 pt Rock
 ko 록
 
-Profondo
-en Deep
+Deep
+it Profondo
 zh-Hans 深沉
 zh-Hant 深沉
 ja ディープ
@@ -7540,8 +7477,8 @@ ru Глубокий
 pt Profundo
 ko 딥
 
-Piatto
-en Flat
+Flat
+it Piatto
 zh-Hans 平直
 zh-Hant 平直
 ja フラット
@@ -7553,7 +7490,7 @@ pt Plano
 ko 플랫
 
 Loudness
-en Loudness
+it Loudness
 zh-Hans 响度
 zh-Hant 響度
 ja ラウドネス
@@ -7564,8 +7501,8 @@ ru Тонкомпенсация
 pt Loudness
 ko 라우드니스
 
-Altoparlanti piccoli
-en Small speakers
+Small speakers
+it Altoparlanti piccoli
 zh-Hans 小型扬声器
 zh-Hant 小型喇叭
 ja 小型スピーカー
@@ -7576,8 +7513,8 @@ ru Маленькие колонки
 pt Alto-falantes pequenos
 ko 소형 스피커
 
-Parlato
-en Spoken word
+Spoken word
+it Parlato
 zh-Hans 语音
 zh-Hant 語音
 ja 話し声
@@ -7588,8 +7525,8 @@ ru Речь
 pt Voz falada
 ko 음성
 
-Aumenta alti
-en Treble booster
+Treble booster
+it Aumenta alti
 zh-Hans 高音增强
 zh-Hant 高音增強
 ja 高音を強調
@@ -7600,8 +7537,8 @@ ru Больше высоких
 pt Mais agudos
 ko 고음 강화
 
-Riduci alti
-en Treble reducer
+Treble reducer
+it Riduci alti
 zh-Hans 高音减弱
 zh-Hant 高音減弱
 ja 高音を弱める
@@ -7612,8 +7549,8 @@ ru Меньше высоких
 pt Menos agudos
 ko 고음 감소
 
-Aumenta voce
-en Vocal booster
+Vocal booster
+it Aumenta voce
 zh-Hans 人声增强
 zh-Hant 人聲增強
 ja ボーカルを強調
@@ -7624,8 +7561,8 @@ ru Больше голоса
 pt Realçar a voz
 ko 보컬 강화
 
-Ascolto
-en Listening
+Listening
+it Ascolto
 zh-Hans 聆听
 zh-Hant 聆聽
 ja 再生
@@ -7636,8 +7573,8 @@ ru Звучание
 pt Audição
 ko 듣기
 
-Volume di questa canzone: {0}%
-en Volume of this song: {0}%
+Volume of this song: {0}%
+it Volume di questa canzone: {0}%
 zh-Hans 这首歌的音量：{0}%
 zh-Hant 這首歌的音量：{0}%
 ja この曲の音量：{0}%
@@ -7648,8 +7585,8 @@ ru Громкость этой песни: {0} %
 pt Volume desta música: {0}%
 ko 이 노래의 음량: {0}%
 
-Inizia a
-en Starts at
+Starts at
+it Inizia a
 zh-Hans 开始于
 zh-Hant 開始於
 ja 開始位置
@@ -7660,8 +7597,8 @@ ru Начало
 pt Começa em
 ko 시작 지점
 
-Finisce a
-en Ends at
+Ends at
+it Finisce a
 zh-Hans 结束于
 zh-Hant 結束於
 ja 終了位置
@@ -7672,8 +7609,8 @@ ru Конец
 pt Termina em
 ko 끝 지점
 
-Riprendi da dove l'avevi lasciata
-en Resume where you left it
+Resume where you left it
+it Riprendi da dove l'avevi lasciata
 zh-Hans 从上次停止处继续
 zh-Hant 從上次停止處繼續
 ja 前回の続きから再生
@@ -7684,8 +7621,8 @@ ru Продолжать с места остановки
 pt Continuar de onde você parou
 ko 마지막 위치부터 이어서 재생
 
-Saltala nella riproduzione casuale
-en Skip it when shuffling
+Skip it when shuffling
+it Saltala nella riproduzione casuale
 zh-Hans 随机播放时跳过
 zh-Hant 隨機播放時略過
 ja シャッフル時はスキップ
@@ -7696,8 +7633,8 @@ ru Пропускать при случайном порядке
 pt Pular na reprodução aleatória
 ko 셔플 재생 시 건너뛰기
 
-Tipo di equalizzatore
-en Equalizer type
+Equalizer type
+it Tipo di equalizzatore
 zh-Hans 均衡器类型
 zh-Hant 等化器類型
 ja イコライザの種類
@@ -7708,8 +7645,8 @@ ru Тип эквалайзера
 pt Tipo de equalizador
 ko 이퀄라이저 종류
 
-Le bande sono semplici. Il professionale ha filtri liberi, come quello degli studi.
-en The bands are simple. Professional has free filters, like the one in studios.
+The bands are simple. Professional has free filters, like the one in studios.
+it Le bande sono semplici. Il professionale ha filtri liberi, come quello degli studi.
 zh-Hans 频段模式更简单。专业模式可自由设置滤波器，如录音室所用。
 zh-Hant 頻段模式較簡單。專業模式可自由設定濾波器，如錄音室所用。
 ja バンドは簡単です。プロはスタジオのようにフィルタを自由に設定できます。
@@ -7720,8 +7657,8 @@ ru Полосы проще. В профессиональном режиме ф�
 pt As bandas são simples. O profissional tem filtros livres, como nos estúdios.
 ko 밴드는 간단합니다. 프로는 스튜디오처럼 필터를 자유롭게 설정합니다.
 
-10 bande
-en 10 bands
+10 bands
+it 10 bande
 zh-Hans 10 频段
 zh-Hant 10 頻段
 ja 10バンド
@@ -7732,8 +7669,8 @@ ru 10 полос
 pt 10 bandas
 ko 10밴드
 
-Professionale
-en Professional
+Professional
+it Professionale
 zh-Hans 专业
 zh-Hant 專業
 ja プロ
@@ -7744,8 +7681,8 @@ ru Профи
 pt Profissional
 ko 프로
 
-Trascina i punti. Doppio clic per aggiungerne uno, rotellina per allargarlo o stringerlo.
-en Drag the points. Double-click to add one, scroll to make it wider or narrower.
+Drag the points. Double-click to add one, scroll to make it wider or narrower.
+it Trascina i punti. Doppio clic per aggiungerne uno, rotellina per allargarlo o stringerlo.
 zh-Hans 拖动控制点。双击可添加，滚轮可调整宽窄。
 zh-Hant 拖移控制點。按兩下可加入，滾輪可調整寬窄。
 ja ポイントをドラッグします。ダブルクリックで追加、ホイールで幅を調整します。
@@ -7756,8 +7693,8 @@ ru Перетаскивайте точки. Двойной щелчок доба
 pt Arraste os pontos. Clique duplo para adicionar, roda para alargar ou estreitar.
 ko 점을 드래그하세요. 두 번 클릭하면 추가되고, 휠로 폭을 조절합니다.
 
-Campana
-en Bell
+Bell
+it Campana
 zh-Hans 钟形
 zh-Hant 鐘形
 ja ベル
@@ -7768,8 +7705,8 @@ ru Колокол
 pt Sino
 ko 벨
 
-Scaffale bassi
-en Low shelf
+Low shelf
+it Scaffale bassi
 zh-Hans 低架
 zh-Hant 低架
 ja ローシェルフ
@@ -7780,8 +7717,8 @@ ru Полка НЧ
 pt Prateleira de graves
 ko 로우 셸프
 
-Scaffale alti
-en High shelf
+High shelf
+it Scaffale alti
 zh-Hans 高架
 zh-Hant 高架
 ja ハイシェルフ
@@ -7792,8 +7729,8 @@ ru Полка ВЧ
 pt Prateleira de agudos
 ko 하이 셸프
 
-Taglia alti
-en Low pass
+Low pass
+it Taglia alti
 zh-Hans 低通
 zh-Hant 低通
 ja ローパス
@@ -7804,8 +7741,8 @@ ru Срез ВЧ
 pt Corta agudos
 ko 로우 패스
 
-Taglia bassi
-en High pass
+High pass
+it Taglia bassi
 zh-Hans 高通
 zh-Hant 高通
 ja ハイパス
@@ -7817,7 +7754,7 @@ pt Corta graves
 ko 하이 패스
 
 Notch
-en Notch
+it Notch
 zh-Hans 陷波
 zh-Hant 陷波
 ja ノッチ
@@ -7828,8 +7765,8 @@ ru Режекторный
 pt Remover uma frequência
 ko 노치
 
-Filtro {0}
-en Filter {0}
+Filter {0}
+it Filtro {0}
 zh-Hans 滤波器 {0}
 zh-Hant 濾波器 {0}
 ja フィルタ {0}
@@ -7840,8 +7777,8 @@ ru Фильтр {0}
 pt Filtro {0}
 ko 필터 {0}
 
-Frequenza, forza e larghezza
-en Frequency, gain and width
+Frequency, gain and width
+it Frequenza, forza e larghezza
 zh-Hans 频率、增益和宽度
 zh-Hant 頻率、增益和寬度
 ja 周波数、ゲイン、幅
@@ -7852,8 +7789,8 @@ ru Частота, усиление и ширина
 pt Frequência, ganho e largura
 ko 주파수, 게인, 폭
 
-Trascina i numeri per cambiarli.
-en Drag the numbers to change them.
+Drag the numbers to change them.
+it Trascina i numeri per cambiarli.
 zh-Hans 拖动数字即可更改。
 zh-Hant 拖移數字即可更改。
 ja 数字をドラッグして変更します。
@@ -7864,8 +7801,8 @@ ru Перетаскивайте числа, чтобы изменить их.
 pt Arraste os números para alterá-los.
 ko 숫자를 드래그해 변경하세요.
 
-Filtro attivo
-en Filter on
+Filter on
+it Filtro attivo
 zh-Hans 启用滤波器
 zh-Hant 啟用濾波器
 ja フィルタを有効にする
@@ -7876,8 +7813,8 @@ ru Фильтр включён
 pt Filtro ativo
 ko 필터 켜기
 
-Preamplificatore
-en Preamp
+Preamp
+it Preamplificatore
 zh-Hans 前置放大
 zh-Hant 前置放大
 ja プリアンプ
@@ -7888,8 +7825,8 @@ ru Предусилитель
 pt Pré-amplificador
 ko 프리앰프
 
-Alza o abbassa tutto prima dell'equalizzatore.
-en Raises or lowers everything before the equalizer.
+Raises or lowers everything before the equalizer.
+it Alza o abbassa tutto prima dell'equalizzatore.
 zh-Hans 在均衡器之前整体调高或调低。
 zh-Hant 在等化器之前整體調高或調低。
 ja イコライザの前に全体を上げ下げします。
@@ -7900,8 +7837,8 @@ ru Повышает или понижает всё до эквалайзера.
 pt Aumenta ou diminui tudo antes do equalizador.
 ko 이퀄라이저 앞에서 전체를 높이거나 낮춥니다.
 
-Fai spazio ai picchi
-en Make room for peaks
+Make room for peaks
+it Fai spazio ai picchi
 zh-Hans 为峰值留出空间
 zh-Hant 為峰值留出空間
 ja ピークの余裕を作る
@@ -7912,8 +7849,8 @@ ru Запас для пиков
 pt Dar espaço aos picos
 ko 피크 여유 확보
 
-Abbassa tutta la musica quanto l'equalizzatore la alza. Spento, la musica resta forte e un limitatore ferma solo i picchi di troppo.
-en Lowers all the music by as much as the equalizer raises it. When off, the music stays loud and a limiter holds only the peaks that go too far.
+Lowers all the music by as much as the equalizer raises it. When off, the music stays loud and a limiter holds only the peaks that go too far.
+it Abbassa tutta la musica quanto l'equalizzatore la alza. Spento, la musica resta forte e un limitatore ferma solo i picchi di troppo.
 zh-Hans 按均衡器提升的幅度降低整体音量。关闭时，音乐保持响亮，限制器只压住过高的峰值。
 zh-Hant 依等化器提升的幅度降低整體音量。關閉時，音樂保持響亮，限制器只壓住過高的峰值。
 ja イコライザが上げた分だけ全体を下げます。オフの場合は音量を保ち、行き過ぎたピークだけをリミッターが抑えます。
@@ -7924,8 +7861,8 @@ ru Понижает всю музыку настолько, насколько �
 pt Diminui toda a música tanto quanto o equalizador a aumenta. Desativado, a música continua alta e um limitador segura só os picos excessivos.
 ko 이퀄라이저가 높인 만큼 전체 음량을 낮춥니다. 끄면 음량은 그대로이고 리미터가 지나친 피크만 막습니다.
 
-Profili
-en Profiles
+Profiles
+it Profili
 zh-Hans 配置文件
 zh-Hant 設定檔
 ja プロファイル
@@ -7936,8 +7873,8 @@ ru Профили
 pt Perfis
 ko 프로필
 
-Usa i profili di Equalizer APO, AutoEq e Peace: ne trovi uno per quasi ogni cuffia.
-en Uses the profiles of Equalizer APO, AutoEq and Peace: there is one for almost every headphone.
+Uses the profiles of Equalizer APO, AutoEq and Peace: there is one for almost every headphone.
+it Usa i profili di Equalizer APO, AutoEq e Peace: ne trovi uno per quasi ogni cuffia.
 zh-Hans 支持 Equalizer APO、AutoEq 和 Peace 的配置文件：几乎每款耳机都有。
 zh-Hant 支援 Equalizer APO、AutoEq 和 Peace 的設定檔：幾乎每款耳機都有。
 ja Equalizer APO、AutoEq、Peaceのプロファイルを使えます。ほとんどのヘッドフォン用があります。
@@ -7948,8 +7885,8 @@ ru Поддерживает профили Equalizer APO, AutoEq и Peace: он�
 pt Usa os perfis do Equalizer APO, AutoEq e Peace: há um para quase todos os fones.
 ko Equalizer APO, AutoEq, Peace 프로필을 사용합니다. 거의 모든 헤드폰용 프로필이 있습니다.
 
-Importa
-en Import
+Import
+it Importa
 zh-Hans 导入
 zh-Hant 輸入
 ja 読み込む
@@ -7960,8 +7897,8 @@ ru Импорт
 pt Importar
 ko 가져오기
 
-Incolla
-en Paste
+Paste
+it Incolla
 zh-Hans 粘贴
 zh-Hant 貼上
 ja ペースト
@@ -7972,8 +7909,8 @@ ru Вставить
 pt Colar
 ko 붙여넣기
 
-Copia
-en Copy
+Copy
+it Copia
 zh-Hans 拷贝
 zh-Hant 拷貝
 ja コピー
@@ -7984,8 +7921,8 @@ ru Копировать
 pt Copiar
 ko 복사
 
-Limitatore −{0} dB
-en Limiter −{0} dB
+Limiter −{0} dB
+it Limitatore −{0} dB
 zh-Hans 限制器 −{0} dB
 zh-Hant 限制器 −{0} dB
 ja リミッター −{0} dB
@@ -7996,8 +7933,8 @@ ru Лимитер −{0} дБ
 pt Limitador −{0} dB
 ko 리미터 −{0} dB
 
-Scegli il profilo dell'equalizzatore
-en Choose the equalizer profile
+Choose the equalizer profile
+it Scegli il profilo dell'equalizzatore
 zh-Hans 选择均衡器配置文件
 zh-Hant 選擇等化器設定檔
 ja イコライザのプロファイルを選択
@@ -8008,8 +7945,8 @@ ru Выберите профиль эквалайзера
 pt Escolha o perfil do equalizador
 ko 이퀄라이저 프로필 선택
 
-Profilo caricato: {0} filtri
-en Profile loaded: {0} filters
+Profile loaded: {0} filters
+it Profilo caricato: {0} filtri
 zh-Hans 已载入配置文件：{0} 个滤波器
 zh-Hant 已載入設定檔：{0} 個濾波器
 ja プロファイルを読み込みました：フィルタ{0}個
@@ -8020,8 +7957,8 @@ ru Профиль загружен, фильтров: {0}
 pt Perfil carregado: {0} filtros
 ko 프로필을 불러왔습니다: 필터 {0}개
 
-Profilo caricato: {0} filtri. Righe non riconosciute: {1}
-en Profile loaded: {0} filters. Lines not recognized: {1}
+Profile loaded: {0} filters. Lines not recognized: {1}
+it Profilo caricato: {0} filtri. Righe non riconosciute: {1}
 zh-Hans 已载入配置文件：{0} 个滤波器。无法识别的行：{1}
 zh-Hant 已載入設定檔：{0} 個濾波器。無法識別的行：{1}
 ja プロファイルを読み込みました：フィルタ{0}個。認識できない行：{1}
@@ -8032,8 +7969,8 @@ ru Профиль загружен, фильтров: {0}. Нераспозна�
 pt Perfil carregado: {0} filtros. Linhas não reconhecidas: {1}
 ko 프로필을 불러왔습니다: 필터 {0}개. 인식하지 못한 줄: {1}
 
-Non è un profilo di Equalizer APO o AutoEq
-en This is not an Equalizer APO or AutoEq profile
+This is not an Equalizer APO or AutoEq profile
+it Non è un profilo di Equalizer APO o AutoEq
 zh-Hans 这不是 Equalizer APO 或 AutoEq 配置文件
 zh-Hant 這不是 Equalizer APO 或 AutoEq 設定檔
 ja Equalizer APOまたはAutoEqのプロファイルではありません
@@ -8044,8 +7981,8 @@ ru Это не профиль Equalizer APO или AutoEq
 pt Não é um perfil do Equalizer APO ou do AutoEq
 ko Equalizer APO 또는 AutoEq 프로필이 아닙니다
 
-Profilo copiato
-en Profile copied
+Profile copied
+it Profilo copiato
 zh-Hans 已拷贝配置文件
 zh-Hant 已拷貝設定檔
 ja プロファイルをコピーしました
@@ -8056,8 +7993,8 @@ ru Профиль скопирован
 pt Perfil copiado
 ko 프로필이 복사되었습니다
 
-Togli questo filtro
-en Remove this filter
+Remove this filter
+it Togli questo filtro
 zh-Hans 移除此滤波器
 zh-Hant 移除此濾波器
 ja このフィルタを削除
@@ -8068,8 +8005,8 @@ ru Удалить этот фильтр
 pt Remover este filtro
 ko 이 필터 제거
 
-Effetti
-en Effects
+Effects
+it Effetti
 zh-Hans 效果
 zh-Hant 效果
 ja エフェクト
@@ -8080,8 +8017,8 @@ ru Эффекты
 pt Efeitos
 ko 효과
 
-Originale
-en Original
+Original
+it Originale
 zh-Hans 原版
 zh-Hant 原版
 ja オリジナル
@@ -8092,8 +8029,8 @@ ru Оригинал
 pt Original
 ko 원곡
 
-Solo riverbero
-en Reverb only
+Reverb only
+it Solo riverbero
 zh-Hans 仅混响
 zh-Hant 僅殘響
 ja リバーブのみ
@@ -8105,7 +8042,7 @@ pt Só reverb
 ko 리버브만
 
 Sped up
-en Sped up
+it Sped up
 zh-Hans 加速
 zh-Hant 加速
 ja Sped up
@@ -8116,8 +8053,8 @@ ru Sped up
 pt Sped up
 ko 스페드 업
 
-Sped up + riverbero
-en Sped up + reverb
+Sped up + reverb
+it Sped up + riverbero
 zh-Hans 加速 + 混响
 zh-Hant 加速 + 殘響
 ja Sped up + リバーブ
@@ -8129,7 +8066,7 @@ pt Sped up + reverb
 ko 스페드 업 + 리버브
 
 Slowed
-en Slowed
+it Slowed
 zh-Hans 慢速
 zh-Hant 慢速
 ja Slowed
@@ -8140,8 +8077,8 @@ ru Slowed
 pt Slowed
 ko 슬로우드
 
-Slowed + riverbero
-en Slowed + reverb
+Slowed + reverb
+it Slowed + riverbero
 zh-Hans 慢速 + 混响
 zh-Hant 慢速 + 殘響
 ja Slowed + リバーブ
@@ -8152,8 +8089,8 @@ ru Slowed + реверб
 pt Slowed + reverb
 ko 슬로우드 + 리버브
 
-Velocità e tonalità
-en Speed and pitch
+Speed and pitch
+it Velocità e tonalità
 zh-Hans 速度和音调
 zh-Hant 速度與音高
 ja 速度とピッチ
@@ -8164,8 +8101,8 @@ ru Скорость и тон
 pt Velocidade e tom
 ko 속도와 음높이
 
-Riverbero
-en Reverb
+Reverb
+it Riverbero
 zh-Hans 混响
 zh-Hant 殘響
 ja リバーブ
@@ -8176,8 +8113,8 @@ ru Реверберация
 pt Reverberação
 ko 리버브
 
-Solo per questa canzone
-en Only for this song
+Only for this song
+it Solo per questa canzone
 zh-Hans 仅用于这首歌
 zh-Hant 僅用於這首歌
 ja この曲だけ
@@ -8188,8 +8125,8 @@ ru Только для этой песни
 pt Só para esta música
 ko 이 노래에만 적용
 
-Nome del tuo effetto
-en Name of your effect
+Name of your effect
+it Nome del tuo effetto
 zh-Hans 你的效果名称
 zh-Hant 你的效果名稱
 ja エフェクトの名前
@@ -8200,8 +8137,8 @@ ru Название эффекта
 pt Nome do seu efeito
 ko 효과 이름
 
-Migliori risultati
-en Top Results
+Top Results
+it Migliori risultati
 zh-Hans 最佳结果
 zh-Hant 最佳結果
 ja トップの検索結果
@@ -8212,8 +8149,8 @@ ru Лучшие результаты
 pt Principais resultados
 ko 인기 검색 결과
 
-Album essenziali
-en Essential Albums
+Essential Albums
+it Album essenziali
 zh-Hans 必听专辑
 zh-Hant 必聽專輯
 ja 必聴アルバム
@@ -8224,8 +8161,8 @@ ru Главные альбомы
 pt Álbuns essenciais
 ko 필수 앨범
 
-Singoli e EP
-en Singles & EPs
+Singles & EPs
+it Singoli e EP
 zh-Hans 单曲和 EP
 zh-Hant 單曲與 EP
 ja シングルとEP
@@ -8236,8 +8173,8 @@ ru Синглы и мини-альбомы
 pt Singles e EPs
 ko 싱글 및 EP
 
-Top video
-en Top Videos
+Top Videos
+it Top video
 zh-Hans 热门视频
 zh-Hant 熱門影片
 ja トップビデオ
@@ -8248,8 +8185,8 @@ ru Популярные видео
 pt Principais vídeos
 ko 인기 비디오
 
-Album live
-en Live Albums
+Live Albums
+it Album live
 zh-Hans 现场专辑
 zh-Hant 現場專輯
 ja ライブアルバム
@@ -8260,8 +8197,8 @@ ru Концертные альбомы
 pt Álbuns ao vivo
 ko 라이브 앨범
 
-Compilation
-en Compilations
+Compilations
+it Compilation
 zh-Hans 合辑
 zh-Hant 合輯
 ja コンピレーション
@@ -8272,8 +8209,8 @@ ru Сборники
 pt Coletâneas
 ko 컴필레이션
 
-Collaborazioni
-en Appears On
+Appears On
+it Collaborazioni
 zh-Hans 参与作品
 zh-Hant 參與作品
 ja 参加作品
@@ -8284,8 +8221,8 @@ ru Участие
 pt Participações
 ko 참여 앨범
 
-Artisti simili
-en Similar Artists
+Similar Artists
+it Artisti simili
 zh-Hans 相似艺人
 zh-Hant 相似藝人
 ja 似ているアーティスト
@@ -8295,3 +8232,15 @@ de Ähnliche Künstler
 ru Похожие артисты
 pt Artistas parecidos
 ko 비슷한 아티스트
+
+Radio show
+it Programma radio
+zh-Hans 广播节目
+zh-Hant 廣播節目
+ja ラジオ番組
+es Programa de radio
+fr Émission de radio
+de Radiosendung
+ru Радиопередача
+pt Programa de rádio
+ko 라디오 프로그램

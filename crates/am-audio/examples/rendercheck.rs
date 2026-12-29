@@ -79,7 +79,7 @@ fn main() -> anyhow::Result<()> {
         }
     }
     writer.finalize()?;
-    println!("scritti {total} frame a {rate} Hz");
+    println!("wrote {total} frames at {rate} Hz");
     Ok(())
 }
 

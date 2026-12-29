@@ -23,29 +23,29 @@ const MAX_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 /// Label and native name of every equalizer preset. `TrackProps::equalizer` is
 /// a position in this list, so new entries go at the end.
 pub(crate) const EQUALIZERS: [(&str, &str); 23] = [
-    ("Nessuno", ""),
-    ("Acustico", "Acoustic"),
-    ("Aumenta bassi", "Bass Booster"),
-    ("Riduci bassi", "Bass Reducer"),
-    ("Classica", "Classical"),
+    ("None", ""),
+    ("Acoustic", "Acoustic"),
+    ("Bass booster", "Bass Booster"),
+    ("Bass reducer", "Bass Reducer"),
+    ("Classical", "Classical"),
     ("Dance", "Dance"),
-    ("Elettronica", "Electronic"),
+    ("Electronic", "Electronic"),
     ("Hip-hop", "Hip-Hop"),
     ("Jazz", "Jazz"),
-    ("Latina", "Latin"),
+    ("Latin", "Latin"),
     ("Lounge", "Lounge"),
-    ("Pianoforte", "Piano"),
+    ("Piano", "Piano"),
     ("Pop", "Pop"),
     ("R&B", "R&B"),
     ("Rock", "Rock"),
-    ("Profondo", "Deep"),
-    ("Piatto", "Flat"),
+    ("Deep", "Deep"),
+    ("Flat", "Flat"),
     ("Loudness", "Loudness"),
-    ("Altoparlanti piccoli", "Small Speakers"),
-    ("Parlato", "Spoken Word"),
-    ("Aumenta alti", "Treble Booster"),
-    ("Riduci alti", "Treble Reducer"),
-    ("Aumenta voce", "Vocal Booster"),
+    ("Small speakers", "Small Speakers"),
+    ("Spoken word", "Spoken Word"),
+    ("Treble booster", "Treble Booster"),
+    ("Treble reducer", "Treble Reducer"),
+    ("Vocal booster", "Vocal Booster"),
 ];
 
 /// Where the synced values of a track stand.
@@ -122,7 +122,7 @@ fn number(label: &str, value: &str) -> Result<u16, String> {
     }
     value
         .parse()
-        .map_err(|_| fill("{0}: scrivi un numero intero tra 0 e 65535", &[&label]))
+        .map_err(|_| fill("{0}: enter a whole number between 0 and 65535", &[&label]))
 }
 
 fn time_ms(label: &str, on: bool, value: &str) -> Result<u32, String> {
@@ -133,7 +133,7 @@ fn time_ms(label: &str, on: bool, value: &str) -> Result<u32, String> {
         .ok()
         .and_then(|seconds| seconds.checked_mul(1000))
         .and_then(|ms| u32::try_from(ms).ok())
-        .ok_or_else(|| fill("{0}: usa il formato m:ss (o i secondi)", &[&label]))
+        .ok_or_else(|| fill("{0}: use the m:ss format (or seconds)", &[&label]))
 }
 
 impl TrackProps {
@@ -282,22 +282,22 @@ impl TrackProps {
             };
         }
         numbers!(
-            tr("Anno"), year => year,
-            tr("Numero traccia"), track_number => track_number,
-            tr("Totale tracce"), track_total => track_count,
-            tr("Numero disco"), disc_number => disc_number,
-            tr("Totale dischi"), disc_total => disc_count,
+            tr("Year"), year => year,
+            tr("Track number"), track_number => track_number,
+            tr("Track count"), track_total => track_count,
+            tr("Disc number"), disc_number => disc_number,
+            tr("Disc count"), disc_total => disc_count,
             "BPM", bpm => bpm,
         );
         if self.rating != shown.rating {
             edit.rating = Some(u16::from(self.rating.min(5)) * 20);
         }
-        let start = time_ms(tr("Inizio"), self.start_on, &self.start)?;
-        if start != time_ms(tr("Inizio"), shown.start_on, &shown.start)? {
+        let start = time_ms(tr("Start"), self.start_on, &self.start)?;
+        if start != time_ms(tr("Start"), shown.start_on, &shown.start)? {
             edit.start_ms = Some(start);
         }
-        let stop = time_ms(tr("Fine"), self.stop_on, &self.stop)?;
-        if stop != time_ms(tr("Fine"), shown.stop_on, &shown.stop)? {
+        let stop = time_ms(tr("End"), self.stop_on, &self.stop)?;
+        if stop != time_ms(tr("End"), shown.stop_on, &shown.stop)? {
             edit.stop_ms = Some(stop);
         }
         let volume = self.volume_adjust.round().clamp(-100.0, 100.0) as i8;
@@ -333,7 +333,7 @@ pub(crate) async fn read(catalog: &Catalog, data_dir: &Path, track_id: &str) -> 
         Ok(Ok(Some(tags))) => CloudState::Ready(Box::new(tags)),
         Ok(Ok(None)) => CloudState::NotInLibrary,
         Ok(Err(error)) => CloudState::Unavailable(error.to_string()),
-        Err(_) => CloudState::Unavailable(tr("il server Apple non risponde").into()),
+        Err(_) => CloudState::Unavailable(tr("the Apple server does not answer").into()),
     }
 }
 
@@ -357,13 +357,13 @@ pub(crate) async fn adopt(
 fn read_image(path: &str) -> Result<Vec<u8>, String> {
     let path = path.trim();
     let path = path.strip_prefix("file:").unwrap_or(path).trim_matches('"');
-    let bytes = std::fs::read(path).map_err(|e| fill("Copertina non leggibile: {0}", &[&e]))?;
+    let bytes = std::fs::read(path).map_err(|e| fill("Can’t read the cover: {0}", &[&e]))?;
     let known = bytes.starts_with(&[0xff, 0xd8, 0xff]) || bytes.starts_with(b"\x89PNG\r\n");
     if !known {
-        return Err(tr("Copertina: scegli un'immagine JPEG o PNG").into());
+        return Err(tr("Cover: choose a JPEG or PNG picture").into());
     }
     if bytes.len() > MAX_IMAGE_BYTES {
-        return Err(tr("Copertina: l'immagine supera i 10 MB").into());
+        return Err(tr("Cover: the picture is larger than 10 MB").into());
     }
     Ok(bytes)
 }
@@ -374,7 +374,7 @@ pub(crate) fn check(props: &TrackProps, cloud: &CloudState) -> Result<(), String
     if let CloudState::Ready(tags) = cloud {
         let edit = props.cloud_edit(tags)?;
         if edit.title.is_some_and(|title| title.trim().is_empty()) {
-            return Err(tr("Titolo: non può essere vuoto").into());
+            return Err(tr("Title: it cannot be empty").into());
         }
         if !props.artwork_path.trim().is_empty() {
             read_image(&props.artwork_path)?;
@@ -419,7 +419,7 @@ async fn save_file(
     track_id: &str,
     props: &mut TrackProps,
 ) -> Result<(), String> {
-    let row = am_catalog::local_row(track_id).ok_or(tr("brano non trovato"))?;
+    let row = am_catalog::local_row(track_id).ok_or(tr("song not found"))?;
     let audio = catalog.local_path(row).await.map_err(|e| e.to_string())?;
     let key = audio.display().to_string();
     let db = catalog.db();
@@ -473,9 +473,9 @@ pub(crate) async fn save(
         }
         return Ok(match cloud {
             CloudState::Unavailable(_) => {
-                tr("Proprietà salvate solo su questo computer: libreria Apple non raggiungibile")
+                tr("Properties saved only on this computer: Apple library not reachable")
             }
-            _ => tr("Modifiche salvate su questo computer"),
+            _ => tr("Changes saved on this computer"),
         }
         .into());
     };
@@ -494,9 +494,9 @@ pub(crate) async fn save(
     store(catalog, track_id, &props).await?;
     if edit.is_empty() && lyrics == Ok(None) && !new_artwork {
         return Ok(if props.lyrics.trim() == tags.lyrics.trim() {
-            tr("Proprietà salvate")
+            tr("Properties saved")
         } else {
-            tr("Testo salvato su questo computer")
+            tr("Lyrics saved on this computer")
         }
         .into());
     }
@@ -512,7 +512,7 @@ pub(crate) async fn save(
             catalog.write_cloud_track_tags(data_dir, edit),
         )
         .await
-        .map_err(|_| tr("il server Apple non risponde").to_string())
+        .map_err(|_| tr("the Apple server does not answer").to_string())
         .and_then(|result| result.map_err(|e| e.to_string()));
         match sent {
             Ok(saved) => {
@@ -531,29 +531,30 @@ pub(crate) async fn save(
         Ok(None) => {}
         Ok(Some(text)) => match send_lyrics(catalog, data_dir, tags.cloud_id, &text).await {
             Ok(()) => now.lyrics = text,
-            Err(error) => errors.push(fill("testo: {0}", &[&error])),
+            Err(error) => errors.push(fill("lyrics: {0}", &[&error])),
         },
-        Err(error) => errors.push(fill("testo: {0}", &[&error])),
+        Err(error) => errors.push(fill("lyrics: {0}", &[&error])),
     }
     if new_artwork {
         match send_artwork(catalog, data_dir, tags, &props).await {
             Ok(()) => props.artwork_path.clear(),
             Err(error) => {
                 artwork_refused = true;
-                errors.push(fill("copertina: {0}", &[&error]));
+                errors.push(fill("cover: {0}", &[&error]));
             }
         }
     }
     props.cloud_base = Some(Box::new(TrackProps::from_tags(&now)));
     store(catalog, track_id, &props).await?;
     if errors.is_empty() {
-        return Ok(tr("Proprietà sincronizzate con la tua libreria Apple").into());
+        return Ok(tr("Properties synced with your Apple library").into());
     }
     Err(SaveError {
         reason: fill(
-            "Proprietà non sincronizzate del tutto: {0}. Le modifiche sono salvate su questo computer: riapri la finestra e premi Salva per riprovare.", &[
-            &errors.join("; ")
-        ]),
+            "Properties not fully synced: {0}. The changes are saved on this computer: \
+             reopen the window and press Save to try again.",
+            &[&errors.join("; ")],
+        ),
         tags: tags_refused,
         artwork: artwork_refused,
     })
@@ -571,7 +572,7 @@ async fn apple_has_lyrics(
     match tokio::time::timeout(READ_TIMEOUT, catalog.lyrics(&id)).await {
         Ok(Ok(lines)) => Ok(!lines.is_empty()),
         Ok(Err(error)) => Err(error.to_string()),
-        Err(_) => Err(tr("il server Apple non risponde").into()),
+        Err(_) => Err(tr("the Apple server does not answer").into()),
     }
 }
 
@@ -617,7 +618,7 @@ async fn send_artwork(
     let image = if props.artwork_path.trim().is_empty() {
         let id = tags
             .catalog_id
-            .ok_or(tr("il brano non è nel catalogo Apple Music"))?;
+            .ok_or(tr("the song is not in the Apple Music catalogue"))?;
         catalog
             .catalog_artwork(id)
             .await
@@ -644,9 +645,9 @@ mod tests {
             cloud_id: 9,
             title: "Persi".into(),
             album: "Album".into(),
-            artist: "Artista".into(),
-            album_artist: "Artista album".into(),
-            composer: "Compositore".into(),
+            artist: "Artist".into(),
+            album_artist: "Album artist".into(),
+            composer: "Composer".into(),
             genre: "Hip-Hop/Rap".into(),
             year: 2023,
             track_number: 8,
@@ -655,7 +656,7 @@ mod tests {
             disc_count: 1,
             sort_title: "Persi".into(),
             sort_album: "Album".into(),
-            sort_artist: "Artista".into(),
+            sort_artist: "Artist".into(),
             ..Default::default()
         }
     }
@@ -666,7 +667,7 @@ mod tests {
         let odd = TrackTags {
             rating: 90,
             start_ms: 61_500,
-            equalizer: "Il mio preset".into(),
+            equalizer: "My preset".into(),
             volume_adjust: -7,
             ..tags()
         };
@@ -680,12 +681,12 @@ mod tests {
         // Before the sync, the empty composer, album artist and year of an
         // Apple song were saved as if they had been written by the user.
         let mut props: TrackProps = serde_json::from_str(
-            r#"{"title":"Titolo del catalogo","details_initialized":true,"bpm":"120","rating":4}"#,
+            r#"{"title":"Catalogue title","details_initialized":true,"bpm":"120","rating":4}"#,
         )
         .expect("old JSON");
         props.merge_tags(&tags());
         assert_eq!(props.title, "Persi");
-        assert_eq!(props.composer, "Compositore");
+        assert_eq!(props.composer, "Composer");
         assert_eq!(props.year, "2023");
 
         // What only the user could have written is sent at the first save.
@@ -732,7 +733,7 @@ mod tests {
     fn only_changed_fields_are_sent_and_cleared_ones_are_empty() {
         let mut props = TrackProps::default();
         props.merge_tags(&tags());
-        props.title = "Nuovo".into();
+        props.title = "New".into();
         props.composer.clear();
         props.year.clear();
         props.equalizer = 8;
@@ -743,8 +744,8 @@ mod tests {
         assert_eq!(
             edit,
             TrackMetadataEdit {
-                title: Some("Nuovo".into()),
-                sort_title: Some("Nuovo".into()),
+                title: Some("New".into()),
+                sort_title: Some("New".into()),
                 composer: Some(String::new()),
                 year: Some(0),
                 equalizer: Some("#!#109#!#".into()),
@@ -770,14 +771,14 @@ mod tests {
     fn an_edit_that_did_not_reach_the_account_stays_pending() {
         let mut props = TrackProps::default();
         props.merge_tags(&tags());
-        props.comment = "da inviare".into();
+        props.comment = "to send".into();
         let json = serde_json::to_string(&props).expect("JSON");
         let mut reopened: TrackProps = serde_json::from_str(&json).expect("saved JSON");
         let changed_elsewhere = TrackTags { bpm: 90, ..tags() };
         reopened.merge_tags(&changed_elsewhere);
         assert_eq!(reopened.bpm, "90");
         let edit = reopened.cloud_edit(&changed_elsewhere).expect("edit");
-        assert_eq!(edit.comment.as_deref(), Some("da inviare"));
+        assert_eq!(edit.comment.as_deref(), Some("to send"));
         assert_eq!(edit.bpm, None);
     }
 
@@ -789,10 +790,10 @@ mod tests {
             ..Default::default()
         };
         props.mark_unsynced();
-        props.title = "Nuovo".into();
+        props.title = "New".into();
         props.merge_tags(&tags());
         let edit = props.cloud_edit(&tags()).expect("edit");
-        assert_eq!(edit.title.as_deref(), Some("Nuovo"));
+        assert_eq!(edit.title.as_deref(), Some("New"));
         assert_eq!(edit.composer, None);
     }
 
@@ -801,42 +802,42 @@ mod tests {
         // Only the songs without lyrics take the user's to the account.
         assert_eq!(lyrics_to_send("mio", "", false), Some("mio".into()));
         assert_eq!(lyrics_to_send("", "mio", false), Some(String::new()));
-        assert_eq!(lyrics_to_send("corretto", "", true), None);
+        assert_eq!(lyrics_to_send("corrected", "", true), None);
         // One sent in the past gives way to Apple's.
         assert_eq!(
-            lyrics_to_send("nuovo", "corretto", true),
+            lyrics_to_send("new", "corrected", true),
             Some(String::new())
         );
         // Kept here, it is still there each time the account is read.
         let account = TrackTags::default();
         let mut props = TrackProps {
-            lyrics: "corretto".into(),
+            lyrics: "corrected".into(),
             cloud_base: Some(Box::new(TrackProps::from_tags(&account))),
             ..Default::default()
         };
         for _ in 0..2 {
             props.merge_tags(&account);
-            assert_eq!(props.lyrics, "corretto");
+            assert_eq!(props.lyrics, "corrected");
         }
     }
 
     #[test]
     fn lyrics_follow_the_same_rules_as_the_tags() {
         let written = TrackTags {
-            lyrics: "dal telefono".into(),
+            lyrics: "from the phone".into(),
             ..tags()
         };
         let mut props = TrackProps::default();
         props.merge_tags(&written);
-        assert_eq!(props.lyrics, "dal telefono");
+        assert_eq!(props.lyrics, "from the phone");
         // Removed on the phone since then.
         props.merge_tags(&tags());
         assert_eq!(props.lyrics, "");
         // Written here before the sync existed: still to be sent.
         let mut old: TrackProps =
-            serde_json::from_str(r#"{"lyrics":"scritto qui"}"#).expect("old JSON");
+            serde_json::from_str(r#"{"lyrics":"written here"}"#).expect("old JSON");
         old.merge_tags(&tags());
-        assert_eq!(old.lyrics, "scritto qui");
+        assert_eq!(old.lyrics, "written here");
         assert!(old.cloud_edit(&tags()).expect("edit").is_empty());
     }
 
@@ -844,7 +845,7 @@ mod tests {
     fn only_images_are_accepted_as_artwork() {
         let directory = std::env::temp_dir();
         let path = directory.join(format!("am-cover-{}.txt", std::process::id()));
-        std::fs::write(&path, b"non un'immagine").expect("write");
+        std::fs::write(&path, b"not an image").expect("write");
         let refused = read_image(&path.to_string_lossy());
         std::fs::write(&path, [0xff, 0xd8, 0xff, 0xe0]).expect("write");
         let accepted = read_image(&format!("\"{}\"", path.display()));
@@ -901,15 +902,15 @@ mod tests {
         let services = crate::glass::preview_tests::services().await;
         let form = am_local::CustomTrack {
             audio: audio.clone(),
-            title: "Prima".into(),
+            title: "First".into(),
             ..Default::default()
         };
         let db = services.catalog.db();
         let row = am_local::save_custom(db, &dir, &form).await.expect("add");
         let id = format!("local:{row}");
         let props = TrackProps {
-            title: "Dopo".into(),
-            artist: "Artista".into(),
+            title: "After".into(),
+            artist: "Artist".into(),
             year: "1999".into(),
             artwork_path: picture.display().to_string(),
             ..Default::default()
@@ -924,9 +925,9 @@ mod tests {
         assert_eq!(tracks.len(), 1);
         assert_eq!(
             (tracks[0].id.0.as_str(), tracks[0].title.as_str()),
-            (id.as_str(), "Dopo")
+            (id.as_str(), "After")
         );
-        assert_eq!(tracks[0].artist, "Artista");
+        assert_eq!(tracks[0].artist, "Artist");
         let shown = tracks[0]
             .artwork
             .as_ref()
@@ -939,12 +940,12 @@ mod tests {
         let json = db.track_props(&id).await.expect("read").expect("stored");
         let mut props: TrackProps = serde_json::from_str(&json).expect("json");
         assert_eq!(props.artwork_path, copy);
-        props.title = "Ancora".into();
+        props.title = "Again".into();
         save(&services.catalog, &dir, &id, props, &cloud)
             .await
             .expect("save");
         let tracks = services.catalog.local_tracks().await.expect("tracks");
-        assert_eq!(tracks[0].title, "Ancora");
+        assert_eq!(tracks[0].title, "Again");
         assert_eq!(
             tracks[0].artwork.as_ref().expect("cover").url_template,
             shown

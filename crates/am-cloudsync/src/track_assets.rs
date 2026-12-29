@@ -1,22 +1,21 @@
-//! Testo e copertina personalizzati di un brano già nella libreria cloud.
+//! Custom lyrics and cover of a song already in the cloud library.
 //!
-//! Per Apple non sono tag ma file. Il client ufficiale li carica con una
-//! conversazione SGCourier dedicata (`CloudAssetUploadConversation`):
+//! To Apple these are files, not tags. The official client uploads them with an
+//! SGCourier conversation of their own (`CloudAssetUploadConversation`):
 //!
-//! 1. `updateAssets` dichiara `cloud-ids` e, per ogni file, hash e dimensione;
-//!    la risposta contiene gli URL di lavoro;
-//! 2. `downloadRequests` restituisce le azioni `upload-track`, con un
-//!    `upload-info` presigned per ogni file;
-//! 3. dopo i PUT, `uploadResponses` riporta gli esiti;
-//! 4. si interroga ancora `downloadRequests` fino a `all-work-completed`.
+//! 1. `updateAssets` declares `cloud-ids` and, for every file, hashes and size;
+//!    the answer has the work URLs;
+//! 2. `downloadRequests` returns the `upload-track` actions, with a presigned
+//!    `upload-info` for every file;
+//! 3. after the PUTs, `uploadResponses` reports how they went;
+//! 4. `downloadRequests` is asked again until `all-work-completed`.
 //!
-//! Il server registra poi l'impronta SHA-256 del file nel brano (`aeCt` per il
-//! testo, `aeCT` per la copertina).
+//! The server then stores the SHA-256 of the file in the song (`aeCt` for the lyrics,
+//! `aeCT` for the cover).
 //!
-//! La rimozione è invece un edit DAAP: vedi
-//! [`crate::daap::DaapClient::remove_track_asset`]. Tolto il testo torna quello
-//! di Apple Music; tolta la copertina il brano resta SENZA copertina, quindi
-//! per ripristinarla va ricaricata l'immagine del catalogo.
+//! Removal is a DAAP edit instead: see [`crate::daap::DaapClient::remove_track_asset`].
+//! Without custom lyrics, those of Apple Music come back; without a custom cover the
+//! song has NO cover, so the catalogue image must be uploaded again to restore it.
 
 use crate::daap::{CloudAssetInfo, CloudAssetRequestType, DaapClient};
 use crate::error::CloudSyncError;
@@ -28,20 +27,20 @@ use plist::{Dictionary, Value};
 use std::path::Path;
 use std::time::Duration;
 
-/// Tempo massimo dell'intera conversazione.
+/// Longest time for the whole conversation.
 const DEADLINE: Duration = Duration::from_secs(120);
 
-/// File da caricare per un brano; `None` lascia quello attuale.
+/// File to upload for a song; `None` keeps the current one.
 #[derive(Debug, Clone, Default)]
 pub struct TrackAssets {
-    /// Testo semplice, una riga per verso.
+    /// Plain text, one line per verse.
     pub lyrics: Option<String>,
-    /// Immagine JPEG o PNG.
+    /// JPEG or PNG image.
     pub artwork: Option<Vec<u8>>,
 }
 
-/// A chi appartengono i file: cambia solo il nome dell'azione da riportare,
-/// verificato nel client ufficiale (`upload-track` / `upload-playlist`).
+/// Whose files they are: only the name of the action to report changes (`upload-track` /
+/// `upload-playlist`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Owner {
     Track,
@@ -57,7 +56,7 @@ impl Owner {
     }
 }
 
-/// Campi comuni a ogni richiesta della conversazione.
+/// Fields common to every request of the conversation.
 fn request(context: &SgContext) -> Dictionary {
     let mut body = Dictionary::new();
     body.insert("cuid".into(), Value::String(context.cuid.clone()));
@@ -77,8 +76,8 @@ fn request(context: &SgContext) -> Dictionary {
     body
 }
 
-/// Bag dei servizi richiesto con l'account: `cloud-assets-update` non compare
-/// in quello anonimo.
+/// Bag of the services asked for with the account: `cloud-assets-update` isn't in the
+/// anonymous one.
 async fn update_url(context: &SgContext) -> Result<String, CloudSyncError> {
     let mut request = context.http.get(crate::bag::VERSIONED_BAG_URL);
     for (name, value) in context.headers(true) {
@@ -99,10 +98,10 @@ async fn update_url(context: &SgContext) -> Result<String, CloudSyncError> {
     crate::bag::LibraryBag::from_plist_bytes(&bytes)?
         .url("cloud-assets-update")
         .map(str::to_string)
-        .ok_or_else(|| CloudSyncError::Bag("bag senza cloud-assets-update".into()))
+        .ok_or_else(|| CloudSyncError::Bag("bag without cloud-assets-update".into()))
 }
 
-/// Descrizione di un file: `{hash-values: {md5, sha256}, file-size}`.
+/// Description of a file: `{hash-values: {md5, sha256}, file-size}`.
 fn describe(asset: &WorkAsset) -> Value {
     let mut hashes = Dictionary::new();
     hashes.insert("md5".into(), Value::String(asset.md5.clone()));
@@ -128,7 +127,7 @@ fn update_payload(cloud_id: u32, files: &[(&str, WorkAsset)]) -> Value {
     Value::Dictionary(payload)
 }
 
-/// Esito dei PUT di un'azione, nel formato di `uploadResponses`.
+/// How the PUTs of an action went, in the format of `uploadResponses`.
 fn report(owner: Owner, cloud_id: i64, action: &Value, codes: &[(&str, i64)]) -> Value {
     let mut assets = Dictionary::new();
     for (name, code) in codes {
@@ -156,14 +155,14 @@ fn check(step: &str, response: &Value) -> Result<(), CloudSyncError> {
         .any(|(_, action)| vget(action, "error").is_some());
     if status != 0 || failed || vget(response, "error").is_some() {
         return Err(CloudSyncError::Bag(format!(
-            "{step} rifiutato: {}",
+            "{step} refused: {}",
             preview(response)
         )));
     }
     Ok(())
 }
 
-/// Attesa chiesta dal server prima della richiesta successiva.
+/// Wait that the server asks for before the next request.
 fn back_off(response: &Value) -> Duration {
     let ms = vint(response, "retry-in-ms")
         .or_else(|| vint(response, "back-off-delay-in-ms"))
@@ -172,13 +171,13 @@ fn back_off(response: &Value) -> Duration {
     Duration::from_millis(ms as u64)
 }
 
-/// Impronta con cui il server identifica un file caricato.
+/// Digest by which the server knows an uploaded file.
 pub fn token(bytes: &[u8]) -> String {
     WorkAsset::new(bytes.to_vec()).sha256.to_ascii_lowercase()
 }
 
-/// Scarica un file da un indirizzo presigned o pubblico, senza cookie né header
-/// dell'account.
+/// Downloads a file from a presigned or public address, without the cookies or headers
+/// of the account.
 pub async fn fetch(url: &str) -> Result<Vec<u8>, CloudSyncError> {
     let response = reqwest::Client::new()
         .get(url)
@@ -189,7 +188,7 @@ pub async fn fetch(url: &str) -> Result<Vec<u8>, CloudSyncError> {
     if !status.is_success() {
         return Err(CloudSyncError::Unexpected {
             status: status.as_u16(),
-            body: "file non scaricato".into(),
+            body: "file not downloaded".into(),
         });
     }
     let bytes = response
@@ -199,7 +198,7 @@ pub async fn fetch(url: &str) -> Result<Vec<u8>, CloudSyncError> {
     Ok(bytes.to_vec())
 }
 
-/// Scarica il testo personalizzato di un brano; vuoto se non ce n'è uno.
+/// Downloads the custom lyrics of a song; empty if there are none.
 pub async fn read_lyrics(client: &DaapClient, cloud_id: u32) -> Result<String, CloudSyncError> {
     let info = client
         .cloud_asset_info(
@@ -223,9 +222,9 @@ pub async fn read_lyrics(client: &DaapClient, cloud_id: u32) -> Result<String, C
         .replace('\r', "\n"))
 }
 
-/// Carica testo e copertina di un brano della libreria (`miid`).
+/// Uploads the lyrics and cover of a library song (`miid`).
 ///
-/// MODIFICA L'ACCOUNT: i file compaiono su tutti i dispositivi.
+/// CHANGES THE ACCOUNT: the files show on every device.
 pub async fn upload(
     data_dir: &Path,
     cloud_id: u32,
@@ -244,9 +243,9 @@ pub async fn upload(
     send(data_dir, Owner::Track, cloud_id, &files).await
 }
 
-/// Carica la copertina di una playlist della libreria (`miid`).
+/// Uploads the cover of a library playlist (`miid`).
 ///
-/// MODIFICA L'ACCOUNT: la copertina compare su tutti i dispositivi.
+/// CHANGES THE ACCOUNT: the cover shows on every device.
 pub async fn upload_playlist_artwork(
     data_dir: &Path,
     cloud_id: u32,
@@ -266,7 +265,7 @@ async fn send(
     match tokio::time::timeout(DEADLINE, converse(&context, owner, cloud_id, files)).await {
         Ok(result) => result,
         Err(_) => Err(CloudSyncError::Bag(
-            "il server Apple non ha completato il caricamento in tempo".into(),
+            "Apple's server did not finish the upload in time".into(),
         )),
     }
 }
@@ -284,17 +283,17 @@ async fn converse(
     tracing::debug!("updateAssets: {}", preview(&opened));
     check("updateAssets", &opened)?;
     if all_work_completed(&opened) {
-        // Gli stessi file sono già sul server.
+        // The same files are already on the server.
         return Ok(());
     }
-    let missing = |key: &str| CloudSyncError::Bag(format!("updateAssets senza {key}"));
+    let missing = |key: &str| CloudSyncError::Bag(format!("updateAssets without {key}"));
     let download_url =
         vstr(&opened, "download-requests-url").ok_or_else(|| missing("download-requests-url"))?;
     let responses_url =
         vstr(&opened, "upload-responses-url").ok_or_else(|| missing("upload-responses-url"))?;
     tokio::time::sleep(back_off(&opened)).await;
 
-    // Il chiamante limita la durata complessiva.
+    // The caller limits how long it all takes.
     loop {
         let body = Value::Dictionary(request(context));
         let work = post_gzip(context, &download_url, &body, true).await?;
@@ -305,7 +304,7 @@ async fn converse(
         }
         let mut reports = Vec::new();
         for (id, action) in extract_actions(&work) {
-            // Il client ufficiale accetta entrambi i nomi per qualunque file.
+            // The official client accepts both names for any file.
             let known = [Owner::Track, Owner::Playlist].map(Owner::action);
             if !vstr(&action, "action").is_some_and(|name| known.contains(&name.as_str())) {
                 continue;
@@ -366,7 +365,7 @@ mod tests {
     #[test]
     fn the_report_echoes_the_data_of_the_server() {
         let mut action = Dictionary::new();
-        action.insert("response-data".into(), Value::String("opaco".into()));
+        action.insert("response-data".into(), Value::String("opaque".into()));
         let action = Value::Dictionary(action);
         let playlist = report(Owner::Playlist, 7, &action, &[("artwork", 200)]);
         let actions = vget(&playlist, "actions")
@@ -380,7 +379,10 @@ mod tests {
         assert_eq!(vint(&item, "cloud-id"), Some(42));
         let actions = vget(&item, "actions").and_then(Value::as_array).unwrap();
         assert_eq!(vstr(&actions[0], "action").as_deref(), Some("upload-track"));
-        assert_eq!(vstr(&actions[0], "response-data").as_deref(), Some("opaco"));
+        assert_eq!(
+            vstr(&actions[0], "response-data").as_deref(),
+            Some("opaque")
+        );
         let artwork = vget(vget(&actions[0], "assets").unwrap(), "artwork").unwrap();
         assert_eq!(vint(artwork, "response-code"), Some(200));
     }

@@ -1,9 +1,9 @@
-//! Client nativo per il protocollo DAAP/iCloud della libreria Apple.
+//! Native client for the DAAP/iCloud protocol of the Apple library.
 //!
-//! Il web API REST e il client desktop non condividono lo stesso modello dei
-//! pin: i client ufficiali leggono `/databases/1/pins` e scrivono gli edit con
-//! DMAP su `/databases/1/edit`. Questo modulo riusa la sessione store, ADI e
-//! SAP già implementata in `upload`, senza dipendenze specifiche di Windows.
+//! The REST web API and the desktop client don't share the same model of pins: the
+//! official clients read `/databases/1/pins` and write DMAP edits to
+//! `/databases/1/edit`. This module reuses the Store session, ADI and SAP of `upload`,
+//! with nothing specific to Windows.
 
 use crate::anisette::{self, Family};
 use crate::error::CloudSyncError;
@@ -13,14 +13,14 @@ use crate::upload::{self, CloudConnection};
 use std::path::Path;
 use url::form_urlencoded;
 
-/// Base DAAP osservata nel client ufficiale AMPLibraryAgent.
+/// DAAP base address of the official client.
 pub const DEFAULT_DAAP_BASE: &str =
     "https://librarydaap.itunes.apple.com/WebObjects/MZDaap.woa/daap";
 
-/// Metadati richiesti dal client per la lista delle playlist.
+/// Metadata that the client asks for in the list of playlists.
 pub const CONTAINERS_META: &str = "dmap.itemid,dmap.itemname,dmap.persistentid,dmap.parentcontainerid,com.apple.itunes.is-podcast-playlist,com.apple.itunes.special-playlist,com.apple.itunes.playlist-kind,com.apple.itunes.playlist-data,com.apple.itunes.genius-seed-track-id-listing,daap.playlistsongs";
 
-/// Un elemento DMAP: tag a 4 byte, payload e eventuali figli.
+/// A DMAP element: 4-byte tag, payload and children, if any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DmapNode {
     pub tag: String,
@@ -29,12 +29,12 @@ pub struct DmapNode {
 }
 
 impl DmapNode {
-    /// Primo figlio con il tag richiesto.
+    /// First child with this tag.
     pub fn child(&self, tag: &str) -> Option<&DmapNode> {
         self.children.iter().find(|node| node.tag == tag)
     }
 
-    /// Tutti i discendenti con il tag richiesto, in ordine di apparizione.
+    /// All the descendants with this tag, in order of appearance.
     pub fn descendants<'a>(&'a self, tag: &str, out: &mut Vec<&'a DmapNode>) {
         for child in &self.children {
             if child.tag == tag {
@@ -44,32 +44,32 @@ impl DmapNode {
         }
     }
 
-    /// Intero a 32 bit big-endian.
+    /// Big-endian 32-bit integer.
     pub fn u32(&self) -> Option<u32> {
         let bytes: [u8; 4] = self.payload.as_slice().try_into().ok()?;
         Some(u32::from_be_bytes(bytes))
     }
 
-    /// Intero a 16 bit big-endian.
+    /// Big-endian 16-bit integer.
     pub fn u16(&self) -> Option<u16> {
         let bytes: [u8; 2] = self.payload.as_slice().try_into().ok()?;
         Some(u16::from_be_bytes(bytes))
     }
 
-    /// Intero a 64 bit big-endian.
+    /// Big-endian 64-bit integer.
     pub fn u64(&self) -> Option<u64> {
         let bytes: [u8; 8] = self.payload.as_slice().try_into().ok()?;
         Some(u64::from_be_bytes(bytes))
     }
 
-    /// Testo DMAP, senza terminatori nulli finali.
+    /// DMAP text, without the null bytes at the end.
     pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.payload)
             .trim_end_matches('\0')
             .to_string()
     }
 
-    /// Primo discendente con il tag richiesto (compreso il nodo stesso).
+    /// First descendant with this tag, the node itself included.
     pub fn find<'a>(&'a self, tag: &str) -> Option<&'a DmapNode> {
         if self.tag == tag {
             return Some(self);
@@ -79,15 +79,15 @@ impl DmapNode {
 }
 
 fn dmap_error(message: impl Into<String>) -> CloudSyncError {
-    CloudSyncError::Bag(format!("DMAP non valido: {}", message.into()))
+    CloudSyncError::Bag(format!("invalid DMAP: {}", message.into()))
 }
 
 fn printable_tag(tag: &[u8]) -> bool {
     tag.len() == 4 && tag.iter().all(|byte| (32..=126).contains(byte))
 }
 
-/// I tag che il client usa come container; per gli altri si prova il parsing
-/// ricorsivo solo se occupa esattamente tutto il payload.
+/// The tags the client uses as containers; for the others, recursive parsing is tried
+/// only if it takes exactly the whole payload.
 fn known_container(tag: &str) -> bool {
     matches!(
         tag,
@@ -122,39 +122,39 @@ fn known_container(tag: &str) -> bool {
     )
 }
 
-/// Parsa una sequenza completa di elementi DMAP.
+/// Parses a whole sequence of DMAP elements.
 pub fn parse_dmap(data: &[u8]) -> Result<Vec<DmapNode>, CloudSyncError> {
     let mut nodes = Vec::new();
     let mut offset = 0usize;
     while offset < data.len() {
         if data.len() - offset < 8 {
-            return Err(dmap_error("intestazione troncata"));
+            return Err(dmap_error("truncated header"));
         }
         let tag_bytes = &data[offset..offset + 4];
         if !printable_tag(tag_bytes) {
-            return Err(dmap_error(format!("tag non ASCII a offset {offset}")));
+            return Err(dmap_error(format!("non-ASCII tag at offset {offset}")));
         }
         let tag = String::from_utf8(tag_bytes.to_vec()).map_err(|_| dmap_error("tag"))?;
         let length = u32::from_be_bytes(
             data[offset + 4..offset + 8]
                 .try_into()
-                .map_err(|_| dmap_error("lunghezza"))?,
+                .map_err(|_| dmap_error("length"))?,
         ) as usize;
         let payload_start = offset + 8;
         let end = payload_start
             .checked_add(length)
-            .ok_or_else(|| dmap_error("lunghezza overflow"))?;
+            .ok_or_else(|| dmap_error("length overflow"))?;
         if end > data.len() {
             return Err(dmap_error(format!(
-                "{tag} dichiara {length} byte oltre la fine del buffer"
+                "{tag} declares {length} bytes past the end of the buffer"
             )));
         }
         let payload = data[payload_start..end].to_vec();
         let children = if known_container(&tag) {
             parse_dmap(&payload)?
         } else {
-            // alcuni container nuovi non sono ancora nell'elenco: accettiamo
-            // il parsing ricorsivo soltanto se consuma tutto il payload.
+            // Some new containers aren't in the list yet: accept recursive parsing only
+            // if it consumes the whole payload.
             parse_dmap(&payload).unwrap_or_default()
         };
         nodes.push(DmapNode {
@@ -165,12 +165,12 @@ pub fn parse_dmap(data: &[u8]) -> Result<Vec<DmapNode>, CloudSyncError> {
         offset = end;
     }
     if nodes.is_empty() && !data.is_empty() {
-        return Err(dmap_error("nessun elemento"));
+        return Err(dmap_error("no element"));
     }
     Ok(nodes)
 }
 
-/// Codifica un body `application/x-www-form-urlencoded` preservando l'ordine.
+/// Encodes an `application/x-www-form-urlencoded` body, keeping the order.
 pub fn encode_form(fields: &[(&str, String)]) -> Vec<u8> {
     let mut serializer = form_urlencoded::Serializer::new(String::new());
     for (name, value) in fields {
@@ -179,7 +179,7 @@ pub fn encode_form(fields: &[(&str, String)]) -> Vec<u8> {
     serializer.finish().into_bytes()
 }
 
-/// Connessione DAAP con la stessa identità usata per l'upload cloud.
+/// DAAP connection with the same identity used for cloud uploads.
 pub struct DaapClient {
     connection: CloudConnection,
     base: String,
@@ -187,7 +187,7 @@ pub struct DaapClient {
 }
 
 impl DaapClient {
-    /// Apre la sessione e recupera il CUID con il flusso `cloud-info` esistente.
+    /// Opens the session and gets the CUID with the existing `cloud-info` flow.
     pub async fn connect(data_dir: &Path) -> Result<Self, CloudSyncError> {
         let (connection, info) = upload::connect_enabled(data_dir).await?;
         let base = std::env::var("AM_DAAP_BASE")
@@ -208,8 +208,8 @@ impl DaapClient {
     ) -> Result<Vec<(String, String)>, CloudSyncError> {
         let now = upload::now_seconds();
         let mut headers = anisette::uc_headers_family(&self.connection.identity, now, Family::Md)?;
-        // DAAP usa la famiglia X-Apple-I-* del dispositivo Windows; non serve
-        // duplicare le famiglie MD/AMD destinate ad altri servizi.
+        // DAAP uses the X-Apple-I-* family of the Windows device; no need to repeat the
+        // MD/AMD families meant for other services.
         headers.retain(|(name, _)| {
             let lower = name.to_ascii_lowercase();
             !lower.starts_with("x-apple-md") && !lower.starts_with("x-apple-amd")
@@ -242,7 +242,7 @@ impl DaapClient {
             match sap.action_signature(body) {
                 Ok(signature) => headers.push(("X-Apple-ActionSignature".to_string(), signature)),
                 Err(error) => {
-                    tracing::warn!("firma DAAP non riuscita ({error}); invio senza firma")
+                    tracing::warn!("DAAP signature failed ({error}); sending unsigned")
                 }
             }
         }
@@ -293,28 +293,28 @@ impl DaapClient {
     }
 }
 
-/// Playlist letta dal DAAP, con entrambi gli identificatori necessari ai pin.
+/// A playlist read from DAAP, with both identifiers that pins need.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlaylistRef {
-    /// ID REST/library (`ulid`, per esempio `p.vMO5...`).
+    /// ID REST/library (`ulid`, such as `p.vMO5...`).
     pub id: String,
     pub name: String,
-    /// ID numerico cloud (`miid`), usato negli edit DMAP.
+    /// Numeric cloud ID (`miid`), used in DMAP edits.
     pub cloud_id: u32,
     /// Persistent ID a 64 bit (`mper`).
     pub persistent_id: u64,
-    /// ID della playlist catalogue, se presente (`ajPG`).
+    /// ID of the catalogue playlist, if there is one (`ajPG`).
     pub catalog_id: Option<String>,
-    /// `aePK`: 1 per una playlist ordinaria, 3 per una stazione Genius.
+    /// `aePK`: 1 for an ordinary playlist, 3 for a Genius station.
     pub kind: u8,
-    /// Seed Genius risoltti nella libreria (`aeGS/miid`).
+    /// Genius seeds found in the library (`aeGS/miid`).
     pub genius_seed_cloud_ids: Vec<u32>,
 }
 
-/// Un brano della libreria DAAP, con il mapping necessario ai seed Genius.
+/// A song of the DAAP library, with the mapping that Genius seeds need.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaapTrackRef {
-    /// ID REST/library (`ulid`, per esempio `i.b1JEoQEioxvNL3Q`).
+    /// ID REST/library (`ulid`, such as `i.b1JEoQEioxvNL3Q`).
     pub id: String,
     pub name: String,
     pub artist: String,
@@ -322,11 +322,11 @@ pub struct DaapTrackRef {
     pub duration_ms: Option<u64>,
     pub disc_number: Option<u32>,
     pub track_number: Option<u32>,
-    /// ID numerico cloud (`miid`), usato in `aeGS/miid`.
+    /// Numeric cloud ID (`miid`), used in `aeGS/miid`.
     pub cloud_id: u32,
 }
 
-/// Un pin letto da `/databases/1/pins`.
+/// A pin read from `/databases/1/pins`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PinRef {
     pub position_uuid: String,
@@ -335,7 +335,7 @@ pub struct PinRef {
     pub pin_action: i32,
 }
 
-/// Snapshot coerente della libreria DAAP usato per costruire un edit.
+/// Consistent snapshot of the DAAP library, used to build an edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaapSnapshot {
     pub revision: u32,
@@ -354,7 +354,7 @@ impl DaapSnapshot {
             .find(|pin| pin.cloud_id == playlist.cloud_id)
     }
 
-    /// una stazione Genius, non una playlist ordinaria con lo stesso nome.
+    /// A Genius station, not an ordinary playlist with the same name.
     pub fn station(&self, id: &str) -> Option<&PlaylistRef> {
         self.playlist(id).filter(|playlist| playlist.kind == 3)
     }
@@ -364,14 +364,14 @@ impl DaapSnapshot {
     }
 }
 
-/// Destinazione di un riordino: in cima oppure dopo un altro pin.
+/// Where a pin moves: to the top or after another pin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinMoveTarget {
     Top,
     After(String),
 }
 
-/// Una operazione di pin da serializzare in un unico edit DAAP.
+/// A pin operation to serialize in a single DAAP edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PinEdit {
     Append {
@@ -395,7 +395,7 @@ pub enum PinEdit {
 }
 
 impl PinEdit {
-    /// Append con l'azione `drillIn` osservata nei pin ufficiali (3).
+    /// Append with the `drillIn` action seen in the official pins (3).
     pub fn append(playlist: PlaylistRef, position_uuid: impl Into<String>) -> Self {
         Self::Append {
             playlist,
@@ -408,10 +408,10 @@ impl PinEdit {
         Self::Delete { playlist }
     }
 
-    /// Costruisce un move con il location UUID fornito dal caller.
+    /// Builds a move with the location UUID given by the caller.
     ///
-    /// Il client ufficiale genera un UUID nuovo per ogni move: non riusa
-    /// quello del pin letto dallo snapshot.
+    /// The official client makes a new UUID for every move: it doesn't reuse the one of
+    /// the pin read from the snapshot.
     pub fn move_to_top(playlist: PlaylistRef, position_uuid: impl Into<String>) -> Self {
         Self::Move {
             playlist,
@@ -432,12 +432,12 @@ impl PinEdit {
         }
     }
 
-    /// Move in cima con un nuovo location UUID, come nel client ufficiale.
+    /// Moves to the top with a new location UUID, like the official client.
     pub fn move_to_top_fresh(playlist: PlaylistRef) -> Self {
         Self::move_to_top(playlist, uuid::Uuid::new_v4().to_string())
     }
 
-    /// Move dopo un altro pin con un nuovo location UUID.
+    /// Moves after another pin with a new location UUID.
     pub fn move_after_fresh(playlist: PlaylistRef, after: impl Into<String>) -> Self {
         Self::move_after(playlist, uuid::Uuid::new_v4().to_string(), after)
     }
@@ -446,15 +446,15 @@ impl PinEdit {
 fn one_root(nodes: Vec<DmapNode>, expected: &str) -> Result<DmapNode, CloudSyncError> {
     if nodes.len() != 1 || nodes[0].tag != expected {
         return Err(dmap_error(format!(
-            "risposta attesa {expected}, ricevute {} radici",
+            "expected answer {expected}, received {} roots",
             nodes.len()
         )));
     }
-    Ok(nodes.into_iter().next().expect("una radice"))
+    Ok(nodes.into_iter().next().expect("one root"))
 }
 
 fn list_items(root: &DmapNode) -> Result<Vec<&DmapNode>, CloudSyncError> {
-    // Una lista vuota (per esempio nessun pin) arriva senza `mlcl`.
+    // An empty list (no pins, for example) comes without `mlcl`.
     let Some(list) = root.child("mlcl") else {
         return Ok(Vec::new());
     };
@@ -468,14 +468,14 @@ fn list_items(root: &DmapNode) -> Result<Vec<&DmapNode>, CloudSyncError> {
 fn required_u32(node: &DmapNode, tag: &str) -> Result<u32, CloudSyncError> {
     node.child(tag)
         .and_then(DmapNode::u32)
-        .ok_or_else(|| dmap_error(format!("campo {tag} assente o non uint32")))
+        .ok_or_else(|| dmap_error(format!("field {tag} missing or not uint32")))
 }
 
 fn required_text(node: &DmapNode, tag: &str) -> Result<String, CloudSyncError> {
     node.child(tag)
         .map(DmapNode::text)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| dmap_error(format!("campo {tag} assente o vuoto")))
+        .ok_or_else(|| dmap_error(format!("field {tag} missing or empty")))
 }
 
 fn parse_playlists(root: &DmapNode) -> Result<Vec<PlaylistRef>, CloudSyncError> {
@@ -585,7 +585,7 @@ fn parse_pins(root: &DmapNode) -> Result<Vec<PinRef>, CloudSyncError> {
 }
 
 impl DaapClient {
-    /// Legge revision, playlist e pin con richieste DAAP in sola lettura.
+    /// Reads revision, playlists and pins with read-only DAAP requests.
     pub async fn snapshot(&self) -> Result<DaapSnapshot, CloudSyncError> {
         let update = self
             .post_form("/update", &[("session-id", "0".to_string())])
@@ -627,18 +627,17 @@ impl DaapClient {
         })
     }
 
-    /// Letti i brani della libreria DAAP con il mapping `ulid`/`miid`.
+    /// Reads the songs of the DAAP library with the `ulid`/`miid` mapping.
     ///
-    /// È una richiesta di sola lettura: i seed Genius usano il `miid` numerico,
-    /// non l'ID catalog (`i.*`) esposto da MusicKit.
+    /// This only reads: Genius seeds use the numeric `miid`, not the ID (`i.*`) that
+    /// MusicKit shows.
     pub async fn library_tracks(&self) -> Result<Vec<DaapTrackRef>, CloudSyncError> {
         let root = one_root(self.library_items_raw().await?, "adbs")?;
         parse_library_tracks(&root)
     }
 
-    /// I tag modificabili di un brano della libreria, cercato con l'ID di
-    /// libreria (`i.*`) o con quello del catalogo. `None` se non c'è. Sola
-    /// lettura.
+    /// The editable tags of a library song, looked up by its library ID (`i.*`) or its
+    /// catalogue one. `None` if it isn't there. Read only.
     pub async fn track_tags(&self, id: &str) -> Result<Option<TrackTags>, CloudSyncError> {
         let catalog: Option<u64> = id.parse().ok();
         self.find_track_tags(|item| match catalog {
@@ -650,7 +649,7 @@ impl DaapClient {
         .await
     }
 
-    /// Come [`Self::track_tags`], con l'ID cloud numerico (`miid`).
+    /// Like [`Self::track_tags`], with the numeric cloud ID (`miid`).
     pub async fn track_tags_by_cloud_id(
         &self,
         cloud_id: u32,
@@ -670,8 +669,8 @@ impl DaapClient {
             .and_then(TrackTags::from_item))
     }
 
-    /// I tag di tutti i brani, ognuno con gli ID con cui le liste lo chiamano:
-    /// quello di libreria (`i.*`) e quelli del catalogo. Sola lettura.
+    /// The tags of every song, each with the IDs that lists call it by: the library one
+    /// (`i.*`) and the catalogue ones. Read only.
     pub async fn library_tags(&self) -> Result<Vec<(Vec<String>, TrackTags)>, CloudSyncError> {
         let root = one_root(self.library_items_raw().await?, "adbs")?;
         let named = |item: &DmapNode| {
@@ -688,8 +687,8 @@ impl DaapClient {
         Ok(list_items(&root)?.into_iter().filter_map(named).collect())
     }
 
-    /// Tutti i brani della libreria con ogni tag che il server conosce, come
-    /// nodi DMAP grezzi. Sola lettura.
+    /// Every song of the library with every tag the server knows, as raw DMAP nodes.
+    /// Read only.
     pub async fn library_items_raw(&self) -> Result<Vec<DmapNode>, CloudSyncError> {
         let bytes = self
             .post_form(
@@ -706,10 +705,10 @@ impl DaapClient {
         parse_dmap(&bytes)
     }
 
-    /// ID cloud di tutti i brani di una playlist/stazione DAAP.
+    /// Cloud IDs of all the songs of a DAAP playlist or station.
     ///
-    /// Il server ignora offset/limit su questo endpoint e restituisce l'elenco
-    /// completo `apso`: il caller lo pagina localmente e lo riutilizza in cache.
+    /// The server ignores offset and limit on this endpoint and returns the whole `apso`
+    /// list: the caller pages it locally and keeps it cached.
     pub async fn station_item_cloud_ids(&self, cloud_id: u32) -> Result<Vec<u32>, CloudSyncError> {
         let path = format!("/databases/1/containers/{cloud_id}/items");
         let bytes = self
@@ -734,12 +733,12 @@ impl DaapClient {
                     .map(|node| node.tag.as_str())
                     .collect::<Vec<_>>()
                     .join(",");
-                dmap_error(format!("root items DAAP inattesa: {tags}"))
+                dmap_error(format!("unexpected DAAP items root: {tags}"))
             })?;
         parse_station_item_cloud_ids(root)
     }
 
-    /// Revisione corrente della libreria, senza scaricare playlist o pin.
+    /// Current revision of the library, without downloading playlists or pins.
     pub async fn current_revision(&self) -> Result<u32, CloudSyncError> {
         let update = self
             .post_form("/update", &[("session-id", "0".to_string())])
@@ -748,17 +747,16 @@ impl DaapClient {
         required_u32(&root, "musr")
     }
 
-    /// Long-poll DAAP: `/update?revision-number=<since>` resta in attesa finché
-    /// un altro client modifica la libreria. Restituisce la nuova revisione,
-    /// oppure `None` se `wait` scade senza novità (o il server risponde con la
-    /// stessa revisione).
+    /// DAAP long poll: `/update?revision-number=<since>` waits until another client
+    /// changes the library. Returns the new revision, or `None` if `wait` runs out with
+    /// no news (or the server answers with the same revision).
     pub async fn wait_for_revision(
         &self,
         since: u32,
         wait: std::time::Duration,
     ) -> Result<Option<u32>, CloudSyncError> {
-        // Il client ufficiale passa `revision-number` nella query string: nel
-        // corpo form il server risponde subito con la revisione corrente.
+        // The official client passes `revision-number` in the query string: in the form
+        // body, the server answers at once with the current revision.
         let fields = [("session-id", "0".to_string())];
         let path = format!("/update?revision-number={since}");
         let request = self.post_form(&path, &fields);
@@ -773,8 +771,8 @@ impl DaapClient {
         }
     }
 
-    /// Richiesta `delta`: solo i contenitori (playlist) cambiati tra
-    /// `since` e `current`. Restituisce la risposta DMAP grezza decodificata.
+    /// `delta` request: only the containers (playlists) changed between `since` and
+    /// `current`. Returns the raw decoded DMAP answer.
     pub async fn containers_delta(
         &self,
         current: u32,
@@ -794,31 +792,9 @@ impl DaapClient {
         parse_dmap(&bytes)
     }
 
-    /// Elementi di una playlist (`miid`) con delta: aggiunti in `mlcl`,
-    /// cancellati in `mudl`. Solo per sondare il formato della risposta.
-    pub async fn container_items_delta(
-        &self,
-        container: u32,
-        current: u32,
-        since: u32,
-    ) -> Result<Vec<DmapNode>, CloudSyncError> {
-        let bytes = self
-            .post_form(
-                &format!("/databases/1/containers/{container}/items"),
-                &[
-                    ("session-id", "0".to_string()),
-                    ("revision-number", current.to_string()),
-                    ("delta", since.to_string()),
-                    ("meta", "all".to_string()),
-                ],
-            )
-            .await?;
-        parse_dmap(&bytes)
-    }
-
-    /// ID delle playlist cambiate tra `since` e `current` secondo il delta
-    /// DAAP. `None` quando la risposta segnala cancellazioni (`mudl`) o non è
-    /// interpretabile: il chiamante deve ripiegare su una sync completa.
+    /// IDs of the playlists changed between `since` and `current` according to the DAAP
+    /// delta. `None` when the answer reports deletions (`mudl`) or can't be read: the
+    /// caller must fall back to a full sync.
     pub async fn changed_playlists(
         &self,
         current: u32,
@@ -843,10 +819,10 @@ impl DaapClient {
         ))
     }
 
-    /// Richiede gli URL/artwork/lyrics cloud con il body DMAP nativo.
+    /// Asks for the cloud URLs, artwork or lyrics with the native DMAP body.
     ///
-    /// Il metodo usa `POST` e `application/x-dmap-tagged`, come verificato
-    /// staticamente sul client ufficiale. Non esegue upload degli asset.
+    /// It is a `POST` with `application/x-dmap-tagged`, like the official client. It
+    /// doesn't upload assets.
     pub async fn cloud_asset_info(
         &self,
         database: u32,
@@ -864,10 +840,10 @@ impl DaapClient {
         parse_cloud_asset_info_response(request_type, &response)
     }
 
-    /// Scrive un edit `ChangeTracks` e restituisce la response `mebp`.
+    /// Writes a `ChangeTracks` edit and returns the `mebp` answer.
     ///
-    /// La chiamata modifica lo stato dell'account: è deliberatamente separata
-    /// dal probe e va usata solo dopo la validazione offline e l'autorizzazione.
+    /// The call changes the account: use it only after offline validation and with
+    /// authorization.
     pub async fn write_change_tracks_edit(
         &self,
         database: u32,
@@ -896,10 +872,10 @@ impl DaapClient {
         Ok(root)
     }
 
-    /// Scrive un edit `AddPlaylists` Genius e verifica la response `mebp`.
+    /// Writes a Genius `AddPlaylists` edit and checks the `mebp` answer.
     ///
-    /// La chiamata cambia lo stato dell'account: va usata solo dopo la
-    /// validazione offline e l'autorizzazione esplicita.
+    /// The call changes the account: use it only after offline validation and with
+    /// explicit authorization.
     pub async fn write_add_genius_playlist_edit(
         &self,
         database: u32,
@@ -928,10 +904,10 @@ impl DaapClient {
         Ok(root)
     }
 
-    /// Scrive un edit `DeletePlaylists` e verifica la response `mebp`.
+    /// Writes a `DeletePlaylists` edit and checks the `mebp` answer.
     ///
-    /// Come per gli altri edit, la chiamata cambia lo stato dell'account e
-    /// va usata solo dopo la validazione offline e l'autorizzazione.
+    /// Like the other edits, the call changes the account: use it only after offline
+    /// validation and with authorization.
     pub async fn write_delete_playlists_edit(
         &self,
         database: u32,
@@ -960,9 +936,8 @@ impl DaapClient {
         Ok(root)
     }
 
-    /// Toglie il testo o la copertina personalizzati di un brano. Il testo
-    /// torna quello di Apple Music; la copertina invece resta vuota. Modifica
-    /// l'account.
+    /// Removes the custom lyrics or cover of a song. The lyrics go back to those of
+    /// Apple Music, while the cover stays empty. Changes the account.
     pub async fn remove_track_asset(
         &self,
         cloud_id: u32,
@@ -988,16 +963,15 @@ impl DaapClient {
         Ok(())
     }
 
-    /// Scrive una sequenza di edit pin e rilegge lo snapshot.
+    /// Writes a sequence of pin edits and reads the snapshot again.
     ///
-    /// La chiamata modifica lo stato dell'account: è deliberatamente separata
-    /// dal probe e va usata solo dopo la validazione offline.
+    /// The call changes the account: use it only after offline validation.
     pub async fn write_pin_edits(&self, edits: &[PinEdit]) -> Result<DaapSnapshot, CloudSyncError> {
         let current = self.snapshot().await?;
         self.write_pin_edits_with_snapshot(&current, edits).await
     }
 
-    /// Scrive usando uno snapshot già letto, evitando una doppia handshake.
+    /// Writes with a snapshot already read, avoiding a second handshake.
     pub async fn write_pin_edits_with_snapshot(
         &self,
         current: &DaapSnapshot,
@@ -1019,27 +993,25 @@ impl DaapClient {
     }
 }
 
-/// Esito di un passo di [`DaapWatcher`].
+/// Outcome of a step of [`DaapWatcher`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchOutcome {
-    /// Prima lettura della revisione: nessun cambiamento da segnalare.
+    /// First read of the revision: no change to report.
     Baseline(u32),
-    /// Un altro client ha modificato la libreria. `playlists` sono gli ID
-    /// (`ulid`) delle sole playlist cambiate secondo il delta DAAP; `None`
-    /// se il delta non è disponibile o contiene cancellazioni: serve una sync
-    /// completa.
+    /// Another client changed the library. `playlists` holds the IDs (`ulid`) of the
+    /// playlists changed according to the DAAP delta; `None` if the delta isn't
+    /// available or has deletions: a full sync is needed.
     Changed {
         revision: u32,
         playlists: Option<Vec<String>>,
     },
-    /// Nessuna novità entro l'attesa.
+    /// Nothing new within the wait.
     Quiet,
 }
 
-/// Resta in ascolto delle modifiche della libreria Apple (DAAP `/update`
-/// long-poll) riusando una sola sessione, invece di riscaricare tutto a
-/// intervalli fissi. Il valore passa per mano tra un passo e il successivo:
-/// non serve alcun lock.
+/// Listens for changes to the Apple library (long poll on DAAP `/update`) with a single
+/// session, instead of downloading everything at fixed intervals. The value is handed
+/// from one step to the next: no lock is needed.
 #[derive(Default)]
 pub struct DaapWatcher {
     client: Option<DaapClient>,
@@ -1047,18 +1019,18 @@ pub struct DaapWatcher {
 }
 
 impl DaapWatcher {
-    /// Attesa massima di una singola richiesta long-poll.
+    /// Longest wait of a single long-poll request.
     pub const WAIT: std::time::Duration = std::time::Duration::from_secs(25);
-    /// Se il server risponde subito senza novità (niente long-poll vero),
-    /// si aspetta almeno questo tempo prima di richiedere di nuovo.
+    /// If the server answers at once with no news (not a real long poll), wait at least
+    /// this long before asking again.
     const MIN_CYCLE: std::time::Duration = std::time::Duration::from_secs(5);
 
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Un passo: connette se serve, poi attende una nuova revisione. In caso
-    /// di errore la sessione viene scartata e si riparte da capo.
+    /// One step: connects if needed, then waits for a new revision. On an error the
+    /// session is dropped and it starts over.
     pub async fn step(mut self, data_dir: &Path) -> (Self, Result<WatchOutcome, CloudSyncError>) {
         let result = self.step_inner(data_dir).await;
         if result.is_err() {
@@ -1073,7 +1045,7 @@ impl DaapWatcher {
             self.client = Some(DaapClient::connect(data_dir).await?);
             self.revision = None;
         }
-        let client = self.client.as_ref().expect("client appena creato");
+        let client = self.client.as_ref().expect("client just created");
         let Some(known) = self.revision else {
             let revision = client.current_revision().await?;
             self.revision = Some(revision);
@@ -1087,7 +1059,7 @@ impl DaapWatcher {
                 let playlists = match client.changed_playlists(revision, known).await {
                     Ok(list) => list,
                     Err(error) => {
-                        tracing::warn!("delta DAAP non disponibile ({error}); sync completa");
+                        tracing::warn!("DAAP delta unavailable ({error}); full sync");
                         None
                     }
                 };
@@ -1138,14 +1110,14 @@ fn dmap_text(tag: &[u8; 4], value: &str) -> Vec<u8> {
     dmap_element(tag, value.as_bytes().to_vec())
 }
 
-/// File personalizzato di un brano, con il valore di `ajat` che lo indica.
+/// Custom file of a song, with the `ajat` value that names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrackAssetKind {
     Artwork = 1,
     Lyrics = 2,
 }
 
-/// Serializza l'edit nativo `RemoveLyricAssets`/`RemoveArtworkAssets`.
+/// Serializes the native edit `RemoveLyricAssets`/`RemoveArtworkAssets`.
 fn build_remove_asset_body(
     cloud_id: u32,
     kind: TrackAssetKind,
@@ -1167,18 +1139,18 @@ fn build_remove_asset_body(
 
 fn normalized_uuid(value: &str) -> Result<String, CloudSyncError> {
     let uuid = uuid::Uuid::parse_str(value)
-        .map_err(|error| dmap_error(format!("UUID non valido {value}: {error}")))?;
+        .map_err(|error| dmap_error(format!("invalid UUID {value}: {error}")))?;
     Ok(uuid.to_string().to_uppercase())
 }
 
-/// Serializza un edit `ajne` come prodotto dal client ufficiale.
+/// Serializes an `ajne` edit as the official client does.
 pub fn build_pin_edit_body(
     edits: &[PinEdit],
     revision: u32,
     timestamp: u32,
 ) -> Result<Vec<u8>, CloudSyncError> {
     if edits.is_empty() {
-        return Err(dmap_error("nessun edit pin da serializzare"));
+        return Err(dmap_error("no pin edit to serialize"));
     }
     let mut operations = Vec::new();
     for edit in edits {
@@ -1241,22 +1213,21 @@ pub fn build_pin_edit_body(
     ))
 }
 
-/// Output di `FUN_14063f834` per un blocco di opzioni smart azzerato.
+/// What the native serializer writes for a zeroed block of smart options.
 ///
-/// Il probe è stato eseguito localmente sul serializzatore nativo, senza rete:
-/// produce 112 byte con il solo byte 3 a `1`. Non è una capture di una stazione:
-/// la semantica Genius viene validata separatamente con `aePK`, `aeGS` e seed.
+/// 112 bytes, with only byte 3 set to `1`. It is not a real station: the Genius meaning
+/// is given separately by `aePK`, `aeGS` and the seeds.
 pub fn native_zero_options_smart_info() -> [u8; 112] {
     let mut info = [0u8; 112];
     info[3] = 1;
     info
 }
 
-/// Una nuova stazione Genius serializzata come edit `AddPlaylists` (`meba`).
+/// A new Genius station, serialized as an `AddPlaylists` edit (`meba`).
 ///
-/// I seed sono ID cloud numerici della libreria (`miid`), non ID cataloghi
-/// MusicKit. `smart_info` deve essere un blob di 112 byte prodotto dal
-/// serializzatore nativo; il builder non inventa una semantica per i suoi campi.
+/// Seeds are numeric cloud IDs of the library (`miid`), not MusicKit catalogue IDs.
+/// `smart_info` must be a 112-byte blob made by the native serializer; the builder
+/// doesn't make up a meaning for its fields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddGeniusPlaylistEdit {
     pub revision: u32,
@@ -1268,10 +1239,10 @@ pub struct AddGeniusPlaylistEdit {
     pub seed_cloud_ids: Vec<u32>,
     pub smart_info: [u8; 112],
     pub is_default_smart_playlist: bool,
-    /// Valori opzionali dei tag nativi `aePs` e `aePr`.
+    /// Optional values of the native tags `aePs` and `aePr`.
     pub special_playlist: Option<u8>,
     pub special_playlist_flags: Option<u8>,
-    /// Item espliciti opzionali in `mida`; una Genius nuova ne usa normalmente zero.
+    /// Optional explicit items in `mida`; a new Genius station usually has none.
     pub item_cloud_ids: Vec<u32>,
 }
 
@@ -1287,7 +1258,7 @@ impl AddGeniusPlaylistEdit {
             seed_cloud_ids,
             smart_info,
             is_default_smart_playlist: false,
-            // Valori del blocco playlist azzerato letto dal writer nativo.
+            // Values of the zeroed playlist block read by the native writer.
             special_playlist: Some(8),
             special_playlist_flags: Some(0),
             item_cloud_ids: Vec::new(),
@@ -1321,21 +1292,21 @@ fn genius_playlist_data(edit: &AddGeniusPlaylistEdit) -> Result<Vec<u8>, CloudSy
     Ok(data)
 }
 
-/// Serializza il body DMAP `meba` di una nuova stazione Genius.
+/// Serializes the `meba` DMAP body of a new Genius station.
 ///
-/// L'ordine segue `CollectNewPlaylistInfo`: `aePK`, `aePs`/`aePr`, `aePD`,
-/// `aeGS` con i seed `miid`, poi `mida` per gli item espliciti (normalmente vuoto).
+/// The order follows `CollectNewPlaylistInfo`: `aePK`, `aePs`/`aePr`, `aePD`, `aeGS`
+/// with the `miid` seeds, then `mida` for the explicit items (usually empty).
 pub fn build_add_genius_playlist_edit_body(
     edit: &AddGeniusPlaylistEdit,
 ) -> Result<Vec<u8>, CloudSyncError> {
     if edit.name.trim().is_empty() {
-        return Err(dmap_error("nome della stazione vuoto"));
+        return Err(dmap_error("empty station name"));
     }
     if edit.seed_cloud_ids.is_empty() {
-        return Err(dmap_error("nessun seed Genius"));
+        return Err(dmap_error("no Genius seed"));
     }
     if edit.seed_cloud_ids.contains(&0) {
-        return Err(dmap_error("seed Genius con cloud ID zero"));
+        return Err(dmap_error("Genius seed with cloud ID zero"));
     }
 
     let mut item = vec![dmap_text(b"minm", &edit.name), dmap_byte(b"aePK", 3)];
@@ -1371,7 +1342,7 @@ pub fn build_add_genius_playlist_edit_body(
         if let Some(value) = value {
             if value != 1 && value != 2 {
                 return Err(dmap_error(format!(
-                    "flag {} non valido: atteso 1 o 2",
+                    "invalid flag {}: expected 1 or 2",
                     String::from_utf8_lossy(tag)
                 )));
             }
@@ -1383,10 +1354,10 @@ pub fn build_add_genius_playlist_edit_body(
     Ok(dmap_container(b"meba", envelope))
 }
 
-/// Una richiesta `DeletePlaylists` (`mebr`) con ID cloud delle playlist.
+/// A `DeletePlaylists` request (`mebr`) with the cloud IDs of the playlists.
 ///
-/// Il client nativo serializza gli ID come elementi `miid` diretti dentro
-/// `mida`; non aggiunge una finta lista `mlit`.
+/// The native client writes the IDs as `miid` elements directly inside `mida`, without
+/// wrapping them in an `mlit` list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeletePlaylistsEdit {
     pub revision: u32,
@@ -1410,12 +1381,12 @@ impl DeletePlaylistsEdit {
     }
 }
 
-/// Serializza l'envelope comune e il tracker `mida` dell'edit nativo.
+/// Serializes the common envelope and the `mida` tracker of the native edit.
 pub fn build_delete_playlists_edit_body(
     edit: &DeletePlaylistsEdit,
 ) -> Result<Vec<u8>, CloudSyncError> {
     if edit.cloud_ids.is_empty() {
-        return Err(dmap_error("nessuna playlist da eliminare"));
+        return Err(dmap_error("no playlist to delete"));
     }
     let mut envelope = Vec::new();
     if let Some(timestamp) = edit.timestamp.filter(|value| *value < 0x8000_0000) {
@@ -1427,14 +1398,14 @@ pub fn build_delete_playlists_edit_body(
         if let Some(value) = value {
             if value != 1 && value != 2 {
                 return Err(dmap_error(format!(
-                    "flag {} non valido: atteso 1 o 2",
+                    "invalid flag {}: expected 1 or 2",
                     String::from_utf8_lossy(tag)
                 )));
             }
             envelope.push(dmap_byte(tag, value));
         }
     }
-    // DeletePlaylists usa mikd=1 e una lista piatta di miid in mida.
+    // DeletePlaylists uses mikd=1 and a flat list of miid in mida.
     envelope.push(dmap_byte(b"mikd", 1));
     envelope.push(dmap_container(
         b"mida",
@@ -1446,11 +1417,10 @@ pub fn build_delete_playlists_edit_body(
     Ok(dmap_container(b"mebr", envelope))
 }
 
-/// Modifica esplicita dei metadati di un singolo track per `ChangeTracks`.
+/// Explicit change to the metadata of one track, for `ChangeTracks`.
 ///
-/// I campi `None` non vengono serializzati. L'ordine di scrittura segue le
-/// tre tabelle descriptor native; non viene eseguito change-detection
-/// automatico come nel client ufficiale.
+/// `None` fields aren't written. The order follows the three native descriptor tables;
+/// there is no automatic change detection as in the official client.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TrackMetadataEdit {
     pub cloud_id: u32,
@@ -1462,17 +1432,17 @@ pub struct TrackMetadataEdit {
     pub grouping: Option<String>,
     pub genre: Option<String>,
     pub year: Option<u16>,
-    /// Sorgente UInt32: il writer nativo la limita a `0xffff`.
+    /// UInt32 source: the native writer caps it at `0xffff`.
     pub track_number: Option<u32>,
     pub track_count: Option<u16>,
     pub disc_number: Option<u16>,
     pub disc_count: Option<u16>,
-    /// Sorgente UInt16: il writer nativo la limita a `0xff`.
+    /// UInt16 source: the native writer caps it at `0xff`.
     pub rating: Option<u16>,
     pub bpm: Option<u16>,
     pub play_count: Option<u32>,
-    /// Valore separato di `ashp`; va fornito insieme a `play_count` per
-    /// riprodurre il percorso speciale nativo del play data.
+    /// Separate value of `ashp`; give it together with `play_count` to follow the native
+    /// special path of play data.
     pub has_been_played: Option<bool>,
     pub comment: Option<String>,
     pub sort_title: Option<String>,
@@ -1482,12 +1452,12 @@ pub struct TrackMetadataEdit {
     pub sort_composer: Option<String>,
     pub sort_series_name: Option<String>,
     pub compilation: Option<bool>,
-    /// Inizio e fine della riproduzione, in millisecondi; 0 = non impostati.
+    /// Start and end of playback, in milliseconds; 0 = not set.
     pub start_ms: Option<u32>,
     pub stop_ms: Option<u32>,
     /// Da -100 a 100.
     pub volume_adjust: Option<i8>,
-    /// Vedi [`crate::track_tags::equalizer_tag`].
+    /// See [`crate::track_tags::equalizer_tag`].
     pub equalizer: Option<String>,
     pub skip_when_shuffling: Option<bool>,
     pub remember_position: Option<bool>,
@@ -1503,7 +1473,7 @@ impl TrackMetadataEdit {
         }
     }
 
-    /// Vero se non c'è alcun campo da scrivere.
+    /// True if there is no field to write.
     pub fn is_empty(&self) -> bool {
         self.dmap_fields().is_empty()
     }
@@ -1540,7 +1510,7 @@ impl TrackMetadataEdit {
             };
         }
 
-        // Table 0, nell'ordine dei record binari.
+        // Table 0, in the order of the binary records.
         text!(album, b"asal");
         text!(artist, b"asar");
         text!(comment, b"ascm");
@@ -1568,8 +1538,8 @@ impl TrackMetadataEdit {
         text!(grouping, b"agrp");
         text!(album_artist, b"asaa");
 
-        // Table 1. `ashp` precede i sort fields; `aspc` è più avanti
-        // nella stessa tabella, come nei descriptor nativi.
+        // Table 1. `ashp` comes before the sort fields; `aspc` is further on in the same
+        // table, as in the native descriptors.
         if let Some(value) = self.has_been_played {
             fields.push(dmap_byte(b"ashp", u8::from(value)));
         }
@@ -1590,30 +1560,28 @@ impl TrackMetadataEdit {
     }
 }
 
-/// Envelope di una richiesta `ChangeTracks` (`mebs`).
+/// Envelope of a `ChangeTracks` request (`mebs`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeTracksEdit {
     pub revision: u32,
     pub session_id: u32,
-    /// Valore grezzo da scrivere in `mstc`; `None` o fuori dal range signed
-    /// a 32 bit omettono il campo. La conversione dell'epoch va fatta dal
-    /// caller come nel client nativo.
+    /// Raw value for `mstc`; `None`, or a value outside the signed 32-bit range, leaves
+    /// the field out. The caller converts the epoch, as in the native client.
     pub timestamp: Option<u32>,
-    /// Valori dei flag consentiti: solo 1 o 2.
+    /// Allowed flag values: only 1 or 2.
     pub aj_fa: Option<u8>,
     pub aj_fl: Option<u8>,
     pub tracks: Vec<TrackMetadataEdit>,
 }
 
-/// Serializza il body DMAP `mebs` di una richiesta ChangeTracks.
+/// Serializes the `mebs` DMAP body of a ChangeTracks request.
 ///
-/// La root e l'ordine dei campi esterni sono verificati staticamente sul
-/// client. Questo builder non esegue rete e non inventa i campi non forniti
-/// dall'editor; in particolare non aggiunge automaticamente `ashp` quando
-/// viene impostato solamente `play_count`.
+/// The root and the order of the outer fields follow the official client. This builder
+/// does no networking and doesn't make up fields the editor didn't give; in particular
+/// it doesn't add `ashp` when only `play_count` is set.
 pub fn build_change_tracks_edit_body(edit: &ChangeTracksEdit) -> Result<Vec<u8>, CloudSyncError> {
     if edit.tracks.is_empty() {
-        return Err(dmap_error("nessun track da serializzare"));
+        return Err(dmap_error("no track to serialize"));
     }
 
     let mut items = Vec::new();
@@ -1633,7 +1601,7 @@ pub fn build_change_tracks_edit_body(edit: &ChangeTracksEdit) -> Result<Vec<u8>,
         if let Some(value) = value {
             if value != 1 && value != 2 {
                 return Err(dmap_error(format!(
-                    "flag {} non valido: atteso 1 o 2",
+                    "invalid flag {}: expected 1 or 2",
                     String::from_utf8_lossy(tag)
                 )));
             }
@@ -1645,7 +1613,7 @@ pub fn build_change_tracks_edit_body(edit: &ChangeTracksEdit) -> Result<Vec<u8>,
     Ok(dmap_container(b"mebs", envelope))
 }
 
-/// Tipo di asset richiesto al servizio cloud DAAP.
+/// Kind of asset asked of the DAAP cloud service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloudAssetRequestType {
     TrackLyrics,
@@ -1656,7 +1624,7 @@ pub enum CloudAssetRequestType {
 }
 
 impl CloudAssetRequestType {
-    /// Codice della richiesta usato da `CloudDAAPStoreRequest::GetURL`.
+    /// Request code used by `CloudDAAPStoreRequest::GetURL`.
     pub fn request_code(self) -> u32 {
         match self {
             Self::TrackLyrics => 0xfc,
@@ -1664,7 +1632,7 @@ impl CloudAssetRequestType {
         }
     }
 
-    /// Tag della root DMAP del body di richiesta.
+    /// DMAP root tag of the request body.
     pub fn request_root_tag(self) -> &'static [u8; 4] {
         match self {
             Self::TrackLyrics => b"ajLi",
@@ -1672,7 +1640,7 @@ impl CloudAssetRequestType {
         }
     }
 
-    /// Tag della root DMAP della risposta.
+    /// DMAP root tag of the answer.
     pub fn response_root_tag(self) -> &'static str {
         match self {
             Self::TrackLyrics => "ajLr",
@@ -1680,7 +1648,7 @@ impl CloudAssetRequestType {
         }
     }
 
-    /// Percorso relativo al database DAAP.
+    /// Path relative to the DAAP database.
     pub fn path(self, database: u32) -> String {
         match self {
             Self::TrackLyrics => format!("/databases/{database}/extra_data/cloud-lyrics-info"),
@@ -1698,12 +1666,12 @@ impl CloudAssetRequestType {
     }
 }
 
-/// Identificativo di un asset nella richiesta `cloud-*-info`.
+/// Identifier of an asset in the `cloud-*-info` request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloudAssetInfo {
-    /// Cloud/Saga ID a 32 bit (`miid`).
+    /// 32-bit Cloud/Saga ID (`miid`).
     SagaId(u32),
-    /// Purchase ID a 64 bit (`mild`).
+    /// 64-bit purchase ID (`mild`).
     PurchaseId(u64),
     /// Artist ID (`arid`).
     ArtistId(String),
@@ -1711,21 +1679,21 @@ pub enum CloudAssetInfo {
     AlbumId(String),
 }
 
-/// Serializza il body nativo di una richiesta `cloud-artwork-info` o
-/// `cloud-lyrics-info`. Gli identificatori sono elementi distinti dentro
-/// `mida`, come nel client ufficiale; non viene aggiunto un `mlit` finto.
+/// Serializes the native body of a `cloud-artwork-info` or `cloud-lyrics-info` request.
+/// Identifiers are separate elements inside `mida`, as in the official client, without
+/// an `mlit` around them.
 ///
-/// `timestamp_unix` è espresso in secondi Unix. Nel client nativo
-/// `CFAbsoluteTimeGetCurrent()` viene convertito con la costante 1904→2001
-/// (`3061152000`) e il caller sottrae `2082844800`: il risultato è Unix.
-/// Come nel writer nativo, `mstc` viene omesso fuori dal range signed a 32 bit.
+/// `timestamp_unix` is in Unix seconds. The native client converts
+/// `CFAbsoluteTimeGetCurrent()` with the 1904→2001 constant (`3061152000`) and the
+/// caller subtracts `2082844800`: the result is Unix time. As in the native writer,
+/// `mstc` is left out when it doesn't fit in signed 32 bits.
 pub fn build_cloud_asset_info_body(
     request_type: CloudAssetRequestType,
     assets: &[CloudAssetInfo],
     timestamp_unix: u64,
 ) -> Result<Vec<u8>, CloudSyncError> {
     if assets.is_empty() {
-        return Err(dmap_error("nessun asset da richiedere"));
+        return Err(dmap_error("no asset to ask for"));
     }
     let timestamp = u32::try_from(timestamp_unix)
         .ok()
@@ -1748,30 +1716,30 @@ pub fn build_cloud_asset_info_body(
     Ok(dmap_container(request_type.request_root_tag(), fields))
 }
 
-/// Una voce della risposta `cloud-*-info`.
+/// An entry of the `cloud-*-info` answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudAssetInfoEntry {
     pub cloud_id: Option<u32>,
     pub purchase_id: Option<u64>,
-    /// Identificativo testuale (`aeAI`, `ajAi` o `arid`).
+    /// Text identifier (`aeAI`, `ajAi` or `arid`).
     pub identifier: Option<String>,
     pub status: u32,
-    /// Dizionario `mdcl`, in ordine di apparizione (`mdky`/`mdvl`).
+    /// `mdcl` dictionary, in order of appearance (`mdky`/`mdvl`).
     pub dictionary: Vec<(String, String)>,
 }
 
-/// Risposta completa di una richiesta asset info.
+/// Whole answer to an asset information request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudAssetInfoResponse {
     pub status: u32,
     pub entries: Vec<CloudAssetInfoEntry>,
 }
 
-/// Legge il dizionario DMAP `mdcl`. Il tag della chiave è `mdky` (non
-/// `mkdy`); valori e chiavi sono stringhe UTF-8 nel client nativo.
+/// Reads the `mdcl` DMAP dictionary. The tag of the key is `mdky` (not `mkdy`); keys and
+/// values are UTF-8 strings in the native client.
 pub fn parse_dmap_dictionary(node: &DmapNode) -> Result<Vec<(String, String)>, CloudSyncError> {
     if node.tag != "mdcl" {
-        return Err(dmap_error("il nodo non è un dizionario mdcl"));
+        return Err(dmap_error("the node is not an mdcl dictionary"));
     }
     let mut result = Vec::new();
     let mut key: Option<String> = None;
@@ -1779,32 +1747,32 @@ pub fn parse_dmap_dictionary(node: &DmapNode) -> Result<Vec<(String, String)>, C
         match child.tag.as_str() {
             "mdky" => {
                 if key.is_some() {
-                    return Err(dmap_error("chiave mdky senza mdvl"));
+                    return Err(dmap_error("mdky key without mdvl"));
                 }
                 key = Some(
                     String::from_utf8(child.payload.clone())
-                        .map_err(|_| dmap_error("chiave mdky non UTF-8"))?,
+                        .map_err(|_| dmap_error("mdky key is not UTF-8"))?,
                 );
             }
             "mdvl" => {
                 let key = key
                     .take()
-                    .ok_or_else(|| dmap_error("valore mdvl senza chiave mdky"))?;
+                    .ok_or_else(|| dmap_error("mdvl value without mdky key"))?;
                 let value = String::from_utf8(child.payload.clone())
-                    .map_err(|_| dmap_error("valore mdvl non UTF-8"))?;
+                    .map_err(|_| dmap_error("mdvl value is not UTF-8"))?;
                 result.push((key, value));
             }
             _ => {}
         }
     }
     if key.is_some() {
-        return Err(dmap_error("chiave mdky senza valore mdvl"));
+        return Err(dmap_error("mdky key without mdvl value"));
     }
     Ok(result)
 }
 
-/// Parsa la risposta nativa `aeBR`/`ajLr`, inclusi status e dizionari degli
-/// asset. Non esegue alcuna richiesta di rete.
+/// Parses the native `aeBR`/`ajLr` answer, with its status and the dictionaries of the
+/// assets. It does no networking.
 pub fn parse_cloud_asset_info_response(
     request_type: CloudAssetRequestType,
     data: &[u8],
@@ -1885,7 +1853,7 @@ fn format_dmap(bytes: &[u8]) -> String {
             out
         }
         Err(error) => format!(
-            "DMAP non parsabile: {error}\nhex: {}\n",
+            "DMAP can't be parsed: {error}\nhex: {}\n",
             bytes
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
@@ -1914,7 +1882,7 @@ async fn attempt(
             let mut formatted = format_dmap(&response);
             if formatted.len() > 16_000 {
                 formatted.truncate(16_000);
-                formatted.push_str("\n… output troncato …\n");
+                formatted.push_str("\n… output cut …\n");
             }
             format!("=== {label} {path} ===\n{formatted}")
         }
@@ -1922,10 +1890,10 @@ async fn attempt(
     }
 }
 
-/// Probe in sola lettura: handshake, update, playlist, brani e pin.
+/// Read-only probe: handshake, update, playlists, songs and pins.
 ///
-/// Le risposte vengono stampate come albero DMAP. Se `AM_DAAP_DUMP_DIR` è
-/// impostato, request e response vengono salvate anche in quel percorso.
+/// Answers are printed as a DMAP tree. If `AM_DAAP_DUMP_DIR` is set, requests and
+/// answers are also saved there.
 pub async fn probe(data_dir: &Path) -> Result<String, CloudSyncError> {
     let client = DaapClient::connect(data_dir).await?;
     let mut report = format!(
@@ -2031,8 +1999,8 @@ mod tests {
         let nodes = parse_dmap(&response).expect("pin DMAP");
         let root = &nodes[0];
         assert_eq!(root.tag, "ajnr");
-        let list = root.child("mlcl").expect("lista");
-        let item = list.child("mlit").expect("voce");
+        let list = root.child("mlcl").expect("list");
+        let item = list.child("mlit").expect("item");
         assert_eq!(
             item.child("miid").and_then(DmapNode::u32),
             Some(256_000_777)
@@ -2140,7 +2108,7 @@ mod tests {
         track.track_number = Some(70_000);
         track.rating = Some(300);
         track.year = Some(2024);
-        track.title = Some("Caffè".into());
+        track.title = Some("Café".into());
         track.bpm = Some(128);
         track.grouping = Some("Grouping".into());
         track.album_artist = Some("Album Artist".into());
@@ -2219,7 +2187,7 @@ mod tests {
         );
         assert_eq!(
             item.child("minm").map(DmapNode::text).as_deref(),
-            Some("Caffè")
+            Some("Café")
         );
         assert_eq!(
             item.child("ashp").map(|node| node.payload.clone()),
@@ -2314,7 +2282,7 @@ mod tests {
 
         let append = PinEdit::append(playlist.clone(), "F9B70D81-A781-4D2D-BD29-C020773BC181");
         let body =
-            build_pin_edit_body(&[append], 0x0131_3526, 0x6b26_d941).expect("append capturato");
+            build_pin_edit_body(&[append], 0x0131_3526, 0x6b26_d941).expect("append captured");
         let expected_append = decode_hex(concat!(
             "616a6e65000000816d737463000000046b26d941",
             "6d6c696400000004000000006d7573720000000401313526",
@@ -2322,18 +2290,24 @@ mod tests {
             "6d696b640000000101616a6c700000002446394237304438312d413738312d344432442d",
             "424432392d433032303737334243313831616a74700000000400000003"
         ));
-        assert_eq!(body, expected_append, "append DMAP diverso dalla cattura");
+        assert_eq!(
+            body, expected_append,
+            "append DMAP differs from the capture"
+        );
 
         let delete = PinEdit::delete(playlist);
         let body =
-            build_pin_edit_body(&[delete], 0x0131_3527, 0x6b26_d945).expect("delete catturato");
+            build_pin_edit_body(&[delete], 0x0131_3527, 0x6b26_d945).expect("delete captured");
         let expected_delete = decode_hex(concat!(
             "616a6e65000000496d737463000000046b26d945",
             "6d6c696400000004000000006d7573720000000401313527",
             "6d62636c0000001d616a6e64000000156d696964000000040f424401",
             "6d696b640000000101"
         ));
-        assert_eq!(body, expected_delete, "delete DMAP diverso dalla cattura");
+        assert_eq!(
+            body, expected_delete,
+            "delete DMAP differs from the capture"
+        );
     }
 
     #[test]
@@ -2351,7 +2325,7 @@ mod tests {
             "9484AC4F-0B60-4D0A-899B-07307424458A",
         );
         let body =
-            build_pin_edit_body(&[after], 0x0131_352a, 0x6b26_d9d2).expect("move after catturato");
+            build_pin_edit_body(&[after], 0x0131_352a, 0x6b26_d9d2).expect("move after captured");
         let expected_after = decode_hex(concat!(
             "616a6e65000000a16d737463000000046b26d9d2",
             "6d6c696400000004000000006d757372000000040131352a",
@@ -2362,12 +2336,12 @@ mod tests {
         ));
         assert_eq!(
             body, expected_after,
-            "move after DMAP diverso dalla cattura"
+            "move after DMAP differs from the capture"
         );
 
         let top = PinEdit::move_to_top(playlist, "25084C30-E4E4-4DE1-97BA-97084D997BC5");
         let body =
-            build_pin_edit_body(&[top], 0x0131_352a, 0x6b26_d9d4).expect("move top catturato");
+            build_pin_edit_body(&[top], 0x0131_352a, 0x6b26_d9d4).expect("move top captured");
         let expected_top = decode_hex(concat!(
             "616a6e65000000816d737463000000046b26d9d4",
             "6d6c696400000004000000006d757372000000040131352a",
@@ -2375,7 +2349,7 @@ mod tests {
             "6d696b640000000101616a6c700000002432353038344333302d453445342d344445312d",
             "393742412d393730383444393937424335616a70740000000400000001"
         ));
-        assert_eq!(body, expected_top, "move top DMAP diverso dalla cattura");
+        assert_eq!(body, expected_top, "move top DMAP differs from the capture");
     }
 
     #[test]
@@ -2479,7 +2453,7 @@ mod tests {
     #[test]
     fn writes_genius_add_playlists_with_binary_smart_data() {
         let mut edit = AddGeniusPlaylistEdit::new(
-            "Stazione di test",
+            "Test station",
             vec![0x0102_0304, 0x0506_0708],
             native_zero_options_smart_info(),
         );
@@ -2511,7 +2485,7 @@ mod tests {
             .expect("mlit");
         assert_eq!(
             item.child("minm").map(DmapNode::text).as_deref(),
-            Some("Stazione di test")
+            Some("Test station")
         );
         assert_eq!(
             item.child("aePK")
@@ -2566,7 +2540,7 @@ mod tests {
     #[test]
     fn genius_add_playlists_rejects_missing_or_invalid_seeds() {
         let mut edit =
-            AddGeniusPlaylistEdit::new("Stazione", Vec::new(), native_zero_options_smart_info());
+            AddGeniusPlaylistEdit::new("Station", Vec::new(), native_zero_options_smart_info());
         assert!(build_add_genius_playlist_edit_body(&edit).is_err());
         edit.seed_cloud_ids.push(0);
         assert!(build_add_genius_playlist_edit_body(&edit).is_err());
@@ -2624,7 +2598,7 @@ mod tests {
             b"mlit",
             vec![
                 dmap_text(b"ulid", "p.station"),
-                dmap_text(b"minm", "Stazione di prova"),
+                dmap_text(b"minm", "Test station"),
                 dmap_u32(b"miid", 123),
                 dmap_byte(b"aePK", 3),
                 dmap_container(

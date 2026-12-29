@@ -332,27 +332,27 @@ impl GlassApp {
         }
 
         let buttons = vec2(bar.max.x - 20.0, bar.min.y - 26.0);
-        if round_button(ui, buttons, Icon::ChevronDown, tr("Chiudi il player")) {
+        if round_button(ui, buttons, Icon::ChevronDown, tr("Close the Player")) {
             self.big_player.open = false;
         }
         let at = buttons - vec2(40.0, 0.0);
-        if round_button(ui, at, Icon::Window, tr("Passa al player classico")) {
+        if round_button(ui, at, Icon::Window, tr("Switch to the Classic Player")) {
             self.send(Message::SetPlayerStyle(am_config::PlayerStyle::Classic));
         }
         if !narrow {
             let name = if queue_hidden {
-                tr("Mostra la coda")
+                tr("Show Queue")
             } else {
-                tr("Nascondi la coda")
+                tr("Hide Queue")
             };
             if round_button(ui, at - vec2(80.0, 0.0), Icon::Layers, name) {
                 self.big_player.immersive.queue_hidden = !queue_hidden;
             }
         }
         let name = if self.big_player.fullscreen {
-            tr("Esci da schermo intero")
+            tr("Exit Full Screen")
         } else {
-            tr("Schermo intero")
+            tr("Full Screen")
         };
         if round_button(ui, at - vec2(40.0, 0.0), Icon::ChevronsUpDown, name) {
             self.big_player.immersive.windowed = self.big_player.fullscreen;
@@ -689,9 +689,9 @@ impl GlassApp {
         ui.ctx.access_label(
             response.id,
             if folded {
-                tr("Mostra i prossimi brani")
+                tr("Show Next Songs")
             } else {
-                tr("Nascondi i prossimi brani")
+                tr("Hide Next Songs")
             },
         );
         if response.clicked {
@@ -700,13 +700,13 @@ impl GlassApp {
         let style = TextStyle::new(13.8 * unit).weight(Weight::Bold);
         let at = place(rect(50.7, 15.2, 0.0, 0.0)).min;
         let room = 150.0 * unit;
-        let title = tr("Continua l’ascolto");
+        let title = tr("Keep Listening");
         let color = Color::white(0.98 * shown);
         let end = tilted_text(ui, tilt, title, at, room, &style, color);
         let style = TextStyle::new(10.4 * unit);
         let below = place(rect(50.7, 30.7, 0.0, 0.0)).min;
         let color = Color::white(0.72 * shown);
-        let name = tr("In coda su Apple Music");
+        let name = tr("Up Next on Apple Music");
         tilted_text(ui, tilt, name, below, room, &style, color);
         // The arrow points right while the list is folded.
         let turn = if folded { -1.571_f32 } else { 0.0 };
@@ -1080,17 +1080,20 @@ fn song_pair() -> (Color, Color) {
 
 /// The date and the time, in tall digits with the colors of the song.
 fn draw_clock(ui: &mut Ui, middle: f32, top: f32, height: f32) {
-    const DAYS: [&str; 7] = [
-        "lunedì",
-        "martedì",
-        "mercoledì",
-        "giovedì",
-        "venerdì",
-        "sabato",
-        "domenica",
-    ];
+    const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     const MONTHS: [&str; 12] = [
-        "gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic",
+        "Jan",
+        "Feb",
+        "Mar",
+        "Apr",
+        "May|short",
+        "Jun",
+        "Jul",
+        "Aug",
+        "Sep",
+        "Oct",
+        "Nov",
+        "Dec",
     ];
     let now = chrono::Local::now();
     let left = 60_u32.saturating_sub(now.second()).max(1);

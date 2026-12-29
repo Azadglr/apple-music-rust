@@ -16,7 +16,7 @@ of the song, a studio equalizer, DJ-style transitions and sped up / slowed + rev
 ![11 languages](https://img.shields.io/badge/Languages-11-8A2BE2)
 ![Status: alpha](https://img.shields.io/badge/Status-alpha-orange)
 
-[Lossless](#lossless-on-windows-and-linux) · [See it](#see-it) · [Always in sync](#always-in-sync-with-apples-apps) · [Why](#why-this-exists) · [Is it safe?](#is-it-safe) · [Build it](#build-it)
+[Lossless](#lossless-on-windows-and-linux) · [See it](#see-it) · [Always in sync](#always-in-sync-with-apples-apps) · [Why](#why-this-exists) · [Is it safe?](#is-it-safe) · [Install it](#install-it)
 
 <img src="docs/media/19-colors.webp" alt="The whole window changes colour with each song" width="100%"/>
 
@@ -218,28 +218,77 @@ A fair question for anything that asks for your Apple password. Here is what the
 - **Logs can contain your email address.** Look before attaching one to an issue.
 - **Only trust this repository.** There are no official downloads yet: an `.exe` found elsewhere isn't ours.
 
-## Build it
+## Install it
 
-You need [Rust](https://rustup.rs) 1.90 or newer. On Windows, also the *Desktop development with C++* tools of Visual Studio.
+There is no ready-made download yet, so the app is built on your computer. It takes several minutes the first time.
+
+### Linux
+
+The same commands work on **Fedora**, **Ubuntu**, **Debian**, **Linux Mint**, **Pop!_OS**, **Arch**, **Manjaro** and **openSUSE**. You only need `git`.
 
 ```bash
+git clone https://github.com/cheditx/apple-music-rust.git
+cd apple-music-rust
+bash scripts/install-linux.sh
+```
+
+The script finds out which distribution you have, installs what is missing (Rust too), builds the app and adds it to your apps menu. It asks for your password only to install the packages.
+
+| | |
+|---|---|
+| **Update** | `git pull && bash scripts/install-linux.sh` |
+| **Remove** | `bash scripts/install-linux.sh --uninstall` |
+
+<details>
+<summary><b>Prefer to do it by hand?</b></summary>
+
+<br/>
+
+Install [Rust](https://rustup.rs) 1.90 or newer and the packages of your distribution, then run `cargo build --release -p am-app`.
+
+**Fedora**
+
+```bash
+sudo dnf install gcc git pkgconf-pkg-config alsa-lib-devel libxkbcommon-devel libxkbcommon-x11 \
+  wayland-devel libX11-devel libXi-devel libXcursor-devel libXrandr-devel \
+  vulkan-loader mesa-vulkan-drivers
+```
+
+**Ubuntu, Debian, Linux Mint, Pop!_OS**
+
+```bash
+sudo apt install build-essential git pkg-config libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 \
+  libwayland-dev libx11-dev libxi-dev libxcursor-dev libxrandr-dev \
+  libvulkan1 mesa-vulkan-drivers
+```
+
+**Arch, Manjaro**
+
+```bash
+sudo pacman -S --needed base-devel git alsa-lib libxkbcommon libxkbcommon-x11 wayland \
+  libx11 libxi libxcursor libxrandr vulkan-icd-loader
+```
+
+**openSUSE**
+
+```bash
+sudo zypper install gcc git pkgconf-pkg-config alsa-devel libxkbcommon-devel libxkbcommon-x11-0 \
+  wayland-devel libX11-devel libXi-devel libXcursor-devel libXrandr-devel libvulkan1
+```
+
+</details>
+
+### Windows
+
+You need [Rust](https://rustup.rs) 1.90 or newer and the *Desktop development with C++* tools of Visual Studio.
+
+```powershell
 git clone https://github.com/cheditx/apple-music-rust.git
 cd apple-music-rust
 cargo build --release -p am-app
 ```
 
-The app is `target/release/apple-music-rust` (`.exe` on Windows, where `avvia.cmd` starts it too).
-
-<details>
-<summary><b>Packages needed on Debian and Ubuntu</b></summary>
-
-```bash
-sudo apt-get install -y build-essential libasound2-dev pkg-config libxkbcommon-dev \
-  libwayland-dev libxrandr-dev libx11-dev libxi-dev libxcursor-dev \
-  libvulkan-dev mesa-vulkan-drivers
-```
-
-</details>
+The app is `target\release\apple-music-rust.exe`.
 
 Found a problem? [Open an issue](https://github.com/cheditx/apple-music-rust/issues).
 

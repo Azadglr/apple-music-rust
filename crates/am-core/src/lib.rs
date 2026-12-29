@@ -263,7 +263,7 @@ impl QualityTier {
 
     pub const fn label(self) -> &'static str {
         match self {
-            QualityTier::Unknown => "Qualità sconosciuta",
+            QualityTier::Unknown => "Unknown quality",
             QualityTier::Standard => "Standard",
             QualityTier::Lossless => "Lossless",
             QualityTier::HiResLossless => "Hi-Res Lossless",

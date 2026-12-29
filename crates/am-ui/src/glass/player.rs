@@ -15,11 +15,11 @@ const CONTROL: f32 = 32.0;
 /// Rounding of the bar, a soft rectangle rather than a capsule.
 const BAR_RADIUS: f32 = 16.0;
 
-/// "IN DIRETTA" on a line that has no end, in place of the timeline.
+/// "LIVE" on a line that has no end, in place of the timeline.
 fn on_air(ui: &mut Ui, area: Rect) {
     let color = ui.surface.secondary_color();
     let style = TextStyle::new(10.0).weight(Weight::Semibold);
-    let layout = ui.layout_text(tr("IN DIRETTA"), &style);
+    let layout = ui.layout_text(tr("LIVE"), &style);
     let middle = area.center();
     let half = layout.size.x * 0.5 + 8.0;
     let at = vec2(
@@ -114,7 +114,7 @@ impl GlassApp {
                 self.volume_button(ui, app);
             }
             self.effects_button(ui, app, "bar");
-            if glyph_button(ui, Icon::Layers, 17.0, tr("Coda")) {
+            if glyph_button(ui, Icon::Layers, 17.0, tr("Queue")) {
                 self.send(Message::Navigate(Screen::Queue));
             }
             self.lyrics_button(ui, app);
@@ -273,7 +273,7 @@ impl GlassApp {
         let style = TextStyle::new(size);
         let color = ui.surface.secondary_color();
         let Some(track) = app.now.as_ref() else {
-            let segments = [marquee::Segment::plain(tr("Scegli un brano per iniziare"))];
+            let segments = [marquee::Segment::plain(tr("Choose a song to start"))];
             marquee::line(ui, key, area, &segments, &style, color, centred);
             return;
         };
@@ -344,9 +344,9 @@ impl GlassApp {
         ui.ctx.access_label(
             response.id,
             if favourite {
-                tr("Rimuovi dai preferiti")
+                tr("Remove from Favourites")
             } else {
-                tr("Aggiungi ai preferiti")
+                tr("Add to Favourites")
             },
         );
         let color = if favourite {
@@ -368,7 +368,7 @@ impl GlassApp {
     /// Opens the lyrics of the current song.
     fn lyrics_button(&mut self, ui: &mut Ui, app: &App) {
         let enabled = app.lyrics_available();
-        if icon_button(ui, &icons::LYRICS, tr("Testo"), enabled) {
+        if icon_button(ui, &icons::LYRICS, tr("Lyrics"), enabled) {
             if let Some(track) = app.now.as_ref() {
                 if app.screen != Lyrics {
                     self.send(Message::Navigate(Screen::Lyrics));
@@ -383,28 +383,28 @@ impl GlassApp {
 
     pub(super) fn transport_buttons(&mut self, ui: &mut Ui, app: &App, previous: bool) {
         let enabled = app.now.is_some();
-        if previous && icon_button(ui, &icons::PREVIOUS, tr("Precedente"), enabled) {
+        if previous && icon_button(ui, &icons::PREVIOUS, tr("Previous"), enabled) {
             self.send(Message::Previous);
         }
         let playing = app.transport == am_audio::Transport::Playing;
         let (icon, name) = if playing {
-            (&icons::PAUSE, tr("Pausa"))
+            (&icons::PAUSE, tr("Pause"))
         } else {
-            (&icons::PLAY, tr("Riproduci"))
+            (&icons::PLAY, tr("Play"))
         };
         if icon_button(ui, icon, name, enabled) {
             self.send(Message::TogglePlay);
         }
-        if icon_button(ui, &icons::NEXT, tr("Successivo"), enabled) {
+        if icon_button(ui, &icons::NEXT, tr("Next"), enabled) {
             self.send(Message::Next);
         }
     }
 
     pub(super) fn shuffle_button(&mut self, ui: &mut Ui, app: &App) {
         let label = if app.shuffle {
-            tr("Casuale attivo")
+            tr("Shuffle On")
         } else {
-            tr("Casuale")
+            tr("Shuffle")
         };
         let (area, color, clicked) = mode_button(ui, "mode-shuffle", label, app.shuffle);
         icons::SHUFFLE.draw(ui, area.center(), color);
@@ -454,7 +454,7 @@ impl GlassApp {
             area.height(),
         );
         let fraction = app.position_ms() as f32 / duration;
-        let (held, value) = thin_bar(ui, "player-scrubber", bar, fraction, tr("Posizione"));
+        let (held, value) = thin_bar(ui, "player-scrubber", bar, fraction, tr("Position"));
         if app.now.is_none() {
             return;
         }
@@ -514,8 +514,8 @@ impl GlassApp {
 fn mixing(ui: &mut Ui, area: Rect, size: f32, centred: bool, bpm: Option<u32>) {
     let color = crate::song_tone::accent(colors::SYSTEM_BLUE);
     let text = match bpm {
-        Some(bpm) => format!("{} · {bpm} BPM", tr("In mix")),
-        None => tr("In mix").to_owned(),
+        Some(bpm) => format!("{} · {bpm} BPM", tr("Mixing")),
+        None => tr("Mixing").to_owned(),
     };
     let layout = ui.layout_text(&text, &TextStyle::new(size).weight(Weight::Semibold));
     let radius = size * 0.42;

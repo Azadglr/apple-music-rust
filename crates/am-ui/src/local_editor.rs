@@ -110,11 +110,11 @@ impl LocalEditor {
             value
                 .parse::<u32>()
                 .map(Some)
-                .map_err(|_| fill("{0}: scrivi solo un numero", &[&label]))
+                .map_err(|_| fill("{0}: numbers only", &[&label]))
         };
         let audio = unquoted(&self.audio);
         if audio.is_empty() {
-            return Err(tr("Scegli un file audio").into());
+            return Err(tr("Choose an audio file").into());
         }
         let cover = unquoted(&self.cover);
         Ok(CustomTrack {
@@ -127,9 +127,9 @@ impl LocalEditor {
             composer: self.composer.clone(),
             genre: self.genre.clone(),
             comment: self.comment.clone(),
-            year: number(&self.year, tr("Anno"))?,
-            track_number: number(&self.track_number, tr("Numero traccia"))?,
-            disc_number: number(&self.disc_number, tr("Numero disco"))?,
+            year: number(&self.year, tr("Year"))?,
+            track_number: number(&self.track_number, tr("Track number"))?,
+            disc_number: number(&self.disc_number, tr("Disc number"))?,
         })
     }
 }
@@ -172,7 +172,7 @@ impl App {
         match message {
             EditorMessage::Changed(field, value) => self.local_editor.set(field, value),
             EditorMessage::BrowseAudio => {
-                return Task::perform(open(tr("Scegli la canzone"), &AUDIO), |path| {
+                return Task::perform(open(tr("Choose the song"), &AUDIO), |path| {
                     Message::Editor(EditorMessage::PickedAudio(path))
                 });
             }
@@ -251,9 +251,9 @@ impl App {
                 let saved_path = self.local_editor.audio.clone();
                 self.local_editor = LocalEditor::default();
                 let status = if share {
-                    tr("Brano salvato nella libreria")
+                    tr("Song saved in the library")
                 } else {
-                    tr("Brano salvato solo su questo PC")
+                    tr("Song saved only on this PC")
                 }
                 .to_string();
                 self.status = Some(status.clone());
@@ -268,13 +268,13 @@ impl App {
                             let row = rows
                                 .into_iter()
                                 .find(|r| r.path == saved_path)
-                                .ok_or_else(|| tr("brano non trovato").to_string())?;
+                                .ok_or_else(|| tr("song not found").to_string())?;
                             let id = format!("local:{}", row.id);
                             let tracks = catalog.local_tracks().await.map_err(|e| e.to_string())?;
                             tracks
                                 .into_iter()
                                 .find(|t| t.id.0 == id)
-                                .ok_or_else(|| tr("brano non trovato").to_string())
+                                .ok_or_else(|| tr("song not found").to_string())
                         },
                         |found| match found {
                             Ok(track) => Message::UploadToCloudThenAdd {
@@ -301,7 +301,7 @@ impl App {
                         db.delete_local_track(&path.display().to_string())
                             .await
                             .map_err(|e| e.to_string())?;
-                        Ok(tr("Brano rimosso dalla libreria").to_string())
+                        Ok(tr("Song removed from the library").to_string())
                     },
                     Message::Scanned,
                 );
@@ -349,7 +349,7 @@ impl App {
     ) -> impl std::future::Future<Output = Option<Result<String, String>>> + Send + 'static {
         let covers = self.covers_dir();
         async move {
-            let path = open(tr("Scegli la copertina"), &IMAGES).await?;
+            let path = open(tr("Choose the cover"), &IMAGES).await?;
             Some(pictures::prepare(covers, path).await)
         }
     }
@@ -435,7 +435,7 @@ fn open_dialog(title: &str, extensions: &[&str]) -> Option<PathBuf> {
         .collect::<Vec<_>>()
         .join(";");
     // Pairs of name and pattern, closed by an empty string.
-    let filter = wide(&format!("{}\0{pattern}\0", tr("File supportati")));
+    let filter = wide(&format!("{}\0{pattern}\0", tr("Supported files")));
     let title = wide(title);
     let mut file = vec![0u16; 32_768];
 
@@ -483,7 +483,7 @@ mod tests {
             editor.to_track().expect("form").audio,
             PathBuf::from("C:\\m\\a.mp3")
         );
-        editor.year = "duemila".into();
+        editor.year = "two thousand".into();
         assert!(editor.to_track().is_err());
     }
 }

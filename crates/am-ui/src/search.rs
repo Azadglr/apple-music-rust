@@ -157,7 +157,7 @@ impl App {
                     self.search_state.suggestions = Some((term, suggestions));
                 }
                 Ok(_) => {}
-                Err(error) => tracing::debug!(%error, "suggerimenti non disponibili"),
+                Err(error) => tracing::debug!(%error, "suggestions unavailable"),
             },
             SearchMsg::LoadCategories => {
                 let recents = self.load_recents();
@@ -184,7 +184,7 @@ impl App {
             }
             SearchMsg::RecentsSaved(result) => {
                 if let Err(error) = result {
-                    tracing::warn!(%error, "ricerche recenti non salvate");
+                    tracing::warn!(%error, "recent searches not saved");
                 }
             }
             SearchMsg::ClearRecents => {
@@ -195,7 +195,7 @@ impl App {
             SearchMsg::Categories(result) => match result {
                 Ok(categories) => self.search_state.categories = categories,
                 // Without an account the genre tiles stay.
-                Err(error) => tracing::warn!(%error, "categorie di ricerca non disponibili"),
+                Err(error) => tracing::warn!(%error, "search categories unavailable"),
             },
             SearchMsg::OpenCategory(category) => {
                 let id = category.id.clone();

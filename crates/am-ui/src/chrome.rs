@@ -66,7 +66,7 @@ mod native {
             let installed =
                 unsafe { SetWindowSubclass(self.raw(), Some(procedure), SUBCLASS_ID, 0) };
             if installed == 0 {
-                tracing::warn!("impossibile agganciare la finestra: angoli non aggiornati");
+                tracing::warn!("can't hook the window: corners not updated");
             }
             apply_region(self.raw());
             MAIN.store(self.0, Ordering::Relaxed);

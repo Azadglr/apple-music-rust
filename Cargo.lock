@@ -198,10 +198,8 @@ dependencies = [
 name = "am-analysis"
 version = "0.1.0"
 dependencies = [
- "am-core",
  "rustfft",
  "serde",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -234,17 +232,14 @@ version = "0.1.0"
 dependencies = [
  "am-audio",
  "am-auth",
- "am-config",
  "am-core",
  "am-fps",
  "am-output",
- "anyhow",
  "async-trait",
  "base64 0.22.1",
  "bytes",
  "chrono",
  "futures-util",
- "hound",
  "parking_lot",
  "regex",
  "reqwest",
@@ -266,7 +261,6 @@ dependencies = [
  "am-analysis",
  "am-automix",
  "am-core",
- "am-local",
  "am-output",
  "anyhow",
  "hound",
@@ -274,7 +268,6 @@ dependencies = [
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",
- "tokio",
  "tracing",
 ]
 
@@ -285,7 +278,6 @@ dependencies = [
  "aes",
  "am-core",
  "am-fps",
- "anyhow",
  "base64 0.22.1",
  "hmac",
  "num-bigint",
@@ -334,19 +326,14 @@ name = "am-cloudsync"
 version = "0.1.0"
 dependencies = [
  "am-applemusic",
- "am-audio",
  "am-auth",
- "am-core",
  "am-meta",
- "anyhow",
  "base64 0.22.1",
  "chrono",
  "flate2",
  "md5",
  "plist",
  "reqwest",
- "serde",
- "serde_json",
  "sha2",
  "thiserror 2.0.21",
  "tokio",
@@ -365,7 +352,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
- "tracing",
 ]
 
 [[package]]
@@ -388,7 +374,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -397,7 +382,6 @@ version = "0.1.0"
 dependencies = [
  "aes",
  "num-bigint",
- "num-traits",
  "rand 0.8.8",
  "sha1",
  "sha2",
@@ -415,7 +399,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
  "walkdir",
 ]
 
@@ -446,8 +429,6 @@ dependencies = [
 name = "am-platform"
 version = "0.1.0"
 dependencies = [
- "am-core",
- "serde",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -478,7 +459,6 @@ dependencies = [
 name = "am-ui"
 version = "0.1.0"
 dependencies = [
- "am-analysis",
  "am-applemusic",
  "am-audio",
  "am-auth",
@@ -501,7 +481,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.21",
  "tokio",
  "tracing",
  "windows 0.62.0",

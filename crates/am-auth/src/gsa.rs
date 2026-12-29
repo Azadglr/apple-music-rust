@@ -52,8 +52,8 @@ fn frontend_refusal(status: u16, stage: &str, body: &str) -> AuthError {
         return AuthError::Unexpected(
             403,
             format!(
-                "{stage}: Apple ha bloccato la richiesta prima di valutare l'account \
-(dispositivo nuovo o troppi tentativi ravvicinati). Attendi qualche minuto e riprova."
+                "{stage}: Apple blocked the request before checking the account \
+(new device or too many attempts in a row). Wait a few minutes and try again."
             ),
         );
     }
@@ -81,7 +81,7 @@ pub async fn bag_url(
     let answer = Answer::text(&body);
     answer
         .string(key)
-        .ok_or_else(|| AuthError::Unexpected(200, format!("bag senza {key}")))
+        .ok_or_else(|| AuthError::Unexpected(200, format!("bag without {key}")))
 }
 
 /// Submits the six digit trusted-device code, as the Windows client does.
@@ -98,7 +98,7 @@ pub async fn submit_code(
     request.insert(
         "X-Apple-Identity-Token",
         reqwest::header::HeaderValue::from_str(identity_token)
-            .map_err(|_| AuthError::Unexpected(200, "token identità".into()))?,
+            .map_err(|_| AuthError::Unexpected(200, "identity token".into()))?,
     );
     request.insert(
         "X-Apple-App-Info",
@@ -115,7 +115,7 @@ pub async fn submit_code(
     request.insert(
         "security-code",
         reqwest::header::HeaderValue::from_str(code)
-            .map_err(|_| AuthError::Unexpected(200, "codice".into()))?,
+            .map_err(|_| AuthError::Unexpected(200, "code".into()))?,
     );
     request.insert(
         reqwest::header::ACCEPT,
@@ -125,14 +125,14 @@ pub async fn submit_code(
     let status = response.status().as_u16();
     let body = response.text().await?;
     if status != 200 {
-        return Err(frontend_refusal(status, "codice", &body));
+        return Err(frontend_refusal(status, "code", &body));
     }
     let answer = Answer::text(&body);
     let verdict = answer.code().or_else(|| answer.hsc());
     if verdict.unwrap_or(0) != 0 {
         return Err(AuthError::Unexpected(
             200,
-            format!("codice non confermato ({verdict:?})"),
+            format!("code not confirmed ({verdict:?})"),
         ));
     }
     Ok(())
@@ -145,7 +145,7 @@ pub fn session_from(
 ) -> Result<crate::session::Session, AuthError> {
     let blob = answer
         .bytes("spd")
-        .ok_or_else(|| AuthError::Unexpected(200, "manca spd".into()))?;
+        .ok_or_else(|| AuthError::Unexpected(200, "spd is missing".into()))?;
     crate::session::open(&blob, session_key)
 }
 
@@ -173,8 +173,8 @@ async fn send_with_retry(
                 return Err(AuthError::Unexpected(
                     status,
                     format!(
-                        "{stage}: Apple sta limitando le richieste (HTTP {status}). \
-Attendi un minuto e riprova."
+                        "{stage}: Apple is limiting the requests (HTTP {status}). \
+Wait a minute and try again."
                     ),
                 ));
             }
@@ -604,7 +604,7 @@ pub async fn sign_in(
         if code != 0 {
             return Err(AuthError::Unexpected(
                 200,
-                format!("init rifiutato: ec={code} {:?}", init.message()),
+                format!("init refused: ec={code} {:?}", init.message()),
             ));
         }
     }
@@ -639,10 +639,10 @@ pub async fn sign_in(
     .await?;
     let answer = Answer::with_response(&body, &Default::default(), status);
     if status == 409 {
-        // Verifica in due passaggi: il 409 porta comunque lo `spd` cifrato con la
-        // chiave SRP, dentro cui viaggiano `adsid` e `GsIdmsToken` — servono a
-        // coniare il token d'identità per validare il codice a sei cifre.
-        tracing::info!(au = ?answer.au(), "GSA chiede la verifica in due passaggi");
+        // Two-factor check: the 409 still carries the `spd`, encrypted with the SRP key,
+        // which holds `adsid` and `GsIdmsToken`. They make the identity token that
+        // validates the six-digit code.
+        tracing::info!(au = ?answer.au(), "GSA asks for two-factor verification");
         let session = session_from(&answer, &proof.session_key)?;
         return Ok(Complete { answer, session });
     }

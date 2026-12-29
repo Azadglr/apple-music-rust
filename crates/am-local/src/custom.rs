@@ -34,11 +34,11 @@ pub struct CustomTrack {
 pub enum CustomError {
     #[error("database: {0}")]
     Db(#[from] am_db::DbError),
-    #[error("file audio non trovato: {0}")]
+    #[error("audio file not found: {0}")]
     Missing(String),
-    #[error("formato audio non supportato: {0}")]
+    #[error("unsupported audio format: {0}")]
     Unsupported(String),
-    #[error("copertina non valida: {0}")]
+    #[error("invalid cover: {0}")]
     Cover(String),
 }
 
@@ -198,8 +198,8 @@ mod tests {
         let form = CustomTrack {
             audio: audio.clone(),
             cover: Some(cover),
-            title: "Mio titolo".into(),
-            composer: "Autore".into(),
+            title: "My title".into(),
+            composer: "Artist".into(),
             year: Some(1999),
             ..CustomTrack::default()
         };
@@ -210,8 +210,8 @@ mod tests {
             .await
             .expect("scan");
         let loaded = load_custom(&db, &audio).await.expect("load");
-        assert_eq!(loaded.title, "Mio titolo");
-        assert_eq!(loaded.composer, "Autore");
+        assert_eq!(loaded.title, "My title");
+        assert_eq!(loaded.composer, "Artist");
         assert_eq!(loaded.year, Some(1999));
         assert_eq!(db.custom_covers().await.expect("covers").len(), 1);
     }

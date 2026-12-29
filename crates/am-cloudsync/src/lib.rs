@@ -1,17 +1,15 @@
-//! Sincronizzazione della libreria con i server Apple Music (upload di brani
-//! custom e aggiornamenti della libreria cloud).
+//! Syncs the library with Apple Music's servers: uploads of the user's own songs and
+//! updates of the cloud library.
 //!
-//! Implementa il flusso **Genius Fiber / UCGovernor** osservato nel client
-//! Windows ufficiale (AMPLibraryAgent). Il riferimento tecnico consolidato è
-//! `docs/DEVELOPMENT.md`, sezione "Bag, SGCourier e upload della libreria":
+//! Implements the **Genius Fiber / UCGovernor** flow seen in the official Windows client
+//! (AMPLibraryAgent):
 //!
-//! 1. bag versionato (`bag.xml?ix=6`) → URL dei servizi;
-//! 2. sessione SAP/Mescal (capacità di firma opzionale, con degrado nativo);
-//! 3. `requestCloudLibraryUpdate` → lo scheduler apre una sessione sul cloud;
-//! 4. ciclo di download/upload del payload della libreria con retry.
+//! 1. versioned bag (`bag.xml?ix=6`) → URLs of the services;
+//! 2. SAP/Mescal session (signing is optional, with a native fallback);
+//! 3. `requestCloudLibraryUpdate` → the scheduler opens a cloud session;
+//! 4. download and upload loop of the library payload, with retries.
 //!
-//! La firma della richiesta è il file di progetto `am-cloudsync`, mentre le
-//! credenziali e la crittografia (anisette ADI, SAP) arrivano da `am-auth`.
+//! Credentials and cryptography (ADI anisette, SAP) come from `am-auth`.
 
 pub mod account;
 pub mod anisette;
@@ -29,15 +27,15 @@ pub use session::refresh_saved_session;
 
 pub use error::CloudSyncError;
 
-/// Client HTTP per i servizi Apple: cookie jar (la sessione SAP ne dipende) e
-/// la radice di Apple tra quelle fidate, come in `am-auth`.
+/// HTTP client for Apple's services: a cookie jar (the SAP session needs it) and Apple's
+/// root among the trusted ones, as in `am-auth`.
 pub fn http_client() -> Result<reqwest::Client, CloudSyncError> {
     let (client, _) = http_client_with_jar()?;
     Ok(client)
 }
 
-/// Client HTTP con accesso esplicito al cookie jar. Serve ai flussi che devono
-/// initializzare la sessione salvata e poi propagare i cookie delle risposte.
+/// HTTP client with access to its cookie jar, for flows that must load the saved session
+/// and then keep the cookies of the answers.
 pub fn http_client_with_jar(
 ) -> Result<(reqwest::Client, std::sync::Arc<reqwest::cookie::Jar>), CloudSyncError> {
     let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
