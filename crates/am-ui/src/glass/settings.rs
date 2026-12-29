@@ -2,6 +2,7 @@
 
 use super::welcome::LANGUAGES;
 use crate::lang::{fill, tr};
+use crate::update::{Status, UpdateMessage};
 use am_config::{MixLength, PlayerStyle, Transition};
 use am_core::AudioFormat;
 use rust_glass::prelude::*;
@@ -242,6 +243,7 @@ impl GlassApp {
                     let at = place + vec2(width - layout.size.x, (CONTROL - layout.size.y) * 0.5);
                     ui.painter().text(at, &layout, soft);
                 });
+                self.update_setting(ui, app);
                 let text = [
                     tr(
                         "Space: play and pause. N and P: next and previous song. + and −: \
@@ -264,6 +266,41 @@ impl GlassApp {
                 }
             });
         });
+    }
+
+    /// What is known about newer versions, and a button to ask or install.
+    fn update_setting(&mut self, ui: &mut Ui, app: &App) {
+        let (text, label, message) = match &app.updater.status {
+            Status::Available(release) => (
+                fill("Version {0} is available.", &[&release.version]),
+                if release.installs_itself() {
+                    tr("Install Now")
+                } else {
+                    tr("Download")
+                },
+                Some(UpdateMessage::Install),
+            ),
+            Status::Downloading(_, percent) => (
+                fill("Downloading the update… {0}%", &[percent]),
+                tr("Cancel"),
+                Some(UpdateMessage::Cancel),
+            ),
+            other => {
+                let text = match other {
+                    Status::Checking => tr("Checking…").to_string(),
+                    Status::Latest => tr("You have the latest version.").to_string(),
+                    Status::Failed(error) if !error.is_empty() => error.clone(),
+                    _ => tr("Look for a new version of the app.").to_string(),
+                };
+                let check = UpdateMessage::Check { asked: true };
+                (text, tr("Check"), Some(check))
+            }
+        };
+        if button(ui, tr("Updates"), &text, label) {
+            if let Some(message) = message {
+                self.send(Message::Update(message));
+            }
+        }
     }
 
     fn look_settings(&mut self, ui: &mut Ui, app: &App, config: &am_config::Config) {

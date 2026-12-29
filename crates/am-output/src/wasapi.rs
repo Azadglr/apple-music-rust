@@ -30,8 +30,8 @@ const WAVE_FORMAT_PCM_16: u16 = WAVE_FORMAT_PCM as u16;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
-    COINIT_MULTITHREADED,
+    CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx, CoUninitialize, CLSCTX_ALL,
+    COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
 use windows::Win32::System::Variant::VT_LPWSTR;
@@ -474,6 +474,17 @@ fn activate_device(wanted: Option<&str>) -> Result<IMMDevice, OutputError> {
             Err(OutputError::DeviceNotFound(id.to_string()))
         }
     }
+}
+
+/// Keeps COM running for as long as the program, whichever threads come and go.
+pub(crate) fn keep_com_running() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: it takes no pointers; the cookie is never given back on purpose.
+        if let Err(error) = unsafe { CoIncrementMTAUsage() } {
+            tracing::warn!(%error, "COM can't be kept running");
+        }
+    });
 }
 
 /// Marks COM as initialised on this thread, whatever mode it ended up in.

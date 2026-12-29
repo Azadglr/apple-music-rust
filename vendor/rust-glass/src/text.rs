@@ -393,6 +393,37 @@ fn is_emoji(grapheme: &str) -> bool {
     )
 }
 
+/// Whether a family is one of emoji, by its name. The one for the keys of the
+/// system has a name with a dot, and is not.
+fn is_emoji_family(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    !name.starts_with('.') && ["moji", "joypixels"].iter().any(|word| lower.contains(word))
+}
+
+/// Emoji fonts made to stand in for another often take its name, such as "Segoe UI
+/// Emoji", and then only the one loaded first is ever drawn. Those of `ids` that
+/// share their name with another font get the name of their file next to it.
+fn set_apart(db: &mut fontdb::Database, ids: &[fontdb::ID]) {
+    for &id in ids {
+        let Some(mut face) = db.face(id).cloned() else { continue };
+        let Some((name, language)) = face.families.first().cloned() else { continue };
+        let path = match &face.source {
+            fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => path.clone(),
+            fontdb::Source::Binary(_) => continue,
+        };
+        let taken = db
+            .faces()
+            .any(|f| !ids.contains(&f.id) && f.families.iter().any(|x| x.0 == name));
+        if !is_emoji_family(&name) || !taken {
+            continue;
+        }
+        let file = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        db.remove_face(id);
+        face.families = vec![(format!("{name} ({file})"), language)];
+        db.push_face_info(face);
+    }
+}
+
 /// Gives the bold faces of San Francisco their weight. Their files say 600, the
 /// weight of its semibold, so bold text would find no face.
 fn name_bold_faces(db: &mut fontdb::Database) {
@@ -442,6 +473,20 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        // The fonts the user installed only for themselves.
+        if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
+            let theirs: Vec<fontdb::ID> = db
+                .faces()
+                .filter(|f| match &f.source {
+                    fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => {
+                        path.starts_with(&home)
+                    }
+                    fontdb::Source::Binary(_) => false,
+                })
+                .map(|f| f.id)
+                .collect();
+            set_apart(&mut db, &theirs);
+        }
         name_bold_faces(&mut db);
         let has =
             |db: &fontdb::Database, name: &str| db.faces().any(|f| f.families.iter().any(|x| x.0 == name));
@@ -529,6 +574,9 @@ impl TextEngine {
                 db.push_face_info(face);
             }
         }
+        if family.is_none() {
+            set_apart(db, &ids);
+        }
         self.fonts_changed();
         !ids.is_empty()
     }
@@ -552,8 +600,7 @@ impl TextEngine {
             .db()
             .faces()
             .filter_map(|f| Some((f.id, f.weight, f.families.first()?.0.clone())))
-            // The one for the keys of the system has a name with a dot.
-            .filter(|f| f.2.to_lowercase().contains("emoji") && !f.2.starts_with('.'))
+            .filter(|f| is_emoji_family(&f.2))
             .collect();
         let mut families = Vec::new();
         for (id, weight, family) in faces {
@@ -1014,6 +1061,40 @@ mod tests {
                 assert!(face.families.iter().any(|x| x.0 == family), "{family} {}", face.post_script_name);
             }
         }
+    }
+
+    #[test]
+    fn an_added_emoji_font_with_a_taken_name_can_still_be_chosen() {
+        let mut t = TextEngine::new();
+        let Some(taken) = t.emoji_families().into_iter().next() else { return };
+        let source = t.fonts.db().faces().find(|f| f.families.iter().any(|x| x.0 == taken));
+        let Some(fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _)) =
+            source.map(|f| f.source.clone())
+        else {
+            return;
+        };
+        let copy = std::env::temp_dir().join(format!("glass-emoji-{}.ttf", std::process::id()));
+        std::fs::copy(path, &copy).expect("copy");
+        t.add_font_file(&copy, None);
+        let family = t.families_in(&copy).into_iter().next().expect("family");
+        assert_ne!(family, taken);
+        assert!(t.emoji_families().contains(&family), "{family}");
+        t.emoji = family;
+        let glyph = t.layout("\u{1F600}", &TextStyle::new(20.0)).glyphs[0].font;
+        let drawn = t.fonts.db().face(glyph).expect("face").source.clone();
+        assert!(matches!(drawn,
+            fontdb::Source::File(file) | fontdb::Source::SharedFile(file, _) if file == copy));
+        drop(t);
+        let _ = std::fs::remove_file(copy);
+    }
+
+    #[test]
+    fn emoji_families_are_known_by_name() {
+        for name in ["Segoe UI Emoji", "Apple Color Emoji", "OpenMoji Color", "Blobmoji", "JoyPixels"] {
+            assert!(is_emoji_family(name), "{name}");
+        }
+        assert!(!is_emoji_family(".Apple Color Emoji UI"));
+        assert!(!is_emoji_family("Segoe UI"));
     }
 
     #[test]

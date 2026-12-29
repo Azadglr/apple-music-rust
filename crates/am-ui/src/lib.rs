@@ -51,6 +51,7 @@ mod track_edits;
 mod track_menu;
 mod track_sync;
 mod transition;
+mod update;
 mod video;
 mod widgets;
 
@@ -61,6 +62,7 @@ pub(crate) use playlist_cover::CoverMessage;
 pub use settings::{Listening, Storage};
 
 pub use task::Task;
+pub use update::{clean_up as clean_up_update, take_restart, UpdateMessage};
 
 use crate::lang::{fill, tr};
 use std::collections::{HashMap, HashSet};
@@ -367,6 +369,7 @@ pub enum Repeat {
 pub enum Message {
     Navigate(Screen),
 
+    Update(UpdateMessage),
     Editor(local_editor::EditorMessage),
     /// Confirmed in the dialog: removes the local song and its cloud twin.
     RemoveTrackFromLibrary(Box<Track>),
@@ -1251,6 +1254,7 @@ pub struct App {
     pub(crate) listening: Option<Listening>,
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: String,
+    updater: update::Updater,
 }
 
 impl App {
@@ -1488,6 +1492,7 @@ impl App {
             new_playlist: NewPlaylist::default(),
             storage: None,
             listening: None,
+            updater: Default::default(),
             saved_config: format!("{config:?}"),
         };
         let saved = app.load_song_sound();
@@ -3444,10 +3449,15 @@ impl App {
                 self.transport = pending.transport.into();
                 return Task::batch([screen_task, task]);
             }
+            Message::Update(message) => return self.update_updater(message),
             Message::Tick => {
                 self.follow_system_theme();
                 self.save_config_if_changed();
                 self.save_session_state_if_changed();
+                if self.update_due() {
+                    let check = UpdateMessage::Check { asked: false };
+                    return Task::batch([self.update_updater(check), Task::done(Message::Tick)]);
+                }
                 let events: Vec<Event> = {
                     let receiver = self.services.events.lock();
                     let mut drained = Vec::new();
