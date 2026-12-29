@@ -361,6 +361,12 @@ pub struct UiConfig {
     /// Tag of the language chosen for the interface, Italian until then.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// Font family chosen for the text, San Francisco until then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<String>,
+    /// Font family chosen for the emoji, Apple's until then, if there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
 }
 
 impl Default for UiConfig {
@@ -375,6 +381,8 @@ impl Default for UiConfig {
             playlist_sort: Default::default(),
             player_style: PlayerStyle::default(),
             language: None,
+            font: None,
+            emoji: None,
         }
     }
 }

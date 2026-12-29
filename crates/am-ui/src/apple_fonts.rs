@@ -426,7 +426,7 @@ mod tests {
             .expect("fonts");
         println!("{:?}", began.elapsed());
         let mut text = rust_glass::text::TextEngine::new();
-        crate::fonts::install(&mut text, &folder);
+        crate::fonts::Fonts::default().load(&mut text, &folder);
         assert!(text.has_family("SF Pro Text") && text.has_family("SF Pro Display"));
         let mut width = |family: &'static str, weight| {
             let style = rust_glass::text::TextStyle::new(15.0).weight(weight);

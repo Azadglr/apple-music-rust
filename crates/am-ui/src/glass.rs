@@ -385,6 +385,7 @@ struct GlassApp {
     /// Size of the window in the points of the system, whatever the size chosen
     /// for the app.
     window_points: Vec2,
+    fonts: crate::fonts::Fonts,
     /// The size chosen for the app, as far as the window has room for it.
     chosen_zoom: f32,
     seeking: bool,
@@ -452,9 +453,47 @@ impl GlassApp {
             })
     }
 
-    fn install_fonts(&self, ctx: &mut Context) -> bool {
+    fn install_fonts(&mut self, ctx: &mut Context) -> bool {
         let folder = crate::apple_fonts::folder(&self.app.lock().services.paths.data_dir);
-        crate::fonts::install(&mut ctx.text, &folder)
+        let there = self.fonts.load(&mut ctx.text, &folder);
+        self.choose_fonts(ctx);
+        there
+    }
+
+    /// Draws with the fonts of the settings.
+    fn choose_fonts(&mut self, ctx: &mut Context) {
+        let app = self.app.lock();
+        let config = app.services.config.lock();
+        self.fonts
+            .choose(&mut ctx.text, &config.ui.font, &config.ui.emoji);
+    }
+
+    /// Takes the fonts that have arrived, and chooses the one just added.
+    fn receive_fonts(&mut self, ctx: &mut Context) {
+        let (arrived, picked) = {
+            let mut app = self.app.lock();
+            (
+                std::mem::take(&mut app.fonts_arrived),
+                app.font_picked.take(),
+            )
+        };
+        if arrived || picked.is_some() {
+            self.install_fonts(ctx);
+            ctx.request_repaint();
+        }
+        if let Some((emoji, file)) = picked {
+            let families = ctx.text.families_in(&file);
+            let drawn = |family: &&String| !emoji || self.fonts.emoji.contains(family);
+            match families.iter().find(drawn).cloned() {
+                Some(family) if emoji => self.send(Message::SetEmoji(Some(family))),
+                Some(family) => self.send(Message::SetFont(Some(family))),
+                None => {
+                    let text = tr("There are no emoji the app can draw in this file.");
+                    self.app.lock().error = Some(text.into());
+                }
+            }
+        }
+        self.choose_fonts(ctx);
     }
 
     /// The image of something on screen. A missing one is asked for, as it may
@@ -1528,6 +1567,9 @@ impl AppTrait for GlassApp {
         if !self.install_fonts(ctx) {
             self.send(Message::LoadFonts);
         }
+        if !ctx.text.has_family(crate::fonts::APPLE_EMOJI) {
+            self.send(Message::FindEmoji);
+        }
         ctx.theme.accent = colors::SYSTEM_BLUE;
         ctx.theme.title_size = typography::TITLE_LARGE;
         ctx.theme.body_size = typography::BODY;
@@ -1553,14 +1595,10 @@ impl AppTrait for GlassApp {
     }
 
     fn update(&mut self, ctx: &mut Context, _: &FrameInfo) {
+        self.receive_fonts(ctx);
         let notifications = {
             let mut app = self.app.lock();
             app.announce_status();
-            if std::mem::take(&mut app.fonts_arrived) {
-                let folder = crate::apple_fonts::folder(&app.services.paths.data_dir);
-                crate::fonts::install(&mut ctx.text, &folder);
-                ctx.request_repaint();
-            }
             app.take_notifications()
         };
         for (icon, text) in notifications {
@@ -1826,6 +1864,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             window_maximized: false,
             last_window_size: None,
             window_points: vec2(1440.0, 900.0),
+            fonts: crate::fonts::Fonts::default(),
             chosen_zoom: 1.0,
             seeking: false,
             nav_index: 0,
@@ -2130,6 +2169,7 @@ pub(crate) mod preview_tests {
             window_maximized: false,
             last_window_size: None,
             window_points: vec2(1440.0, 900.0),
+            fonts: crate::fonts::Fonts::default(),
             chosen_zoom: 1.0,
             seeking: false,
             nav_index: 0,
@@ -3408,6 +3448,7 @@ pub(crate) mod preview_tests {
             window_maximized: false,
             last_window_size: None,
             window_points: vec2(1440.0, 900.0),
+            fonts: crate::fonts::Fonts::default(),
             chosen_zoom: 1.0,
             seeking: false,
             nav_index: 0,
@@ -3690,6 +3731,17 @@ pub(crate) mod preview_tests {
             ];
         }
         render(&mut app, 1280, 2000, "settings");
+        {
+            // Another font, picked from what this computer has.
+            let mut text = rust_glass::text::TextEngine::new();
+            let mut fonts = crate::fonts::Fonts::default();
+            fonts.load(&mut text, std::path::Path::new(""));
+            println!("text {:?}, emoji {:?}", fonts.families, fonts.emoji);
+            let state = app.app.lock();
+            state.services.config.lock().ui.font = fonts.families.last().cloned();
+        }
+        render(&mut app, 1280, 900, "settings-font");
+        app.app.lock().services.config.lock().ui.font = None;
         {
             use am_core::equalizer::{Point, PointKind};
             let point = |kind, frequency, gain, q| Point {

@@ -197,7 +197,7 @@ From the first start to the last page, in order.
 
 <table>
 <tr>
-<td width="50%"><img src="docs/media/21-settings.webp" alt="Settings and languages"/><br/><b>Settings.</b> Theme, size of the app from 80% to 225%, song format, transitions, sound, output and language, all in one page.</td>
+<td width="50%"><img src="docs/media/21-settings.webp" alt="Settings and languages"/><br/><b>Settings.</b> Theme, size of the app from 80% to 225%, font and emoji, song format, transitions, sound, output and language, all in one page.</td>
 <td width="50%"><img src="docs/media/22-account.webp" alt="Account page"/><br/><b>Account.</b> Your numbers and most played songs, counted on this PC.</td>
 </tr>
 <tr>
@@ -261,7 +261,8 @@ Take the file for your system from the [latest release](https://github.com/chedi
 
 - **The ARM and Mac files are new and have not been tried on a real computer yet.** If one doesn't work, open an issue. A release may leave out a system that could not be built.
 - **The programs aren't signed.** Windows may show a warning the first time. On a Mac, after the first attempt, allow the app in System Settings, Privacy & Security.
-- **The font.** If San Francisco isn't on your computer, the app takes it from Apple's site the first time it starts, about 14 MB, and shows the system font until then. It isn't included in the downloads because Apple doesn't let others hand it out, and [its licence](https://developer.apple.com/fonts/) is Apple's own. Emoji are those of your system.
+- **The font.** If San Francisco isn't on your computer, the app takes it from Apple's site the first time it starts, about 14 MB, and shows the system font until then. It isn't included in the downloads because Apple doesn't let others hand it out, and [its licence](https://developer.apple.com/fonts/) is Apple's own. Settings also has other fonts, or one from a file of yours.
+- **Emoji** are those of your system. If you have Apple's, as an installed font or as `AppleColorEmoji.ttf` among your downloads, the app finds and uses them by itself; Settings can take them from any other file.
 - **Linux** needs glibc 2.35 or newer, as in Ubuntu 22.04, Debian 12 and any recent Fedora or Arch, with a Vulkan driver, which desktop systems normally have.
 
 ### Build it on Linux

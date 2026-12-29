@@ -288,6 +288,7 @@ impl GlassApp {
             if let Some(index) = choice(ui, tr("Large Player"), text, on, &labels) {
                 self.send(Message::SetPlayerStyle(styles[index]));
             }
+            self.font_settings(ui, config);
             self.language_setting(ui, config);
         });
     }
@@ -307,6 +308,77 @@ impl GlassApp {
         });
         if changed {
             self.send(Message::SetScale(f32::from(STEPS[selected]) / 100.0));
+        }
+    }
+
+    /// The fonts of the text and of the emoji: the usual one, those of the computer
+    /// and one from a file.
+    fn font_settings(&mut self, ui: &mut Ui, config: &am_config::Config) {
+        const WIDTH: f32 = 190.0;
+        let families = |found: &[String], chosen: &Option<String>| {
+            // A long list wouldn't fit in the window; the one in use is always there.
+            let mut families: Vec<String> = found.iter().take(12).cloned().collect();
+            if let Some(chosen) = chosen.as_ref().filter(|name| found.contains(name)) {
+                if !families.contains(chosen) {
+                    families.push(chosen.clone());
+                }
+            }
+            families
+        };
+        let text = tr("The text of the whole app.");
+        let found = families(&self.fonts.families, &config.ui.font);
+        match font_choice(
+            ui,
+            tr("Font"),
+            text,
+            "San Francisco",
+            &found,
+            &config.ui.font,
+        ) {
+            Some(FontChoice::Family(family)) => self.send(Message::SetFont(family)),
+            Some(FontChoice::File) => self.send(Message::PickFont { emoji: false }),
+            None => {}
+        }
+        let text = tr(
+            "Auto uses Apple's if this computer has them, also as AppleColorEmoji.ttf \
+             among your downloads, otherwise those of the system.",
+        );
+        let found = families(&self.fonts.emoji, &config.ui.emoji);
+        match font_choice(ui, tr("Emoji"), text, tr("Auto"), &found, &config.ui.emoji) {
+            Some(FontChoice::Family(family)) => self.send(Message::SetEmoji(family)),
+            Some(FontChoice::File) => self.send(Message::PickFont { emoji: true }),
+            None => {}
+        }
+
+        enum FontChoice {
+            Family(Option<String>),
+            File,
+        }
+
+        fn font_choice(
+            ui: &mut Ui,
+            title: &str,
+            text: &str,
+            usual: &str,
+            families: &[String],
+            chosen: &Option<String>,
+        ) -> Option<FontChoice> {
+            let mut names = vec![usual];
+            names.extend(families.iter().map(String::as_str));
+            names.push(tr("Choose a File…"));
+            let on = families
+                .iter()
+                .position(|family| Some(family) == chosen.as_ref());
+            let mut selected = on.map_or(0, |on| on + 1);
+            let changed = row(ui, title, text, WIDTH, |ui, width| {
+                ComboBox::new(&mut selected, &names).width(width).show(ui)
+            });
+            changed.then(|| match selected {
+                0 => FontChoice::Family(None),
+                index => families.get(index - 1).map_or(FontChoice::File, |family| {
+                    FontChoice::Family(Some(family.clone()))
+                }),
+            })
         }
     }
 

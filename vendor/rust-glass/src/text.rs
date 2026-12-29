@@ -360,6 +360,8 @@ pub struct TextEngine {
     pub display: Option<String>,
     /// Family name of the monospace font.
     pub mono: String,
+    /// Family of the colour emoji. Without it they come from the system.
+    pub emoji: String,
     frame: u64,
     full: bool,
     ppp: f32,
@@ -491,6 +493,7 @@ impl TextEngine {
             sans,
             display: None,
             mono,
+            emoji: "Apple Color Emoji".into(),
             frame: 0,
             full: false,
             ppp: 1.0,
@@ -528,6 +531,48 @@ impl TextEngine {
         }
         self.fonts_changed();
         !ids.is_empty()
+    }
+
+    /// The families of the font file at `path`, if it was added.
+    pub fn families_in(&self, path: &std::path::Path) -> Vec<String> {
+        let from = |f: &&fontdb::FaceInfo| match &f.source {
+            fontdb::Source::File(file) => file == path,
+            fontdb::Source::SharedFile(file, _) => file == path,
+            _ => false,
+        };
+        let faces = self.fonts.db().faces().filter(from);
+        faces.filter_map(|f| f.families.first().map(|x| x.0.clone())).collect()
+    }
+
+    /// The families whose emoji come out in colour. Some fonts store them in ways
+    /// that can't be drawn, so each one is tried.
+    pub fn emoji_families(&mut self) -> Vec<String> {
+        let faces: Vec<(fontdb::ID, CtWeight, String)> = self
+            .fonts
+            .db()
+            .faces()
+            .filter_map(|f| Some((f.id, f.weight, f.families.first()?.0.clone())))
+            // The one for the keys of the system has a name with a dot.
+            .filter(|f| f.2.to_lowercase().contains("emoji") && !f.2.starts_with('.'))
+            .collect();
+        let mut families = Vec::new();
+        for (id, weight, family) in faces {
+            if !families.contains(&family) && self.draws_emoji(id, weight) {
+                families.push(family);
+            }
+        }
+        families
+    }
+
+    fn draws_emoji(&mut self, id: fontdb::ID, weight: CtWeight) -> bool {
+        let Some(font) = self.fonts.get_font(id, weight) else { return false };
+        let glyph = font.as_swash().charmap().map('\u{1F600}');
+        let (key, ..) = CacheKey::new(id, glyph, 32.0, (0.0, 0.0), weight, CacheKeyFlags::empty());
+        let image = self.swash.get_image_uncached(&mut self.fonts, key);
+        glyph != 0
+            && image.is_some_and(|image| {
+                matches!(image.content, SwashContent::Color) && image.data.iter().any(|&v| v > 0)
+            })
     }
 
     fn fonts_changed(&mut self) {
@@ -625,6 +670,8 @@ impl TextEngine {
         st.weight.hash(&mut h);
         // The families are public, so an app may change them at any time.
         if st.mono { &self.mono } else { &self.sans }.hash(&mut h);
+        self.display.hash(&mut h);
+        self.emoji.hash(&mut h);
         st.wrap.map(f32::to_bits).hash(&mut h);
         st.align.hash(&mut h);
         st.family.hash(&mut h);
@@ -690,14 +737,19 @@ impl TextEngine {
             TextAlign::Center => Some(CtAlign::Center),
             TextAlign::Right => Some(CtAlign::Right),
         };
+        let emoji = text.graphemes(true).any(is_emoji).then(|| {
+            let name = self.emoji.clone();
+            let weight = self.weight_in(&name, st.weight.value());
+            (name, weight)
+        });
         let b = &mut self.buffer;
         b.set_metrics(Metrics::new(px, line_h));
         b.set_wrap(if st.wrap.is_some() { Wrap::WordOrGlyph } else { Wrap::None });
         b.set_size(st.wrap.map(|w| (w * ppp).max(0.0)), None);
         // Shaping tries the interface font first, and San Francisco has black
         // and white glyphs for some emoji, so those name the emoji font.
-        if text.graphemes(true).any(is_emoji) {
-            let emoji = attrs.clone().family(Family::Name("Apple Color Emoji"));
+        if let Some((name, weight)) = emoji {
+            let emoji = attrs.clone().family(Family::Name(&name)).weight(CtWeight(weight));
             let spans = text
                 .graphemes(true)
                 .map(|g| (g, if is_emoji(g) { emoji.clone() } else { attrs.clone() }));
@@ -947,6 +999,20 @@ mod tests {
         for (weight, name) in [(Weight::Semibold, "SFProText-Semibold"), (Weight::Bold, "SFProText-Bold")] {
             let l = t.layout("Home", &TextStyle::new(15.0).weight(weight));
             assert_eq!(t.fonts.db().face(l.glyphs[0].font).expect("face").post_script_name, name);
+        }
+    }
+
+    #[test]
+    fn emoji_come_from_the_family_chosen() {
+        let mut t = TextEngine::new();
+        for family in t.emoji_families() {
+            t.emoji = family.clone();
+            for weight in [Weight::Regular, Weight::Bold] {
+                let l = t.layout("a \u{1F600}", &TextStyle::new(20.0).weight(weight));
+                let last = l.glyphs.last().expect("glyph");
+                let face = t.fonts.db().face(last.font).expect("face");
+                assert!(face.families.iter().any(|x| x.0 == family), "{family} {}", face.post_script_name);
+            }
         }
     }
 

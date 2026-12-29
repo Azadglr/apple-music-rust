@@ -510,6 +510,21 @@ pub enum Message {
     /// San Francisco is missing: it is taken from Apple.
     LoadFonts,
     FontsLoaded(Result<(), String>),
+    /// Apple's emoji are missing: they are looked for in the downloads.
+    FindEmoji,
+    EmojiFound(Option<PathBuf>),
+    /// Font family of the text, or `None` for San Francisco.
+    SetFont(Option<String>),
+    /// Font family of the emoji, or `None` for Apple's, if there.
+    SetEmoji(Option<String>),
+    /// Asks for a font file, for the emoji or for the text.
+    PickFont {
+        emoji: bool,
+    },
+    FontPicked {
+        emoji: bool,
+        file: Option<Result<PathBuf, String>>,
+    },
     AvatarLoaded(usize, Result<am_applemusic::AccountProfile, String>),
     TrackLinksLoaded {
         id: String,
@@ -1094,6 +1109,8 @@ pub struct App {
     pub(crate) library_link: LibraryLink,
     /// The fonts have just arrived, for the window to take up.
     pub(crate) fonts_arrived: bool,
+    /// A font file just added, to be chosen for the emoji or for the text.
+    pub(crate) font_picked: Option<(bool, PathBuf)>,
     /// Playlists the DAAP delta reported as changed: the next sync refreshes
     /// only those instead of the whole account.
     pending_changed_playlists: Option<Vec<String>>,
@@ -1353,6 +1370,7 @@ impl App {
             daap_watch_generation: 0,
             library_link: LibraryLink::default(),
             fonts_arrived: false,
+            font_picked: None,
             pending_changed_playlists: None,
             pending_full_sync: false,
             account_sync_changed: false,
@@ -2689,6 +2707,28 @@ impl App {
             Message::FontsLoaded(Err(error)) => {
                 tracing::warn!(%error, "San Francisco can't be taken from Apple");
             }
+            Message::FindEmoji => {
+                let folder = apple_fonts::folder(&self.services.paths.data_dir);
+                let search = tokio::task::spawn_blocking(move || fonts::find_apple_emoji(&folder));
+                return Task::perform(async { search.await.ok().flatten() }, Message::EmojiFound);
+            }
+            Message::EmojiFound(found) => self.fonts_arrived |= found.is_some(),
+            Message::SetFont(font) => self.services.config.lock().ui.font = font,
+            Message::SetEmoji(emoji) => self.services.config.lock().ui.emoji = emoji,
+            Message::PickFont { emoji } => {
+                let folder = apple_fonts::folder(&self.services.paths.data_dir);
+                let pick = async move {
+                    let file = local_editor::open(tr("Choose a font"), &fonts::KINDS).await?;
+                    let kept = tokio::task::spawn_blocking(move || fonts::keep(&folder, &file));
+                    Some(kept.await.unwrap_or_else(|error| Err(error.to_string())))
+                };
+                return Task::perform(pick, move |file| Message::FontPicked { emoji, file });
+            }
+            Message::FontPicked { emoji, file } => match file {
+                Some(Ok(file)) => self.font_picked = Some((emoji, file)),
+                Some(Err(error)) => self.error = Some(error),
+                None => {}
+            },
             Message::LoadAvatar => {
                 let account = self.connected_client();
                 if self.profile.is_some() || account == 0 {

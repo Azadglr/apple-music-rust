@@ -8316,3 +8316,99 @@ de Radiosendung
 ru Радиопередача
 pt Programa de rádio
 ko 라디오 프로그램
+
+The text of the whole app.
+it Il testo di tutta l’app.
+zh-Hans 整个 App 的文字。
+zh-Hant 整個 App 的文字。
+ja アプリ全体の文字。
+es El texto de toda la app.
+fr Le texte de toute l’app.
+de Der Text der ganzen App.
+ru Текст всего приложения.
+pt O texto de toda a app.
+ko 앱 전체의 글자입니다.
+
+Font
+it Font
+zh-Hans 字体
+zh-Hant 字體
+ja フォント
+es Tipo de letra
+fr Police
+de Schrift
+ru Шрифт
+pt Tipo de letra
+ko 서체
+
+Emoji
+it Emoji
+zh-Hans 表情符号
+zh-Hant 表情符號
+ja 絵文字
+es Emojis
+fr Emoji
+de Emojis
+ru Эмодзи
+pt Emojis
+ko 이모티콘
+
+Choose a File…
+it Scegli un file…
+zh-Hans 选取文件…
+zh-Hant 選擇檔案…
+ja ファイルを選択…
+es Elegir un archivo…
+fr Choisir un fichier…
+de Datei wählen …
+ru Выбрать файл…
+pt Escolher um ficheiro…
+ko 파일 선택…
+
+Choose a font
+it Scegli un font
+zh-Hans 选取字体
+zh-Hant 選擇字體
+ja フォントを選択
+es Elige un tipo de letra
+fr Choisir une police
+de Schrift wählen
+ru Выберите шрифт
+pt Escolher um tipo de letra
+ko 서체 선택
+
+This file isn't a font.
+it Questo file non è un font.
+zh-Hans 此文件不是字体。
+zh-Hant 此檔案不是字體。
+ja このファイルはフォントではありません。
+es Este archivo no es un tipo de letra.
+fr Ce fichier n’est pas une police.
+de Diese Datei ist keine Schrift.
+ru Этот файл не является шрифтом.
+pt Este ficheiro não é um tipo de letra.
+ko 이 파일은 서체가 아닙니다.
+
+There are no emoji the app can draw in this file.
+it In questo file non ci sono emoji che l’app può mostrare.
+zh-Hans 此文件中没有 App 能显示的表情符号。
+zh-Hant 此檔案中沒有 App 能顯示的表情符號。
+ja このファイルには、アプリで表示できる絵文字がありません。
+es En este archivo no hay emojis que la app pueda mostrar.
+fr Ce fichier ne contient aucun emoji que l’app puisse afficher.
+de In dieser Datei sind keine Emojis, die die App anzeigen kann.
+ru В этом файле нет эмодзи, которые приложение может показать.
+pt Neste ficheiro não há emojis que a app consiga mostrar.
+ko 이 파일에는 앱이 표시할 수 있는 이모티콘이 없습니다.
+
+Auto uses Apple's if this computer has them, also as AppleColorEmoji.ttf among your downloads, otherwise those of the system.
+it Automatico usa quelle di Apple se sono su questo computer, anche come AppleColorEmoji.ttf tra i tuoi download, altrimenti quelle del sistema.
+zh-Hans “自动”会使用这台电脑上的 Apple 表情符号（包括下载文件夹中的 AppleColorEmoji.ttf），否则使用系统自带的。
+zh-Hant 「自動」會使用這部電腦上的 Apple 表情符號（包括下載檔案夾中的 AppleColorEmoji.ttf），否則使用系統內建的。
+ja 「自動」では、このコンピュータに Apple の絵文字があれば（ダウンロードにある AppleColorEmoji.ttf も含む）それを使い、なければシステムのものを使います。
+es Automático usa los de Apple si están en este ordenador, también como AppleColorEmoji.ttf entre tus descargas; si no, los del sistema.
+fr Automatique utilise ceux d’Apple s’ils sont sur cet ordinateur, y compris sous le nom AppleColorEmoji.ttf dans vos téléchargements, sinon ceux du système.
+de „Automatisch“ verwendet die von Apple, wenn dieser Computer sie hat, auch als AppleColorEmoji.ttf in deinen Downloads, sonst die des Systems.
+ru «Авто» использует эмодзи Apple, если они есть на этом компьютере, в том числе как AppleColorEmoji.ttf в загрузках, иначе — системные.
+pt Automático usa os da Apple se estiverem neste computador, também como AppleColorEmoji.ttf nas transferências; caso contrário, os do sistema.
+ko ‘자동’은 이 컴퓨터에 Apple 이모티콘이 있으면(다운로드 폴더의 AppleColorEmoji.ttf 포함) 그것을, 없으면 시스템 이모티콘을 사용합니다.
