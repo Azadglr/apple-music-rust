@@ -542,3 +542,23 @@ pub async fn ensure_device_state(data_dir: &Path) -> Result<ProvisioningReport, 
     }
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the first sign-in on a new computer does. It uses no account.
+    #[tokio::test]
+    #[ignore = "requires the network"]
+    async fn a_new_computer_is_registered() {
+        let dir = std::env::temp_dir().join(format!("am-auth-new-{}", std::process::id()));
+        let report = ensure_device_state(&dir).await;
+        let again = ensure_device_state(&dir).await;
+        let _ = std::fs::remove_dir_all(&dir);
+        let report = report.expect("registered");
+        assert!(report.windows_provisioned && report.store_provisioned);
+        // The second time there is nothing left to do.
+        let again = again.expect("already registered");
+        assert!(!again.windows_provisioned && !again.store_provisioned);
+    }
+}

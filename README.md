@@ -226,14 +226,21 @@ A fair question for anything that asks for your Apple password. Here is what the
 
 ### Download
 
-Take the file for your system from the [latest release](https://github.com/cheditx/apple-music-rust/releases/latest). It is a single program, with nothing else to install.
+Take the file for your system from the [latest release](https://github.com/cheditx/apple-music-rust/releases/latest).
 
 | System | File | How to start it |
 |---|---|---|
-| **Windows 10 and 11**, 64-bit | `apple-music-rust-windows-x64.exe` | Double-click it. If it doesn't open from Downloads, copy it to another folder and open the copy. The program isn't signed, so Windows may show a warning the first time |
-| **Linux**, 64-bit | `apple-music-rust-linux-x64.tar.gz` | `tar -xzf apple-music-rust-linux-x64.tar.gz && ./apple-music-rust` |
+| **Windows 10 and 11** | `windows-x64.exe` | Double-click it: there is nothing to install. If it doesn't open from Downloads, copy it to another folder and open the copy |
+| **Windows 11 on ARM**, such as Snapdragon laptops | `windows-arm64.exe` | The same |
+| **Ubuntu, Debian, Linux Mint, Pop!_OS** | `linux-x64.deb` | `sudo apt install ./apple-music-rust-linux-x64.deb`, then open it from your apps |
+| **Fedora** | `linux-x64.rpm` | `sudo dnf install ./apple-music-rust-linux-x64.rpm`, then open it from your apps |
+| **Any other Linux** | `linux-x64.tar.gz` | `tar -xzf apple-music-rust-linux-x64.tar.gz && ./apple-music-rust` |
+| **Linux on ARM** | the same, with `linux-arm64` | The same |
+| **Mac** with an Apple processor | `macos-arm64.zip` | Open the zip and move the app to Applications |
 
-The Linux file needs glibc 2.35 or newer, as in Ubuntu 22.04, Debian 12 and any recent Fedora or Arch, with ALSA and a Vulkan driver, which desktop systems normally have. To have the app in your menu, build it as follows.
+- **The ARM and Mac files are new and have not been tried on a real computer yet.** If one doesn't work, open an issue. A release may leave out a system that could not be built.
+- **The programs aren't signed.** Windows may show a warning the first time. On a Mac, after the first attempt, allow the app in System Settings, Privacy & Security.
+- **Linux** needs glibc 2.35 or newer, as in Ubuntu 22.04, Debian 12 and any recent Fedora or Arch, with a Vulkan driver, which desktop systems normally have.
 
 ### Build it on Linux
 

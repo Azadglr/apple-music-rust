@@ -36,15 +36,23 @@ fn client_info() -> String {
     .to_string()
 }
 
-/// The root of `gsa.apple.com` and other servers of Apple, which the public
-/// bundles leave out. Its fingerprint is the one Apple publishes, see the test.
-const APPLE_ROOT: &[u8] = include_bytes!("apple-root-ca.pem");
+/// The roots of Apple's own servers, which the public bundles leave out: the first is
+/// for `gsa.apple.com`, G3 for `gsd.apple.com`, which registers a new computer. Their
+/// fingerprints are the ones Apple publishes, see the test.
+const APPLE_ROOTS: [&[u8]; 2] = [
+    include_bytes!("apple-root-ca.pem"),
+    include_bytes!("apple-root-ca-g3.pem"),
+];
 
-/// A client that also trusts Apple's own root. Certificates are always checked:
+/// A client that also trusts Apple's own roots. Certificates are always checked:
 /// passwords and sessions go through here.
 pub fn builder() -> reqwest::ClientBuilder {
-    let root = reqwest::Certificate::from_pem(APPLE_ROOT).expect("Apple's root certificate");
-    reqwest::Client::builder().add_root_certificate(root)
+    APPLE_ROOTS
+        .iter()
+        .fold(reqwest::Client::builder(), |client, root| {
+            let root = reqwest::Certificate::from_pem(root).expect("Apple's root certificate");
+            client.add_root_certificate(root)
+        })
 }
 
 #[allow(dead_code)]
@@ -124,17 +132,25 @@ mod trust {
     use super::*;
 
     #[test]
-    fn the_root_is_the_one_apple_publishes() {
+    fn the_roots_are_the_ones_apple_publishes() {
         use base64::Engine;
         use sha2::Digest;
-        let text = std::str::from_utf8(APPLE_ROOT).expect("text");
-        let body: String = text.lines().filter(|line| !line.starts_with('-')).collect();
-        let der = base64::engine::general_purpose::STANDARD.decode(body);
-        let print = sha2::Sha256::digest(der.expect("base64"));
-        let print: String = print.iter().map(|byte| format!("{byte:02x}")).collect();
+        let prints = APPLE_ROOTS.map(|root| {
+            let text = std::str::from_utf8(root).expect("text");
+            let body: String = text.lines().filter(|line| !line.starts_with('-')).collect();
+            let der = base64::engine::general_purpose::STANDARD.decode(body);
+            let print = sha2::Sha256::digest(der.expect("base64"));
+            print
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        });
         assert_eq!(
-            print,
-            "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+            prints,
+            [
+                "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024",
+                "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179",
+            ]
         );
     }
 
@@ -146,6 +162,7 @@ mod trust {
         let client = builder().build().expect("client");
         for host in [
             "gsa.apple.com",
+            "gsd.apple.com",
             "idmsa.apple.com",
             "auth.itunes.apple.com",
             "buy.itunes.apple.com",

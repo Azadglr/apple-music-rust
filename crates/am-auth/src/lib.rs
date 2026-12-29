@@ -327,9 +327,7 @@ impl SignIn {
         // The store login uses its own cookie jar: cookies from the GrandSlam
         // sign-in must not accompany the store session.
         let store_jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
-        let store_http = reqwest::Client::builder()
-            .cookie_provider(store_jar.clone())
-            .build()?;
+        let store_http = http::builder().cookie_provider(store_jar.clone()).build()?;
         let store_guid = store_state
             .guid
             .clone()
