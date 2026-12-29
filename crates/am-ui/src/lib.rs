@@ -14,6 +14,7 @@
 //! use the native liquid tab bar and keep the mini player above it.
 
 mod app_icon;
+mod apple_fonts;
 mod artist;
 mod artwork_disk;
 mod chrome;
@@ -506,6 +507,9 @@ pub enum Message {
     Collection(collection_menu::CollectionMessage),
     LoadTrackLinks(String),
     LoadAvatar,
+    /// San Francisco is missing: it is taken from Apple.
+    LoadFonts,
+    FontsLoaded(Result<(), String>),
     AvatarLoaded(usize, Result<am_applemusic::AccountProfile, String>),
     TrackLinksLoaded {
         id: String,
@@ -641,6 +645,8 @@ pub enum Message {
         to: usize,
     },
     SetAppearance(Appearance),
+    /// Size of everything in the window: 1 is the usual one.
+    SetScale(f32),
     LoadDevices,
     DevicesLoaded(Result<Vec<DeviceInfo>, String>),
     SelectDevice(Option<String>),
@@ -1086,6 +1092,8 @@ pub struct App {
     /// Grows when the account changes: older answers no longer count.
     daap_watch_generation: u64,
     pub(crate) library_link: LibraryLink,
+    /// The fonts have just arrived, for the window to take up.
+    pub(crate) fonts_arrived: bool,
     /// Playlists the DAAP delta reported as changed: the next sync refreshes
     /// only those instead of the whole account.
     pending_changed_playlists: Option<Vec<String>>,
@@ -1344,6 +1352,7 @@ impl App {
             daap_watch_retry_at: None,
             daap_watch_generation: 0,
             library_link: LibraryLink::default(),
+            fonts_arrived: false,
             pending_changed_playlists: None,
             pending_full_sync: false,
             account_sync_changed: false,
@@ -2361,7 +2370,10 @@ impl App {
                 self.daap_watch_retry_at = None;
                 return self.start_daap_watch().unwrap_or_else(Task::none);
             }
-            Message::SignInAgain => self.library_link = LibraryLink::SignInNeeded,
+            Message::SignInAgain => {
+                self.library_link = LibraryLink::SignInNeeded;
+                self.silence_if_closed();
+            }
             Message::DaapWatchStep {
                 generation,
                 handoff,
@@ -2434,9 +2446,8 @@ impl App {
                         let delay = if let LibraryLink::Delayed(tries) = self.library_link {
                             Duration::from_secs(u64::from(tries) * 2 + 1).min(LINK_RETRY_DELAY)
                         } else if self.library_link.blocked() {
-                            if self.transport == Transport::Playing {
-                                self.services.engine.pause();
-                            }
+                            self.video.open = None;
+                            self.silence_if_closed();
                             LINK_RETRY_DELAY
                         } else {
                             WATCH_RETRY_DELAY
@@ -2664,6 +2675,19 @@ impl App {
                         return self.open_artist_route(name);
                     }
                 }
+            }
+            Message::LoadFonts => {
+                let client = self.services.artwork_http.clone();
+                let folder = apple_fonts::folder(&self.services.paths.data_dir);
+                return Task::perform(apple_fonts::download(client, folder), Message::FontsLoaded);
+            }
+            Message::FontsLoaded(Ok(())) => {
+                tracing::info!("San Francisco taken from Apple");
+                self.fonts_arrived = true;
+            }
+            // The font of the system stays, and the next start tries again.
+            Message::FontsLoaded(Err(error)) => {
+                tracing::warn!(%error, "San Francisco can't be taken from Apple");
             }
             Message::LoadAvatar => {
                 let account = self.connected_client();
@@ -3264,6 +3288,7 @@ impl App {
             Message::SetPlayerStyle(style) => {
                 self.services.config.lock().ui.player_style = style;
             }
+            Message::SetScale(scale) => self.services.config.lock().ui.scale = scale,
             Message::SetAppearance(appearance) => {
                 self.dark = match appearance {
                     Appearance::Light => false,
@@ -3979,6 +4004,7 @@ impl App {
                     self.services.engine.pause();
                 }
                 self.transport = transport;
+                self.silence_if_closed();
                 self.suppress_track_end = false;
                 if transport == Transport::Paused {
                     self.stay_awake();
@@ -4118,6 +4144,14 @@ impl App {
         self.pending_restore = None;
         self.suppress_track_end = false;
         self.stay_awake();
+    }
+
+    /// Nothing plays behind the page that closes the app, not even a song that
+    /// was still loading when it appeared.
+    fn silence_if_closed(&self) {
+        if self.transport == Transport::Playing && self.library_link.blocked() {
+            self.services.engine.pause();
+        }
     }
 
     /// Stops the engine and leaves the queue where it is.
@@ -4352,6 +4386,12 @@ impl App {
         .buffer_unordered(ARTWORK_DOWNLOAD_CONCURRENCY)
         .map(|(url, bytes)| Message::ArtworkLoaded { url, bytes });
         Task::stream(downloads)
+    }
+
+    /// Takes the library as answering, for tests of the player without one.
+    #[doc(hidden)]
+    pub fn trust_library(&mut self) {
+        self.library_link = LibraryLink::Ready;
     }
 
     /// Sends a message through the real update loop, for tests and automation.
@@ -5018,6 +5058,21 @@ mod artwork_cache_tests {
             Some(b"cached".to_vec())
         );
         std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[tokio::test]
+    async fn a_song_that_starts_behind_the_sign_in_is_paused() {
+        use am_audio::{Event, Transport};
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = crate::App::new(services.clone());
+        app.library_link = crate::LibraryLink::SignInNeeded;
+        drop(app.apply_engine_event(Event::TransportChanged(Transport::Playing)));
+        let limit = std::time::Duration::from_secs(5);
+        let paused = Event::TransportChanged(Transport::Paused);
+        let events = services.events.lock();
+        while events.recv_timeout(limit).expect("the engine pauses") != paused {}
+        drop(events);
+        services.engine.shutdown();
     }
 
     #[test]

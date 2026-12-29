@@ -1109,6 +1109,7 @@ async fn natural_station_end_requests_and_plays_another_track() {
     *services.apple.write() = Some(client);
 
     let (mut app, _task) = App::new(services);
+    app.trust_library();
     let task = app.dispatch(Message::PlayStation("ra.1".into()));
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     task.spawn(sender.clone());

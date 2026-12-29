@@ -39,6 +39,29 @@ where
     }
 }
 
+/// How much sound is kept ready. On Linux the number of frames would be a very short
+/// time at the highest rates, and the sound would break as soon as the processor is
+/// busy: there the library's own tenth of a second is used, whatever the rate.
+fn buffer_size(frames: u32) -> cpal::BufferSize {
+    if cfg!(target_os = "linux") {
+        cpal::BufferSize::Default
+    } else {
+        cpal::BufferSize::Fixed(frames)
+    }
+}
+
+/// The rates of music between `lowest` and `highest`, and `highest` itself: a mixer
+/// that takes any rate tells only the two ends.
+fn rates(lowest: u32, highest: u32) -> Vec<u32> {
+    const MUSIC: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
+    let mut rates: Vec<u32> = MUSIC
+        .into_iter()
+        .filter(|rate| (lowest..highest).contains(rate))
+        .collect();
+    rates.push(highest);
+    rates
+}
+
 /// Builds a typed stream whose sample type is chosen by `T`.
 #[allow(clippy::too_many_arguments)]
 fn build_stream<T>(
@@ -63,11 +86,22 @@ where
     let frame_bytes = sample_bytes * channels;
     // Reused across callbacks: allocating in the audio callback can cause dropouts.
     let mut scratch = Vec::<u8>::new();
+    let mut raised = false;
 
     let stream = device
         .build_output_stream::<T, _, _>(
             config,
             move |data: &mut [T], _info| {
+                if !raised {
+                    raised = true;
+                    super::priority::first();
+                }
+                // Many Linux devices ignore the pause, and nobody says so: the
+                // callback goes on, and must neither play nor use up the song.
+                if !r_cb.load(Ordering::Relaxed) {
+                    data.fill(T::from_sample(0.0f32));
+                    return;
+                }
                 // The packer always speaks the source format; convert to the
                 // device sample type only on this final hop.
                 // `data` is interleaved samples, so the frame count needs dividing.
@@ -87,7 +121,6 @@ where
                     *slot = T::from_sample(0.0f32);
                 }
                 f_cb.fetch_add(got as u64, Ordering::Relaxed);
-                let _ = &r_cb;
             },
             err_cb,
             None,
@@ -128,7 +161,7 @@ pub fn open(
     let wanted = cpal::StreamConfig {
         channels: u16::from(request.format.channels),
         sample_rate: cpal::SampleRate(request.format.sample_rate),
-        buffer_size: cpal::BufferSize::Fixed(request.buffer_frames),
+        buffer_size: buffer_size(request.buffer_frames),
     };
     let honoured = device
         .supported_output_configs()
@@ -154,7 +187,7 @@ pub fn open(
         let cfg = default.config();
         (
             cpal::StreamConfig {
-                buffer_size: cpal::BufferSize::Fixed(request.buffer_frames),
+                buffer_size: buffer_size(request.buffer_frames),
                 ..cfg
             },
             DeviceFormat::new(
@@ -228,7 +261,10 @@ pub fn open(
 
     Ok(Box::new(CpalSink {
         device_format,
-        buffer_frames: request.buffer_frames,
+        buffer_frames: match buffer_size(request.buffer_frames) {
+            cpal::BufferSize::Fixed(frames) => frames,
+            cpal::BufferSize::Default => device_format.sample_rate / 10,
+        },
         stream,
         frames,
         underruns,
@@ -277,13 +313,12 @@ pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
         let formats = device
             .supported_output_configs()
             .map(|cfgs| {
-                cfgs.map(|range| {
-                    let max_rate = range.max_sample_rate().0;
-                    DeviceFormat::new(
-                        format_kind(range.sample_format()),
-                        max_rate,
-                        range.channels() as u8,
-                    )
+                cfgs.flat_map(|range| {
+                    let kind = format_kind(range.sample_format());
+                    let channels = range.channels() as u8;
+                    rates(range.min_sample_rate().0, range.max_sample_rate().0)
+                        .into_iter()
+                        .map(move |rate| DeviceFormat::new(kind, rate, channels))
                 })
                 .collect::<Vec<_>>()
             })
@@ -344,21 +379,19 @@ impl AudioSink for CpalSink {
     }
 
     fn start(&mut self) -> Result<(), OutputError> {
+        self.running.store(true, Ordering::Relaxed);
         self.stream.play().map_err(|e| OutputError::Backend {
             backend: "cpal",
             message: e.to_string(),
-        })?;
-        self.running.store(true, Ordering::Relaxed);
-        Ok(())
+        })
     }
 
     fn stop(&mut self) -> Result<(), OutputError> {
+        self.running.store(false, Ordering::Relaxed);
         self.stream.pause().map_err(|e| OutputError::Backend {
             backend: "cpal",
             message: e.to_string(),
-        })?;
-        self.running.store(false, Ordering::Relaxed);
-        Ok(())
+        })
     }
 
     fn frames_written(&self) -> u64 {
@@ -384,12 +417,88 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires an audio device"]
+    fn a_paused_stream_takes_nothing_more() {
+        let taken = Arc::new(AtomicU64::new(0));
+        let count = taken.clone();
+        let silence = move |out: &mut [u8], frames: usize| {
+            out.fill(0);
+            count.fetch_add(frames as u64, Ordering::Relaxed);
+            frames
+        };
+        let format = DeviceFormat::new(SampleKind::S16, 48_000, 2);
+        let request = OpenRequest::new(format, OpenMode::Shared, 1024);
+        let mut sink = open(&request, Box::new(silence)).expect("audio device");
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(400));
+        wait();
+        sink.stop().expect("stop");
+        wait();
+        let before = taken.load(Ordering::Relaxed);
+        wait();
+        assert!(before > 0 && taken.load(Ordering::Relaxed) == before);
+        sink.start().expect("start");
+        wait();
+        assert!(taken.load(Ordering::Relaxed) > before);
+    }
+
+    /// Every core has several threads that never rest, as in a heavy game.
+    #[test]
+    #[ignore = "requires an audio device and keeps the processor busy"]
+    fn the_sound_is_on_time_on_a_busy_computer() {
+        use std::time::{Duration, Instant};
+
+        let latest = Arc::new(AtomicU64::new(0));
+        let (worst, mut before) = (latest.clone(), None::<Instant>);
+        let silence = move |out: &mut [u8], frames: usize| {
+            out.fill(0);
+            if let Some(before) = before.replace(Instant::now()) {
+                worst.fetch_max(before.elapsed().as_millis() as u64, Ordering::Relaxed);
+            }
+            frames
+        };
+        let format = DeviceFormat::new(SampleKind::S16, 48_000, 2);
+        let request = OpenRequest::new(format, OpenMode::Shared, 2048);
+        let mut sink = open(&request, Box::new(silence)).expect("audio device");
+        std::thread::sleep(Duration::from_secs(1));
+        latest.store(0, Ordering::Relaxed);
+        let busy = Arc::new(AtomicBool::new(true));
+        let cores = std::thread::available_parallelism().map_or(4, usize::from);
+        let load: Vec<_> = (0..cores * 4)
+            .map(|_| {
+                let busy = busy.clone();
+                std::thread::spawn(move || {
+                    while busy.load(Ordering::Relaxed) {
+                        std::hint::spin_loop();
+                    }
+                })
+            })
+            .collect();
+        std::thread::sleep(Duration::from_secs(5));
+        busy.store(false, Ordering::Relaxed);
+        for thread in load {
+            thread.join().expect("load");
+        }
+        sink.stop().expect("stop");
+        let latest = latest.load(Ordering::Relaxed);
+        println!("asked for sound every {latest} ms at worst");
+        assert!((1..90).contains(&latest), "{latest} ms");
+    }
+
+    #[test]
     fn conversion_applies_the_gain() {
         let source = [0x00u8, 0x40, 0x00, 0xc0];
         let mut out = [0f32; 2];
         write_converted(&source, SampleKind::S16, &mut out, 0.5);
         assert!((out[0] - 0.25).abs() < 1e-4, "{}", out[0]);
         assert!((out[1] + 0.25).abs() < 1e-4, "{}", out[1]);
+    }
+
+    #[test]
+    fn a_mixer_that_takes_any_rate_takes_those_of_music() {
+        assert!(rates(1, 384_000).contains(&44_100));
+        assert_eq!(rates(1, 384_000).last(), Some(&384_000));
+        assert_eq!(rates(48_000, 48_000), [48_000]);
+        assert_eq!(rates(44_100, 96_000), [44_100, 48_000, 88_200, 96_000]);
     }
 
     #[test]

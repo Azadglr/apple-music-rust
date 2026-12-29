@@ -1,5 +1,6 @@
-//! Plays an animated cover: the H.264 file is decoded by Media Foundation on a
-//! thread of its own, and only the latest frame is kept.
+//! Plays an animated cover: the H.264 file is decoded on a thread of its own, by
+//! Media Foundation on Windows and by OpenH264 elsewhere, and only the latest
+//! frame is kept.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -31,6 +32,7 @@ impl MotionPlayer {
         let stop = Arc::new(AtomicBool::new(false));
         let (out, stopped) = (frame.clone(), stop.clone());
         let thread = std::thread::spawn(move || {
+            am_output::priority::last();
             let publish = |next: Frame| {
                 *out.lock() = Some(next);
                 if let Some(waker) = &waker {
@@ -290,16 +292,227 @@ mod platform {
 
 #[cfg(not(windows))]
 mod platform {
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    use openh264::decoder::{DecodedYUV, Decoder, DecoderConfig, Flush};
+    use openh264::formats::YUVSource;
+    use openh264::OpenH264API;
+    use re_mp4::{Mp4, StsdBoxContent, TrackKind};
 
     use super::Frame;
 
-    pub(super) fn play(_: &[u8], _: &AtomicBool, _: &impl Fn(Frame)) -> Result<(), String> {
-        Err("animated covers need Media Foundation".into())
+    const START_CODE: [u8; 4] = [0, 0, 0, 1];
+
+    /// The film as the decoder reads it, one packet for each picture.
+    struct Film {
+        packets: Vec<Vec<u8>>,
+        /// When each picture is shown, from the first one, in order.
+        times: Vec<Duration>,
+        length: Duration,
+    }
+
+    fn open(video: &[u8]) -> Result<Film, String> {
+        let mp4 = Mp4::read_bytes(video).map_err(|e| e.to_string())?;
+        let track = mp4
+            .tracks()
+            .values()
+            .find(|track| track.kind == Some(TrackKind::Video))
+            .ok_or("no film in the file")?;
+        let StsdBoxContent::Avc1(avc1) = &track.trak(&mp4).mdia.minf.stbl.stsd.contents else {
+            return Err("the film isn't H.264".into());
+        };
+        let config = &avc1.avcc.contents;
+        let mut headers = Vec::new();
+        for unit in config
+            .sequence_parameter_sets
+            .iter()
+            .chain(&config.picture_parameter_sets)
+        {
+            headers.extend(START_CODE);
+            headers.extend(&unit.bytes);
+        }
+        let length_size = usize::from(config.length_size_minus_one & 3) + 1;
+        let mut packets = Vec::with_capacity(track.samples.len());
+        for sample in &track.samples {
+            let bytes = video
+                .get(sample.byte_range())
+                .ok_or("the film is cut short")?;
+            let mut packet = Vec::with_capacity(bytes.len() + headers.len() + 16);
+            if sample.is_sync || packets.is_empty() {
+                packet.extend(&headers);
+            }
+            with_start_codes(bytes, length_size, &mut packet).ok_or("a damaged picture")?;
+            packets.push(packet);
+        }
+        let mut shown: Vec<i64> = track
+            .samples
+            .iter()
+            .map(|sample| {
+                // The distance may be negative, which the reader takes for huge.
+                let distance = sample.composition_timestamp - sample.decode_timestamp;
+                sample.decode_timestamp + i64::from(distance as i32)
+            })
+            .collect();
+        shown.sort_unstable();
+        let first = *shown.first().ok_or("an empty film")?;
+        let scale = track.timescale.max(1) as f64;
+        let after = |time: i64| Duration::from_secs_f64((time - first).max(0) as f64 / scale);
+        let last = track.samples.last().map_or(0, |sample| sample.duration);
+        Ok(Film {
+            packets,
+            times: shown.iter().map(|time| after(*time)).collect(),
+            length: after(shown[shown.len() - 1]) + Duration::from_secs_f64(last as f64 / scale),
+        })
+    }
+
+    /// In the file each unit follows its length; the decoder wants a start code.
+    fn with_start_codes(mut bytes: &[u8], length_size: usize, out: &mut Vec<u8>) -> Option<()> {
+        while !bytes.is_empty() {
+            let (length, rest) = bytes.split_at_checked(length_size)?;
+            let length = length
+                .iter()
+                .fold(0usize, |all, byte| (all << 8) | usize::from(*byte));
+            let (unit, rest) = rest.split_at_checked(length)?;
+            out.extend(START_CODE);
+            out.extend(unit);
+            bytes = rest;
+        }
+        Some(())
+    }
+
+    pub(super) fn play(
+        video: &[u8],
+        stop: &AtomicBool,
+        publish: &impl Fn(Frame),
+    ) -> Result<(), String> {
+        let film = open(video)?;
+        let mut start = Instant::now();
+        while !stop.load(Ordering::Acquire) {
+            // Pictures come out in the order they are shown, some of them late.
+            let config = DecoderConfig::new().flush_after_decode(Flush::NoFlush);
+            let mut decoder = Decoder::with_api_config(OpenH264API::from_source(), config)
+                .map_err(|e| e.to_string())?;
+            let mut times = film.times.iter();
+            let mut show = |picture: &DecodedYUV| {
+                let Some(time) = times.next() else { return };
+                if wait_until(start + *time, stop) {
+                    publish(frame(picture));
+                }
+            };
+            for packet in &film.packets {
+                if let Some(picture) = decoder.decode(packet).map_err(|e| e.to_string())? {
+                    show(&picture);
+                }
+                if stop.load(Ordering::Acquire) {
+                    return Ok(());
+                }
+            }
+            for picture in decoder.flush_remaining().map_err(|e| e.to_string())? {
+                show(&picture);
+            }
+            if !wait_until(start + film.length, stop) {
+                return Ok(());
+            }
+            // After the computer slept the film goes on from now.
+            start = Instant::now();
+        }
+        Ok(())
+    }
+
+    /// False if the film was stopped meanwhile.
+    fn wait_until(due: Instant, stop: &AtomicBool) -> bool {
+        while !stop.load(Ordering::Acquire) {
+            let left = due.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return true;
+            }
+            std::thread::sleep(left.min(Duration::from_millis(10)));
+        }
+        false
+    }
+
+    fn frame(picture: &DecodedYUV) -> Frame {
+        let (width, height) = picture.dimensions();
+        let (luma_stride, blue_stride, red_stride) = picture.strides();
+        let mut rgba = Vec::with_capacity(width * height * 4);
+        for row in 0..height {
+            let luma = &picture.y()[row * luma_stride..][..width];
+            let blue = &picture.u()[row / 2 * blue_stride..];
+            let red = &picture.v()[row / 2 * red_stride..];
+            for (column, light) in luma.iter().enumerate() {
+                rgba.extend(color(*light, blue[column / 2], red[column / 2]));
+            }
+        }
+        Frame {
+            width: width as u32,
+            height: height as u32,
+            rgba,
+        }
+    }
+
+    /// The colours of high definition video (BT.709), in 1/65536.
+    fn color(light: u8, blue: u8, red: u8) -> [u8; 4] {
+        let light = (i32::from(light) - 16) * 76_309 + 32_768;
+        let (blue, red) = (i32::from(blue) - 128, i32::from(red) - 128);
+        let byte = |value: i32| (value >> 16).clamp(0, 255) as u8;
+        [
+            byte(light + 117_489 * red),
+            byte(light - 13_975 * blue - 34_925 * red),
+            byte(light + 138_438 * blue),
+            255,
+        ]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn colours_are_those_of_high_definition_video() {
+            assert_eq!(color(16, 128, 128), [0, 0, 0, 255]);
+            assert_eq!(color(235, 128, 128), [255, 255, 255, 255]);
+            let [red, green, blue, _] = color(63, 102, 240);
+            assert!(red > 250 && green < 5 && blue < 5, "{red} {green} {blue}");
+        }
+
+        #[test]
+        fn lengths_become_start_codes() {
+            let mut out = Vec::new();
+            with_start_codes(&[0, 2, 7, 8, 0, 1, 9], 2, &mut out).expect("units");
+            assert_eq!(out, [0, 0, 0, 1, 7, 8, 0, 0, 0, 1, 9]);
+            assert!(with_start_codes(&[0, 9, 1], 2, &mut out).is_none());
+        }
+
+        /// Needs a real cover video: set AM_COVER_MP4 to one.
+        #[test]
+        #[ignore = "needs a cover video in AM_COVER_MP4"]
+        fn every_picture_of_a_cover_is_shown() {
+            let path = std::env::var("AM_COVER_MP4").expect("AM_COVER_MP4");
+            let video = std::fs::read(path).expect("video");
+            let film = open(&video).expect("film");
+            let (stop, shown) = (AtomicBool::new(false), std::cell::Cell::new(0));
+            let start = Instant::now();
+            play(&video, &stop, &|frame: Frame| {
+                if shown.get() == 60 {
+                    let picture = image::RgbaImage::from_raw(frame.width, frame.height, frame.rgba);
+                    let out = std::env::temp_dir().join("am-cover.png");
+                    picture.expect("picture").save(out).expect("png");
+                }
+                shown.set(shown.get() + 1);
+                if shown.get() == film.times.len() {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            })
+            .expect("play");
+            println!("{} pictures in {:?}", shown.get(), start.elapsed());
+            assert_eq!(shown.get(), film.times.len());
+            assert!(start.elapsed() < film.length + Duration::from_secs(1));
+        }
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

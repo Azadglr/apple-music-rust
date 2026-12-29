@@ -382,6 +382,11 @@ struct GlassApp {
     window: Option<WindowHandle>,
     window_maximized: bool,
     last_window_size: Option<(f32, f32)>,
+    /// Size of the window in the points of the system, whatever the size chosen
+    /// for the app.
+    window_points: Vec2,
+    /// The size chosen for the app, as far as the window has room for it.
+    chosen_zoom: f32,
     seeking: bool,
     nav_index: usize,
     library_tab: usize,
@@ -445,6 +450,11 @@ impl GlassApp {
                 self.covers
                     .get(&artwork_cache_key(&artwork.sized(ARTWORK_THUMBNAIL_SIZE)))
             })
+    }
+
+    fn install_fonts(&self, ctx: &mut Context) -> bool {
+        let folder = crate::apple_fonts::folder(&self.app.lock().services.paths.data_dir);
+        crate::fonts::install(&mut ctx.text, &folder)
     }
 
     /// The image of something on screen. A missing one is asked for, as it may
@@ -1498,12 +1508,12 @@ impl AppTrait for GlassApp {
         self.send(Message::Editor(dropped));
     }
 
-    fn close_requested(&mut self, ctx: &mut Context) -> bool {
+    fn close_requested(&mut self, _: &mut Context) -> bool {
         tracing::info!("native window close requested");
         let mut app = self.app.lock();
         let size = self
             .last_window_size
-            .unwrap_or((ctx.screen.width(), ctx.screen.height()));
+            .unwrap_or((self.window_points.x, self.window_points.y));
         if size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0 {
             app.window_size = Some(size);
         }
@@ -1515,7 +1525,9 @@ impl AppTrait for GlassApp {
     fn setup(&mut self, ctx: &mut Context) {
         tracing::info!("glass app setup");
         *self.waker.lock() = ctx.waker();
-        crate::fonts::install(&mut ctx.text);
+        if !self.install_fonts(ctx) {
+            self.send(Message::LoadFonts);
+        }
         ctx.theme.accent = colors::SYSTEM_BLUE;
         ctx.theme.title_size = typography::TITLE_LARGE;
         ctx.theme.body_size = typography::BODY;
@@ -1544,6 +1556,11 @@ impl AppTrait for GlassApp {
         let notifications = {
             let mut app = self.app.lock();
             app.announce_status();
+            if std::mem::take(&mut app.fonts_arrived) {
+                let folder = crate::apple_fonts::folder(&app.services.paths.data_dir);
+                crate::fonts::install(&mut ctx.text, &folder);
+                ctx.request_repaint();
+            }
             app.take_notifications()
         };
         for (icon, text) in notifications {
@@ -1553,6 +1570,16 @@ impl AppTrait for GlassApp {
         self.text_editing = false;
         // Only the page being drawn can have its rows reordered.
         self.drag_reorder = None;
+        self.window_points = ctx.screen.size() * ctx.zoom;
+        let chosen = self.app.lock().config().ui.scale;
+        self.chosen_zoom = zoom_in(self.window_points, chosen);
+        if !self.big_player.fullscreen {
+            let zoom = self.chosen_zoom;
+            if (ctx.zoom - zoom).abs() > 0.01 {
+                ctx.zoom = zoom;
+                ctx.request_repaint();
+            }
+        }
         let shared = self.app.clone();
         let (request, signed_in) = {
             let app = shared.lock();
@@ -1583,13 +1610,13 @@ impl AppTrait for GlassApp {
         self.sync_nav(&app.screen);
         let width = ctx.screen.width();
         let height = ctx.screen.height();
-        let window_size = (width, height);
+        let window_size = (self.window_points.x, self.window_points.y);
         if self.last_window_size != Some(window_size)
             && !self.big_player.fullscreen
             && !self.video.full
         {
             self.last_window_size = Some(window_size);
-            self.send(Message::WindowResized(width, height));
+            self.send(Message::WindowResized(window_size.0, window_size.1));
         }
         let metrics = Metrics::new(width, height);
         ctx.theme.dark = app.dark;
@@ -1705,6 +1732,20 @@ impl AppTrait for GlassApp {
     }
 }
 
+/// The narrowest and lowest window the pages are drawn for.
+const SMALLEST: Vec2 = vec2(390.0, 480.0);
+
+/// How much larger everything is drawn: the size `chosen`, but never so large that
+/// the pages no longer fit in the window.
+fn zoom_in(window: Vec2, chosen: f32) -> f32 {
+    if !chosen.is_finite() {
+        return 1.0;
+    }
+    let chosen = chosen.clamp(0.5, 3.0);
+    let room = (window.x / SMALLEST.x).min(window.y / SMALLEST.y);
+    chosen.min(room.max(1.0))
+}
+
 use rust_glass::App as AppTrait;
 
 pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> {
@@ -1763,9 +1804,9 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         shrink_to_fit,
         min_size: Some(min_size),
         icon: crate::app_icon::load(),
-        // On Linux use the high-performance adapter and a 60 FPS delivery cap.
+        // On Linux use the high-performance adapter. There is no frame cap: the
+        // window follows the refresh rate of the monitor it is on.
         low_power: !cfg!(target_os = "linux"),
-        max_fps: cfg!(target_os = "linux").then_some(60),
         ..Options::default()
     };
     tracing::info!("starting native event loop");
@@ -1784,6 +1825,8 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             window: None,
             window_maximized: false,
             last_window_size: None,
+            window_points: vec2(1440.0, 900.0),
+            chosen_zoom: 1.0,
             seeking: false,
             nav_index: 0,
             library_tab: 0,
@@ -1919,6 +1962,17 @@ pub(crate) mod preview_tests {
             session,
             storefront: Mutex::new(am_core::Storefront::default()),
         })
+    }
+
+    #[test]
+    fn the_app_grows_only_as_far_as_the_window_allows() {
+        let large = vec2(1440.0, 960.0);
+        assert_eq!(zoom_in(large, 1.5), 1.5);
+        assert_eq!(zoom_in(large, 3.0), 2.0);
+        assert_eq!(zoom_in(large, 0.8), 0.8);
+        // The smallest window keeps the usual size, and a broken file too.
+        assert_eq!(zoom_in(SMALLEST * 0.9, 2.0), 1.0);
+        assert_eq!(zoom_in(large, f32::NAN), 1.0);
     }
 
     #[test]
@@ -2075,6 +2129,8 @@ pub(crate) mod preview_tests {
             window: None,
             window_maximized: false,
             last_window_size: None,
+            window_points: vec2(1440.0, 900.0),
+            chosen_zoom: 1.0,
             seeking: false,
             nav_index: 0,
             library_tab: 0,
@@ -3351,6 +3407,8 @@ pub(crate) mod preview_tests {
             window: None,
             window_maximized: false,
             last_window_size: None,
+            window_points: vec2(1440.0, 900.0),
+            chosen_zoom: 1.0,
             seeking: false,
             nav_index: 0,
             library_tab: 0,

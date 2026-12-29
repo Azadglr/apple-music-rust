@@ -172,11 +172,32 @@ From the first start to the last page, in order.
 </tr>
 </table>
 
+### Light, too
+
+<img src="docs/media/02-home-light.webp" alt="Home in the light appearance" width="100%"/>
+
+**Light or dark, your choice.** The light appearance takes the colours of the song as well.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/media/05-album-light.webp" alt="Album page, light"/><br/><b>Albums.</b></td>
+<td width="50%"><img src="docs/media/08-artist-light.webp" alt="Artist page, light"/><br/><b>Artists.</b></td>
+</tr>
+<tr>
+<td><img src="docs/media/03-browse-radio-light.webp" alt="New and Radio pages, light"/><br/><b>New and Radio.</b></td>
+<td><img src="docs/media/04-search-light.webp" alt="Search, light"/><br/><b>Search.</b></td>
+</tr>
+<tr>
+<td><img src="docs/media/09-library-light.webp" alt="Library pages, light"/><br/><b>Library.</b></td>
+<td><img src="docs/media/21-settings-light.webp" alt="Settings, light"/><br/><b>Settings.</b></td>
+</tr>
+</table>
+
 ### Make it yours
 
 <table>
 <tr>
-<td width="50%"><img src="docs/media/21-settings.webp" alt="Settings and languages"/><br/><b>Settings.</b> Theme, song format, transitions, sound, output and language, all in one page.</td>
+<td width="50%"><img src="docs/media/21-settings.webp" alt="Settings and languages"/><br/><b>Settings.</b> Theme, size of the app from 80% to 225%, song format, transitions, sound, output and language, all in one page.</td>
 <td width="50%"><img src="docs/media/22-account.webp" alt="Account page"/><br/><b>Account.</b> Your numbers and most played songs, counted on this PC.</td>
 </tr>
 <tr>
@@ -240,6 +261,7 @@ Take the file for your system from the [latest release](https://github.com/chedi
 
 - **The ARM and Mac files are new and have not been tried on a real computer yet.** If one doesn't work, open an issue. A release may leave out a system that could not be built.
 - **The programs aren't signed.** Windows may show a warning the first time. On a Mac, after the first attempt, allow the app in System Settings, Privacy & Security.
+- **The font.** If San Francisco isn't on your computer, the app takes it from Apple's site the first time it starts, about 14 MB, and shows the system font until then. It isn't included in the downloads because Apple doesn't let others hand it out, and [its licence](https://developer.apple.com/fonts/) is Apple's own. Emoji are those of your system.
 - **Linux** needs glibc 2.35 or newer, as in Ubuntu 22.04, Debian 12 and any recent Fedora or Arch, with a Vulkan driver, which desktop systems normally have.
 
 ### Build it on Linux

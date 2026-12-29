@@ -36,7 +36,8 @@ bash scripts/package-linux.sh deb target/release/apple-music-rust linux-x64   # 
 ```
 
 SQLite is bundled. `rust-glass` is a local copy in `vendor/`, chosen by `[patch.crates-io]` in
-`Cargo.toml`. Fonts placed in `assets/fonts/` are compiled into the program.
+`Cargo.toml`. Fonts placed in `assets/fonts/` are compiled into the program. Without San
+Francisco there or on the system, `crates/am-ui/src/apple_fonts.rs` takes it from Apple.
 
 `am_config::Paths::resolve()` decides where everything lives:
 

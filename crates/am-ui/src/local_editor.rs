@@ -355,7 +355,30 @@ impl App {
     }
 }
 
+/// Asks the desktop for a file.
+#[cfg(target_os = "linux")]
+pub(crate) async fn open(
+    title: &'static str,
+    extensions: &'static [&'static str],
+) -> Option<PathBuf> {
+    // Some desktops tell capital letters apart.
+    let mut names: Vec<String> = extensions.iter().map(|e| e.to_string()).collect();
+    names.extend(extensions.iter().map(|e| e.to_uppercase()));
+    let dialog = rfd::AsyncFileDialog::new()
+        .set_title(title)
+        .add_filter(tr("Supported files"), &names);
+    Some(dialog.pick_file().await?.path().to_path_buf())
+}
+
+/// Asks the desktop for a folder.
+#[cfg(target_os = "linux")]
+pub(crate) async fn pick_folder(title: &'static str) -> Option<PathBuf> {
+    let dialog = rfd::AsyncFileDialog::new().set_title(title);
+    Some(dialog.pick_folder().await?.path().to_path_buf())
+}
+
 /// Asks the system for a file, away from the interface thread.
+#[cfg(not(target_os = "linux"))]
 pub(crate) async fn open(
     title: &'static str,
     extensions: &'static [&'static str],
@@ -368,6 +391,7 @@ pub(crate) async fn open(
 }
 
 /// Asks the system for a folder, away from the interface thread.
+#[cfg(not(target_os = "linux"))]
 pub(crate) async fn pick_folder(title: &'static str) -> Option<PathBuf> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
@@ -412,7 +436,7 @@ fn folder_dialog(title: &str) -> Option<PathBuf> {
 }
 
 /// Elsewhere the path is typed.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn folder_dialog(_title: &str) -> Option<PathBuf> {
     None
 }
@@ -464,7 +488,7 @@ fn open_dialog(title: &str, extensions: &[&str]) -> Option<PathBuf> {
 }
 
 /// Elsewhere the path is typed or the file is dropped on the window.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn open_dialog(_title: &str, _extensions: &[&str]) -> Option<PathBuf> {
     None
 }

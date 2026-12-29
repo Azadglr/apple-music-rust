@@ -351,6 +351,8 @@ pub struct TextEngine {
     shelf: Shelf,
     sprite_shelf: Shelf,
     pub(crate) uploads: Vec<AtlasUpload>,
+    /// The weight asked for in place of one a family doesn't have.
+    weights: HashMap<(String, u16), u16>,
     /// Family name of the interface font. Change it after
     /// [`TextEngine::add_font`] to use your own font.
     pub sans: String,
@@ -389,6 +391,22 @@ fn is_emoji(grapheme: &str) -> bool {
     )
 }
 
+/// Gives the bold faces of San Francisco their weight. Their files say 600, the
+/// weight of its semibold, so bold text would find no face.
+fn name_bold_faces(db: &mut fontdb::Database) {
+    let wrong: Vec<fontdb::FaceInfo> = db
+        .faces()
+        .filter(|f| f.weight == CtWeight::SEMIBOLD && f.post_script_name.starts_with("SF"))
+        .filter(|f| f.post_script_name.ends_with("-Bold") || f.post_script_name.ends_with("-BoldItalic"))
+        .cloned()
+        .collect();
+    for mut face in wrong {
+        db.remove_face(face.id);
+        face.weight = CtWeight::BOLD;
+        db.push_face_info(face);
+    }
+}
+
 /// The platform fallback, with Apple Color Emoji ahead of the system emoji.
 struct AppleFirst;
 
@@ -422,6 +440,7 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        name_bold_faces(&mut db);
         let has =
             |db: &fontdb::Database, name: &str| db.faces().any(|f| f.families.iter().any(|x| x.0 == name));
         let pick =
@@ -464,6 +483,7 @@ impl TextEngine {
             swash: SwashCache::new(),
             buffer,
             layouts: HashMap::new(),
+            weights: HashMap::new(),
             atlas: HashMap::new(),
             shelf: Shelf::new(ATLAS_SIZE),
             sprite_shelf: Shelf::new(SPRITE_ATLAS_SIZE),
@@ -485,13 +505,65 @@ impl TextEngine {
     /// Adds a font file. Its family becomes available by name.
     pub fn add_font(&mut self, bytes: Vec<u8>) {
         self.fonts.db_mut().load_font_data(bytes);
-        self.layouts.clear();
+        self.fonts_changed();
     }
 
     /// Adds a font compiled into the program, without copying it.
     pub fn add_static_font(&mut self, bytes: &'static [u8]) {
         self.fonts.db_mut().load_font_source(fontdb::Source::Binary(std::sync::Arc::new(bytes)));
+        self.fonts_changed();
+    }
+
+    /// Adds a font file, read from the disk as it is needed. With a `family` it goes
+    /// by that name instead of its own. Returns whether there is a font in it.
+    pub fn add_font_file(&mut self, path: &std::path::Path, family: Option<&str>) -> bool {
+        let db = self.fonts.db_mut();
+        let ids = db.load_font_source(fontdb::Source::File(path.to_path_buf()));
+        for id in ids.iter().filter(|_| family.is_some()) {
+            if let (Some(mut face), Some(family)) = (db.face(*id).cloned(), family) {
+                db.remove_face(*id);
+                face.families = vec![(family.to_string(), fontdb::Language::English_UnitedStates)];
+                db.push_face_info(face);
+            }
+        }
+        self.fonts_changed();
+        !ids.is_empty()
+    }
+
+    fn fonts_changed(&mut self) {
+        name_bold_faces(self.fonts.db_mut());
+        self.weights.clear();
         self.layouts.clear();
+    }
+
+    /// The weight to ask `family` for: the one wanted, or else the nearest it has.
+    /// Shaping takes only faces of the exact weight, and would leave the family
+    /// for another font altogether.
+    fn weight_in(&mut self, family: &str, wanted: u16) -> u16 {
+        if let Some(found) = self.weights.get(&(family.to_string(), wanted)) {
+            return *found;
+        }
+        let faces: Vec<(fontdb::ID, u16)> = self
+            .fonts
+            .db()
+            .faces()
+            .filter(|f| f.families.iter().any(|x| x.0 == family))
+            .map(|f| (f.id, f.weight.0))
+            .collect();
+        let has = faces.iter().any(|f| f.1 == wanted)
+            // A variable font draws every weight of its range.
+            || faces.iter().any(|f| {
+                let font = self.fonts.get_font(f.0, CtWeight(f.1));
+                let axis = font.and_then(|font| {
+                    let axis = font.as_swash().variations().find_by_tag(u32::from_be_bytes(*b"wght"))?;
+                    Some(axis.min_value()..=axis.max_value())
+                });
+                axis.is_some_and(|range| range.contains(&f32::from(wanted)))
+            });
+        let nearest = faces.iter().map(|f| f.1).min_by_key(|w| w.abs_diff(wanted));
+        let found = if has { wanted } else { nearest.unwrap_or(wanted) };
+        self.weights.insert((family.to_string(), wanted), found);
+        found
     }
 
     /// Whether any loaded face belongs to `family`.
@@ -610,7 +682,8 @@ impl TextEngine {
             Some(display) if st.size >= 20.0 => display.clone(),
             _ => self.sans.clone(),
         };
-        let attrs = Attrs::new().family(Family::Name(&family)).weight(CtWeight(st.weight.value()));
+        let weight = self.weight_in(&family, st.weight.value());
+        let attrs = Attrs::new().family(Family::Name(&family)).weight(CtWeight(weight));
         let attrs = if st.italic { attrs.style(cosmic_text::Style::Italic) } else { attrs };
         let align = match st.align {
             TextAlign::Left => None,
@@ -845,6 +918,36 @@ mod tests {
     #[test]
     fn a_border_surrounds_the_picture() {
         assert_eq!(with_border(&[1, 2], 2, 1, 1), [0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_missing_weight_keeps_the_family() {
+        let mut t = TextEngine::new();
+        for family in ["SF Pro Text", "SF Pro Display", "Segoe UI", "Noto Sans"] {
+            if !t.has_family(family) {
+                continue;
+            }
+            t.sans = family.into();
+            for weight in [Weight::Regular, Weight::Medium, Weight::Semibold, Weight::Bold, Weight::Heavy] {
+                let l = t.layout("Home", &TextStyle::new(15.0).weight(weight));
+                let face = t.fonts.db().face(l.glyphs[0].font).expect("face");
+                let name = &face.post_script_name;
+                assert!(face.families.iter().any(|x| x.0 == family), "{family} {weight:?}: {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn bold_san_francisco_is_not_its_semibold() {
+        let mut t = TextEngine::new();
+        if !t.has_family("SF Pro Text") {
+            return;
+        }
+        t.sans = "SF Pro Text".into();
+        for (weight, name) in [(Weight::Semibold, "SFProText-Semibold"), (Weight::Bold, "SFProText-Bold")] {
+            let l = t.layout("Home", &TextStyle::new(15.0).weight(weight));
+            assert_eq!(t.fonts.db().face(l.glyphs[0].font).expect("face").post_script_name, name);
+        }
     }
 
     #[test]

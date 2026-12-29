@@ -20,6 +20,7 @@ use bytes::Bytes;
 use reqwest::header::RANGE;
 use reqwest::Client;
 use std::path::Path;
+use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use url::Url;
 
@@ -365,38 +366,57 @@ pub(crate) async fn get_segment(http: &Client, segment: &Segment, base: &Url) ->
 
 /// GETs `url`, optionally restricted to a byte range.
 async fn get_range(http: &Client, url: &str, range: Option<(u64, Option<u64>)>) -> Result<Bytes> {
-    match range {
-        None => Ok(Bytes::from(get_bytes(http, url).await?)),
-        Some((len, None)) => {
-            let resp = http
-                .get(url)
-                .header(RANGE, format!("bytes=0-{}", len - 1))
-                .send()
-                .await?;
-            if !resp.status().is_success() {
-                return Err(AppleError::Rejected {
-                    status: resp.status().as_u16(),
-                    body: resp.text().await.unwrap_or_default(),
-                });
-            }
-            Ok(resp.bytes().await?)
-        }
-        Some((len, Some(off))) => {
-            let end = off + len - 1;
-            let resp = http
-                .get(url)
-                .header(RANGE, format!("bytes={off}-{end}"))
-                .send()
-                .await?;
-            if !resp.status().is_success() {
-                return Err(AppleError::Rejected {
-                    status: resp.status().as_u16(),
-                    body: resp.text().await.unwrap_or_default(),
-                });
-            }
-            Ok(resp.bytes().await?)
-        }
+    let range = range.map(|(len, off)| {
+        let off = off.unwrap_or(0);
+        format!("bytes={off}-{}", off + len - 1)
+    });
+    get(http, url, range).await
+}
+
+/// The waits before asking again for something the network lost.
+const RETRIES: [Duration; 5] = [
+    Duration::from_millis(100),
+    Duration::from_millis(400),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+
+/// Apple's servers now and then close a connection in the middle of a song:
+/// that alone never stops it.
+async fn get(http: &Client, url: &str, range: Option<String>) -> Result<Bytes> {
+    let mut waits = RETRIES.into_iter();
+    loop {
+        let error = match get_once(http, url, range.as_deref()).await {
+            Ok(bytes) => return Ok(bytes),
+            Err(error) => error,
+        };
+        let passing = match &error {
+            AppleError::Http(error) => !error.is_builder(),
+            AppleError::Rejected { status, .. } => *status == 429 || *status >= 500,
+            _ => false,
+        };
+        let Some(wait) = waits.next().filter(|_| passing) else {
+            return Err(error);
+        };
+        tracing::warn!(%error, ?wait, "asking again");
+        tokio::time::sleep(wait).await;
     }
+}
+
+async fn get_once(http: &Client, url: &str, range: Option<&str>) -> Result<Bytes> {
+    let mut request = http.get(url);
+    if let Some(range) = range {
+        request = request.header(RANGE, range);
+    }
+    let resp = request.send().await?;
+    if !resp.status().is_success() {
+        return Err(AppleError::Rejected {
+            status: resp.status().as_u16(),
+            body: resp.text().await.unwrap_or_default(),
+        });
+    }
+    Ok(resp.bytes().await?)
 }
 
 /// Rebuilds a fragment with plaintext `payload`.
@@ -498,25 +518,8 @@ fn shift_trun_offsets(body: &[u8], removed: usize) -> Result<Vec<u8>> {
 }
 
 pub(crate) async fn get_text(http: &Client, url: &str) -> Result<String> {
-    let resp = http.get(url).send().await?;
-    if !resp.status().is_success() {
-        return Err(AppleError::Rejected {
-            status: resp.status().as_u16(),
-            body: resp.text().await.unwrap_or_default(),
-        });
-    }
-    Ok(resp.text().await?)
-}
-
-async fn get_bytes(http: &Client, url: &str) -> Result<Vec<u8>> {
-    let resp = http.get(url).send().await?;
-    if !resp.status().is_success() {
-        return Err(AppleError::Rejected {
-            status: resp.status().as_u16(),
-            body: resp.text().await.unwrap_or_default(),
-        });
-    }
-    Ok(resp.bytes().await?.to_vec())
+    let bytes = get(http, url, None).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Reads a fragment straight out of a byte buffer (used by tests).
@@ -533,6 +536,40 @@ pub fn playlist_bytes(media: &MediaPlaylist) -> std::time::Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_connection_closed_halfway_is_asked_for_again() {
+        use std::io::{Read, Write};
+
+        let server = std::net::TcpListener::bind("127.0.0.1:0").expect("server");
+        let url = format!("http://{}/song.mp4", server.local_addr().expect("address"));
+        let asked = std::thread::spawn(move || {
+            let answers = [
+                "",
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\n\r\nab",
+                "HTTP/1.1 206 Partial Content\r\nContent-Length: 4\r\n\r\nabcd",
+                "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n",
+            ];
+            answers.map(|answer| {
+                let (mut client, _) = server.accept().expect("client");
+                let mut request = [0; 1024];
+                let length = client.read(&mut request).expect("request");
+                client.write_all(answer.as_bytes()).expect("answer");
+                String::from_utf8_lossy(&request[..length]).contains("bytes=8-11")
+            })
+        });
+        let http = Client::builder().no_proxy().pool_max_idle_per_host(0);
+        let http = http.build().expect("client");
+        let bytes = get_range(&http, &url, Some((4, Some(8)))).await;
+        assert_eq!(&bytes.expect("bytes")[..], b"abcd");
+        // A refusal isn't the network's fault: it is told at once.
+        let refused = get_range(&http, &url, Some((4, Some(8)))).await;
+        assert!(matches!(
+            refused,
+            Err(AppleError::Rejected { status: 403, .. })
+        ));
+        assert_eq!(asked.join().expect("server"), [true; 4]);
+    }
 
     #[test]
     fn retypes_enca_to_alac() {

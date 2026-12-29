@@ -345,6 +345,7 @@ pub struct UiConfig {
     /// can still read the file.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub follow_system_theme: bool,
+    /// Size of everything in the window, on top of the scale of the system.
     pub scale: f32,
     pub show_diagnostics: bool,
     /// Live playback statistics under the player.

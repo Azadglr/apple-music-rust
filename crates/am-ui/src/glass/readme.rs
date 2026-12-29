@@ -3,7 +3,8 @@
 //! invented songs and covers without one. Needs a GPU and ffmpeg.
 //!
 //! `cargo test -p am-ui --lib record_readme -- --ignored`, with the names of the
-//! clips in `AM_CLIPS` to make only those.
+//! clips in `AM_CLIPS` to make only those, and `AM_LIGHT=1` to make them in the
+//! light appearance.
 
 use std::io::Write;
 use std::process::{Child, Command, Stdio};
@@ -36,6 +37,11 @@ const WIDE: [&str; 5] = [
 const SIZE: (u32, u32) = (1200, 750);
 const COVERS: usize = 12;
 const QUALITY: &str = "74";
+
+/// Whether the clips are made in the light appearance.
+fn light() -> bool {
+    std::env::var_os("AM_LIGHT").is_some()
+}
 
 /// The albums of these songs, in the order of the songs.
 fn albums(tracks: &[Track]) -> Vec<am_core::Album> {
@@ -259,7 +265,7 @@ impl Film {
         app.input = input;
         {
             let mut state = app.app.lock();
-            state.dark = true;
+            state.dark = !light();
             state.library.tracks = (0..24).map(song).collect();
             state.library.albums = (0..12)
                 .map(|index| am_core::Album {
@@ -321,7 +327,9 @@ impl Film {
                 state.queue = (0..live::songs().len()).map(song).collect();
             });
         }
-        film.play(0);
+        // A dark cover would dull the light appearance: the last one is bright.
+        let last = live::songs().len().saturating_sub(1);
+        film.play(if light() { last } else { 0 });
         film.state(|state| state.transport = am_audio::Transport::Playing);
         film
     }
@@ -554,7 +562,11 @@ impl Film {
             .args(["-vf", "mpdecimate=hi=1:lo=1:frac=0,format=yuv420p"])
             .args(["-c:v", "libwebp", "-quality", QUALITY, "-loop", "0"])
             .args(["-compression_level", "5", "-fps_mode", "vfr"])
-            .arg(media.join(format!("{}.webp", self.name)))
+            .arg(media.join(format!(
+                "{}{}.webp",
+                self.name,
+                if light() { "-light" } else { "" }
+            )))
             .status();
         assert!(done.expect("ffmpeg").success());
         println!("{} recorded", self.name);

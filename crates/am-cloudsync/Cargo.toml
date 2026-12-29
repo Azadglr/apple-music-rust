@@ -7,6 +7,7 @@ license.workspace = true
 description = "Library cloud sync for Apple Music: versioned bag, anisette headers and the Genius Fiber / UCGovernor upload protocol."
 
 [dependencies]
+serde_json.workspace = true
 am-applemusic = { workspace = true }
 am-auth = { workspace = true }
 am-meta = { workspace = true }

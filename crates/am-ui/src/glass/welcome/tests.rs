@@ -260,15 +260,20 @@ async fn the_app_stays_closed_without_the_library() {
         .apple_music
         .language = "it-IT".into();
     stage.sign_in();
-    // While the first connection is made the app can be seen.
-    stage.wait(0.5);
-    assert!(!stage.app.welcome.shown);
+    // While the first connection is made neither the app nor the sign-in shows,
+    // not even when Apple asks to wait.
+    stage.wait(1.0);
+    assert!(!stage.app.welcome.let_in && !stage.app.welcome.shown);
+    stage.save("first-check");
+    stage.app.app.lock().library_link = LibraryLink::Delayed(1);
+    stage.wait(1.0);
+    assert!(!stage.app.welcome.let_in);
 
     stage.app.app.lock().library_link = LibraryLink::Unreachable;
     stage.wait(1.5);
     assert!(stage.app.welcome.covers);
     stage.save("welcome-unreachable");
-    stage.click("Sign in again");
+    stage.click("Accedi di nuovo");
     assert_eq!(stage.app.app.lock().library_link, LibraryLink::SignInNeeded);
     stage.wait(0.5);
     stage.save("welcome-expired");
@@ -277,10 +282,39 @@ async fn the_app_stays_closed_without_the_library() {
     stage.app.app.lock().library_link = LibraryLink::Checking;
     stage.wait(1.0);
     assert!(stage.app.welcome.covers);
-    // Overloaded, it does not keep the user out.
+    // Overloaded, it does not keep out who has just signed in.
     stage.app.app.lock().library_link = LibraryLink::Delayed(1);
     stage.wait(2.0);
     assert!(!stage.app.welcome.shown);
+    stage.finish();
+}
+
+#[tokio::test]
+#[ignore = "requires a GPU"]
+async fn the_first_check_ends_in_the_app_or_in_the_sign_in() {
+    let mut stage = Stage::new(1200, 800, 1.0).await;
+    stage.sign_in();
+    stage.wait(0.5);
+    stage.app.app.lock().library_link = LibraryLink::Ready;
+    stage.wait(1.0);
+    assert!(stage.app.welcome.let_in && !stage.app.welcome.shown);
+    stage.finish();
+
+    // Refused: the sign-in is there at once, without the app in between.
+    let mut stage = Stage::new(1200, 800, 1.0).await;
+    stage.sign_in();
+    stage.wait(0.5);
+    stage.app.app.lock().library_link = LibraryLink::SignInNeeded;
+    stage.step(&[]);
+    assert!(stage.app.welcome.covers && stage.app.welcome.asks_sign_in);
+    stage.finish();
+
+    // Without an answer it does not wait forever.
+    let mut stage = Stage::new(1200, 800, 1.0).await;
+    stage.sign_in();
+    stage.app.app.lock().library_link = LibraryLink::Delayed(1);
+    stage.wait(CHECK_LIMIT + 1.0);
+    assert!(stage.app.welcome.let_in && !stage.app.welcome.shown);
     stage.finish();
 }
 

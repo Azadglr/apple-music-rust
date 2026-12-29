@@ -5785,6 +5785,30 @@ ru Иммерсивный
 pt Imersivo
 ko 몰입형
 
+App Size
+it Dimensione dell’app
+zh-Hans App 大小
+zh-Hant App 大小
+ja アプリのサイズ
+es Tamaño de la app
+fr Taille de l’app
+de App-Größe
+ru Размер приложения
+pt Tamanho do app
+ko 앱 크기
+
+Makes text, buttons and covers larger or smaller.
+it Ingrandisce o rimpicciolisce testi, pulsanti e copertine.
+zh-Hans 放大或缩小文字、按钮和封面。
+zh-Hant 放大或縮小文字、按鈕和封面。
+ja 文字、ボタン、カバーを大きくしたり小さくしたりします。
+es Agranda o reduce el texto, los botones y las portadas.
+fr Agrandit ou réduit les textes, les boutons et les pochettes.
+de Macht Texte, Tasten und Cover größer oder kleiner.
+ru Увеличивает или уменьшает текст, кнопки и обложки.
+pt Aumenta ou diminui textos, botões e capas.
+ko 텍스트, 버튼, 커버를 크게 하거나 작게 합니다.
+
 Large Player
 it Player grande
 zh-Hans 大播放器

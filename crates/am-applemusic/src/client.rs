@@ -249,7 +249,16 @@ impl AppleClient {
             if let Some(body) = &body {
                 req = req.json(body);
             }
-            let resp = req.send().await?;
+            let resp = match req.send().await {
+                Ok(resp) => resp,
+                // Reading again does no harm; a change may have got there.
+                Err(error) if method == Method::GET && attempt <= self.config.max_retries => {
+                    tracing::warn!(%error, "asking Apple again");
+                    tokio::time::sleep(self.config.base_backoff * 2u32.pow(attempt - 1)).await;
+                    continue;
+                }
+                Err(error) => return Err(error.into()),
+            };
             let status = resp.status();
             if status.is_success() {
                 return decode(resp).await;

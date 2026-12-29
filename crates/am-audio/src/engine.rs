@@ -431,6 +431,7 @@ impl Deck {
         let handle = std::thread::Builder::new()
             .name("audio-decode".into())
             .spawn(move || {
+                am_output::priority::first();
                 let mut buf = vec![0u8; 256 * 1024];
                 loop {
                     if f.load(Ordering::Acquire) {
@@ -1264,8 +1265,11 @@ fn control_loop(
                             });
                         }
                     }
-                    if let Some(sink) = ctl.sink.as_mut() {
-                        let _ = sink.start();
+                    // A paused song stays silent on the new output too.
+                    if ctl.transport == Transport::Playing {
+                        if let Some(sink) = ctl.sink.as_mut() {
+                            let _ = sink.start();
+                        }
                     }
                     let _ = events.send(Event::Prepared {
                         label: deck.label.clone(),
@@ -1485,6 +1489,8 @@ fn seek(ctl: &mut Control, to: Duration, events: &Sender<Event>) {
             ctl.mixer.lock().begin_seek_fade_out(fade_frames);
             let sink_rate = sink.format().sample_rate.max(1);
             let callback_ms = u64::from(ctl.config.buffer_frames) * 1000 / u64::from(sink_rate);
+            // Some systems ask for sound at intervals of their own.
+            let callback_ms = callback_ms.max(25);
             let deadline =
                 Instant::now() + Duration::from_millis(SEEK_FADE_MS + callback_ms * 2 + 10);
             while !ctl.mixer.lock().seek_faded_out() {

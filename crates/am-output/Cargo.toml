@@ -31,3 +31,5 @@ windows = { version = "0.58", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa = "0.9"
+# Asks the system to put the threads of the sound first.
+zbus = "5"

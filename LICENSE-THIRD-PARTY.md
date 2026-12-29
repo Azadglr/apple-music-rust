@@ -25,6 +25,12 @@
 - What was taken: the FairPlay Streaming SPC v2 / CKC / `cbcs` algorithms, ported to
   Rust and split into the modules listed in `crates/am-fps/src/lib.rs`.
 
+## OpenH264 — animated covers outside Windows
+
+- Upstream: <https://github.com/cisco/openh264>, compiled in through the `openh264` crate
+- License: BSD-2-Clause, Copyright (c) 2013, Cisco Systems. All rights reserved. The
+  text is in <https://github.com/cisco/openh264/blob/master/LICENSE>.
+
 ## References (no code copied)
 
 | Project | License | Used for |

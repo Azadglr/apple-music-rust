@@ -9,7 +9,7 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::CloudSyncError;
 use am_auth::adi::State;
@@ -18,14 +18,9 @@ use am_auth::AuthError;
 
 /// How the last renewal went. The lock also keeps two renewals from using up the same
 /// credential.
-static LAST: tokio::sync::Mutex<Last> = tokio::sync::Mutex::const_new(Last {
-    refused: None,
-    busy: None,
-});
+static LAST: tokio::sync::Mutex<Last> = tokio::sync::Mutex::const_new(Last { busy: None });
 
 struct Last {
-    /// Digest of the last refused credentials.
-    refused: Option<u64>,
     /// When Apple answered that it was overloaded.
     busy: Option<std::time::Instant>,
 }
@@ -60,22 +55,61 @@ fn credentials(windows: Option<&StoreSession>, store: Option<&StoreSession>) -> 
     found
 }
 
-fn fingerprint(credentials: &[String]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    credentials.hash(&mut hasher);
-    hasher.finish()
+/// The credentials Apple has refused, as digests in a file: they are no good after
+/// a restart either, and asking again only takes the time to be refused again.
+pub struct Refused {
+    file: PathBuf,
+    digests: Vec<u64>,
+}
+
+impl Refused {
+    /// How many are remembered: an account has three at most.
+    const KEPT: usize = 12;
+
+    pub fn load(data_dir: &Path) -> Self {
+        let file = data_dir.join("refused_credentials.json");
+        let digests = std::fs::read(&file)
+            .ok()
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_default();
+        Self { file, digests }
+    }
+
+    fn digest(credential: &str) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        credential.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn contains(&self, credential: &str) -> bool {
+        self.digests.contains(&Self::digest(credential))
+    }
+
+    fn add(&mut self, credential: &str) {
+        self.digests.push(Self::digest(credential));
+        let excess = self.digests.len().saturating_sub(Self::KEPT);
+        self.digests.drain(..excess);
+        let saved = serde_json::to_vec(&self.digests)
+            .map_err(std::io::Error::from)
+            .and_then(|text| std::fs::write(&self.file, text));
+        if let Err(error) = saved {
+            tracing::warn!(%error, "the refused credentials can't be saved");
+        }
+    }
 }
 
 /// Makes a Windows Store session from one of the saved credentials.
 ///
 /// `device` is the ADI state of the windows/auth channel (`auth_device.json`),
 /// `store_device` the one of the store (`store_device.json`); the login uses the GUID of
-/// the windows device, as the real client does.
+/// the windows device, as the real client does. Those in `refused` are left out, and
+/// the ones Apple refuses now are added.
 pub async fn refresh_store_session(
     windows: Option<&StoreSession>,
     store: Option<&StoreSession>,
     device: &State,
     store_device: &State,
+    refused: &mut Refused,
 ) -> Result<StoreSession, CloudSyncError> {
     let current = windows
         .or(store)
@@ -94,6 +128,10 @@ pub async fn refresh_store_session(
         .unwrap_or_else(|| current.guid.clone());
     let mut refusal = "no saved credentials".to_string();
     for (index, credential) in credentials(windows, store).iter().enumerate() {
+        if refused.contains(credential) {
+            refusal = "Apple has already refused the saved credentials".into();
+            continue;
+        }
         // The jar must be the one of the client: the cookies of the answer end up there,
         // and the session is useless without them.
         let (http, jar) = crate::http_client_with_jar()?;
@@ -127,6 +165,7 @@ pub async fn refresh_store_session(
                 if reason.starts_with("fast Store sign-in without passwordToken") =>
             {
                 tracing::info!(attempt = index + 1, %reason, "Store credential refused");
+                refused.add(credential);
                 refusal = reason;
             }
             // Trouble with the network or the server: the credential may still be good.
@@ -176,17 +215,20 @@ async fn renew(
             return Ok(Some(saved.clone()));
         }
     }
-    let tried = fingerprint(&credentials(windows, store));
+    let mut refused = Refused::load(data_dir);
+    if credentials(windows, store)
+        .iter()
+        .all(|credential| refused.contains(credential))
+    {
+        return Err(CloudSyncError::SignIn(
+            "Apple has already refused the saved credentials".into(),
+        ));
+    }
     if last.busy.is_some_and(|at| at.elapsed() < REST) {
         return Err(CloudSyncError::Unexpected {
             status: 503,
             body: "Apple's servers are overloaded".into(),
         });
-    }
-    if last.refused == Some(tried) {
-        return Err(CloudSyncError::SignIn(
-            "Apple has already refused the saved credentials".into(),
-        ));
     }
     // Stati ADI: windows/auth (auth_device.json) e store (store_device.json).
     let read_state = |name: &str| -> Result<State, CloudSyncError> {
@@ -196,17 +238,16 @@ async fn renew(
     };
     let device = read_state("auth_device.json")?;
     let store_device = read_state("store_device.json")?;
-    let fresh = match refresh_store_session(windows, store, &device, &store_device).await {
-        Ok(fresh) => fresh,
-        Err(error) => {
-            if error.needs_sign_in() {
-                last.refused = Some(tried);
-            } else if error.is_busy() {
-                last.busy = Some(std::time::Instant::now());
+    let fresh =
+        match refresh_store_session(windows, store, &device, &store_device, &mut refused).await {
+            Ok(fresh) => fresh,
+            Err(error) => {
+                if error.is_busy() {
+                    last.busy = Some(std::time::Instant::now());
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
-    };
+        };
     // Read the file again before saving, not to overwrite fields written in the meantime
     // (tokens updated by the interface, for example). Save even without cookies: the old
     // credential is used up, the new one isn't.
@@ -258,6 +299,30 @@ mod tests {
         );
         assert_eq!(credentials(None, Some(&store)), ["pet"]);
         assert!(credentials(None, None).is_empty());
+    }
+
+    #[tokio::test]
+    async fn refused_credentials_are_remembered_after_a_restart() {
+        let dir = std::env::temp_dir().join(format!("am-refused-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let windows = StoreSession::new("g", "1", "windows", "143450-2,31").with_pet("pet");
+        let mut saved = am_applemusic::Session::new("user", "dev");
+        saved.store_windows = Some(windows);
+        am_applemusic::SessionStore::new(dir.join("session.json"))
+            .save(&saved)
+            .unwrap();
+        let mut refused = Refused::load(&dir);
+        refused.add("windows");
+        // One is left: it goes on, and stops for lack of the device states.
+        let error = refresh_saved_session(&dir).await.unwrap_err();
+        assert!(!error.needs_sign_in(), "{error}");
+        refused.add("pet");
+        // Nothing is left to try: the answer comes without asking Apple.
+        let error = refresh_saved_session(&dir).await.unwrap_err();
+        assert!(error.needs_sign_in(), "{error}");
+        let text = std::fs::read_to_string(dir.join("refused_credentials.json")).unwrap();
+        assert!(!text.contains("pet") && !Refused::load(&dir).contains("new"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]

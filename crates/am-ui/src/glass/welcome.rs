@@ -34,6 +34,9 @@ const OPEN_SPEED: f32 = 0.9;
 const WALLPAPER: (u32, u32) = (512, 320);
 /// Widest column of text and fields, in points.
 const COLUMN: f32 = 400.0;
+/// Seconds the app stays closed at the start while Apple does not say whether
+/// the account works.
+const CHECK_LIMIT: f64 = 30.0;
 /// Digits of a verification code.
 const CODE_LENGTH: usize = 6;
 /// Where a forgotten password is reset and a new account created.
@@ -54,6 +57,10 @@ pub(super) struct Welcome {
     step: Step,
     /// Never shown: the tests of the other pages have no account.
     off: bool,
+    /// The first check of the account is over: the app, or what is missing, shows.
+    let_in: bool,
+    /// When that check began.
+    check_at: Option<f64>,
     /// The sign-in is asked, rather than another try with the saved account.
     asks_sign_in: bool,
     /// The screens were wanted in the last frame.
@@ -338,8 +345,10 @@ impl GlassApp {
         let signed_in = app.services.apple.read().is_some();
         let link = app.library_link;
         let account_page = matches!(app.screen, Screen::Account);
-        // A new sign-in waits here for the library. At the start of the app the
-        // connection is made behind its pages, which close only if it fails.
+        if self.draw_first_check(ctx, app, signed_in) {
+            return true;
+        }
+        // A new sign-in waits here for the library.
         let waiting = link == LibraryLink::Checking && self.welcome.wanted;
         let wanted = !self.welcome.off && (!signed_in || link.blocked() || waiting);
         if wanted && !self.welcome.wanted {
@@ -392,6 +401,45 @@ impl GlassApp {
         }
         ctx.theme = theme;
         self.welcome.covers
+    }
+
+    /// The page shown when the app starts, until the saved account is known to
+    /// work: neither the home nor the sign-in appears for nothing. Returns
+    /// `true` while it hides the app.
+    fn draw_first_check(&mut self, ctx: &mut Context, app: &App, signed_in: bool) -> bool {
+        let since = *self.welcome.check_at.get_or_insert(ctx.time);
+        let unknown = matches!(
+            app.library_link,
+            LibraryLink::Checking | LibraryLink::Delayed(_)
+        );
+        let checking = !self.welcome.off
+            && !self.welcome.let_in
+            && signed_in
+            && unknown
+            && ctx.time - since < CHECK_LIMIT;
+        self.welcome.let_in |= !checking;
+        // It dissolves over the app; the sign-in takes its place at once.
+        let present = ctx.animate_bool(Id::new("first-check"), checking, Tuning::new(0.35, 1.0));
+        if !checking && (present < 0.003 || !signed_in || app.library_link.blocked()) {
+            return false;
+        }
+        look::set_darkness(if app.dark { 1.0 } else { 0.0 });
+        let layer = ctx.layer(Id::new("first-check"), Order::Window);
+        let area = ctx.screen;
+        let mut ui = Ui::new(ctx, layer, Id::new("first-check"), area);
+        if checking {
+            ui.interact(Id::new("first-check-floor"), area, Sense::Hover);
+        }
+        ui.painter().fill(area, 0.0, look::page().alpha(present));
+        let center = area.center();
+        let apple = look::text().alpha(present);
+        logo::draw_apple(&mut ui, center - vec2(0.0, 26.0), 56.0, apple);
+        // Most of the times the answer comes before there is something to wait for.
+        if checking && ui.ctx.time - since > 0.6 {
+            spinner(&mut ui, center + vec2(0.0, 40.0), look::secondary());
+        }
+        ui.ctx.request_repaint();
+        checking
     }
 
     fn draw_welcome_pages(&mut self, ui: &mut Ui, app: &App, area: Rect, active: bool) {

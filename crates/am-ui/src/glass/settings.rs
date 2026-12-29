@@ -280,6 +280,7 @@ impl GlassApp {
             if let Some(index) = choice(ui, tr("Theme"), text, on.unwrap_or(0), &labels) {
                 self.send(Message::SetAppearance(looks[index]));
             }
+            self.size_setting(ui, config);
             let styles = [PlayerStyle::Classic, PlayerStyle::Immersive];
             let on = usize::from(config.ui.player_style == PlayerStyle::Immersive);
             let text = tr("It opens from the cover in the bar below.");
@@ -289,6 +290,24 @@ impl GlassApp {
             }
             self.language_setting(ui, config);
         });
+    }
+
+    /// The size of everything, in the same steps as Windows.
+    fn size_setting(&mut self, ui: &mut Ui, config: &am_config::Config) {
+        const WIDTH: f32 = 110.0;
+        const STEPS: [u8; 9] = [80, 90, 100, 110, 125, 150, 175, 200, 225];
+        let names = STEPS.map(|step| format!("{step}%"));
+        let names = names.each_ref().map(String::as_str);
+        let away = |step: u8| (f32::from(step) / 100.0 - config.ui.scale).abs();
+        let on = (0..STEPS.len()).min_by(|a, b| away(STEPS[*a]).total_cmp(&away(STEPS[*b])));
+        let mut selected = on.unwrap_or(2);
+        let text = tr("Makes text, buttons and covers larger or smaller.");
+        let changed = row(ui, tr("App Size"), text, WIDTH, |ui, width| {
+            ComboBox::new(&mut selected, &names).width(width).show(ui)
+        });
+        if changed {
+            self.send(Message::SetScale(f32::from(STEPS[selected]) / 100.0));
+        }
     }
 
     /// The languages of the sign-in screen.

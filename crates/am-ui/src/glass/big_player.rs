@@ -345,11 +345,10 @@ impl GlassApp {
         }
         // Seen from further away than a window: a large monitor shows about
         // as many points as a large window.
-        let zoom = if wanted {
-            (ctx.screen.height() * ctx.zoom / 960.0).clamp(1.0, 1.8)
-        } else {
-            1.0
-        };
+        let mut zoom = self.chosen_zoom;
+        if wanted {
+            zoom *= (self.window_points.y / 960.0).clamp(1.0, 1.8);
+        }
         if (ctx.zoom - zoom).abs() > 0.01 {
             ctx.zoom = zoom;
             ctx.request_repaint();

@@ -53,7 +53,7 @@ Maintainer: cheditx <cheditx@users.noreply.github.com>
 Section: sound
 Priority: optional
 Homepage: https://github.com/cheditx/apple-music-rust
-Depends: libc6 (>= 2.35), libasound2 | libasound2t64, libxkbcommon0, libvulkan1
+Depends: libc6 (>= 2.35), libasound2 | libasound2t64, libxkbcommon0, libvulkan1, libstdc++6
 Recommends: mesa-vulkan-drivers
 Description: $SUMMARY
  A desktop app for Apple Music written in Rust. It needs a subscription.
@@ -73,6 +73,7 @@ License: (MIT OR Apache-2.0) AND AGPL-3.0-only
 URL: https://github.com/cheditx/apple-music-rust
 Requires: libvulkan.so.1()(64bit)
 Requires: libxkbcommon.so.0()(64bit)
+Requires: libstdc++.so.6()(64bit)
 
 %description
 A desktop app for Apple Music written in Rust. It needs a subscription.

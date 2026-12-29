@@ -281,8 +281,14 @@ impl Graphics {
             .ok_or("the surface is not supported by the adapter")?;
         config.format = format;
         config.present_mode = if o.vsync {
-            if cfg!(target_os = "linux")
-                && caps.present_modes.contains(&wgpu::PresentMode::Mailbox)
+            // Wayland asks for each frame when the monitor is ready for it (see
+            // `pre_present_notify`), so nothing has to wait. X11 doesn't: there the
+            // wait is what keeps frames at the refresh rate.
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let paced = window
+                .window_handle()
+                .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)));
+            if paced && caps.present_modes.contains(&wgpu::PresentMode::Mailbox)
             {
                 wgpu::PresentMode::Mailbox
             } else {

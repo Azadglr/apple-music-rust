@@ -17,6 +17,7 @@
 //! capability we *report*, never something we hide (see [`SinkCaps`]).
 
 pub mod fmt;
+pub mod priority;
 pub mod shared;
 
 use std::fmt as stdfmt;

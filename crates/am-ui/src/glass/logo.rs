@@ -68,7 +68,8 @@ pub(super) fn draw(ui: &mut Ui, position: Vec2, color: Color) {
 
 /// Draws the apple `width` points wide, centered on `center`.
 pub(super) fn draw_apple(ui: &mut Ui, center: Vec2, width: f32, color: Color) {
-    let key = crate::glyphs::image_key("apple-mark");
+    // One image for each size it is drawn at.
+    let key = crate::glyphs::image_key("apple-mark").with(width.to_bits());
     let (image, height) = match ui.ctx.try_get::<(ImageId, f32)>(key) {
         Some(mark) => mark,
         None => {
