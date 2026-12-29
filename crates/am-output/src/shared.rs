@@ -132,6 +132,17 @@ where
     Ok(stream)
 }
 
+/// The host of `cpal`, with COM kept running on Windows.
+///
+/// `cpal` keeps one device enumerator for the whole program, but initialises COM only
+/// for the thread that asks. When the last such thread ends, COM unloads and the next
+/// call reaches an object that is gone: an access violation.
+fn host() -> cpal::Host {
+    #[cfg(windows)]
+    crate::wasapi::keep_com_running();
+    cpal::default_host()
+}
+
 /// Opens a shared stream.
 ///
 /// The requested format is used verbatim when the device supports it; otherwise the
@@ -140,7 +151,7 @@ pub fn open(
     request: &OpenRequest,
     packer: Box<dyn Packer>,
 ) -> Result<Box<dyn AudioSink>, OutputError> {
-    let host = cpal::default_host();
+    let host = host();
     let device = match &request.device {
         None => host.default_output_device().ok_or(OutputError::NoDevice)?,
         Some(key) => {
@@ -296,7 +307,7 @@ fn format_kind(f: cpal::SampleFormat) -> SampleKind {
 
 /// Lists shared-mode devices.
 pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
-    let host = cpal::default_host();
+    let host = host();
     let default_key = host
         .default_output_device()
         .and_then(|d| device_key(&d).ok());
