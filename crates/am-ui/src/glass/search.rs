@@ -489,7 +489,7 @@ impl GlassApp {
                 } else {
                     widgets::album_card(ui, &item.title, &item.subtitle, image, app.dark)
                 };
-                self.request_visible_artwork(
+                self.request_card_artwork(
                     response.rect.intersects(&ui.clip),
                     item.artwork.as_ref(),
                 );
@@ -627,7 +627,7 @@ impl GlassApp {
                         colors::LABEL_ON_COLOR,
                     );
                 }
-                self.request_visible_artwork(visible, item.artwork.as_ref());
+                self.request_card_artwork(visible, item.artwork.as_ref());
                 if response.clicked() {
                     self.send(Message::Search(SearchMsg::OpenCategory(Box::new(
                         item.clone(),

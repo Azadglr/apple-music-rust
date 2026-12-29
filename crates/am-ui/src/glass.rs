@@ -2749,6 +2749,61 @@ pub(crate) mod preview_tests {
     }
 
     #[tokio::test]
+    #[ignore = "requires a GPU"]
+    async fn search_cards_ask_for_full_size_pictures() {
+        use am_applemusic::search::{Item, Kind};
+        let item = |kind: Kind| Item {
+            kind,
+            id: "card".into(),
+            title: "Card".into(),
+            subtitle: String::new(),
+            // A picture of its own, apart from those of the player.
+            artwork: Some(am_core::Artwork {
+                url_template: "preview://card/{w}/{h}".into(),
+                width: None,
+                height: None,
+            }),
+            url: None,
+            explicit: false,
+            track: None,
+        };
+        let mut app = preview_app(services().await);
+        {
+            let mut state = app.app.lock();
+            state.screen = Screen::Search;
+            state.search_state.categories = vec![item(Kind::Category)];
+        }
+        for open in [false, true] {
+            if open {
+                // The playlists of a category are cards too.
+                app.app.lock().search_state.category =
+                    Some((item(Kind::Category), Some(vec![item(Kind::Playlist)])));
+            }
+            app.covers = Default::default();
+            app.artwork_requested.get_mut().clear();
+            let (input, mut messages) = tokio::sync::mpsc::unbounded_channel();
+            app.input = input;
+            let mut headless = Headless::new(1207, 787, 1.0).expect("GPU headless renderer");
+            app.setup(&mut headless.ctx);
+            headless.step(&mut app, 1.0 / 60.0, &[]);
+            let sent: Vec<_> = std::iter::from_fn(|| messages.try_recv().ok()).collect();
+            let card = |a: &am_core::Artwork| a.url_template.starts_with("preview://card");
+            assert!(
+                sent.iter()
+                    .any(|m| matches!(m, Message::LoadArtwork(a) if card(a))),
+                "no full picture asked for, category open: {open}"
+            );
+            assert!(
+                !sent.iter().any(|m| matches!(
+                    m,
+                    Message::PrefetchArtworks(list) if list.iter().any(card)
+                )),
+                "a thumbnail asked for, category open: {open}"
+            );
+        }
+    }
+
+    #[tokio::test]
     #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
     async fn render_search_previews() {
         use crate::search::Filter;
