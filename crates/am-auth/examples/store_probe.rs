@@ -11,8 +11,7 @@ async fn main() -> anyhow::Result<()> {
     let store_text = std::fs::read_to_string(&store_path)?;
     let store = am_auth::adi::State::from_json(&store_text)?;
     let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
-    let http = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
+    let http = am_auth::http::builder()
         .http1_only()
         .cookie_provider(jar)
         .build()?;

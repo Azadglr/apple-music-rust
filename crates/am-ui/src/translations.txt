@@ -8067,3 +8067,231 @@ de Diesen Filter entfernen
 ru Удалить этот фильтр
 pt Remover este filtro
 ko 이 필터 제거
+
+Effetti
+en Effects
+zh-Hans 效果
+zh-Hant 效果
+ja エフェクト
+es Efectos
+fr Effets
+de Effekte
+ru Эффекты
+pt Efeitos
+ko 효과
+
+Originale
+en Original
+zh-Hans 原版
+zh-Hant 原版
+ja オリジナル
+es Original
+fr Original
+de Original
+ru Оригинал
+pt Original
+ko 원곡
+
+Solo riverbero
+en Reverb only
+zh-Hans 仅混响
+zh-Hant 僅殘響
+ja リバーブのみ
+es Solo reverb
+fr Réverb seule
+de Nur Hall
+ru Только реверб
+pt Só reverb
+ko 리버브만
+
+Sped up
+en Sped up
+zh-Hans 加速
+zh-Hant 加速
+ja Sped up
+es Sped up
+fr Sped up
+de Sped up
+ru Sped up
+pt Sped up
+ko 스페드 업
+
+Sped up + riverbero
+en Sped up + reverb
+zh-Hans 加速 + 混响
+zh-Hant 加速 + 殘響
+ja Sped up + リバーブ
+es Sped up + reverb
+fr Sped up + réverb
+de Sped up + Hall
+ru Sped up + реверб
+pt Sped up + reverb
+ko 스페드 업 + 리버브
+
+Slowed
+en Slowed
+zh-Hans 慢速
+zh-Hant 慢速
+ja Slowed
+es Slowed
+fr Slowed
+de Slowed
+ru Slowed
+pt Slowed
+ko 슬로우드
+
+Slowed + riverbero
+en Slowed + reverb
+zh-Hans 慢速 + 混响
+zh-Hant 慢速 + 殘響
+ja Slowed + リバーブ
+es Slowed + reverb
+fr Slowed + réverb
+de Slowed + Hall
+ru Slowed + реверб
+pt Slowed + reverb
+ko 슬로우드 + 리버브
+
+Velocità e tonalità
+en Speed and pitch
+zh-Hans 速度和音调
+zh-Hant 速度與音高
+ja 速度とピッチ
+es Velocidad y tono
+fr Vitesse et tonalité
+de Tempo und Tonhöhe
+ru Скорость и тон
+pt Velocidade e tom
+ko 속도와 음높이
+
+Riverbero
+en Reverb
+zh-Hans 混响
+zh-Hant 殘響
+ja リバーブ
+es Reverberación
+fr Réverbération
+de Hall
+ru Реверберация
+pt Reverberação
+ko 리버브
+
+Solo per questa canzone
+en Only for this song
+zh-Hans 仅用于这首歌
+zh-Hant 僅用於這首歌
+ja この曲だけ
+es Solo para esta canción
+fr Pour ce titre uniquement
+de Nur für diesen Titel
+ru Только для этой песни
+pt Só para esta música
+ko 이 노래에만 적용
+
+Nome del tuo effetto
+en Name of your effect
+zh-Hans 你的效果名称
+zh-Hant 你的效果名稱
+ja エフェクトの名前
+es Nombre de tu efecto
+fr Nom de votre effet
+de Name deines Effekts
+ru Название эффекта
+pt Nome do seu efeito
+ko 효과 이름
+
+Migliori risultati
+en Top Results
+zh-Hans 最佳结果
+zh-Hant 最佳結果
+ja トップの検索結果
+es Resultados principales
+fr Meilleurs résultats
+de Top-Treffer
+ru Лучшие результаты
+pt Principais resultados
+ko 인기 검색 결과
+
+Album essenziali
+en Essential Albums
+zh-Hans 必听专辑
+zh-Hant 必聽專輯
+ja 必聴アルバム
+es Álbumes esenciales
+fr Albums incontournables
+de Wichtige Alben
+ru Главные альбомы
+pt Álbuns essenciais
+ko 필수 앨범
+
+Singoli e EP
+en Singles & EPs
+zh-Hans 单曲和 EP
+zh-Hant 單曲與 EP
+ja シングルとEP
+es Sencillos y EP
+fr Singles et EP
+de Singles und EPs
+ru Синглы и мини-альбомы
+pt Singles e EPs
+ko 싱글 및 EP
+
+Top video
+en Top Videos
+zh-Hans 热门视频
+zh-Hant 熱門影片
+ja トップビデオ
+es Videos destacados
+fr Top des clips
+de Top-Videos
+ru Популярные видео
+pt Principais vídeos
+ko 인기 비디오
+
+Album live
+en Live Albums
+zh-Hans 现场专辑
+zh-Hant 現場專輯
+ja ライブアルバム
+es Álbumes en directo
+fr Albums live
+de Live-Alben
+ru Концертные альбомы
+pt Álbuns ao vivo
+ko 라이브 앨범
+
+Compilation
+en Compilations
+zh-Hans 合辑
+zh-Hant 合輯
+ja コンピレーション
+es Recopilatorios
+fr Compilations
+de Compilations
+ru Сборники
+pt Coletâneas
+ko 컴필레이션
+
+Collaborazioni
+en Appears On
+zh-Hans 参与作品
+zh-Hant 參與作品
+ja 参加作品
+es Colaboraciones
+fr Apparaît sur
+de Mitwirkung
+ru Участие
+pt Participações
+ko 참여 앨범
+
+Artisti simili
+en Similar Artists
+zh-Hans 相似艺人
+zh-Hant 相似藝人
+ja 似ているアーティスト
+es Artistas similares
+fr Artistes similaires
+de Ähnliche Künstler
+ru Похожие артисты
+pt Artistas parecidos
+ko 비슷한 아티스트

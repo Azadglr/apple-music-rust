@@ -88,7 +88,7 @@ impl GlassApp {
         let mut filters = vec![(Filter::All, tr("Tutto"))];
         for section in &results.sections {
             if section.kind != SectionKind::Top {
-                filters.push((Filter::Only(section.kind), section.kind.title()));
+                filters.push((Filter::Only(section.kind), tr(section.kind.title())));
             }
         }
         if !results.local.is_empty() {
@@ -212,7 +212,7 @@ impl GlassApp {
         section: &Section,
     ) {
         if section.kind == SectionKind::Top {
-            widgets::section_title(ui, section.kind.title(), app.dark);
+            widgets::section_title(ui, tr(section.kind.title()), app.dark);
             self.draw_top(ui, app, &section.items);
             return;
         }
@@ -231,12 +231,12 @@ impl GlassApp {
 
         let width = ui.available_width();
         let area = ui.allocate(vec2(width, ROUND));
-        let end = heading(ui, area, section.kind.title(), app.dark);
+        let end = heading(ui, area, tr(section.kind.title()), app.dark);
         if count > step {
             // The title opens the whole list.
             let title = rect(area.min.x, area.min.y, end + 22.0 - area.min.x, ROUND);
             let id = ui.make_id(("search-section", index));
-            let label = fill("Mostra tutto: {0}", &[&section.kind.title()]);
+            let label = fill("Mostra tutto: {0}", &[&tr(section.kind.title())]);
             let all = pressable(ui, id, title, &label, Corner::Radius(8.0));
             let color = if all.hovered {
                 colors::label(app.dark)

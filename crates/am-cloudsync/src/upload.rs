@@ -1,7 +1,7 @@
 //! Upload di un brano custom nella libreria cloud dell'account.
 //!
 //! Percorso legacy/diagnostico di AMPLibraryAgent; il flusso attivo è in
-//! `sgcourier.rs` e il riferimento consolidato è `README.md`:
+//! `sgcourier.rs` e il riferimento consolidato è `docs/DEVELOPMENT.md`:
 //!
 //! 1. sessione store Windows (`store_windows` in session.json, cookie incluso);
 //! 2. bag versionato → URL dei servizi;
@@ -582,7 +582,7 @@ fn first_http_url(dict: &plist::Dictionary) -> Option<String> {
 }
 
 /// Probe del flusso COMPLETO post-payload, replicando la macchina a stati del
-/// client reale (percorso legacy; vedi README.md, sezione SGCourier/upload):
+/// client reale (percorso legacy; vedi docs/DEVELOPMENT.md, sezione SGCourier/upload):
 ///
 /// - stato 9: riproposte di requestLibraryUpdate sull'URL DI SESSIONE
 ///   dell'ultima risposta (non sul bag!), con body base SENZA `num-tracks`;

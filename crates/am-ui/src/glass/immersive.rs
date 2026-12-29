@@ -1002,7 +1002,7 @@ impl GlassApp {
                 self.repeat_button(ui, app);
             }
         });
-        let right = if wide { 120.0 } else { 0.0 };
+        let right = if wide { 156.0 } else { 0.0 };
         let from = transport.max.x + 10.0;
         let well = rect(
             from,
@@ -1015,6 +1015,7 @@ impl GlassApp {
             let volume = rect(inner.max.x - right + 8.0, middle, right - 8.0, 32.0);
             ui.row_in_rect("immersive-volume", volume, |ui| {
                 self.volume_bar(ui, app, 80.0);
+                self.effects_button(ui, app, "immersive");
             });
         }
     }

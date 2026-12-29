@@ -8,7 +8,7 @@ use crate::theme::colors;
 use crate::widgets;
 
 const RADIUS: f32 = 10.0;
-const FIELD: f32 = 40.0;
+pub(super) const FIELD: f32 = 40.0;
 /// Between two fields, across and down.
 pub(super) const GAP: f32 = 12.0;
 

@@ -96,7 +96,8 @@ impl ArtworkUrl {
     /// The best size Apple serves by default.
     pub fn to_artwork(&self) -> Artwork {
         Artwork {
-            url_template: self.url.clone(),
+            // The editorial pages leave the shape and the format open too.
+            url_template: self.url.replace("{c}", "bb").replace("{f}", "jpg"),
             width: self.width,
             height: self.height,
         }

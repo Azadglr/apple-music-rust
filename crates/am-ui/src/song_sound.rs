@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use am_audio::tone::{preset, Curve, Gains};
 use am_audio::{Ruled, Rules, Tone, TrackSource, Transport};
 use am_cloudsync::track_tags::{equalizer_preset, TrackTags};
+use am_core::effect::{Effect, SavedEffect, MOST_EFFECTS};
 use am_core::equalizer::{Point, Profile};
 use am_core::Track;
 
@@ -19,6 +20,8 @@ use crate::{App, Message, Task};
 
 /// Where the points reached are kept.
 const REACHED: &str = "song-positions";
+/// Where the effects of single songs are kept.
+const EFFECTS: &str = "song-effects";
 /// Seconds between two times they are written.
 const KEEP: Duration = Duration::from_secs(10);
 /// Closer than this to an end of the song, it begins again.
@@ -40,6 +43,13 @@ pub enum SoundMsg {
     /// The text of a profile, unless none was chosen.
     Profile(Option<String>),
     ToggleEven,
+    Effect(Effect),
+    /// The effect belongs to the current song alone, or to all.
+    EffectOfSong(bool),
+    SaveEffect(SavedEffect),
+    ForgetEffect(usize),
+    /// The effects songs were given, by [`name_of`] them.
+    Effects(HashMap<String, Effect>),
     Sleep(Option<Sleep>),
     /// What songs ask for, each with its names.
     Rules(Vec<(String, SongRules)>),
@@ -113,6 +123,11 @@ impl SongRules {
     }
 }
 
+/// The same for a song in the library, in the catalogue and in any album.
+fn name_of(track: &Track) -> String {
+    format!("{}\n{}", track.title, track.artist).to_lowercase()
+}
+
 /// The state behind all this.
 #[derive(Default)]
 pub(crate) struct SongSound {
@@ -124,6 +139,8 @@ pub(crate) struct SongSound {
     kept: Option<Instant>,
     changed: bool,
     timer: Option<Timer>,
+    /// The songs that have an effect of their own.
+    effects: HashMap<String, Effect>,
     /// The library has to be read again.
     pub(crate) stale: bool,
 }
@@ -143,6 +160,59 @@ impl App {
             fit: audio.preamp_fit,
             level: audio.even_volume,
         }
+    }
+
+    /// What is done to a song while it plays.
+    pub(crate) fn effect_for(&self, track: Option<&Track>) -> Effect {
+        let own = track.and_then(|track| self.sound.effects.get(&name_of(track)));
+        let all = || self.services.config.lock().audio.effect;
+        let effect = own.copied().unwrap_or_else(all).sane();
+        // What is on air now cannot be heard faster than it is said.
+        if self.on_radio() {
+            Effect::new(1.0, effect.reverb)
+        } else {
+            effect
+        }
+    }
+
+    pub(crate) fn effect(&self) -> Effect {
+        self.effect_for(self.now.as_ref())
+    }
+
+    pub(crate) fn effect_is_of_song(&self) -> bool {
+        let now = self.now.as_ref();
+        now.is_some_and(|now| self.sound.effects.contains_key(&name_of(now)))
+    }
+
+    /// The song or its effect changed.
+    pub(crate) fn follow_effect(&self) {
+        self.services.engine.set_effect(self.effect());
+    }
+
+    fn change_effect(&mut self, effect: Effect) -> Task<Message> {
+        let name = self.now.as_ref().map(name_of);
+        let own = name.and_then(|name| self.sound.effects.get_mut(&name));
+        let Some(own) = own else {
+            self.services.config.lock().audio.effect = effect;
+            self.follow_effect();
+            return Task::none();
+        };
+        *own = effect;
+        self.follow_effect();
+        self.keep_effects()
+    }
+
+    fn keep_effects(&self) -> Task<Message> {
+        let Ok(effects) = serde_json::to_string(&self.sound.effects) else {
+            return Task::none();
+        };
+        let db = self.db();
+        let write = async move {
+            if let Err(error) = db.set_kv(EFFECTS, &effects).await {
+                tracing::warn!(%error, "effects not saved");
+            }
+        };
+        Task::perform(write, |()| Message::Sound(SoundMsg::Kept))
     }
 
     pub(crate) fn rules_of(&self, id: &str) -> SongRules {
@@ -190,7 +260,8 @@ impl App {
     /// What was saved on this computer.
     pub(crate) fn load_song_sound(&self) -> Task<Message> {
         self.services.engine.set_tone(self.tone());
-        let (db, points) = (self.db(), self.db());
+        self.follow_effect();
+        let (db, points, effects) = (self.db(), self.db(), self.db());
         let rules = async move {
             let saved = db.all_track_props().await.unwrap_or_default();
             let read = |(id, json): (String, String)| {
@@ -204,7 +275,15 @@ impl App {
             let read = saved.and_then(|json| serde_json::from_str(&json).ok());
             read.unwrap_or_default()
         };
+        let effects = async move {
+            let saved = effects.get_kv(EFFECTS).await.ok().flatten();
+            let read = saved.and_then(|json| serde_json::from_str(&json).ok());
+            read.unwrap_or_default()
+        };
         Task::batch([
+            Task::perform(effects, |effects| {
+                Message::Sound(SoundMsg::Effects(effects))
+            }),
             Task::perform(rules, |rules| Message::Sound(SoundMsg::Rules(rules))),
             Task::perform(reached, |points| Message::Sound(SoundMsg::Reached(points))),
         ])
@@ -306,6 +385,48 @@ impl App {
             SoundMsg::ToggleEven => {
                 let audio = &mut self.services.config.lock().audio;
                 audio.even_volume = !audio.even_volume;
+            }
+            SoundMsg::Effect(effect) => return self.change_effect(effect.sane()),
+            SoundMsg::EffectOfSong(only) => {
+                let Some(name) = self.now.as_ref().map(name_of) else {
+                    return Task::none();
+                };
+                // It passes from all the songs to this one, or back.
+                let effect = self.effect();
+                let all = if only {
+                    self.sound.effects.insert(name, effect);
+                    Effect::default()
+                } else {
+                    self.sound.effects.remove(&name);
+                    effect
+                };
+                self.services.config.lock().audio.effect = all;
+                return self.keep_effects();
+            }
+            SoundMsg::SaveEffect(SavedEffect { name, effect }) => {
+                let name = match name.trim() {
+                    "" => format!("{:.2}× · {:.0}%", effect.speed, effect.reverb * 100.0),
+                    name => name.chars().take(40).collect(),
+                };
+                let effects = &mut self.services.config.lock().audio.effects;
+                if effects.len() < MOST_EFFECTS {
+                    effects.push(SavedEffect { name, effect });
+                }
+                return Task::none();
+            }
+            SoundMsg::ForgetEffect(index) => {
+                let effects = &mut self.services.config.lock().audio.effects;
+                if index < effects.len() {
+                    effects.remove(index);
+                }
+                return Task::none();
+            }
+            SoundMsg::Effects(saved) => {
+                for (name, effect) in saved {
+                    self.sound.effects.entry(name).or_insert(effect);
+                }
+                self.follow_effect();
+                return Task::none();
             }
             SoundMsg::Sleep(sleep) => {
                 self.sound.timer = sleep.map(|sleep| match sleep {
@@ -484,6 +605,47 @@ mod tests {
             panic!("no filters");
         };
         assert_eq!((points.len(), points[0].gain), (1, 5.0));
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn an_effect_is_for_all_songs_or_for_one_and_can_be_saved() {
+        let mut app = app().await;
+        let slowed = Effect::new(0.8, 0.5);
+        let _ = app.update_sound(SoundMsg::Effect(slowed));
+        assert_eq!(app.effect(), slowed);
+        assert_eq!(app.effect_for(Some(&song("b"))), slowed);
+
+        // It passes to this song alone, which keeps it when it comes back.
+        let _ = app.update_sound(SoundMsg::EffectOfSong(true));
+        assert!(app.effect_is_of_song() && app.effect() == slowed);
+        app.now = Some(song("b"));
+        assert!(!app.effect_is_of_song() && app.effect().is_plain());
+        let fast = Effect::new(1.25, 0.0);
+        let _ = app.update_sound(SoundMsg::Effect(fast));
+        // The same song, from another album.
+        app.now = Some(Track {
+            id: am_core::Id::new("other"),
+            ..song("a")
+        });
+        assert_eq!(app.effect(), slowed);
+        let _ = app.update_sound(SoundMsg::EffectOfSong(false));
+        assert_eq!(app.effect_for(Some(&song("b"))), slowed);
+
+        let mine = SavedEffect {
+            name: "  Notte ".into(),
+            effect: slowed,
+        };
+        let _ = app.update_sound(SoundMsg::SaveEffect(mine));
+        // It is there also after closing the app.
+        let written = serde_json::to_string(&app.config().audio).expect("json");
+        let read: am_config::AudioConfig = serde_json::from_str(&written).expect("config");
+        assert_eq!(
+            (read.effects[0].name.as_str(), read.effect),
+            ("Notte", slowed)
+        );
+        let _ = app.update_sound(SoundMsg::ForgetEffect(0));
+        assert!(app.config().audio.effects.is_empty());
         app.services.engine.shutdown();
     }
 

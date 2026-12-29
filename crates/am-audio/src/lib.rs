@@ -18,6 +18,7 @@
 
 pub mod blend;
 pub mod diagnostics;
+mod effect;
 pub mod engine;
 pub mod error;
 pub mod gain;
@@ -33,6 +34,7 @@ pub use am_analysis::Shape;
 pub use am_automix::{
     plan, Length as MixLength, Mix, Request as MixRequest, Score, Style as MixStyle,
 };
+pub use am_core::effect::Effect;
 pub use blend::{blend, study, Blend, BlendRequest};
 pub use diagnostics::{Limitation, PathReport};
 pub use engine::{Engine, EngineConfig, Event, Transport};

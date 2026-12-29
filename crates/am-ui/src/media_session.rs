@@ -13,6 +13,7 @@ struct Shown {
     album: String,
     cover: Option<String>,
     playing: bool,
+    speed: f32,
     /// In milliseconds.
     position: u64,
     duration: u64,
@@ -28,6 +29,7 @@ impl Shown {
             album: track.album.clone(),
             cover: track.artwork.as_ref().map(|art| art.sized(600)),
             playing: app.transport == am_audio::Transport::Playing,
+            speed: app.effect().speed,
             position: app.position_ms,
             duration: app.duration_ms.unwrap_or(0),
         })
@@ -36,6 +38,7 @@ impl Shown {
     /// Whether only the time that passes sets it apart from `before`, `passed`
     /// milliseconds ago.
     fn follows(&self, before: &Self, passed: u64) -> bool {
+        let passed = (passed as f32 * before.speed) as u64;
         let expected = before.position + if before.playing { passed } else { 0 };
         let there = Self {
             position: self.position,
@@ -196,6 +199,7 @@ mod native {
         } else {
             MediaPlaybackStatus::Paused
         })?;
+        controls.SetPlaybackRate(f64::from(shown.speed))?;
         let words = |shown: &Shown| {
             let Shown {
                 title,
@@ -279,6 +283,7 @@ mod tests {
         let before = Shown {
             title: "a".into(),
             playing: true,
+            speed: 1.0,
             position: 10_000,
             duration: 200_000,
             ..Shown::default()

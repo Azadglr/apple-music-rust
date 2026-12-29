@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use am_core::effect::{Effect, SavedEffect};
 use am_core::{AudioFormat, CoreError, SampleKind};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -101,6 +102,12 @@ pub struct AudioConfig {
     pub equalizer_expert: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub equalizer_points: Vec<am_core::equalizer::Point>,
+    /// Faster, slower or in a room.
+    #[serde(skip_serializing_if = "Effect::is_plain")]
+    pub effect: Effect,
+    /// The ones the user saved.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<SavedEffect>,
 }
 
 fn is_zero(value: &f32) -> bool {
@@ -180,6 +187,8 @@ impl Default for AudioConfig {
             preamp_fit: false,
             equalizer_expert: false,
             equalizer_points: Vec::new(),
+            effect: Effect::default(),
+            effects: Vec::new(),
         }
     }
 }

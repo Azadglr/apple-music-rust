@@ -10,9 +10,7 @@ async fn main() -> anyhow::Result<()> {
         .first()
         .ok_or_else(|| anyhow::anyhow!("uso: sap_sign_file <file> [tail_hex]"))?;
     let body = std::fs::read(path)?;
-    let http = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
-        .build()?;
+    let http = am_auth::http::builder().build()?;
     let session = sap::open_platform(
         &http,
         "https://s.mzstatic.com/sap/setupCert.plist",

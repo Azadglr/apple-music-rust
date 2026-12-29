@@ -3052,6 +3052,9 @@ impl App {
                     .filter(|pending| pending.track_id == track.id.0);
                 if let Some(decoded) = source.take() {
                     let decoded = self.ruled(&track.id.0, decoded);
+                    self.services
+                        .engine
+                        .set_effect(self.effect_for(Some(&track)));
                     if let Some(pending) = restoring.clone() {
                         self.services.engine.resume(
                             decoded,
@@ -3085,6 +3088,9 @@ impl App {
                     .clone()
                     .filter(|pending| pending.track_id == track.id.0);
                 let rules = self.engine_rules(&track.id.0);
+                self.services
+                    .engine
+                    .set_effect(self.effect_for(Some(&track)));
                 if let Some(pending) = restoring.clone() {
                     self.services.engine.resume_file(
                         path,

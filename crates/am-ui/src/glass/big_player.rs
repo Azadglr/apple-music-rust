@@ -264,6 +264,16 @@ impl GlassApp {
             self.send(Message::SetPlayerStyle(PlayerStyle::Immersive));
         }
 
+        let effects = rect(
+            switch.min.x - 4.0 - CONTROLS,
+            close.min.y,
+            CONTROLS,
+            CONTROLS,
+        );
+        ui.in_rect("big-player-effects", effects, |ui| {
+            self.effects_button(ui, app, "big");
+        });
+
         // The cover takes what the titles and the controls below leave.
         let inner = area.width() - 56.0;
         let side = inner

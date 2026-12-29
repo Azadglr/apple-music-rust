@@ -309,8 +309,15 @@ impl GlassApp {
             right = at.min.x - spacing::MD;
         }
         let room = (right - left - spacing::SM).max(40.0);
+        let date = super::playlists::long_date(&featured.date);
+        let date = date.unwrap_or_else(|| featured.date.clone());
+        let tracks = match featured.tracks {
+            Some(1) => tr("1 brano").to_string(),
+            Some(count) => fill("{0} brani", &[&count]),
+            None => String::new(),
+        };
         let lines = [
-            (&featured.date, 14.0, Weight::Regular, page.soft(), -34.0),
+            (&date, 14.0, Weight::Regular, page.soft(), -34.0),
             (
                 &featured.card.title,
                 18.0,
@@ -318,7 +325,7 @@ impl GlassApp {
                 page.ink,
                 -13.0,
             ),
-            (&featured.tracks, 14.0, Weight::Regular, page.soft(), 15.0),
+            (&tracks, 14.0, Weight::Regular, page.soft(), 15.0),
         ];
         for (value, size, weight, color, top) in lines {
             let value = widgets::fitted(value, room, size);
@@ -519,7 +526,8 @@ impl GlassApp {
             CardShape::Circle => albums + 1,
         };
         let count = shelf.cards.len();
-        let first = self.artist_row_header(ui, app, artist, row, &shelf.title, count, columns);
+        let title = crate::lang::known(shelf.title.clone());
+        let first = self.artist_row_header(ui, app, artist, row, &title, count, columns);
         ui.grid(columns, spacing::XL, |ui, column| {
             let Some(card) = shelf.cards.get(first + column) else {
                 return;

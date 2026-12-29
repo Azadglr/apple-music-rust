@@ -2,7 +2,7 @@
 //! (`requestLibraryUpdate`) presso UCGovernor.
 //!
 //! Percorso legacy/diagnostico; il flusso attivo è in `sgcourier.rs`.
-//! Riferimento consolidato: `README.md`.
+//! Riferimento consolidato: `docs/DEVELOPMENT.md`.
 //! - endpoint `https://genius-3.itunes.apple.com/WebObjects/UCGovernor.woa/wa/requestLibraryUpdate`
 //!   (dal bag: `library-update-request`);
 //! - body plist con versione protocollo `1.7.3.57` e piattaforma `Windows`

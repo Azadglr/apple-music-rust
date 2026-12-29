@@ -112,6 +112,7 @@ mod clock;
 mod collection_menu;
 mod collections;
 mod downloads;
+mod effects;
 mod equalizer;
 mod form;
 mod glow;
@@ -128,6 +129,8 @@ mod player;
 mod playlists;
 mod properties;
 mod queue;
+#[cfg(test)]
+mod readme;
 mod search;
 mod settings;
 mod shell;
@@ -395,6 +398,10 @@ struct GlassApp {
     track_drag: Option<crate::track_drag::TrackDrag>,
     /// The rows of the reorderable list laid out this frame, for the drag.
     drag_rows: Vec<(usize, Rect)>,
+    /// The page on screen, and how many are behind it.
+    on_screen: Option<(Screen, usize)>,
+    /// Where the pages left were scrolled to, for who goes back to them.
+    left_at: Vec<(Screen, f32)>,
     /// Playlist waiting for the delete confirmation, if any.
     playlist_deletion: Option<PlaylistDeletion>,
     /// What waits for a yes, if anything.
@@ -1087,6 +1094,28 @@ impl GlassApp {
         }
     }
 
+    /// All the pages share one scrolled area: a page opened now starts from its
+    /// top, one reached by going back from where it was left.
+    fn start_page(&mut self, ui: &mut Ui, app: &App) {
+        let behind = app.history.len();
+        let before = self.on_screen.replace((app.screen.clone(), behind));
+        let Some((before, depth)) = before.filter(|(before, _)| *before != app.screen) else {
+            return;
+        };
+        let left = scroll_offset(ui, "apple-music-page").y;
+        self.left_at.retain(|(screen, _)| *screen != before);
+        self.left_at.push((before, left));
+        if self.left_at.len() > 32 {
+            self.left_at.remove(0);
+        }
+        let known = self
+            .left_at
+            .iter()
+            .find(|(screen, _)| behind < depth && *screen == app.screen);
+        let at = known.map_or(0.0, |(_, at)| *at);
+        set_scroll_offset(ui, "apple-music-page", vec2(0.0, at));
+    }
+
     /// Scrolls the page by itself while a row is carried to one of its edges,
     /// so a song travels inside a long playlist without the wheel. It runs
     /// before the page is laid out, with the same `ui` the area reads.
@@ -1598,6 +1627,7 @@ impl AppTrait for GlassApp {
                     // While a row is carried to an edge, the page scrolls by
                     // itself: it moves the page this frame is drawn with.
                     self.scroll_for_drag(ui, &app, height, metrics);
+                    self.start_page(ui, &app);
                     search::back_to_top(ui, &app);
                     let content_width = ui.available_width().min(1280.0);
                     ScrollArea::new()
@@ -1754,6 +1784,8 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            on_screen: None,
+            left_at: Vec::new(),
             playlist_deletion: None,
             confirm: None,
             track_deletion: None,
@@ -2043,6 +2075,8 @@ pub(crate) mod preview_tests {
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            on_screen: None,
+            left_at: Vec::new(),
             playlist_deletion: None,
             confirm: None,
             track_deletion: None,
@@ -2429,6 +2463,58 @@ pub(crate) mod preview_tests {
 
     #[tokio::test]
     #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn render_effects_previews() {
+        use am_core::effect::{Effect, SavedEffect};
+        let services = services().await;
+        let client = am_applemusic::AppleClient::new(Default::default()).expect("client");
+        *services.apple.write() = Some(Arc::new(client));
+        {
+            let audio = &mut services.config.lock().audio;
+            audio.effect = Effect::new(0.8, 0.62);
+            audio.effects = vec![SavedEffect {
+                name: "Notte in macchina".into(),
+                effect: Effect::new(0.9, 0.3),
+            }];
+        }
+        let mut app = preview_app(services);
+        app.app.lock().screen = Screen::Queue;
+        for (dark, width, name) in [
+            (true, 1207, "effects-dark"),
+            (false, 1207, "effects-light"),
+            (true, 880, "effects-narrow"),
+            (true, 1208, "effects-chosen"),
+            (true, 1209, "effects-closed"),
+        ] {
+            app.app.lock().dark = dark;
+            if width > 1207 {
+                let state = app.app.lock();
+                state.services.config.lock().audio.effect = Effect::new(0.86, 0.5);
+            }
+            let mut headless = Headless::new(width, 787, 1.0).expect("GPU headless renderer");
+            app.setup(&mut headless.ctx);
+            app.covers = Default::default();
+            headless.step(&mut app, 1.0 / 60.0, &[]);
+            headless
+                .ctx
+                .set_popup(Id::new("player-effects").with("bar"), width != 1209);
+            for _ in 0..90 {
+                headless.step(&mut app, 1.0 / 60.0, &[]);
+            }
+            let directory =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-previews");
+            image::save_buffer(
+                directory.join(format!("{name}.png")),
+                &headless.pixels(),
+                width,
+                787,
+                image::ColorType::Rgba8,
+            )
+            .expect("save UI preview");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
     async fn render_queue_previews() {
         use rust_glass::input::Event;
         let services = services().await;
@@ -2592,8 +2678,8 @@ pub(crate) mod preview_tests {
             genre: Some("Elettronica".into()),
             featured: Some(Featured {
                 card: card("Songs From The Motion Picture", CardLink::Album("1".into())),
-                date: "24 apr 2026".into(),
-                tracks: "13 brani".into(),
+                date: "2026-04-24".into(),
+                tracks: Some(13),
             }),
             top: (0..10).map(track).collect(),
             top_years: vec!["1982".into(); 10],
@@ -3266,6 +3352,8 @@ pub(crate) mod preview_tests {
             drag_reorder: None,
             track_drag: None,
             drag_rows: Vec::new(),
+            on_screen: None,
+            left_at: Vec::new(),
             playlist_deletion: None,
             confirm: None,
             track_deletion: None,

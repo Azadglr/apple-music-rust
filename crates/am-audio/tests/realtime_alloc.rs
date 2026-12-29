@@ -73,6 +73,7 @@ impl TrackSource for EndlessS24 {
 
 #[test]
 fn bridge_callback_does_not_allocate_after_warmup() {
+    use am_audio::Effect;
     let capacity = 1 << 20;
     let deck = Deck::start(Box::new(EndlessS24), capacity);
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -84,20 +85,32 @@ fn bridge_callback_does_not_allocate_after_warmup() {
     let mixer = Arc::new(Mutex::new(Mixer::new(1.0)));
     mixer.lock().a = Some(deck);
     let sink = am_output::DeviceFormat::new(SampleKind::S24, 192_000, 2);
-    let (mut packer, _slot) = MixerPacker::new(mixer, sink);
+    let (mut packer, _slot) = MixerPacker::new(mixer.clone(), sink);
     let frames = 480;
     let mut out = vec![0u8; frames * 8];
     for _ in 0..200 {
         packer.fill(&mut out, frames);
     }
 
-    ALLOCATIONS.store(0, Ordering::Relaxed);
-    for _ in 0..2_000 {
+    // The room is made the first time it is asked for.
+    mixer.lock().effect = Effect::new(1.5, 1.0);
+    for _ in 0..50 {
         packer.fill(&mut out, frames);
     }
-    assert_eq!(
-        ALLOCATIONS.load(Ordering::Relaxed),
-        0,
-        "the realtime callback allocated on the heap"
-    );
+
+    ALLOCATIONS.store(0, Ordering::Relaxed);
+    let mut slowest = Duration::ZERO;
+    for turn in 0..2_000 {
+        if turn % 40 == 0 {
+            // Somebody plays with the sliders.
+            let part = (turn / 40 % 5) as f32 / 4.0;
+            mixer.lock().effect = Effect::new(0.5 + part, 0.2 + part * 0.8);
+        }
+        let begins = Instant::now();
+        packer.fill(&mut out, frames);
+        slowest = slowest.max(begins.elapsed());
+    }
+    let allocated = ALLOCATIONS.load(Ordering::Relaxed);
+    println!("slowest callback: {slowest:?}");
+    assert_eq!(allocated, 0, "the realtime callback allocated on the heap");
 }

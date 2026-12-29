@@ -12,7 +12,7 @@
 use am_core::SampleKind;
 
 /// Taps per side of the kernel.
-const HALF: usize = 24;
+pub(crate) const HALF: usize = 24;
 const TAPS: usize = HALF * 2;
 /// Fractional positions the kernel is worked out for. Between two of them it is
 /// interpolated, with an error below that of 16 bit samples.
@@ -21,6 +21,8 @@ const PHASES: usize = 1024;
 /// Streaming resampler over interleaved `f32` samples.
 pub struct Resampler {
     ratio: f64,
+    /// The ratio the kernel was worked out for.
+    shaped: f64,
     /// The kernel at each fractional position, one after the other.
     kernel: Vec<[f32; TAPS]>,
     channels: usize,
@@ -38,11 +40,16 @@ const INPUT_LOOKAHEAD: usize = HALF * 2 + 16;
 
 impl Resampler {
     pub fn new(src_rate: u32, dst_rate: u32, channels: u8) -> Self {
+        Self::at(f64::from(src_rate) / f64::from(dst_rate.max(1)), channels)
+    }
+
+    /// Reads so many source frames for each one it gives.
+    pub(crate) fn at(ratio: f64, channels: u8) -> Self {
         let channels = usize::from(channels.max(1));
-        let ratio = f64::from(src_rate) / f64::from(dst_rate.max(1));
         Self {
             ratio,
-            kernel: kernel(ratio),
+            shaped: ratio,
+            kernel: kernel(ratio).collect(),
             channels,
             // Reserve enough for the kernel context and ordinary device callbacks so
             // the realtime callback does not grow this Vec during playback.
@@ -57,13 +64,39 @@ impl Resampler {
         (self.ratio - 1.0).abs() < 1e-9
     }
 
+    /// Goes towards another ratio, a step at each call, so that the pitch bends
+    /// like that of a turntable instead of jumping.
+    pub(crate) fn approach(&mut self, ratio: f64) {
+        self.ratio += (ratio - self.ratio) * 0.3;
+        if (self.ratio / ratio - 1.0).abs() < 1e-4 {
+            self.ratio = ratio;
+        }
+        // What the kernel cuts depends on it only when it is above 1. Working it
+        // out takes long, so not at every small step.
+        let cut = |ratio: f64| ratio.max(1.0);
+        let apart = (cut(self.ratio) / cut(self.shaped) - 1.0).abs();
+        if apart > 0.03 || (self.ratio == ratio && apart > 1e-6) {
+            self.shaped = self.ratio;
+            for (row, new) in self.kernel.iter_mut().zip(kernel(self.ratio)) {
+                *row = new;
+            }
+        }
+    }
+
+    pub(crate) fn ratio(&self) -> f64 {
+        self.ratio
+    }
+
     /// Source frames to pull for `output_frames` device frames.
     ///
     /// The fractional remainder is carried between callbacks so the resampler consumes
     /// exactly its ratio on average instead of accumulating look-ahead every callback
     /// (which used to grow the history for the whole playback).
     pub(crate) fn input_frames_to_pull(&mut self, output_frames: usize) -> usize {
-        self.input_credit += output_frames as f64 * self.ratio;
+        let wanted = output_frames as f64 * self.ratio;
+        // However long the source was late, only what is about to be heard is
+        // missing, and the look-ahead.
+        self.input_credit = (self.input_credit + wanted).min(wanted + INPUT_LOOKAHEAD as f64);
         let frames = self.input_credit.floor() as usize;
         self.input_credit -= frames as f64;
         frames
@@ -136,12 +169,12 @@ impl Resampler {
 
 /// The weights of the samples around each fractional position, which add up to
 /// one.
-fn kernel(ratio: f64) -> Vec<[f32; TAPS]> {
+fn kernel(ratio: f64) -> impl Iterator<Item = [f32; TAPS]> {
     use std::f64::consts::PI;
     // Cutoff is relative to the source Nyquist: full band when upsampling, and
     // src/dst when downsampling so the extra band is filtered instead of aliased.
     let scale = (1.0 / ratio).min(1.0);
-    let weights = |phase: usize| {
+    let weights = move |phase: usize| {
         let frac = phase as f64 / PHASES as f64;
         let row: [f64; TAPS] = std::array::from_fn(|tap| {
             // Distance of this tap from the fractional read point.
@@ -157,7 +190,7 @@ fn kernel(ratio: f64) -> Vec<[f32; TAPS]> {
         let sum: f64 = row.iter().sum();
         row.map(|weight| (weight / sum) as f32)
     };
-    (0..=PHASES).map(weights).collect()
+    (0..=PHASES).map(weights)
 }
 
 /// Frames that can be discarded while keeping `HALF` frames of context.
@@ -292,6 +325,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_source_that_was_late_is_not_asked_for_all_it_owes() {
+        let mut resampler = Resampler::new(48_000, 48_000, 1);
+        let usual = 480 + INPUT_LOOKAHEAD;
+        for _ in 0..1_000 {
+            let needed = resampler.input_frames_to_pull(480);
+            assert!(needed <= usual, "{needed}");
+            resampler.refund_input(needed);
+        }
+        // And then it goes on without a gap.
+        let mut out = vec![0u8; 480 * 4];
+        for _ in 0..100 {
+            let needed = resampler.input_frames_to_pull(480);
+            resampler.push(&vec![0u8; needed * 4], SampleKind::F32);
+            assert_eq!(resampler.produce(&mut out, 480, SampleKind::F32), 480);
+        }
+        assert!(resampler.history_frames() <= 512);
     }
 
     #[test]

@@ -80,10 +80,7 @@ async fn main() -> anyhow::Result<()> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
-    let http = reqwest::Client::builder()
-        // `gsa.apple.com` serves a chain rustls does not trust; same as the app.
-        .danger_accept_invalid_certs(true)
-        .build()?;
+    let http = am_auth::http::builder().build()?;
     let response = http
         .get(LOOKUP)
         .headers(anisette(&state, now))

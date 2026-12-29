@@ -36,17 +36,25 @@ fn client_info() -> String {
     .to_string()
 }
 
+/// The root of `gsa.apple.com` and other servers of Apple, which the public
+/// bundles leave out. Its fingerprint is the one Apple publishes, see the test.
+const APPLE_ROOT: &[u8] = include_bytes!("apple-root-ca.pem");
+
+/// A client that also trusts Apple's own root. Certificates are always checked:
+/// passwords and sessions go through here.
+pub fn builder() -> reqwest::ClientBuilder {
+    let root = reqwest::Certificate::from_pem(APPLE_ROOT).expect("Apple's root certificate");
+    reqwest::Client::builder().add_root_certificate(root)
+}
+
 #[allow(dead_code)]
 /// The auth client together with its cookie jar, so the store exchange can read it.
 pub fn client_with_jar(
 ) -> Result<(reqwest::Client, std::sync::Arc<reqwest::cookie::Jar>), AuthError> {
     let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
-    let client = reqwest::Client::builder()
+    let client = builder()
         .user_agent(USER_AGENT_VALUE)
         .cookie_provider(jar.clone())
-        // `gsa.apple.com` serves a chain rustls does not trust (its root is missing from
-        // both bundles); the login flow is a one-shot call, so accept it.
-        .danger_accept_invalid_certs(true)
         .build()
         .map_err(|e| AuthError::Transport(e.to_string()))?;
     Ok((client, jar))
@@ -57,12 +65,9 @@ pub fn client() -> Result<reqwest::Client, AuthError> {
     // Cookies matter: the SAP setup hands out session cookies that the signed retry has
     // to carry back.
     let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
-    reqwest::Client::builder()
+    builder()
         .user_agent(USER_AGENT_VALUE)
         .cookie_provider(jar)
-        // `gsa.apple.com` serves a chain rustls does not trust (its root is missing from
-        // both bundles); the login flow is a one-shot call, so accept it.
-        .danger_accept_invalid_certs(true)
         .build()
         .map_err(|e| AuthError::Transport(e.to_string()))
 }
@@ -112,4 +117,57 @@ pub fn headers() -> Result<HeaderMap, AuthError> {
     );
     headers.insert("X-Apple-Locale", HeaderValue::from_static("it_IT"));
     Ok(headers)
+}
+
+#[cfg(test)]
+mod trust {
+    use super::*;
+
+    #[test]
+    fn the_root_is_the_one_apple_publishes() {
+        use base64::Engine;
+        use sha2::Digest;
+        let text = std::str::from_utf8(APPLE_ROOT).expect("text");
+        let body: String = text.lines().filter(|line| !line.starts_with('-')).collect();
+        let der = base64::engine::general_purpose::STANDARD.decode(body);
+        let print = sha2::Sha256::digest(der.expect("base64"));
+        let print: String = print.iter().map(|byte| format!("{byte:02x}")).collect();
+        assert_eq!(
+            print,
+            "b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024"
+        );
+    }
+
+    /// Every server is reached with its certificate checked, and a false one is
+    /// refused. It sends no account data.
+    #[tokio::test]
+    #[ignore = "requires the network"]
+    async fn apple_is_reached_with_certificates_checked() {
+        let client = builder().build().expect("client");
+        for host in [
+            "gsa.apple.com",
+            "idmsa.apple.com",
+            "auth.itunes.apple.com",
+            "buy.itunes.apple.com",
+            "fpinit.itunes.apple.com",
+            "genius-3.itunes.apple.com",
+            "init.itunes.apple.com",
+            "librarydaap.itunes.apple.com",
+            "play.itunes.apple.com",
+            "radio.itunes.apple.com",
+            "store-033.blobstore.apple.com",
+            "universal-activity-service.itunes.apple.com",
+            "amp-api.music.apple.com",
+            "s.mzstatic.com",
+        ] {
+            let answer = client.get(format!("https://{host}/")).send().await;
+            println!(
+                "{host}: {:?}",
+                answer.as_ref().map(|answer| answer.status())
+            );
+            assert!(answer.is_ok(), "{host}: {answer:?}");
+        }
+        let false_one = client.get("https://self-signed.badssl.com/").send().await;
+        assert!(false_one.is_err());
+    }
 }

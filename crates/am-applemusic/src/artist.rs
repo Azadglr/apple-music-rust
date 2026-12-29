@@ -54,8 +54,9 @@ pub struct ArtistPage {
 #[derive(Debug, Clone)]
 pub struct Featured {
     pub card: ArtistCard,
+    /// As Apple writes it, `2026-09-24`.
     pub date: String,
-    pub tracks: String,
+    pub tracks: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,28 +150,6 @@ fn card(resource: &Value, shape: CardShape, view: &str) -> Option<ArtistCard> {
     })
 }
 
-/// `2026-09-24` as `24 set 2026`.
-fn italian_date(date: &str) -> String {
-    const MONTHS: [&str; 12] = [
-        "gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic",
-    ];
-    let mut parts = date.split('-');
-    let (Some(year), Some(month), Some(day)) = (parts.next(), parts.next(), parts.next()) else {
-        return date.to_string();
-    };
-    let month = month
-        .parse::<usize>()
-        .ok()
-        .and_then(|month| month.checked_sub(1));
-    match (
-        month.and_then(|month| MONTHS.get(month)),
-        day.parse::<u32>(),
-    ) {
-        (Some(month), Ok(day)) => format!("{day} {month} {year}"),
-        _ => date.to_string(),
-    }
-}
-
 /// The notes of Apple carry a few HTML tags.
 fn plain(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -219,13 +198,9 @@ fn parse(body: &Value) -> Option<ArtistPage> {
             Some(Featured {
                 card: card(release, CardShape::Cover, name)?,
                 date: text(release, "/attributes/releaseDate")
-                    .map(italian_date)
-                    .unwrap_or_default(),
-                tracks: match count {
-                    Some(1) => "1 brano".to_string(),
-                    Some(count) => format!("{count} brani"),
-                    None => String::new(),
-                },
+                    .unwrap_or_default()
+                    .to_string(),
+                tracks: count,
             })
         });
 
@@ -353,8 +328,8 @@ mod tests {
         let portrait = page.portrait.expect("portrait");
         assert_eq!(portrait.sized(600), "https://a/600x600cc.jpg");
         let featured = page.featured.expect("featured");
-        assert_eq!(featured.date, "24 set 2026");
-        assert_eq!(featured.tracks, "16 brani");
+        assert_eq!(featured.date, "2026-09-24");
+        assert_eq!(featured.tracks, Some(16));
         assert_eq!(featured.card.link, CardLink::Album("1".into()));
     }
 }

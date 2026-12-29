@@ -43,8 +43,7 @@ async fn main() -> anyhow::Result<()> {
             jar.add_cookie_str(&pair, &url.parse().expect("url"));
         }
     }
-    let http = reqwest::Client::builder()
-        .danger_accept_invalid_certs(true)
+    let http = am_auth::http::builder()
         .cookie_provider(jar.clone())
         .build()?;
     let now = std::time::SystemTime::now()

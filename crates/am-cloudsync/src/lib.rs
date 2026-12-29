@@ -3,7 +3,7 @@
 //!
 //! Implementa il flusso **Genius Fiber / UCGovernor** osservato nel client
 //! Windows ufficiale (AMPLibraryAgent). Il riferimento tecnico consolidato è
-//! `README.md`, sezione "Bag, SGCourier e upload della libreria":
+//! `docs/DEVELOPMENT.md`, sezione "Bag, SGCourier e upload della libreria":
 //!
 //! 1. bag versionato (`bag.xml?ix=6`) → URL dei servizi;
 //! 2. sessione SAP/Mescal (capacità di firma opzionale, con degrado nativo);
@@ -30,7 +30,7 @@ pub use session::refresh_saved_session;
 pub use error::CloudSyncError;
 
 /// Client HTTP per i servizi Apple: cookie jar (la sessione SAP ne dipende) e
-/// catene TLS incomplete di `gsa.apple.com` accettate, come in `am-auth`.
+/// la radice di Apple tra quelle fidate, come in `am-auth`.
 pub fn http_client() -> Result<reqwest::Client, CloudSyncError> {
     let (client, _) = http_client_with_jar()?;
     Ok(client)
@@ -41,9 +41,8 @@ pub fn http_client() -> Result<reqwest::Client, CloudSyncError> {
 pub fn http_client_with_jar(
 ) -> Result<(reqwest::Client, std::sync::Arc<reqwest::cookie::Jar>), CloudSyncError> {
     let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
-    let client = reqwest::Client::builder()
+    let client = am_auth::http::builder()
         .cookie_provider(jar.clone())
-        .danger_accept_invalid_certs(true)
         .build()
         .map_err(|e| CloudSyncError::Transport(format!("client HTTP: {e}")))?;
     Ok((client, jar))

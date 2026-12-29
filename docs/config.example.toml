@@ -1,6 +1,6 @@
 # Esempio di configurazione apple-music-rust.
 # Copiare in config.toml nella directory di configurazione del sistema.
-# Lo schema tipizzato e i default completi sono documentati nel README.md.
+# Lo schema tipizzato e i default completi sono documentati in DEVELOPMENT.md.
 # Le chiavi sconosciute sono generalmente respinte; engine, key_source e
 # wrapper_url sono rimossi dal loader per mantenere compatibilità con file precedenti.
 

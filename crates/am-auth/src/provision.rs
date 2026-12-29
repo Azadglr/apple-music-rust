@@ -510,9 +510,8 @@ fn load_or_create_identity(data_dir: &Path) -> Result<DeviceIdentity, AuthError>
 /// Builds the HTTP client used to contact Apple's provisioning endpoints.
 pub fn provisioning_client() -> Result<Client, AuthError> {
     let jar = Arc::new(reqwest::cookie::Jar::default());
-    Client::builder()
+    crate::http::builder()
         .cookie_provider(jar)
-        .danger_accept_invalid_certs(true)
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|error| AuthError::Transport(error.to_string()))

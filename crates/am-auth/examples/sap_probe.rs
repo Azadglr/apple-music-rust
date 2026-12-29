@@ -4,10 +4,7 @@ use am_auth::sap::{self, Platform};
 
 fn http_client() -> anyhow::Result<reqwest::Client> {
     let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
-    Ok(reqwest::Client::builder()
-        .cookie_provider(jar)
-        .danger_accept_invalid_certs(true)
-        .build()?)
+    Ok(am_auth::http::builder().cookie_provider(jar).build()?)
 }
 
 #[tokio::main]

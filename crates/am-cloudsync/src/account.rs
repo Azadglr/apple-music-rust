@@ -1,7 +1,7 @@
 //! Abilitazione della libreria cloud per l'account ("AddComputer").
 //!
 //! Flusso di `CloudLibraryManager::SendCloudAddComputerRequest`, documentato
-//! nel README del progetto:
+//! in `docs/DEVELOPMENT.md`:
 //!
 //! 1. URL dal bag, chiave `cloud-add-computer`
 //!    (`https://buy.itunes.apple.com/commerce/music/cloudLibrary/enable`),

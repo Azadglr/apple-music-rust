@@ -88,7 +88,7 @@ impl GlassApp {
     fn player_wide(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
         let roomy = inner.width() >= 860.0;
         let left = 5.0 * CONTROL + 4.0 * 4.0;
-        let right = if roomy { 196.0 } else { 104.0 };
+        let right = if roomy { 232.0 } else { 140.0 };
         let middle = inner.center().y - CONTROL * 0.5;
 
         let transport = rect(inner.min.x + 6.0, middle, left, CONTROL);
@@ -113,6 +113,7 @@ impl GlassApp {
             } else {
                 self.volume_button(ui, app);
             }
+            self.effects_button(ui, app, "bar");
             if glyph_button(ui, Icon::Layers, 17.0, tr("Coda")) {
                 self.send(Message::Navigate(Screen::Queue));
             }
@@ -591,7 +592,7 @@ fn glyph_button(ui: &mut Ui, icon: Icon, size: f32, name: &str) -> bool {
 
 /// The clickable area of a button, the color of its icon and whether it was
 /// clicked.
-fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Color, bool) {
+pub(super) fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Color, bool) {
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(("player-button", name));
     let response = ui.interact(id, area, Sense::Click);

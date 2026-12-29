@@ -20,6 +20,14 @@ const STATIONS_SHELF_PAGE: usize = usize::MAX - 1;
 const BROWSE_PAGES: usize = 1000;
 const RADIO_PAGES: usize = 2000;
 
+/// A station that Apple says nothing about is called so by the app.
+fn subtitle(item: &HomeItem) -> String {
+    match item.kind {
+        ItemKind::Station => crate::lang::known(item.subtitle.clone()),
+        _ => item.subtitle.clone(),
+    }
+}
+
 impl GlassApp {
     /// Draws the Apple Music shelves, if there are any.
     pub(super) fn draw_shelves(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) -> bool {
@@ -180,7 +188,7 @@ impl GlassApp {
         widgets::text(
             ui,
             top + vec2(0.0, head + height + 30.0),
-            &widgets::fitted(&item.subtitle, width, 14.0),
+            &widgets::fitted(&subtitle(item), width, 14.0),
             14.0,
             Weight::Regular,
             colors::secondary(app.dark),
@@ -272,7 +280,7 @@ impl GlassApp {
 
     fn draw_home_card(&mut self, ui: &mut Ui, app: &App, item: &HomeItem) {
         let image = self.listed_artwork(item.artwork.as_ref());
-        let response = widgets::album_card(ui, &item.title, &item.subtitle, image, app.dark);
+        let response = widgets::album_card(ui, &item.title, &subtitle(item), image, app.dark);
         let visible = response.rect.intersects(&ui.clip);
         self.request_card_artwork(visible, item.artwork.as_ref());
         if let Some(motion) = item.motion.as_deref().filter(|_| visible) {

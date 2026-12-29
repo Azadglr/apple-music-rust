@@ -16,7 +16,7 @@ pub mod adi_windows_tables;
 mod fastauth;
 pub mod fps;
 mod gsa;
-mod http;
+pub mod http;
 pub mod identity;
 pub mod provision;
 pub mod sap;
