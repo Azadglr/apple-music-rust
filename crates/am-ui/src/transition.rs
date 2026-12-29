@@ -225,6 +225,10 @@ fn album_goes_on(track: &Track, next: &Track) -> bool {
 impl App {
     fn passage(&self) -> Option<Passage> {
         let audio = &self.services.config.lock().audio;
+        // Two songs heard together are neither of them bit by bit.
+        if audio.output_mode.is_exclusive() {
+            return None;
+        }
         match audio.transition {
             Transition::None => None,
             Transition::Fade => Some(Passage::Fade(Duration::from_secs_f32(

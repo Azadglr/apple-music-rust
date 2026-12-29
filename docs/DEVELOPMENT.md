@@ -222,13 +222,19 @@ Engine::load(source)
 | System | Shared | Exclusive |
 |---|---|---|
 | Windows | CPAL → WASAPI | WASAPI, event-driven |
-| Linux | CPAL → PipeWire or PulseAudio | ALSA `hw:` |
-| Others | CPAL | not available |
+| Linux | CPAL → PipeWire or PulseAudio | ALSA `hw:`, asking the sound server for the card |
+| macOS | CPAL → Core Audio | Core Audio in hog mode, physical format at the rate of the song |
+
+In exclusive mode, the *Bit-perfect* switch of the settings, `DirectPacker` hands the decoded
+samples to the device without passing from the mixer: equalizer, effects, even volume and
+transitions don't apply. The device is given back when the music pauses.
 
 - Shared output is never bit-perfect: the system mixer is in the path.
-- `PathReport::is_bit_perfect` needs the same format, no processing and exclusive access. The
-  value in `Event::Stats` comes from what the output declares, so it isn't an end-to-end proof,
-  above all on ALSA.
+- `PathReport::is_bit_perfect` needs the rate of the song, a layout with room for all its bits,
+  the volume at its maximum and exclusive access. A song of 16 bits in a container of 24 or 32
+  is intact: the added bits are zeros. It comes from what the device accepted; the proof from
+  end to end is `crates/am-output/tests/loopback.rs`, which records a virtual cable in the CI.
+- On macOS samples travel as floats, exact up to 24 bits: a song of 32 is reported as changed.
 - Codec, rate, depth and channels come from the manifest or the file. An unknown rendition is
   treated as AAC.
 - Dolby Atmos plays as the two-channel mix made for headphones. Surround files are folded down

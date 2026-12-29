@@ -25,7 +25,7 @@ use am_output::{AudioSink, DeviceFormat, DeviceInfo, OpenMode, OpenRequest, Pack
 use parking_lot::Mutex;
 
 use crate::blend::Blend;
-use crate::diagnostics::{plan, PathReport};
+use crate::diagnostics::{plan, Limitation, PathReport};
 use am_core::effect::Effect;
 
 use crate::effect::Reverb;
@@ -69,6 +69,9 @@ pub enum Event {
         position_ms: u64,
         duration_ms: Option<u64>,
     },
+    /// The verdict on the path changed while the song goes on: the volume left its
+    /// maximum, or the device was taken again after a pause.
+    PathChanged(PathReport),
     /// The active track finished.
     TrackEnded,
     /// The song given to [`Engine::queue_next`] began over the end of the other.
@@ -583,6 +586,15 @@ impl Deck {
         out.len()
     }
 
+    /// Takes whole frames from the ring as the decoder left them.
+    fn take_untouched(&self, out: &mut [u8]) -> usize {
+        let width = self.frame_bytes().max(1);
+        let frames = self.ring.pop_frames(out, width) / width;
+        self.consumed.fetch_add(frames as u64, Ordering::Relaxed);
+        self.popped.fetch_add(frames as u64, Ordering::Relaxed);
+        frames
+    }
+
     fn join(&self) {
         self.finished.store(true, Ordering::Release);
         if let Some(h) = self.handle.lock().take() {
@@ -855,6 +867,58 @@ impl Mixer {
         }
         frames_out
     }
+}
+
+/// The packer of a device that is ours alone. The samples go from the decoder to the
+/// device as they are: no equalizer, effect, passage, limiter or conversion is on this
+/// road, so there is nothing to keep neutral. The only exception are the few
+/// milliseconds in which the sound fades around a jump.
+struct DirectPacker {
+    mixer: Arc<Mutex<Mixer>>,
+    /// The samples the device was opened for.
+    format: DeviceFormat,
+    meter: Meter,
+}
+
+impl DirectPacker {
+    fn new(mixer: Arc<Mutex<Mixer>>, format: DeviceFormat) -> Self {
+        let meter = Meter::new(mixer.lock().levels.clone());
+        Self {
+            mixer,
+            format,
+            meter,
+        }
+    }
+}
+
+impl Packer for DirectPacker {
+    fn fill(&mut self, out: &mut [u8], frames: usize) -> usize {
+        let format = self.format;
+        let width = format.frame_bytes();
+        let mut mixer = self.mixer.lock();
+        // While songs change, the one still there may be of another format.
+        let deck = mixer.a.clone();
+        let Some(deck) = deck.filter(|deck| format_of(&deck.quality) == format) else {
+            return 0;
+        };
+        let end = (frames * width).min(out.len());
+        let got = deck.take_untouched(&mut out[..end]);
+        let heard = &mut out[..got * width];
+        mixer.apply_seek_gain(heard, got, format.sample_kind, width);
+        drop(mixer);
+        let channels = usize::from(format.channels);
+        self.meter
+            .follow(heard, format.sample_kind, channels, format.sample_rate);
+        got
+    }
+}
+
+fn format_of(quality: &SourceQuality) -> DeviceFormat {
+    DeviceFormat::new(
+        quality.sample_kind,
+        quality.sample_rate,
+        quality.channels.count(),
+    )
 }
 
 /// The packer the sink calls.
@@ -1167,6 +1231,68 @@ struct Control {
     mixing: Option<Mixing>,
     /// The sound is fading out, to pause.
     resting: bool,
+    /// Why the device could not be ours alone the last time it was asked.
+    refusal: Option<Limitation>,
+    /// When the device was last given back.
+    released: Option<Instant>,
+    /// Since when a device of ours has nothing to play.
+    idle: Option<Instant>,
+}
+
+/// The sound server takes a while to notice a device that was given back: until then,
+/// its default output is another one.
+const SETTLING: Duration = Duration::from_secs(10);
+/// How long the device is kept after the last song.
+const KEPT: Duration = Duration::from_secs(5);
+
+impl Control {
+    fn is_exclusive(&self) -> bool {
+        self.config.mode == OpenMode::Exclusive
+    }
+
+    /// Gives a device that is ours alone back to the other programs.
+    fn release(&mut self) {
+        self.idle = None;
+        if self.is_exclusive() && self.sink.is_some() {
+            self.sink = None;
+            self.sink_format = None;
+            self.released = Some(Instant::now());
+        }
+    }
+
+    /// The path of a song in the format it was made in and in the one it is carried in.
+    fn path_of(&self, song: &SourceQuality, carried: &SourceQuality, mixed: bool) -> PathReport {
+        let volume = self.config.volume;
+        if let Some(sink) = self.sink.as_ref().filter(|sink| sink.caps().exclusive) {
+            return crate::diagnostics::measured(song, carried, sink.as_ref(), volume);
+        }
+        let mut path = match self.device.as_ref() {
+            Some(device) if self.is_exclusive() => {
+                // Not ours, or not yet.
+                let mut path = PathReport::empty();
+                path.sink = Some(device.name.clone());
+                path
+            }
+            Some(device) => plan(song, device, self.config.mode, volume, mixed),
+            None => PathReport::empty(),
+        };
+        if let Some(sink) = self.sink.as_ref() {
+            path.sink = Some(sink.describe());
+            path.sink_format = Some(sink.format());
+            path.caps = Some(sink.caps());
+            if self.is_exclusive() {
+                path.limitations = vec![Limitation::SharedMixer];
+                path.limitations.extend(self.refusal);
+            }
+        }
+        path.source = Some(*song);
+        path
+    }
+
+    fn current_path(&self) -> Option<PathReport> {
+        let deck = self.mixer.lock().heard().cloned()?;
+        Some(self.path_of(&deck.origin, &deck.quality, false))
+    }
 }
 
 fn control_loop(
@@ -1195,6 +1321,9 @@ fn control_loop(
         next: None,
         mixing: None,
         resting: false,
+        refusal: None,
+        released: None,
+        idle: None,
     };
     ctl.device = resolve_device(&ctl.config);
 
@@ -1214,7 +1343,13 @@ fn control_loop(
             Ok(Command::SetVolume(v)) => {
                 let v = v.clamp(0.0, 4.0);
                 ctl.mixer.lock().volume = v.min(1.0) * 0.0 + 1.0;
-                ctl.config.volume = v;
+                let before = std::mem::replace(&mut ctl.config.volume, v);
+                // Only the maximum leaves the samples alone.
+                if ctl.is_exclusive() && (before < 1.0) != (v < 1.0) {
+                    if let Some(path) = ctl.current_path() {
+                        let _ = events.send(Event::PathChanged(path));
+                    }
+                }
             }
             Ok(Command::SetTone(tone)) => ctl.mixer.lock().tone = tone,
             Ok(Command::SetEffect(effect)) => ctl.mixer.lock().effect = effect,
@@ -1238,35 +1373,34 @@ fn control_loop(
             }
             Ok(Command::SetDebug(on)) => ctl.config.debug = on,
             Ok(Command::Reconfigure { mode, device }) => {
+                ctl.sink = None;
+                ctl.sink_format = None;
+                ctl.idle = None;
+                ctl.refusal = None;
                 ctl.config.mode = mode;
                 ctl.config.device = device.clone();
                 ctl.device = resolve_device(&ctl.config);
-                ctl.sink = None;
+                if ctl.is_exclusive() {
+                    // Nothing is mixed on the way to a device that is ours alone.
+                    ctl.next = None;
+                    let mut m = ctl.mixer.lock();
+                    m.settle();
+                    m.b = None;
+                    m.splice = None;
+                    drop(m);
+                    end_mix(&mut ctl, &events);
+                }
                 // Rebuild for whatever is loaded, so the change is audible at once.
                 let deck = ctl.mixer.lock().a.clone();
                 if let Some(deck) = deck {
-                    let quality = deck.origin;
-                    let mut path = match ctl.device.as_ref() {
-                        Some(dev) => plan(&quality, dev, mode, ctl.config.volume, false),
-                        None => PathReport::empty(),
-                    };
-                    ensure_sink(&mut ctl, &deck.quality, &events);
-                    if let Some(sink) = ctl.sink.as_ref() {
-                        path.sink = Some(sink.describe());
-                        path.sink_format = Some(sink.format());
-                        path.caps = Some(sink.caps());
-                        if sink.caps().format_matches_source {
-                            path.limitations.retain(|l| {
-                                !matches!(
-                                    l,
-                                    crate::diagnostics::Limitation::FormatUnsupported
-                                        | crate::diagnostics::Limitation::ChannelMap
-                                )
-                            });
-                        }
+                    let playing = ctl.transport == Transport::Playing;
+                    if playing || !ctl.is_exclusive() {
+                        ensure_sink(&mut ctl, &deck.quality, &events);
                     }
+                    let quality = deck.origin;
+                    let path = ctl.path_of(&quality, &deck.quality, false);
                     // A paused song stays silent on the new output too.
-                    if ctl.transport == Transport::Playing {
+                    if playing {
                         if let Some(sink) = ctl.sink.as_mut() {
                             let _ = sink.start();
                         }
@@ -1279,6 +1413,18 @@ fn control_loop(
                 }
             }
             Ok(Command::Play) => {
+                if ctl.is_exclusive() && ctl.sink.is_none() {
+                    let deck = ctl.mixer.lock().a.clone();
+                    if let Some(deck) = deck {
+                        ensure_sink(&mut ctl, &deck.quality, &events);
+                        if ctl.sink.is_none() {
+                            // The reason was already told.
+                            continue;
+                        }
+                        let path = ctl.path_of(&deck.origin, &deck.quality, false);
+                        let _ = events.send(Event::PathChanged(path));
+                    }
+                }
                 if let Some(sink) = ctl.sink.as_mut() {
                     let _ = sink.start();
                 }
@@ -1288,9 +1434,11 @@ fn control_loop(
                 if let Some(sink) = ctl.sink.as_mut() {
                     let _ = sink.stop();
                 }
+                ctl.release();
                 set_transport(&mut ctl, Transport::Paused, &events);
             }
             Ok(Command::Stop) => {
+                ctl.release();
                 let sink = ctl.sink.take();
                 drop(sink);
                 ctl.sink_format = None;
@@ -1369,6 +1517,10 @@ fn control_loop(
                     m.a = Some(deck);
                 }
             }
+            // Songs follow one another without a passage: the end of the current one
+            // begins the next.
+            Ok(Command::QueueNext { .. } | Command::QueueBlend { .. } | Command::Crossfade(_))
+                if ctl.is_exclusive() => {}
             Ok(Command::QueueNext { id, source, fade }) => {
                 let mut m = ctl.mixer.lock();
                 let current = m.a.as_ref().map(|deck| deck.quality);
@@ -1636,15 +1788,7 @@ fn begin_next(ctl: &mut Control, events: &Sender<Event>) {
 
 /// Tells that the song `id` is the current one from now on.
 fn announce(ctl: &Control, id: String, quality: SourceQuality, events: &Sender<Event>) {
-    let mut path = match ctl.device.as_ref() {
-        Some(device) => plan(&quality, device, ctl.config.mode, ctl.config.volume, true),
-        None => PathReport::empty(),
-    };
-    if let Some(sink) = ctl.sink.as_ref() {
-        path.sink = Some(sink.describe());
-        path.sink_format = Some(sink.format());
-        path.caps = Some(sink.caps());
-    }
+    let path = ctl.path_of(&quality, &quality, true);
     let label = id.clone();
     let _ = events.send(Event::NextStarted { id });
     let _ = events.send(Event::Prepared {
@@ -1659,6 +1803,16 @@ fn report_position(ctl: &mut Control, events: &Sender<Event>) {
     if error.is_some() && error != ctl.last_sink_error {
         let _ = events.send(Event::OutputFailed(error.clone().unwrap_or_default()));
         ctl.last_sink_error = error;
+    }
+    let over = ctl.mixer.lock().heard().is_none_or(|deck| deck.is_over());
+    if !over {
+        ctl.idle = None;
+    } else if ctl.is_exclusive() && ctl.sink.is_some() {
+        // Nothing followed the last song: the other programs may have the device.
+        let since = *ctl.idle.get_or_insert_with(Instant::now);
+        if since.elapsed() > KEPT {
+            ctl.release();
+        }
     }
     let m = ctl.mixer.lock();
     let Some(deck) = m.heard() else { return };
@@ -1699,9 +1853,8 @@ fn report_position(ctl: &mut Control, events: &Sender<Event>) {
             quality: deck.origin,
             sink_format: ctl.sink.as_ref().map(|sink| sink.format()),
             bit_perfect: ctl
-                .sink
-                .as_ref()
-                .is_some_and(|sink| sink.caps().bit_perfect()),
+                .path_of(&deck.origin, &deck.quality, false)
+                .is_bit_perfect(),
             ring_bytes: deck.ring.len() as u64,
             consumed_frames: deck.consumed.load(Ordering::Relaxed),
             underruns: ctl.sink.as_ref().map(|s| s.underruns()).unwrap_or(0),
@@ -1753,6 +1906,7 @@ fn fall_asleep(ctl: &mut Control, events: &Sender<Event>) {
     if let Some(sink) = ctl.sink.as_mut() {
         let _ = sink.stop();
     }
+    ctl.release();
     bring_back(&mut ctl.mixer.lock());
     set_transport(ctl, Transport::Paused, events);
 }
@@ -1788,33 +1942,21 @@ fn load_deck(
     resume: Option<(Duration, Transport)>,
 ) {
     let quality = source.quality();
-    let mut path = match ctl.device.as_ref() {
-        Some(dev) => plan(&quality, dev, ctl.config.mode, ctl.config.volume, false),
-        None => PathReport::empty(),
-    };
-
     let source = match carrier(ctl, &quality) {
         Some(format) => crate::matched::matched(source, format),
         None => source,
     };
-    // Re-open the sink for this source's format, so a matching one can be exact.
-    ensure_sink(ctl, &source.quality(), events);
-    if let Some(sink) = ctl.sink.as_ref() {
-        path.sink = Some(sink.describe());
-        path.sink_format = Some(sink.format());
-        path.caps = Some(sink.caps());
-        // Enumeration can only report the mix format; once the device really accepted
-        // the source format, the "unsupported" limitation no longer applies.
-        if sink.caps().format_matches_source {
-            path.limitations.retain(|l| {
-                !matches!(
-                    l,
-                    crate::diagnostics::Limitation::FormatUnsupported
-                        | crate::diagnostics::Limitation::ChannelMap
-                )
-            });
-        }
+    let carried = source.quality();
+    // A device that is ours alone is taken when there is something to play, not while
+    // a paused song is put back at startup.
+    let plays = autoplay || matches!(resume, Some((_, Transport::Playing)));
+    if plays || !ctl.is_exclusive() {
+        // Re-open the sink for this source's format, so a matching one can be exact.
+        ensure_sink(ctl, &carried, events);
+    } else {
+        ctl.release();
     }
+    let path = ctl.path_of(&quality, &carried, false);
 
     let deck = Deck::converted(source, quality, buffer_capacity(&ctl.config));
     ctl.next = None;
@@ -1897,21 +2039,19 @@ fn set_transport(ctl: &mut Control, next: Transport, events: &Sender<Event>) {
 
 /// (Re)opens the sink when its format differs from `quality`.
 fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event>) {
-    let wanted = DeviceFormat::new(
-        quality.sample_kind,
-        quality.sample_rate,
-        quality.channels.count(),
-    );
-    if ctl.sink.is_some() && ctl.sink_format == Some(wanted) {
+    let wanted = format_of(quality);
+    let sink = ctl.sink.as_ref();
+    let works = sink.is_some_and(|sink| sink.last_error().is_none());
+    if works && ctl.sink_format == Some(wanted) {
         return;
     }
-    let sink = ctl.sink.take();
-    drop(sink);
+    let had = ctl.sink.take().is_some();
     ctl.sink_format = None;
+    ctl.last_sink_error = None;
+    ctl.idle = None;
 
-    let mode = ctl.config.mode;
     let request = OpenRequest {
-        mode,
+        mode: ctl.config.mode,
         // Always the mode-specific key, even when config stored a device name.
         device: ctl.device.as_ref().map(|d| d.key.clone()),
         format: wanted,
@@ -1920,45 +2060,97 @@ fn ensure_sink(ctl: &mut Control, quality: &SourceQuality, events: &Sender<Event
         volume: ctl.volume.clone(),
         samples: MIXED,
     };
-    let (packer, sink_format) = MixerPacker::new(ctl.mixer.clone(), wanted);
-    let packer = Box::new(packer);
-    match am_output::open(&request, packer) {
+    if !ctl.is_exclusive() {
+        match open_mixed(ctl, &request) {
+            Ok(sink) => {
+                ctl.sink = Some(sink);
+                ctl.sink_format = Some(wanted);
+            }
+            Err(e) => {
+                let _ = events.send(Event::OutputFailed(e.to_string()));
+            }
+        }
+        return;
+    }
+
+    let settled = ctl.released.is_none_or(|at| at.elapsed() > SETTLING);
+    if !had && settled {
+        // The output of the system may have changed since the last song.
+        ctl.device = resolve_device(&ctl.config).or(ctl.device.take());
+    }
+    let direct = OpenRequest {
+        device: ctl.device.as_ref().map(|d| d.key.clone()),
+        samples: wanted.sample_kind,
+        ..request.clone()
+    };
+    let packer = Box::new(DirectPacker::new(ctl.mixer.clone(), wanted));
+    let error = match am_output::open(&direct, packer) {
         Ok(sink) => {
-            // The shared backend may have fallen back to the device mix format.
-            *sink_format.lock() = sink.format();
+            ctl.refusal = None;
             ctl.sink = Some(sink);
             ctl.sink_format = Some(wanted);
+            return;
         }
-        Err(e) => {
-            if ctl.config.allow_fallback && mode == OpenMode::Exclusive {
-                let fallback = OpenRequest {
-                    mode: OpenMode::Shared,
-                    ..request.clone()
-                };
-                let (fallback_packer, fallback_format) =
-                    MixerPacker::new(ctl.mixer.clone(), wanted);
-                if let Ok(sink) = am_output::open(&fallback, Box::new(fallback_packer)) {
-                    *fallback_format.lock() = sink.format();
-                    ctl.sink = Some(sink);
-                    ctl.sink_format = Some(wanted);
-                    let _ = events.send(Event::Warning(format!(
-                        "exclusive access denied, using shared mode: {e}"
-                    )));
-                    return;
+        Err(error) => error,
+    };
+    use am_output::OutputError;
+    let refusal = match &error {
+        OutputError::DeviceBusy => Limitation::DeviceBusy,
+        OutputError::FormatRejected(_) => Limitation::FormatUnsupported,
+        OutputError::ExclusiveForbidden => Limitation::ExclusiveForbidden,
+        OutputError::NoExclusiveBackend => Limitation::NoExclusiveBackend,
+        _ => Limitation::NotExclusive,
+    };
+    if ctl.config.allow_fallback {
+        // The song is heard all the same, through the mixer. The keys of the devices
+        // are others there.
+        let devices = am_output::enumerate_for(OpenMode::Shared).unwrap_or_default();
+        let same = ctl.device.as_ref().filter(|_| ctl.config.device.is_some());
+        let same = same.and_then(|device| {
+            let named = am_output::chosen(&devices, &device.name);
+            named.or_else(|| am_output::chosen(&devices, &device.key))
+        });
+        let shared = OpenRequest {
+            mode: OpenMode::Shared,
+            device: same.map(|device| device.key.clone()),
+            ..request
+        };
+        match open_mixed(ctl, &shared) {
+            Ok(sink) => {
+                tracing::warn!(%error, "exclusive access denied, using the system mixer");
+                // Told once, not at every song.
+                if ctl.refusal.replace(refusal) != Some(refusal) {
+                    let text = "Not bit-perfect for now: the reason is in Settings, Audio Output.";
+                    let _ = events.send(Event::Warning(text.into()));
                 }
+                ctl.sink = Some(sink);
+                ctl.sink_format = Some(wanted);
+                return;
             }
-            let _ = events.send(Event::OutputFailed(e.to_string()));
+            Err(also) => tracing::warn!(%also, "the system mixer refused too"),
         }
     }
+    let _ = events.send(Event::OutputFailed(error.to_string()));
+}
+
+/// Opens a sink that receives what comes out of the mixer.
+fn open_mixed(
+    ctl: &Control,
+    request: &OpenRequest,
+) -> std::result::Result<Box<dyn AudioSink>, am_output::OutputError> {
+    let (packer, sink_format) = MixerPacker::new(ctl.mixer.clone(), request.format);
+    let sink = am_output::open(request, Box::new(packer))?;
+    // The shared backend may have fallen back to the device mix format.
+    *sink_format.lock() = sink.format();
+    Ok(sink)
 }
 
 /// Resolves the configured device, or the default one.
 fn resolve_device(config: &EngineConfig) -> Option<DeviceInfo> {
     let devices = am_output::enumerate_for(config.mode).unwrap_or_default();
-    let mut it = devices.into_iter();
     match &config.device {
-        Some(key) => it.find(|d| &d.key == key || &d.name == key),
-        None => it.find(|d| d.is_default),
+        Some(key) => am_output::chosen(&devices, key).cloned(),
+        None => devices.into_iter().find(|d| d.is_default),
     }
 }
 
@@ -2177,6 +2369,9 @@ mod tests {
             last_sink_error: None,
             mixing: None,
             resting: false,
+            refusal: None,
+            released: None,
+            idle: None,
             next: Some(Next {
                 id: "2".into(),
                 quality,
@@ -2198,6 +2393,75 @@ mod tests {
         let length = Duration::from_secs_f64(48_000.0 / f64::from(rate));
         Arc::get_mut(&mut deck).expect("only one").duration = Some(length);
         deck
+    }
+
+    /// The whole road of a song to a device that is ours alone, which here writes what
+    /// it receives to a file. Everything that changes the sound is on.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_device_of_ours_receives_the_bits_of_the_song() {
+        let mut seed = 7u32;
+        let mut noise = |bytes: usize| -> Vec<u8> {
+            let next = |_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                // Never zero, to tell the song from the silence around it.
+                (seed >> 24) as u8 | 1
+            };
+            (0..bytes).map(next).collect()
+        };
+        for (kind, rate) in [(SampleKind::S16, 44_100), (SampleKind::S24, 192_000)] {
+            let folder = tempfile::tempdir().expect("folder");
+            let file = folder.path().join("heard.raw");
+            let song = noise(6 * 20_000);
+            let mut source = PatternSource::new(song.clone()).with_rate(rate);
+            source.quality.sample_kind = kind;
+            let quality = source.quality;
+            let deck = Deck::start(Box::new(source), 8192);
+            wait_for_fill(&deck, song.len());
+
+            let mut ctl = control(deck.clone(), second(1), Duration::ZERO);
+            ctl.next = None;
+            ctl.config.mode = OpenMode::Exclusive;
+            let key = format!("file:FILE={},FORMAT=raw", file.display());
+            ctl.config.device = Some(key.clone());
+            ctl.device = Some(DeviceInfo {
+                key: key.clone(),
+                name: key,
+                is_default: true,
+                formats: Vec::new(),
+                max_channels: 2,
+                exclusive_capable: true,
+                open_modes: vec![OpenMode::Exclusive],
+            });
+            {
+                let mut mixer = ctl.mixer.lock();
+                mixer.b = None;
+                mixer.tone.preamp = 6.0;
+                mixer.tone.equalizer = Some(crate::tone::Curve::Bands([6.0; 10]));
+                mixer.effect = Effect::new(1.5, 0.5);
+            }
+            let (events, seen) = std::sync::mpsc::channel();
+            ensure_sink(&mut ctl, &quality, &events);
+            assert!(seen.try_recv().is_err(), "the device was refused");
+            let path = ctl.current_path().expect("path");
+            assert!(path.is_bit_perfect(), "{}", path.summary());
+            assert_eq!(path.sink_format, Some(format_of(&quality)));
+            ctl.sink.as_mut().expect("sink").start().expect("start");
+            let limit = Instant::now() + Duration::from_secs(5);
+            while !deck.is_over() && Instant::now() < limit {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            // A lower volume is said, and so is the return to the maximum.
+            ctl.config.volume = 0.5;
+            let lowered = ctl.current_path().expect("path");
+            assert_eq!(lowered.limitations, [Limitation::Volume]);
+            ctl.release();
+            assert!(ctl.sink.is_none());
+
+            let heard = std::fs::read(&file).expect("heard");
+            let begin = heard.iter().position(|byte| *byte != 0).expect("sound");
+            assert!(heard[begin..].starts_with(&song), "{kind:?} was changed");
+        }
     }
 
     /// A Hi-Res song after an AAC one, on a device of 192 kHz.

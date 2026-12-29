@@ -42,7 +42,7 @@ impl PlatformInfo {
 
     /// Whether exclusive output is compiled for this target.
     pub fn supports_exclusive(&self) -> bool {
-        matches!(self.os, Os::Windows | Os::Linux)
+        matches!(self.os, Os::Windows | Os::Linux | Os::MacOs)
     }
 
     pub fn label(&self) -> String {

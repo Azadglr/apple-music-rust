@@ -39,6 +39,10 @@ impl App {
         if here || !matches!(self.transport, Transport::Playing | Transport::Paused) {
             return Task::none();
         }
+        self.open_again(id, format)
+    }
+
+    fn open_again(&self, id: String, format: am_core::AudioFormat) -> Task<Message> {
         let Some(apple) = self.services.apple.read().clone() else {
             return Task::none();
         };
@@ -61,6 +65,124 @@ impl App {
                         source.put(Box::new(opened));
                         None
                     }
+                    Err(error) => Some(error.to_string()),
+                };
+                Message::FormatOpened {
+                    id,
+                    format,
+                    source,
+                    error,
+                }
+            },
+            |message| message,
+        )
+    }
+
+    /// Whether the device is used by this program alone, to receive the samples of the
+    /// songs as they are.
+    pub(crate) fn is_direct(&self) -> bool {
+        self.services.config.lock().audio.output_mode.is_exclusive()
+    }
+
+    pub(crate) fn open_mode(&self) -> am_output::OpenMode {
+        if self.is_direct() {
+            am_output::OpenMode::Exclusive
+        } else {
+            am_output::OpenMode::Shared
+        }
+    }
+
+    fn toggle_bit_perfect(&mut self) -> Task<Message> {
+        let direct = !self.is_direct();
+        self.forget_transition();
+        let device = {
+            let mut config = self.services.config.lock();
+            config.audio.output_mode = if direct {
+                am_config::OutputMode::Exclusive
+            } else {
+                am_config::OutputMode::Shared
+            };
+            config.audio.device.clone()
+        };
+        let mode = self.open_mode();
+        // The two modes call the same device in two ways; the name is what they share.
+        let name = device.as_deref().and_then(|key| {
+            let known = am_output::chosen(&self.devices, key);
+            known.map(|device| device.name.clone())
+        });
+        self.devices.clear();
+        let list = Task::perform(
+            async move {
+                let list = tokio::task::spawn_blocking(move || am_output::enumerate_for(mode));
+                let list = list.await.map_err(|e| e.to_string())?;
+                list.map_err(|e| e.to_string())
+            },
+            move |result| Message::OutputsChanged {
+                mode,
+                key: device.clone(),
+                name: name.clone(),
+                result,
+            },
+        );
+        list
+    }
+
+    /// The outputs of the mode just chosen are known: the same one is used.
+    fn outputs_changed(
+        &mut self,
+        mode: am_output::OpenMode,
+        key: Option<String>,
+        name: Option<String>,
+        result: Result<Vec<am_output::DeviceInfo>, String>,
+    ) -> Task<Message> {
+        if mode != self.open_mode() {
+            // Changed again in the meantime.
+            return Task::none();
+        }
+        match result {
+            Ok(devices) => self.devices = devices,
+            Err(error) => self.error = Some(error),
+        }
+        let find = |wanted: Option<&str>| am_output::chosen(&self.devices, wanted?);
+        let same = find(name.as_deref()).or_else(|| find(key.as_deref()));
+        let device = same.map(|device| device.key.clone());
+        self.services.config.lock().audio.device = device.clone();
+        self.services.engine.reconfigure(mode, device);
+        if !self.is_direct() {
+            return Task::none();
+        }
+        // The song of now was brought to the format of the mixer when it was opened.
+        let Some(id) = self.now.as_ref().map(|track| track.id.0.clone()) else {
+            return Task::none();
+        };
+        if self.on_radio() || !matches!(self.transport, Transport::Playing | Transport::Paused) {
+            return Task::none();
+        }
+        let format = self.config().apple_music.format;
+        if !am_catalog::is_local(&id) && !self.is_downloaded(&id) {
+            return self.open_again(id, format);
+        }
+        let catalog = self.services.catalog.clone_refs();
+        Task::perform(
+            async move {
+                let path = match am_catalog::local_row(&id) {
+                    Some(row) => catalog.local_path(row).await.map(Some),
+                    None => catalog.offline_path(&id).await,
+                };
+                let source = SourceSlot::new();
+                let error = match path {
+                    Ok(Some(path)) => {
+                        let open = move || am_audio::source::FileTrackSource::open(path);
+                        match tokio::task::spawn_blocking(open).await {
+                            Ok(Ok(opened)) => {
+                                source.put(Box::new(opened));
+                                None
+                            }
+                            Ok(Err(error)) => Some(error.to_string()),
+                            Err(error) => Some(error.to_string()),
+                        }
+                    }
+                    Ok(None) => Some("the file is gone".to_string()),
                     Err(error) => Some(error.to_string()),
                 };
                 Message::FormatOpened {
@@ -109,6 +231,13 @@ impl App {
                 }
                 return self.reopen_in(format);
             }
+            Message::ToggleBitPerfect => return self.toggle_bit_perfect(),
+            Message::OutputsChanged {
+                mode,
+                key,
+                name,
+                result,
+            } => return self.outputs_changed(mode, key, name, result),
             Message::SetTransition(transition) => {
                 self.services.config.lock().audio.transition = transition;
             }
