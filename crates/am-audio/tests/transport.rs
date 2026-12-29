@@ -110,8 +110,8 @@ fn playback_advances_on_a_real_device() {
                 advanced = true;
                 break;
             }
-            Ok(Event::Error(message)) => {
-                device_error = message.contains("device") || message.contains("device");
+            Ok(Event::OutputFailed(_)) => {
+                device_error = true;
                 break;
             }
             Ok(_) => {}
