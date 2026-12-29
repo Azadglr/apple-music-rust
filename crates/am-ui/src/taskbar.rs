@@ -3,6 +3,7 @@
 
 /// A button of the taskbar preview.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum Button {
     Previous,
     TogglePlay,
