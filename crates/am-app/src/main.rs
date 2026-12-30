@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use am_audio::{Engine, EngineConfig};
 use am_catalog::Catalog;
-use am_config::{Config, OutputMode, Paths};
+use am_config::{Config, Paths};
 use am_core::Storefront;
 use am_db::Db;
 use am_ui::Services;
@@ -344,36 +344,18 @@ fn run() -> Result<()> {
         .unwrap_or_default();
     config.apple_music.storefront = Some(storefront.0.clone());
 
-    // The window plays through the system, beside the other sounds. Who had it take
-    // the device for itself chose that device by a key only that way knows.
-    if std::mem::take(&mut config.audio.output_mode) == OutputMode::Exclusive {
-        let taken = am_output::enumerate_for(am_output::OpenMode::Exclusive).unwrap_or_default();
-        let chosen = config.audio.device.take();
-        config.audio.device = chosen.map(|key| {
-            let device = taken.iter().find(|device| device.key == key);
-            device.map_or(key, |device| device.name.clone())
-        });
-    }
-
     // Restore the saved session, refreshing the token if it is close to expiry.
     // Drop a device key that the current backend no longer knows (shared and exclusive use
     // different key spaces).
     if let Some(key) = config.audio.device.clone() {
-        let mode = am_output::OpenMode::Shared;
         // Accept the stored value whether it is the key of this mode or the name of the
         // device (the two modes use different key spaces, the name bridges them).
-        let known = [
-            mode,
-            am_output::OpenMode::Shared,
-            am_output::OpenMode::Exclusive,
-        ]
-        .iter()
-        .any(|probe| {
-            am_output::enumerate_for(*probe)
-                .unwrap_or_default()
-                .iter()
-                .any(|d| d.key == key || d.name == key)
-        });
+        let known = [am_output::OpenMode::Shared, am_output::OpenMode::Exclusive]
+            .into_iter()
+            .any(|mode| {
+                let devices = am_output::enumerate_for(mode).unwrap_or_default();
+                am_output::chosen(&devices, &key).is_some()
+            });
         if !known {
             tracing::info!(%key, "device no longer known, falling back to the default");
             config.audio.device = None;
@@ -419,7 +401,7 @@ fn run() -> Result<()> {
     let key_source = build_key_source(&session_store)?;
 
     let engine_config = EngineConfig {
-        mode: am_output::OpenMode::Shared,
+        mode: open_mode(&config),
         device: config.audio.device.clone(),
         buffer_frames: config.audio.buffer_frames,
         volume: config.audio.volume,
@@ -607,6 +589,14 @@ async fn probe(
     Ok(())
 }
 
+fn open_mode(config: &Config) -> am_output::OpenMode {
+    if config.audio.output_mode.is_exclusive() {
+        am_output::OpenMode::Exclusive
+    } else {
+        am_output::OpenMode::Shared
+    }
+}
+
 /// Plays a resolved track through the real engine for `seconds` and reports progress.
 ///
 /// Unlike `probe`, this exercises the sink, the decoder threads and the path report —
@@ -658,10 +648,10 @@ async fn play_headless(
     );
 
     let engine_config = EngineConfig {
-        mode: if exclusive || config.audio.output_mode == OutputMode::Exclusive {
+        mode: if exclusive {
             am_output::OpenMode::Exclusive
         } else {
-            am_output::OpenMode::Shared
+            open_mode(config)
         },
         device: config.audio.device.clone(),
         buffer_frames: config.audio.buffer_frames,
@@ -699,7 +689,7 @@ async fn play_headless(
                         .unwrap_or_else(|| "?".into());
                     println!("position {:.1}s / {}", position_ms as f64 / 1000.0, total);
                 }
-                am_audio::Event::Prepared { path, .. } => {
+                am_audio::Event::Prepared { path, .. } | am_audio::Event::PathChanged(path) => {
                     println!(
                         "path: bit_perfect={} | output {:?} | {}",
                         path.is_bit_perfect(),
@@ -903,11 +893,7 @@ async fn scan(config: &Config, store: &am_applemusic::SessionStore, term: &str) 
 /// real advance rate.
 async fn play_file(config: &Config, path: &str, seconds: f64) -> Result<()> {
     let engine_config = EngineConfig {
-        mode: if config.audio.output_mode == OutputMode::Exclusive {
-            am_output::OpenMode::Exclusive
-        } else {
-            am_output::OpenMode::Shared
-        },
+        mode: open_mode(config),
         device: config.audio.device.clone(),
         buffer_frames: config.audio.buffer_frames,
         volume: config.audio.volume,

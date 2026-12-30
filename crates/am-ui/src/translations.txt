@@ -8616,3 +8616,195 @@ de die geladene Datei ist beschädigt
 ru загруженный файл повреждён
 pt o ficheiro descarregado está danificado
 ko 다운로드한 파일이 손상되었습니다
+
+The sound card receives the exact samples of the song, at its own rate. Equalizer, effects, even volume and transitions are skipped, the volume of the system may not count and the other apps are silent while music plays.
+it La scheda audio riceve i campioni esatti della canzone, alla sua frequenza. Equalizzatore, effetti, volume uniforme e transizioni vengono saltati, il volume di sistema può non contare e le altre app restano mute mentre la musica suona.
+zh-Hans 声卡按歌曲自身的采样率接收原始采样。均衡器、效果、统一音量和过渡会被跳过，系统音量可能不起作用，播放音乐时其他应用没有声音。
+zh-Hant 音效卡會以歌曲本身的取樣率接收原始取樣。等化器、效果、統一音量和轉場會略過，系統音量可能無效，播放音樂時其他 App 沒有聲音。
+ja サウンドカードは曲本来のサンプルをそのままのレートで受け取ります。イコライザ、エフェクト、音量の均一化、トランジションは省かれ、システムの音量が効かないことがあり、音楽の再生中はほかのアプリの音が出ません。
+es La tarjeta de sonido recibe las muestras exactas de la canción, a su propia frecuencia. Se omiten el ecualizador, los efectos, el volumen uniforme y las transiciones; el volumen del sistema puede no contar y las demás apps callan mientras suena la música.
+fr La carte son reçoit les échantillons exacts du morceau, à sa propre fréquence. L’égaliseur, les effets, le volume uniforme et les transitions sont ignorés, le volume du système peut ne pas compter et les autres apps se taisent pendant la musique.
+de Die Soundkarte erhält die genauen Samples des Titels in seiner eigenen Abtastrate. Equalizer, Effekte, gleichmäßige Lautstärke und Übergänge entfallen, die Systemlautstärke wirkt eventuell nicht und andere Apps sind stumm, solange Musik läuft.
+ru Звуковая карта получает точные сэмплы песни на её собственной частоте. Эквалайзер, эффекты, ровная громкость и переходы пропускаются, системная громкость может не действовать, а другие приложения молчат, пока играет музыка.
+pt A placa de som recebe as amostras exatas da música, à sua própria frequência. O equalizador, os efeitos, o volume uniforme e as transições são ignorados, o volume do sistema pode não contar e as outras apps ficam mudas enquanto há música.
+ko 사운드 카드가 노래의 원본 샘플을 원래 샘플레이트로 받습니다. 이퀄라이저, 효과, 균일한 음량, 전환은 건너뛰고, 시스템 음량이 적용되지 않을 수 있으며, 음악이 재생되는 동안 다른 앱은 소리가 나지 않습니다.
+
+You see here whether the song arrives intact, while it plays.
+it Qui vedi se la canzone arriva intatta, mentre suona.
+zh-Hans 播放歌曲时，这里会显示它是否原样送达。
+zh-Hant 播放歌曲時，這裡會顯示它是否原樣送達。
+ja 再生中に、曲がそのまま届いているかがここに表示されます。
+es Aquí ves si la canción llega intacta, mientras suena.
+fr Vous voyez ici si le morceau arrive intact, pendant la lecture.
+de Hier siehst du während der Wiedergabe, ob der Titel unverändert ankommt.
+ru Здесь видно, доходит ли песня без изменений, пока она играет.
+pt Aqui vê se a música chega intacta, enquanto toca.
+ko 노래가 재생되는 동안 원본 그대로 전달되는지 여기에 표시됩니다.
+
+Waiting for a song
+it In attesa di una canzone
+zh-Hans 等待歌曲
+zh-Hant 等待歌曲
+ja 曲を待っています
+es Esperando una canción
+fr En attente d’un morceau
+de Warten auf einen Titel
+ru Ожидание песни
+pt À espera de uma música
+ko 노래 대기 중
+
+{0} bit, {1} kHz: every sample reaches the device as it is.
+it {0} bit, {1} kHz: ogni campione arriva al dispositivo così com'è.
+zh-Hans {0} 位、{1} kHz：每个采样都原样送达设备。
+zh-Hant {0} 位元、{1} kHz：每個取樣都原樣送達裝置。
+ja {0}ビット、{1} kHz：すべてのサンプルがそのままデバイスに届いています。
+es {0} bits, {1} kHz: cada muestra llega al dispositivo tal como es.
+fr {0} bits, {1} kHz : chaque échantillon arrive tel quel à l’appareil.
+de {0} Bit, {1} kHz: Jedes Sample erreicht das Gerät unverändert.
+ru {0} бит, {1} кГц: каждый сэмпл доходит до устройства без изменений.
+pt {0} bits, {1} kHz: cada amostra chega ao dispositivo tal como é.
+ko {0}비트, {1} kHz: 모든 샘플이 그대로 기기에 전달됩니다.
+
+Nothing changes it on the way, but this song is compressed. For the original samples choose Lossless or Hi-Res as Song Format.
+it Nulla la cambia lungo il percorso, ma questa canzone è compressa. Per i campioni originali scegli Lossless o Hi-Res come formato delle canzoni.
+zh-Hans 传输途中没有任何改变，但这首歌是有损压缩的。要获得原始采样，请将歌曲格式设为无损或 Hi-Res。
+zh-Hant 傳輸途中沒有任何改變，但這首歌是有損壓縮的。要取得原始取樣，請將歌曲格式設為無損或 Hi-Res。
+ja 途中で変わることはありませんが、この曲は圧縮されています。元のサンプルを聴くには、曲のフォーマットでロスレスかHi-Resを選んでください。
+es Nada la cambia por el camino, pero esta canción está comprimida. Para las muestras originales elige Lossless o Hi-Res como formato de las canciones.
+fr Rien ne le modifie en chemin, mais ce morceau est compressé. Pour les échantillons d’origine, choisissez Lossless ou Hi-Res comme format des morceaux.
+de Unterwegs wird nichts verändert, aber dieser Titel ist komprimiert. Für die originalen Samples wähle Lossless oder Hi-Res als Titelformat.
+ru По пути ничего не меняется, но эта песня сжата с потерями. Чтобы слышать исходные сэмплы, выберите формат песен Lossless или Hi-Res.
+pt Nada a altera pelo caminho, mas esta música está comprimida. Para as amostras originais, escolha Lossless ou Hi-Res como formato das músicas.
+ko 전달 중에 바뀌는 것은 없지만 이 노래는 압축되어 있습니다. 원본 샘플을 들으려면 노래 포맷에서 무손실 또는 Hi-Res를 선택하세요.
+
+Intact
+it Intatta
+zh-Hans 原样送达
+zh-Hant 原樣送達
+ja 原音のまま
+es Intacta
+fr Intact
+de Unverändert
+ru Без изменений
+pt Intacta
+ko 원본 그대로
+
+Another app is using the device: close it, then pause and play again.
+it Un'altra app sta usando il dispositivo: chiudila, poi metti in pausa e riprendi.
+zh-Hans 另一个应用正在使用该设备：请关闭它，然后暂停并重新播放。
+zh-Hant 另一個 App 正在使用該裝置：請關閉它，然後暫停並重新播放。
+ja 別のアプリがデバイスを使用中です。そのアプリを閉じてから、一時停止して再生し直してください。
+es Otra app está usando el dispositivo: ciérrala, pausa y vuelve a reproducir.
+fr Une autre app utilise l’appareil : fermez-la, puis mettez en pause et relancez la lecture.
+de Eine andere App benutzt das Gerät: Schließe sie, dann pausiere und spiele weiter.
+ru Устройство занято другим приложением: закройте его, затем поставьте паузу и включите снова.
+pt Outra app está a usar o dispositivo: feche-a, depois pause e volte a tocar.
+ko 다른 앱이 기기를 사용 중입니다. 그 앱을 닫은 다음 일시 정지했다가 다시 재생하세요.
+
+Windows doesn't let apps use this device alone. In its properties, under Advanced, allow exclusive control.
+it Windows non permette alle app di usare da sole questo dispositivo. Nelle sue proprietà, in Avanzate, consenti il controllo esclusivo.
+zh-Hans Windows 不允许应用独占此设备。请在设备属性的“高级”中允许独占控制。
+zh-Hant Windows 不允許 App 獨占此裝置。請在裝置內容的「進階」中允許獨占控制。
+ja Windowsがこのデバイスの排他使用を許可していません。デバイスのプロパティの「詳細」で排他モードを許可してください。
+es Windows no deja que las apps usen este dispositivo en exclusiva. En sus propiedades, en Opciones avanzadas, permite el control exclusivo.
+fr Windows ne laisse pas les apps utiliser seules cet appareil. Dans ses propriétés, sous Avancé, autorisez le contrôle exclusif.
+de Windows erlaubt Apps nicht, dieses Gerät allein zu benutzen. Erlaube in seinen Eigenschaften unter „Erweitert“ die exklusive Kontrolle.
+ru Windows не разрешает приложениям монопольно использовать это устройство. В его свойствах на вкладке «Дополнительно» разрешите монопольный режим.
+pt O Windows não deixa as apps usarem este dispositivo sozinhas. Nas propriedades dele, em Avançadas, permita o controlo exclusivo.
+ko Windows가 앱의 기기 단독 사용을 허용하지 않습니다. 기기 속성의 고급에서 단독 제어를 허용하세요.
+
+This device doesn't support the format of the song, so the system converts it.
+it Questo dispositivo non supporta il formato della canzone, quindi il sistema la converte.
+zh-Hans 此设备不支持这首歌的格式，因此由系统转换。
+zh-Hant 此裝置不支援這首歌的格式，因此由系統轉換。
+ja このデバイスは曲のフォーマットに対応していないため、システムが変換しています。
+es Este dispositivo no admite el formato de la canción, así que el sistema la convierte.
+fr Cet appareil ne prend pas en charge le format du morceau, le système le convertit donc.
+de Dieses Gerät unterstützt das Format des Titels nicht, deshalb wandelt das System ihn um.
+ru Это устройство не поддерживает формат песни, поэтому её преобразует система.
+pt Este dispositivo não suporta o formato da música, por isso o sistema converte-a.
+ko 이 기기가 노래의 포맷을 지원하지 않아 시스템이 변환합니다.
+
+The song has more bits than this device can receive.
+it La canzone ha più bit di quelli che questo dispositivo può ricevere.
+zh-Hans 这首歌的位深超过此设备可接收的位深。
+zh-Hant 這首歌的位元深度超過此裝置可接收的位元深度。
+ja この曲のビット数は、デバイスが受け取れる範囲を超えています。
+es La canción tiene más bits de los que este dispositivo puede recibir.
+fr Le morceau a plus de bits que cet appareil ne peut en recevoir.
+de Der Titel hat mehr Bits, als dieses Gerät empfangen kann.
+ru В песне больше бит, чем может принять это устройство.
+pt A música tem mais bits do que este dispositivo pode receber.
+ko 노래의 비트 수가 이 기기가 받을 수 있는 것보다 많습니다.
+
+This song was already converted when it was opened. The next one won't be.
+it Questa canzone era già stata convertita all'apertura. La prossima non lo sarà.
+zh-Hans 这首歌在打开时已被转换。下一首不会。
+zh-Hant 這首歌在開啟時已被轉換。下一首不會。
+ja この曲は開いたときにすでに変換されています。次の曲からは変換されません。
+es Esta canción ya se convirtió al abrirla. La próxima no lo estará.
+fr Ce morceau a déjà été converti à l’ouverture. Le prochain ne le sera pas.
+de Dieser Titel wurde schon beim Öffnen umgewandelt. Der nächste wird es nicht.
+ru Эта песня уже была преобразована при открытии. Следующая не будет.
+pt Esta música já tinha sido convertida ao abrir. A próxima não será.
+ko 이 노래는 열 때 이미 변환되었습니다. 다음 노래는 변환되지 않습니다.
+
+Bring the volume of the app to 100%: any other changes the samples.
+it Porta il volume dell'app al 100%: qualunque altro cambia i campioni.
+zh-Hans 请将应用音量调到 100%：其他音量都会改变采样。
+zh-Hant 請將 App 音量調到 100%：其他音量都會改變取樣。
+ja アプリの音量を100%にしてください。それ以外ではサンプルが変わります。
+es Sube el volumen de la app al 100 %: cualquier otro cambia las muestras.
+fr Mettez le volume de l’app à 100 % : tout autre modifie les échantillons.
+de Stelle die Lautstärke der App auf 100 %: Jede andere verändert die Samples.
+ru Установите громкость приложения на 100 %: любая другая меняет сэмплы.
+pt Ponha o volume da app a 100%: qualquer outro altera as amostras.
+ko 앱 음량을 100%로 맞추세요. 다른 음량에서는 샘플이 바뀝니다.
+
+The device can't be used alone, so the system mixes the sound.
+it Il dispositivo non può essere usato da solo, quindi il sistema mescola il suono.
+zh-Hans 无法独占该设备，因此由系统混音。
+zh-Hant 無法獨占該裝置，因此由系統混音。
+ja デバイスを排他使用できないため、システムが音をミックスしています。
+es El dispositivo no se puede usar en exclusiva, así que el sistema mezcla el sonido.
+fr L’appareil ne peut pas être utilisé seul, le système mélange donc le son.
+de Das Gerät lässt sich nicht allein benutzen, deshalb mischt das System den Ton.
+ru Устройство нельзя занять монопольно, поэтому звук микширует система.
+pt O dispositivo não pode ser usado em exclusivo, por isso o sistema mistura o som.
+ko 기기를 단독으로 사용할 수 없어 시스템이 소리를 믹싱합니다.
+
+Not intact
+it Non intatta
+zh-Hans 非原样
+zh-Hant 非原樣
+ja 原音のままではありません
+es No intacta
+fr Pas intact
+de Verändert
+ru С изменениями
+pt Não intacta
+ko 원본 그대로가 아님
+
+Bit-perfect: it reaches the device as it is.
+it Bit-perfect: arriva al dispositivo così com'è.
+zh-Hans Bit-perfect：原样送达设备。
+zh-Hant Bit-perfect：原樣送達裝置。
+ja ビットパーフェクト：そのままデバイスに届いています。
+es Bit-perfect: llega al dispositivo tal como es.
+fr Bit-perfect : il arrive tel quel à l’appareil.
+de Bitgenau: Er erreicht das Gerät unverändert.
+ru Bit-perfect: доходит до устройства без изменений.
+pt Bit-perfect: chega ao dispositivo tal como é.
+ko 비트 퍼펙트: 그대로 기기에 전달됩니다.
+
+Not bit-perfect for now: the reason is in Settings, Audio Output.
+it Per ora non è bit-perfect: il motivo è in Impostazioni, Uscita audio.
+zh-Hans 目前不是 bit-perfect：原因见“设置”中的“音频输出”。
+zh-Hant 目前不是 bit-perfect：原因請見「設定」中的「音訊輸出」。
+ja 現在はビットパーフェクトではありません。理由は「設定」の「オーディオ出力」にあります。
+es Por ahora no es bit-perfect: el motivo está en Ajustes, Salida de audio.
+fr Pas bit-perfect pour l’instant : la raison est dans Réglages, Sortie audio.
+de Derzeit nicht bitgenau: Der Grund steht in den Einstellungen unter Audioausgabe.
+ru Пока не bit-perfect: причина в настройках, раздел аудиовыхода.
+pt Por agora não é bit-perfect: o motivo está em Definições, Saída de áudio.
+ko 지금은 비트 퍼펙트가 아닙니다. 이유는 설정의 오디오 출력에 있습니다.

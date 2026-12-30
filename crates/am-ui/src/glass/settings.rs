@@ -3,6 +3,7 @@
 use super::welcome::LANGUAGES;
 use crate::lang::{fill, tr};
 use crate::update::{Status, UpdateMessage};
+use am_audio::{Limitation, PathReport, Transport};
 use am_config::{MixLength, PlayerStyle, Transition};
 use am_core::AudioFormat;
 use rust_glass::prelude::*;
@@ -215,6 +216,53 @@ fn output(ui: &mut Ui, key: &str, name: &str, text: &str, on: bool) -> bool {
     }
     ui.focus_ring(id, area, Corner::Radius(12.0));
     response.clicked()
+}
+
+/// Whether the song of now arrives as it is, and if not why, from what the engine
+/// measured.
+fn verdict(path: &PathReport, transport: Transport) -> (&'static str, String) {
+    let source = path.source.filter(|_| path.caps.is_some());
+    let Some(source) = source.filter(|_| transport == Transport::Playing) else {
+        let text = tr("You see here whether the song arrives intact, while it plays.");
+        return (tr("Waiting for a song"), text.to_string());
+    };
+    if path.is_bit_perfect() {
+        let rate = f64::from(source.sample_rate) / 1000.0;
+        let text = if source.is_lossless() {
+            let bits = source.bit_depth().unwrap_or(32);
+            fill(
+                "{0} bit, {1} kHz: every sample reaches the device as it is.",
+                &[&bits, &rate],
+            )
+        } else {
+            tr(
+                "Nothing changes it on the way, but this song is compressed. For the \
+                 original samples choose Lossless or Hi-Res as Song Format.",
+            )
+            .to_string()
+        };
+        return (tr("Intact"), text);
+    }
+    let has = |limitation| path.limitations.contains(&limitation);
+    let text = if has(Limitation::DeviceBusy) {
+        tr("Another app is using the device: close it, then pause and play again.")
+    } else if has(Limitation::ExclusiveForbidden) {
+        tr(
+            "Windows doesn't let apps use this device alone. In its properties, under \
+             Advanced, allow exclusive control.",
+        )
+    } else if has(Limitation::FormatUnsupported) {
+        tr("This device doesn't support the format of the song, so the system converts it.")
+    } else if has(Limitation::BitDepth) {
+        tr("The song has more bits than this device can receive.")
+    } else if has(Limitation::Resample) {
+        tr("This song was already converted when it was opened. The next one won't be.")
+    } else if has(Limitation::Volume) {
+        tr("Bring the volume of the app to 100%: any other changes the samples.")
+    } else {
+        tr("The device can't be used alone, so the system mixes the sound.")
+    };
+    (tr("Not intact"), text.to_string())
 }
 
 /// Draws `f` in a column that is never too wide.
@@ -561,6 +609,19 @@ impl GlassApp {
                 }
             }
             ui.space(6.0);
+            let direct = app.is_direct();
+            let text = tr(
+                "The sound card receives the exact samples of the song, at its own rate. \
+                 Equalizer, effects, even volume and transitions are skipped, the volume of \
+                 the system may not count and the other apps are silent while music plays.",
+            );
+            if switch(ui, "Bit-perfect", text, direct) {
+                self.send(Message::ToggleBitPerfect);
+            }
+            if direct {
+                let (title, text) = verdict(app.path(), app.transport);
+                row(ui, title, &text, 0.0, |_, _| ());
+            }
             let step = config.audio.volume_step;
             let on = (0..STEPS.len())
                 .min_by(|a, b| {

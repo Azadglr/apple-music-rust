@@ -668,6 +668,14 @@ pub enum Message {
     LoadDevices,
     DevicesLoaded(Result<Vec<DeviceInfo>, String>),
     SelectDevice(Option<String>),
+    ToggleBitPerfect,
+    /// The outputs of the mode just chosen, with the key and the name of the one in use.
+    OutputsChanged {
+        mode: am_output::OpenMode,
+        key: Option<String>,
+        name: Option<String>,
+        result: Result<Vec<DeviceInfo>, String>,
+    },
     LoadLyrics(String),
     LyricsLoaded {
         id: String,
@@ -3345,7 +3353,7 @@ impl App {
                 config.ui.follow_system_theme = appearance == Appearance::System;
             }
             Message::LoadDevices => {
-                let mode = am_output::OpenMode::Shared;
+                let mode = self.open_mode();
                 return Task::perform(
                     async move { am_output::enumerate_for(mode).map_err(|e| e.to_string()) },
                     Message::DevicesLoaded,
@@ -3361,8 +3369,7 @@ impl App {
                     config.audio.device = key;
                     config.audio.device.clone()
                 };
-                let mode = am_output::OpenMode::Shared;
-                self.services.engine.reconfigure(mode, device);
+                self.services.engine.reconfigure(self.open_mode(), device);
             }
             Message::LoadLyrics(id) => {
                 if am_applemusic::radio::is_radio(&id) {
@@ -3515,6 +3522,8 @@ impl App {
                 error,
             } => self.format_opened(&id, format, &source, error),
             message @ (Message::SetFormat(_)
+            | Message::ToggleBitPerfect
+            | Message::OutputsChanged { .. }
             | Message::SetTransition(_)
             | Message::SetFade(_)
             | Message::SetMixLength(_)
@@ -4086,6 +4095,7 @@ impl App {
                 self.path = path;
                 self.path.source = Some(quality);
             }
+            Event::PathChanged(path) => self.path = path,
             Event::Stats {
                 quality,
                 sink_format,
@@ -4148,7 +4158,7 @@ impl App {
                     },
                 }
             }
-            Event::Warning(text) => self.status = Some(text),
+            Event::Warning(text) => self.status = Some(lang::known(text)),
             Event::Error(text) => self.error = Some(text),
             Event::TrackFailed(reason) => return self.skip_failed(&reason),
             Event::OutputFailed(reason) => {

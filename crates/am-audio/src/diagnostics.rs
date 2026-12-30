@@ -28,6 +28,10 @@ pub enum Limitation {
     NoExclusiveBackend,
     /// The device does not declare this format.
     FormatUnsupported,
+    /// Another program has the device for itself.
+    DeviceBusy,
+    /// The settings of the system keep programs from taking the device.
+    ExclusiveForbidden,
 }
 
 impl Limitation {
@@ -42,6 +46,8 @@ impl Limitation {
             Limitation::Automix => "AutoMix processes the samples",
             Limitation::NoExclusiveBackend => "no exclusive backend for this platform",
             Limitation::FormatUnsupported => "the device does not accept the source format",
+            Limitation::DeviceBusy => "another program is using the device",
+            Limitation::ExclusiveForbidden => "the system does not allow exclusive access",
         }
     }
 }
@@ -144,6 +150,38 @@ pub fn plan(
         sink_format: None,
         sink: Some(device.name.clone()),
         caps,
+        limitations,
+    }
+}
+
+/// What an exclusive stream that is open does to `song`, whose samples reach it as
+/// `carried`. Nothing here is a forecast: the format is the one the device took.
+pub fn measured(
+    song: &SourceQuality,
+    carried: &SourceQuality,
+    sink: &dyn am_output::AudioSink,
+    volume: f32,
+) -> PathReport {
+    let caps = sink.caps();
+    let format = sink.format();
+    let mut limitations = Vec::new();
+    if song.sample_rate != carried.sample_rate || format.sample_rate != carried.sample_rate {
+        limitations.push(Limitation::Resample);
+    }
+    if song.channels.count() > carried.channels.count() {
+        limitations.push(Limitation::ChannelMap);
+    }
+    if !caps.format_matches_source {
+        limitations.push(Limitation::BitDepth);
+    }
+    if volume < 1.0 {
+        limitations.push(Limitation::Volume);
+    }
+    PathReport {
+        source: Some(*song),
+        sink_format: Some(format),
+        sink: Some(sink.describe()),
+        caps: Some(caps),
         limitations,
     }
 }

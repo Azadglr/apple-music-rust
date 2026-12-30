@@ -3865,6 +3865,31 @@ pub(crate) mod preview_tests {
         }
         render(&mut app, 1280, 2000, "settings");
         {
+            let mut state = app.app.lock();
+            state.services.config.lock().audio.output_mode = am_config::OutputMode::Exclusive;
+            state.transport = am_audio::Transport::Playing;
+            let quality = am_core::SourceQuality::new(
+                am_core::Codec::Alac,
+                am_core::SampleKind::S24,
+                96_000,
+                am_core::ChannelLayout::Stereo,
+            );
+            state.path.source = Some(quality);
+            state.path.caps = Some(am_output::SinkCaps {
+                format_matches_source: true,
+                path_untouched: true,
+                exclusive: true,
+                open_mode: am_output::OpenMode::Exclusive,
+            });
+        }
+        render(&mut app, 1280, 2700, "settings-bit-perfect");
+        {
+            let mut state = app.app.lock();
+            state.services.config.lock().audio.output_mode = am_config::OutputMode::Shared;
+            state.path = am_audio::PathReport::empty();
+            state.transport = am_audio::Transport::Idle;
+        }
+        {
             // Another font, picked from what this computer has.
             let mut text = rust_glass::text::TextEngine::new();
             let mut fonts = crate::fonts::Fonts::default();

@@ -11,14 +11,20 @@
 //! | Simple, works everywhere | `cpal` shared stream |
 //! | Windows bit-perfect | WASAPI event-driven exclusive stream (`windows` crate) |
 //! | Linux bit-perfect | raw `hw:` PCM via the `alsa` crate, no dmix |
+//! | macOS bit-perfect | Core Audio device in hog mode, at the rate of the song |
 //!
-//! Both expose the same [`AudioSink`] trait so the engine does not branch on
+//! All expose the same [`AudioSink`] trait so the engine does not branch on
 //! platform. Selecting a path that cannot deliver bit-perfect output is a
 //! capability we *report*, never something we hide (see [`SinkCaps`]).
 
+#[cfg(target_os = "macos")]
+pub mod coreaudio;
 pub mod fmt;
 pub mod priority;
+#[cfg(target_os = "linux")]
+mod reserve;
 pub mod shared;
+pub mod wire;
 
 use std::fmt as stdfmt;
 use std::sync::Arc;
@@ -27,6 +33,11 @@ use thiserror::Error;
 use tracing::warn;
 
 pub use fmt::DeviceFormat;
+
+/// The rates a device is asked about.
+pub const DIRECT_RATES: [u32; 8] = [
+    44_100, 48_000, 88_200, 96_000, 176_400, 192_000, 352_800, 384_000,
+];
 
 /// How the stream is opened on the device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +185,8 @@ pub enum OutputError {
     FormatRejected(DeviceFormat),
     #[error("device is busy (exclusive access held elsewhere)")]
     DeviceBusy,
+    #[error("the system does not let programs take this device for themselves")]
+    ExclusiveForbidden,
     #[error("backend unavailable on this platform: {0}")]
     Unavailable(&'static str),
     #[error("no exclusive backend compiled for this target")]
@@ -211,6 +224,25 @@ pub fn init_com_sta() {
     wasapi::init_com_sta();
 }
 
+/// Finds in `devices` the one that was chosen, even if it was in the list of the other
+/// mode: the keys differ, the name is the same or, on Linux, the card is.
+pub fn chosen<'a>(devices: &'a [DeviceInfo], wanted: &str) -> Option<&'a DeviceInfo> {
+    let exact = devices.iter().find(|d| d.key == wanted);
+    let named = || devices.iter().find(|d| d.name == wanted);
+    let same_card = || {
+        let card = card_of(wanted)?;
+        devices.iter().find(|d| card_of(&d.key) == Some(card))
+    };
+    exact.or_else(named).or_else(same_card)
+}
+
+/// The sound card in the name of an ALSA device.
+fn card_of(name: &str) -> Option<&str> {
+    let (_, parts) = name.split_once(':')?;
+    let mut parts = parts.split(',');
+    parts.find_map(|part| part.strip_prefix("CARD="))
+}
+
 /// Enumerates output devices using the best backend available on this platform.
 pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
     exclusive::enumerate_or(shared::enumerate)
@@ -219,7 +251,7 @@ pub fn enumerate() -> Result<Vec<DeviceInfo>, OutputError> {
 /// Enumerates the devices of one mode only.
 ///
 /// Keys are backend specific: shared keys are `cpal` device names, exclusive keys are
-/// WASAPI endpoint ids. Mixing them would make a selected device unresolvable, so callers
+/// WASAPI endpoint ids, ALSA `hw:` names or Core Audio UIDs. Mixing them would make a selected device unresolvable, so callers
 /// must ask for the list matching the mode they will open.
 pub fn enumerate_for(mode: OpenMode) -> Result<Vec<DeviceInfo>, OutputError> {
     match mode {
@@ -231,30 +263,23 @@ pub fn enumerate_for(mode: OpenMode) -> Result<Vec<DeviceInfo>, OutputError> {
 pub mod exclusive {
     //! Platform dispatch for exclusive access.
     //!
-    //! Windows uses WASAPI event-driven exclusive streams; Linux opens an ALSA
-    //! `hw:` PCM directly. Anything else reports [`OutputError::NoExclusiveBackend`].
+    //! Windows uses WASAPI event-driven exclusive streams, Linux opens an ALSA `hw:`
+    //! PCM directly and macOS takes the device in hog mode. Anything else reports
+    //! [`OutputError::NoExclusiveBackend`], so a request is refused instead of silently
+    //! opening a shared stream.
 
     use super::{AudioSink, OpenRequest, OutputError, Packer};
 
     #[cfg(windows)]
-    pub use crate::wasapi::open;
-
-    #[cfg(windows)]
-    pub use crate::wasapi::enumerate;
+    pub use crate::wasapi::{enumerate, open};
 
     #[cfg(target_os = "linux")]
-    pub use crate::alsa_hw::open;
+    pub use crate::alsa_hw::{enumerate, open};
 
-    #[cfg(target_os = "linux")]
-    pub use crate::alsa_hw::enumerate;
+    #[cfg(target_os = "macos")]
+    pub use crate::coreaudio::{enumerate, open};
 
-    /// No exclusive backend exists off Windows and Linux.
-    ///
-    /// macOS routes every stream through CoreAudio's mixer; there is no
-    /// `hw:`-style hand-off that bypasses it, so an exclusive request is
-    /// refused instead of silently opening a shared stream. The engine turns
-    /// this into a shared fallback when `allow_fallback` is set.
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     pub fn open(
         _request: &OpenRequest,
         _packer: Box<dyn Packer>,
@@ -266,11 +291,11 @@ pub mod exclusive {
     pub fn enumerate_or(
         _fallback: impl FnOnce() -> Result<Vec<super::DeviceInfo>, OutputError>,
     ) -> Result<Vec<super::DeviceInfo>, OutputError> {
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
         {
             enumerate()
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             _fallback()
         }
@@ -372,6 +397,29 @@ mod tests {
         assert!(d.can_open(OpenMode::Exclusive));
         assert!(d.supports(&DeviceFormat::new(am_core::SampleKind::S24, 192_000, 2)));
         assert_eq!(d.best_format().map(|f| f.sample_rate), Some(192_000));
+    }
+
+    #[test]
+    fn a_device_is_found_with_the_key_of_the_other_mode() {
+        let device = |key: &str, name: &str| DeviceInfo {
+            key: key.into(),
+            name: name.into(),
+            is_default: false,
+            formats: Vec::new(),
+            max_channels: 2,
+            exclusive_capable: true,
+            open_modes: Vec::new(),
+        };
+        let list = [
+            device("hw:CARD=PCH,DEV=0", "HDA Intel"),
+            device("hw:CARD=DAC,DEV=0", "USB DAC"),
+            device("{0.0.0}.{1}", "Speakers"),
+        ];
+        let key = |wanted| chosen(&list, wanted).map(|device| device.key.as_str());
+        assert_eq!(key("front:CARD=DAC,DEV=0"), Some("hw:CARD=DAC,DEV=0"));
+        assert_eq!(key("Speakers"), Some("{0.0.0}.{1}"));
+        assert_eq!(key("hw:CARD=PCH,DEV=0"), Some("hw:CARD=PCH,DEV=0"));
+        assert_eq!(key("pipewire"), None);
     }
 
     #[test]
