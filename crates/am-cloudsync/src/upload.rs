@@ -59,7 +59,9 @@ pub(crate) async fn connect(data_dir: &Path) -> Result<(CloudConnection, State),
     let loaded = session_store.load().ok_or_else(|| {
         CloudSyncError::Bag("session.json is missing: connect the account".into())
     })?;
-    drop(loaded);
+    if loaded.web_only {
+        return Err(CloudSyncError::WebOnly);
+    }
     // Without a Windows session (or without cookies) it is renewed with the saved
     // credentials, as the user would by signing in again.
     let store = crate::session::refresh_saved_session(data_dir)

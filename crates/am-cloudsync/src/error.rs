@@ -29,6 +29,10 @@ pub enum CloudSyncError {
     #[error("sign in to the Apple account again ({0})")]
     SignIn(String),
 
+    /// The account is signed in on the web only, which has none of these services.
+    #[error("not available with web access: sign in with your Apple Account")]
+    WebOnly,
+
     /// Error from the authentication crate (anisette, SAP, Store).
     #[error(transparent)]
     Auth(#[from] am_auth::AuthError),

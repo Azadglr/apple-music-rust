@@ -448,6 +448,8 @@ struct GlassApp {
     properties: Option<properties::PropertiesWindow>,
     /// What is shown in place of the app while nobody is signed in.
     welcome: welcome::Welcome,
+    /// Apple's page to sign in on, while it is open.
+    web_signin: Option<welcome::web::SignInView>,
 }
 
 impl GlassApp {
@@ -2048,6 +2050,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             track_deletion: None,
             properties: None,
             welcome: Default::default(),
+            web_signin: None,
             video: Default::default(),
             sound: Default::default(),
             turn: Default::default(),
@@ -2386,6 +2389,7 @@ pub(crate) mod preview_tests {
             track_deletion: None,
             properties: None,
             welcome: welcome::Welcome::dismissed(),
+            web_signin: None,
         }
     }
 
@@ -3796,6 +3800,7 @@ pub(crate) mod preview_tests {
             track_deletion: None,
             properties: None,
             welcome: welcome::Welcome::dismissed(),
+            web_signin: None,
         };
         let mut headless = Headless::new(1440, 1300, 1.0).expect("GPU headless renderer");
         app.setup(&mut headless.ctx);
