@@ -48,6 +48,7 @@ impl Stage {
             match message {
                 Message::LoginSubmit => sent.push("submit".to_string()),
                 Message::LoginCodeSubmit => sent.push("code".to_string()),
+                Message::LoginSendSms => sent.push("sms".to_string()),
                 Message::SetLanguage(_)
                 | Message::LoginEmailChanged(_)
                 | Message::LoginPasswordChanged(_)
@@ -202,11 +203,25 @@ async fn a_language_leads_to_the_sign_in_and_its_code() {
         identity_token: String::new(),
         validate_url: String::new(),
         code_sent: true,
+        sms: None,
     });
     stage.wait(1.2);
     assert!(stage.step(&[Event::Text("12 34".into())]).is_empty());
     stage.wait(0.2);
     stage.save("welcome-code");
+    // The code did not arrive: it can be asked by SMS.
+    assert_eq!(stage.click("Aucun code reçu ? Envoyer un SMS"), ["sms"]);
+    assert!(stage.app.welcome.code.is_empty());
+    if let Some(pending) = stage.app.app.lock().pending_2fa.as_mut() {
+        pending.sms = Some(am_auth::PhoneNumber {
+            id: 1,
+            number: "+39 ••• ••• ••42".into(),
+            mode: "sms".into(),
+        });
+    }
+    stage.wait(1.0);
+    stage.save("welcome-code-sms");
+    assert!(stage.step(&[Event::Text("1234".into())]).is_empty());
     assert_eq!(stage.step(&[Event::Text("56".into())]), ["code"]);
     assert_eq!(stage.app.app.lock().login_code, "123456");
 

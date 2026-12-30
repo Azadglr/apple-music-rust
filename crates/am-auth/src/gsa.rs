@@ -84,6 +84,162 @@ pub async fn bag_url(
         .ok_or_else(|| AuthError::Unexpected(200, format!("bag without {key}")))
 }
 
+/// Where the list of trusted phone numbers is read.
+const AUTH_PAGE: &str = "https://gsa.apple.com/auth";
+/// Asks Apple to text a code to one of those numbers.
+const SMS_SEND: &str = "https://gsa.apple.com/auth/verify/phone";
+/// Takes the code that arrived by text.
+const SMS_CODE: &str = "https://gsa.apple.com/auth/verify/phone/securitycode";
+
+/// `Status.au` values with which Apple asks for a second factor: the account
+/// has only phone numbers, or it has trusted devices too.
+pub const AU_SMS: &str = "secondaryAuth";
+pub const AU_DEVICE: &str = "trustedDeviceSecondaryAuth";
+
+/// A phone number that can receive the code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhoneNumber {
+    pub id: u64,
+    /// Masked, as Apple writes it (`+39 ••• ••• ••42`). Empty if not told.
+    pub number: String,
+    /// `sms` or `voice`, to be sent back with the code.
+    pub mode: String,
+}
+
+/// The trusted phone numbers in the answer of the sign-in page: JSON, or the
+/// HTML page that carries the same JSON inside.
+pub fn trusted_phones(page: &str) -> Vec<PhoneNumber> {
+    let Some(list) = page
+        .split_once("\"trustedPhoneNumbers\"")
+        .and_then(|(_, rest)| rest.trim_start().strip_prefix(':'))
+    else {
+        return Vec::new();
+    };
+    let Some(Ok(serde_json::Value::Array(entries))) =
+        serde_json::Deserializer::from_str(list).into_iter().next()
+    else {
+        return Vec::new();
+    };
+    entries
+        .iter()
+        .filter_map(|entry| {
+            let text = |key: &str| entry.get(key).and_then(|value| value.as_str());
+            Some(PhoneNumber {
+                id: entry.get("id")?.as_u64()?,
+                number: text("numberWithDialCode")
+                    .or_else(|| text("obfuscatedNumber"))
+                    .unwrap_or_default()
+                    .to_string(),
+                mode: text("pushMode").unwrap_or("sms").to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Headers of the calls that are authorised by the identity token.
+fn second_factor_headers(
+    state: &crate::adi::State,
+    now: u64,
+    identity_token: &str,
+) -> Result<reqwest::header::HeaderMap, AuthError> {
+    use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT};
+    let mut request = headers();
+    anisette(&mut request, state, now);
+    request.insert(
+        "X-Apple-Identity-Token",
+        HeaderValue::from_str(identity_token)
+            .map_err(|_| AuthError::Unexpected(200, "identity token".into()))?,
+    );
+    request.insert(
+        "X-Apple-App-Info",
+        HeaderValue::from_static("com.apple.gs.xcode.auth"),
+    );
+    request.insert(USER_AGENT, HeaderValue::from_static("Xcode"));
+    request.insert("X-Xcode-Version", HeaderValue::from_static("27.2 (27B52)"));
+    request.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    request.insert(ACCEPT, HeaderValue::from_static("application/json"));
+    Ok(request)
+}
+
+/// Texts a code to the first trusted number of the account.
+pub async fn send_sms(
+    http: &reqwest::Client,
+    state: &crate::adi::State,
+    now: u64,
+    identity_token: &str,
+) -> Result<PhoneNumber, AuthError> {
+    let request = second_factor_headers(state, now, identity_token)?;
+    let response = http.get(AUTH_PAGE).headers(request.clone()).send().await?;
+    let status = response.status().as_u16();
+    let page = response.text().await?;
+    let phone = trusted_phones(&page).into_iter().next().unwrap_or_else(|| {
+        // Apple numbers them from 1: better to try than to give up.
+        tracing::warn!(status, "no trusted phone number in the answer");
+        PhoneNumber {
+            id: 1,
+            number: String::new(),
+            mode: "sms".to_string(),
+        }
+    });
+    let body = json!({ "phoneNumber": { "id": phone.id }, "mode": phone.mode });
+    let response = http
+        .put(SMS_SEND)
+        .headers(request)
+        .body(body.to_string())
+        .send()
+        .await?;
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        return Err(AuthError::Unexpected(
+            status.as_u16(),
+            format!("Apple did not send the SMS: {}", crate::summary(&body)),
+        ));
+    }
+    Ok(phone)
+}
+
+/// Submits the code that arrived by text.
+pub async fn submit_sms_code(
+    http: &reqwest::Client,
+    state: &crate::adi::State,
+    now: u64,
+    identity_token: &str,
+    phone: &PhoneNumber,
+    code: &str,
+) -> Result<(), AuthError> {
+    let request = second_factor_headers(state, now, identity_token)?;
+    let body = json!({
+        "phoneNumber": { "id": phone.id },
+        "securityCode": { "code": code },
+        "mode": phone.mode,
+    });
+    let response = http
+        .post(SMS_CODE)
+        .headers(request)
+        .body(body.to_string())
+        .send()
+        .await?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    if matches!(status.as_u16(), 400 | 401) {
+        return Err(AuthError::BadTwoFactorCode);
+    }
+    let body = response.text().await.unwrap_or_default();
+    Err(AuthError::Unexpected(
+        status.as_u16(),
+        format!("code: {}", crate::summary(&body)),
+    ))
+}
+
+/// Apple's "this action cannot be completed at this time": it has passed on a
+/// later attempt, so it is worth asking again.
+const NOT_NOW: i64 = -90010;
+/// Pauses before asking again.
+const NOT_NOW_PAUSES: [u64; 2] = [4, 10];
+
 /// Submits the six digit trusted-device code, as the Windows client does.
 pub async fn submit_code(
     http: &reqwest::Client,
@@ -578,36 +734,43 @@ pub async fn sign_in(
 
     let mut first = headers();
     anisette(&mut first, state, now);
-    let sent_headers = first.clone();
-    let _ = &sent_headers;
-    let sent_headers = first.clone();
-    let _ = &sent_headers;
     let init_text = init_body(email, &public, &cpd);
-    let (status, body) = send_with_retry(
-        http,
-        URL,
-        |client| {
-            client
-                .post(URL)
-                .headers(sent_headers.clone())
-                .body(init_text.clone())
-        },
-        "init",
-    )
-    .await?;
-    if status != 200 {
-        return Err(frontend_refusal(status, "init", &body));
-    }
-    let init = Answer::with_response(&body, &sent_headers, status);
-    // A non-zero status is a verdict, not a challenge: hand it to the caller.
-    if let Some(code) = init.code() {
-        if code != 0 {
-            return Err(AuthError::Unexpected(
-                200,
-                format!("init refused: ec={code} {:?}", init.message()),
-            ));
+    let mut pauses = NOT_NOW_PAUSES.iter();
+    let init = loop {
+        let (status, body) = send_with_retry(
+            http,
+            URL,
+            |client| {
+                client
+                    .post(URL)
+                    .headers(first.clone())
+                    .body(init_text.clone())
+            },
+            "init",
+        )
+        .await?;
+        if status != 200 {
+            return Err(frontend_refusal(status, "init", &body));
         }
-    }
+        let init = Answer::with_response(&body, &first, status);
+        // A non-zero status is a verdict, not a challenge: hand it to the caller.
+        match init.code() {
+            None | Some(0) => break init,
+            Some(NOT_NOW) => {
+                let Some(&pause) = pauses.next() else {
+                    return Err(AuthError::Busy(NOT_NOW));
+                };
+                tracing::warn!(pause, "GrandSlam cannot sign in right now; asking again");
+                tokio::time::sleep(std::time::Duration::from_secs(pause)).await;
+            }
+            Some(code) => {
+                return Err(AuthError::Unexpected(
+                    200,
+                    format!("init refused: ec={code} {:?}", init.message()),
+                ))
+            }
+        }
+    };
     let iterations = init
         .integer("i")
         .ok_or_else(|| AuthError::Unexpected(200, "i".into()))?;
@@ -651,4 +814,27 @@ pub async fn sign_in(
     }
     let session = session_from(&answer, &proof.session_key)?;
     Ok(Complete { answer, session })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trusted_numbers_are_read_from_json_and_from_the_page() {
+        let json = r#"{"trustedPhoneNumbers":[
+            {"numberWithDialCode":"+39 ••• ••• ••42","pushMode":"sms","id":2},
+            {"obfuscatedNumber":"••• 07","id":3}],"securityCode":{"length":6}}"#;
+        let phones = trusted_phones(json);
+        assert_eq!(phones.len(), 2);
+        assert_eq!((phones[0].id, phones[0].mode.as_str()), (2, "sms"));
+        assert_eq!(phones[0].number, "+39 ••• ••• ••42");
+        assert_eq!(phones[1].number, "••• 07");
+
+        let page = format!(
+            r#"<script class="boot_args">{{"direct":{{"phoneNumberVerification":{json}}}}}</script>"#
+        );
+        assert_eq!(trusted_phones(&page), phones);
+        assert!(trusted_phones("<html></html>").is_empty());
+    }
 }
