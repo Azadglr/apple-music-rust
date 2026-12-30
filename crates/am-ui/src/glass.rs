@@ -1588,31 +1588,68 @@ impl GlassApp {
     }
 
     fn handle_keyboard(&self, ctx: &mut Context) {
-        let held = ctx.input.modifiers;
-        if held.command && ctx.input.take_key(rust_glass::input::Key::Char('f')) {
-            self.send(Message::KeysPressed(vec!["find".to_string()]));
-        }
-        if self.text_editing || held.command || ctx.input.preedit.is_some() {
+        use rust_glass::input::Key;
+        if ctx.input.preedit.is_some() {
             return;
         }
-        let shortcuts = [
-            (rust_glass::input::Key::Space, "space"),
-            (rust_glass::input::Key::Escape, "escape"),
-            (rust_glass::input::Key::Left, "left"),
-            (rust_glass::input::Key::Right, "right"),
-            (rust_glass::input::Key::Char('n'), "n"),
-            (rust_glass::input::Key::Char('p'), "p"),
-            (rust_glass::input::Key::Char('m'), "m"),
-            (rust_glass::input::Key::Char('s'), "s"),
-            (rust_glass::input::Key::Char('r'), "r"),
-            (rust_glass::input::Key::Char('+'), "+"),
-            (rust_glass::input::Key::Char('-'), "-"),
-        ];
-        for (key, name) in shortcuts {
-            if ctx.input.take_key(key) {
+        // A modifier can already have been released by the end of the
+        // frame. Use the modifiers recorded with each unhandled key.
+        let input = &mut ctx.input;
+        for (key, held) in input.keys.clone() {
+            let Some(name) = shortcut(key, held, self.text_editing) else {
+                continue;
+            };
+            // Holding a volume or seek key repeats. A held shortcut should
+            // not skip a whole album or keep toggling playback.
+            let repeat = !held.command || held.alt || matches!(key, Key::Up | Key::Down);
+            let send = repeat || input.key_once(key);
+            if input.take_key(key) && send {
                 self.send(Message::KeysPressed(vec![name.to_string()]));
             }
         }
+    }
+}
+
+fn shortcut(
+    key: rust_glass::input::Key,
+    held: rust_glass::input::Modifiers,
+    editing: bool,
+) -> Option<&'static str> {
+    use rust_glass::input::Key;
+    if held.command && key == Key::Char('f') {
+        return Some("find");
+    }
+    if editing {
+        return None;
+    }
+    if held.command {
+        if held.shift {
+            return None;
+        }
+        return match (held.alt, key) {
+            (false, Key::Space) => Some("space"),
+            (false, Key::Left) => Some("p"),
+            (false, Key::Right) => Some("n"),
+            (false, Key::Up) => Some("+"),
+            (false, Key::Down) => Some("-"),
+            (true, Key::Left) => Some("left"),
+            (true, Key::Right) => Some("right"),
+            _ => None,
+        };
+    }
+    match key {
+        Key::Space => Some("space"),
+        Key::Escape => Some("escape"),
+        Key::Left => Some("left"),
+        Key::Right => Some("right"),
+        Key::Char('n') => Some("n"),
+        Key::Char('p') => Some("p"),
+        Key::Char('m') => Some("m"),
+        Key::Char('s') => Some("s"),
+        Key::Char('r') => Some("r"),
+        Key::Char('+') => Some("+"),
+        Key::Char('-') => Some("-"),
+        _ => None,
     }
 }
 
@@ -3979,6 +4016,61 @@ pub(crate) mod preview_tests {
                 assert!(differ(&top, &back) < 500, "the lyrics did not go back");
             }
         }
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn playback_shortcuts_use_the_modifiers_at_key_down() {
+        use rust_glass::input::{Event, Key, Modifiers};
+
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        let (input, mut sent) = tokio::sync::mpsc::unbounded_channel();
+        app.input = input;
+        let mut ctx = Context::new();
+        let command = Modifiers {
+            command: true,
+            ..Default::default()
+        };
+        let seek = Modifiers {
+            alt: true,
+            ..command
+        };
+        let plain = Modifiers::default();
+        let mut keys = |held, event, editing| {
+            let events = [Event::Modifiers(held), event, Event::Modifiers(plain)];
+            ctx.begin_frame(vec2(900.0, 700.0), 1.0, 0.0, &events);
+            app.text_editing = editing;
+            app.handle_keyboard(&mut ctx);
+            ctx.end_frame();
+            match sent.try_recv().ok()? {
+                Message::KeysPressed(keys) => keys.into_iter().next(),
+                _ => panic!("expected a keyboard command"),
+            }
+        };
+        for (held, key, name) in [
+            (command, Key::Space, "space"),
+            (command, Key::Left, "p"),
+            (command, Key::Right, "n"),
+            (command, Key::Up, "+"),
+            (command, Key::Down, "-"),
+            (seek, Key::Left, "left"),
+            (seek, Key::Right, "right"),
+            (plain, Key::Left, "left"),
+            (plain, Key::Right, "right"),
+        ] {
+            assert_eq!(keys(held, Event::Key(key), false).as_deref(), Some(name));
+            assert_eq!(keys(held, Event::Key(key), true), None);
+        }
+        assert_eq!(keys(command, Event::KeyRepeat(Key::Right), false), None);
+        assert_eq!(
+            keys(command, Event::KeyRepeat(Key::Up), false).as_deref(),
+            Some("+")
+        );
+        assert_eq!(
+            keys(command, Event::Key(Key::Char('f')), true).as_deref(),
+            Some("find")
+        );
         services.engine.shutdown();
     }
 

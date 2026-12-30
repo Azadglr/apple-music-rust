@@ -5654,6 +5654,18 @@ ru Пробел: пуск и пауза. N и P: следующая и пред�
 pt Espaço: reproduzir e pausar. N e P: próxima e anterior. + e −: volume. Setas: voltar e avançar 5 segundos.
 ko 스페이스: 재생 및 일시 정지. N과 P: 다음 및 이전 노래. +와 −: 음량. 화살표: 5초 뒤로 및 앞으로.
 
+{0}+←/→ skips songs, {0}+↑/↓ changes volume and {0}+{1}+←/→ seeks 5 seconds.
+it {0}+←/→ cambia brano, {0}+↑/↓ regola il volume e {0}+{1}+←/→ va avanti o indietro di 5 secondi.
+zh-Hans {0}+←/→ 切换歌曲，{0}+↑/↓ 调节音量，{0}+{1}+←/→ 快退或快进 5 秒。
+zh-Hant {0}+←/→ 切換歌曲，{0}+↑/↓ 調整音量，{0}+{1}+←/→ 倒轉或快轉 5 秒。
+ja {0}+←/→ で曲を切り替え、{0}+↑/↓ で音量を調整し、{0}+{1}+←/→ で5秒戻すか進めます。
+es {0}+←/→ cambia de canción, {0}+↑/↓ ajusta el volumen y {0}+{1}+←/→ retrocede o avanza 5 segundos.
+fr {0}+←/→ change de morceau, {0}+↑/↓ règle le volume et {0}+{1}+←/→ recule ou avance de 5 secondes.
+de {0}+←/→ wechselt den Titel, {0}+↑/↓ regelt die Lautstärke und {0}+{1}+←/→ springt 5 Sekunden zurück oder vor.
+ru {0}+←/→ переключает песни, {0}+↑/↓ меняет громкость, а {0}+{1}+←/→ перематывает на 5 секунд.
+pt {0}+←/→ troca de música, {0}+↑/↓ ajusta o volume e {0}+{1}+←/→ retrocede ou avança 5 segundos.
+ko {0}+←/→로 곡을 바꾸고 {0}+↑/↓로 음량을 조절하며 {0}+{1}+←/→로 5초씩 앞뒤로 이동합니다.
+
 Keyboard Shortcuts
 it Scorciatoie da tastiera
 zh-Hans 键盘快捷键

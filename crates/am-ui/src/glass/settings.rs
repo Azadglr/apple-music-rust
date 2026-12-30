@@ -305,7 +305,16 @@ impl GlassApp {
                          of keyboards and headphones work too.",
                     ),
                 ];
-                let text = text.join("\n");
+                let (command, alt) = if cfg!(target_os = "macos") {
+                    ("⌘", "⌥")
+                } else {
+                    ("Ctrl", "Alt")
+                };
+                let shortcuts = fill(
+                    "{0}+←/→ skips songs, {0}+↑/↓ changes volume and {0}+{1}+←/→ seeks 5 seconds.",
+                    &[&command, &alt],
+                );
+                let text = format!("{}\n{shortcuts}", text.join("\n"));
                 row(ui, tr("Keyboard Shortcuts"), &text, 0.0, |_, _| ());
                 let text = tr("What the audio engine is doing, in real time.");
                 if button(ui, tr("Audio Diagnostics"), text, tr("Open")) {
