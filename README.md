@@ -228,7 +228,7 @@ From the first start to the last page, in order.
 </tr>
 <tr>
 <td align="center"><img src="docs/media/23-compact.webp" alt="Narrow window" width="60%"/></td>
-<td><b>Any size.</b> In a narrow window the app rearranges itself like a phone.<br/><br/><b>Also inside:</b> media keys and the Windows media panel, buttons on the taskbar preview, Apple Music links that open here, music videos in the app with a choice of quality.</td>
+<td><b>Any size.</b> In a narrow window the app rearranges itself like a phone.<br/><br/><b>Also inside:</b> media keys, the Windows media panel and MPRIS on Linux (`playerctl`, desktop bars, lock screen), buttons on the taskbar preview, Apple Music links that open here, music videos in the app with a choice of quality.</td>
 </tr>
 </table>
 

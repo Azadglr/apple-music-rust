@@ -1,9 +1,12 @@
 //! The song shown by the system, where its media keys, headphones and the
-//! lock screen command it. Only on Windows, elsewhere this does nothing.
+//! lock screen command it: SMTC on Windows, MPRIS on Linux, nothing elsewhere.
 
+#[cfg(not(target_os = "linux"))]
 use rust_glass::winit::window::Window;
 
-use crate::{App, Message};
+use crate::App;
+#[cfg(not(target_os = "linux"))]
+use crate::Message;
 
 /// What the system shows.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -265,10 +268,15 @@ pub(crate) fn sync(app: &App) {
     native::sync(Shown::of(app));
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+mod mpris;
+#[cfg(target_os = "linux")]
+pub(crate) use mpris::{install, sync};
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) fn install(_window: &Window, _send: impl Fn(Message) + Send + Sync + 'static) {}
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) fn sync(app: &App) {
     // Nobody to tell.
     let _ = Shown::of(app).map(|shown| shown.follows(&Shown::default(), 0));
