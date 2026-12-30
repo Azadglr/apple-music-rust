@@ -11,6 +11,9 @@ adb install dist/apple-music-rust-android-tv-emulator.apk
 adb logcat -c
 # Followed as it comes: the emulator itself can die and take the log with it.
 adb logcat -v time AppleMusicRust:V '*:F' &
+# Left running it would hold the step of a CI job open.
+follower=$!
+trap 'kill $follower 2>/dev/null || true' EXIT
 adb shell am start -W -n "$package/android.app.NativeActivity"
 
 # A small copy of each picture also goes in the log, for who can't get the

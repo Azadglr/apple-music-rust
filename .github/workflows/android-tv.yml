@@ -22,6 +22,12 @@ jobs:
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # The emulator's own GPU can crash it while it draws, so more than one is
+    # tried.
+    strategy:
+      fail-fast: false
+      matrix:
+        gpu: [lavapipe, swiftshader_indirect, swangle_indirect]
     steps:
       - uses: actions/checkout@v4
 
@@ -65,13 +71,13 @@ jobs:
           target: android-tv
           arch: x86_64
           profile: tv_1080p
-          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swangle_indirect
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu ${{ matrix.gpu }}
           script: ./scripts/android-emulator-check.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-tv
+          name: android-tv-${{ matrix.gpu }}
           path: |
             target/android-check/
             dist/apple-music-rust-android-tv.apk
