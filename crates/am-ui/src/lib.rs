@@ -929,6 +929,15 @@ impl SyncScope {
     }
 }
 
+/// Width of the animated cover asked for behind the immersive player, which
+/// stretches it over the whole screen. Phones and televisions decode it without
+/// help, and theirs stays lighter.
+pub(crate) const BACKDROP_WIDTH: u32 = if cfg!(target_os = "android") {
+    720
+} else {
+    1080
+};
+
 /// Failed tracks skipped in a row before playback stops.
 const MAX_CONSECUTIVE_SKIPS: u32 = 3;
 const MAX_HISTORY: usize = 32;
@@ -3804,7 +3813,14 @@ impl App {
                                 Err(error) => tracing::warn!(%error, %song, "no music video"),
                             }
                         }
-                        client.motion_video(&song).await
+                        // Behind the immersive player it fills the screen.
+                        if clip {
+                            client
+                                .cover_motion(&format!("songs/{song}"), BACKDROP_WIDTH)
+                                .await
+                        } else {
+                            client.motion_video(&song).await
+                        }
                     }
                 });
                 let cancel_slot = slot.clone();

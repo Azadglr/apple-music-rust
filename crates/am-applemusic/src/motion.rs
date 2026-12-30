@@ -14,6 +14,13 @@ use crate::error::Result;
 /// Width of the cover video: the player draws it at about this size.
 const WIDTH: u32 = 480;
 
+/// From this width the film fills the window and is stretched over the whole
+/// screen: there the best rendition is taken rather than the lightest.
+const FULL_SCREEN: u32 = 1000;
+
+/// Renditions heavier than this are passed over: about 20 MB for a loop.
+const MAX_BANDWIDTH: u32 = 12_000_000;
+
 /// Larger previews of a music video are not downloaded.
 const MAX_PREVIEW: u64 = 40 * 1024 * 1024;
 
@@ -220,7 +227,9 @@ fn absolute(base: &str, uri: &str) -> Option<String> {
     Some(reqwest::Url::parse(base).ok()?.join(uri).ok()?.to_string())
 }
 
-/// The smallest H.264 rendition at least `wanted` wide, or the widest one.
+/// The smallest H.264 rendition at least `wanted` wide, or the widest one. Among
+/// those of that width, the lightest for a small cover and the best for a full
+/// screen.
 fn pick_variant(master: &str, base: &str, wanted: u32) -> Option<String> {
     let mut lines = master.lines();
     let mut variants = Vec::new();
@@ -243,10 +252,20 @@ fn pick_variant(master: &str, base: &str, wanted: u32) -> Option<String> {
         variants.push((width, bandwidth, lines.next()?));
     }
     variants.sort();
-    let chosen = variants
+    let width = variants
         .iter()
-        .find(|(width, ..)| *width >= wanted)
-        .or_else(|| variants.last())?;
+        .map(|variant| variant.0)
+        .find(|width| *width >= wanted)
+        .or_else(|| variants.last().map(|variant| variant.0))?;
+    let mut same = variants.iter().filter(|variant| variant.0 == width);
+    let lightest = same.next()?;
+    let chosen = if wanted < FULL_SCREEN {
+        lightest
+    } else {
+        same.filter(|variant| variant.1 <= MAX_BANDWIDTH)
+            .last()
+            .unwrap_or(lightest)
+    };
     absolute(base, chosen.2)
 }
 
@@ -336,6 +355,19 @@ mod tests {
             #EXT-X-STREAM-INF:BANDWIDTH=890,CODECS=\"avc1.64001f\",RESOLUTION=486x486\nlight.m3u8\n";
         let picked = pick_variant(master, "https://host/a/master.m3u8", WIDTH);
         assert_eq!(picked.as_deref(), Some("https://host/a/light.m3u8"));
+    }
+
+    #[test]
+    fn picks_the_best_rendition_for_a_full_screen() {
+        let master = "#EXTM3U\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=900,CODECS=\"avc1.64001f\",RESOLUTION=486x486\nsmall.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=4000000,CODECS=\"avc1.640028\",RESOLUTION=1080x1080\nlight.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=10000000,CODECS=\"avc1.640028\",RESOLUTION=1080x1080\ngood.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=30000000,CODECS=\"avc1.640028\",RESOLUTION=1080x1080\nhuge.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=40000000,CODECS=\"avc1.640033\",RESOLUTION=2160x2160\nfourk.m3u8\n";
+        let pick = |width| pick_variant(master, "https://host/a/master.m3u8", width);
+        assert_eq!(pick(1080).as_deref(), Some("https://host/a/good.m3u8"));
+        assert_eq!(pick(480).as_deref(), Some("https://host/a/small.m3u8"));
     }
 
     #[test]
