@@ -2158,11 +2158,11 @@ impl App {
     /// first page is compared with the prefix already displayed: a playlist
     /// with several pages is not reloaded on every five-second poll when its
     /// first page is unchanged.
-    fn open_playlist_changed(&self, open: &AccountPlaylistSnapshot) -> bool {
+    fn open_playlist_changed(&mut self, open: &AccountPlaylistSnapshot) -> bool {
         let Ok((playlist, tracks, next)) = &open.result else {
             return false;
         };
-        let Some(current) = self.detail_playlist.as_ref() else {
+        let Some(current) = self.detail_playlist.as_mut() else {
             return true;
         };
         // While the remaining pages are still downloading, the displayed list is
@@ -2180,14 +2180,24 @@ impl App {
             (Some(local), Some(remote)) => local != remote,
             _ => false,
         };
-        current.id.0 != open.id
-            || current != playlist
+        if current.id.0 != open.id || current.id != playlist.id {
+            return true;
+        }
+        playlist_refresh::renew_cover(&mut current.artwork, &playlist.artwork);
+        playlist_refresh::renew_cover(&mut self.detail_artwork, &playlist.artwork);
+        current != playlist
             || total_differs
             || tracks.len() > shown
             || tracks
                 .iter()
-                .zip(self.detail_tracks.iter())
-                .any(|(remote, local)| remote != local)
+                .zip(self.detail_tracks.iter_mut())
+                .any(|(remote, local)| {
+                    if remote.id != local.id {
+                        return true;
+                    }
+                    playlist_refresh::renew_cover(&mut local.artwork, &remote.artwork);
+                    remote != local
+                })
     }
 
     /// Plans another try when a list of the library did not come. Tells whether
@@ -2212,7 +2222,8 @@ impl App {
                 self.freshen(tracks);
             }
         }
-        let playlists_changed = self.playlists != snapshot.playlists;
+        let playlists_changed =
+            playlist_refresh::playlists_changed(&mut self.playlists, &snapshot.playlists);
         let pins_changed = match &snapshot.pins {
             Ok(pins) => self.pinned_playlists != *pins,
             Err(_) => false,
@@ -5512,6 +5523,51 @@ mod account_sync_tests {
                 drop(app.dispatch(msg));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn rotating_cover_signatures_do_not_download_a_long_playlist_again() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let id = "p.test".to_owned();
+        app.screen = Screen::Playlist(id.clone());
+        app.replace_detail(Some(id.clone()));
+        let art = |signature: &str| {
+            Some(Artwork {
+                url_template: format!(
+                    "https://store.blobstore.apple.com/cover?version=1&X-Amz-Signature={signature}"
+                ),
+                width: None,
+                height: None,
+            })
+        };
+        let mut playlist = list(1851);
+        playlist.artwork = art("first");
+        app.playlists.push(playlist.clone());
+        let mut tracks: Vec<_> = (0..1851)
+            .map(|i| track(&i.to_string(), "Song", 180_000))
+            .collect();
+        tracks[0].artwork = art("first");
+        drop(app.dispatch(Message::PlaylistLoaded {
+            id,
+            result: Ok((playlist.clone(), tracks, None)),
+        }));
+        let generation = app.detail_generation;
+        let mut first = app.detail_tracks[..100].to_vec();
+        playlist.artwork = art("second");
+        first[0].artwork = art("second");
+        sync_first_page(&mut app, playlist.clone(), first.clone()).await;
+        assert!(app.playlist_refresh.is_none());
+        assert_eq!(app.detail_generation, generation);
+        assert_eq!(app.detail_artwork, art("second"));
+        assert_eq!(app.detail_tracks[0].artwork, art("second"));
+        assert_eq!(app.playlists[0].artwork, art("second"));
+        assert!(!app.account_sync_changed);
+
+        first[0].artwork.as_mut().unwrap().url_template =
+            "https://store.blobstore.apple.com/cover?version=2&X-Amz-Signature=third".into();
+        sync_first_page(&mut app, playlist, first).await;
+        assert!(app.playlist_refresh.is_some());
+        app.services.engine.shutdown();
     }
 
     #[tokio::test]

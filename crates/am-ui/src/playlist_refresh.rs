@@ -2,9 +2,34 @@
 
 use std::collections::HashSet;
 
-use am_core::{Playlist, Track};
+use am_core::{Artwork, Playlist, Track};
 
-use crate::{is_generated_station_title, AccountPlaylistSnapshot, App, Message, Task};
+use crate::{
+    artwork_cache_key, is_generated_station_title, AccountPlaylistSnapshot, App, Message, Task,
+};
+
+/// Keep the newest usable URL for the same blob. Dimensions, other query
+/// parameters and all other metadata still participate in the usual comparison.
+pub(crate) fn renew_cover(current: &mut Option<Artwork>, incoming: &Option<Artwork>) {
+    if let (Some(old), Some(new)) = (current, incoming) {
+        if old.url_template != new.url_template
+            && artwork_cache_key(&old.url_template) == artwork_cache_key(&new.url_template)
+        {
+            old.url_template.clone_from(&new.url_template);
+        }
+    }
+}
+
+pub(crate) fn playlists_changed(current: &mut [Playlist], incoming: &[Playlist]) -> bool {
+    current.len() != incoming.len()
+        || current.iter_mut().zip(incoming).any(|(old, new)| {
+            if old.id != new.id {
+                return true;
+            }
+            renew_cover(&mut old.artwork, &new.artwork);
+            old != new
+        })
+}
 
 pub(crate) struct Refresh {
     pub(crate) playlist: Playlist,
