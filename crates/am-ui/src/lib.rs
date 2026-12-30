@@ -3353,6 +3353,7 @@ impl App {
                     .filter(|pending| pending.track_id == track.id.0);
                 if let Some(decoded) = source.take() {
                     let decoded = self.ruled(&track.id.0, decoded);
+                    self.lastfm.expect_deck(decoded.describe());
                     self.services
                         .engine
                         .set_effect(self.effect_for(Some(&track)));
@@ -3389,6 +3390,7 @@ impl App {
                     .clone()
                     .filter(|pending| pending.track_id == track.id.0);
                 let rules = self.engine_rules(&track.id.0);
+                self.lastfm.expect_deck(path.display().to_string());
                 self.services
                     .engine
                     .set_effect(self.effect_for(Some(&track)));
@@ -4331,24 +4333,18 @@ impl App {
                     self.position_ms = position_ms;
                 }
                 self.duration_ms = duration_ms;
-                if self.transport == Transport::Playing
-                    && !self.library_link.blocked()
-                    && self.video.open.is_none()
-                {
-                    self.lastfm.position(
-                        self.now.as_ref(),
-                        position_ms,
-                        duration_ms,
-                        self.station.is_some(),
-                    );
-                }
+                self.lastfm_position(position_ms, duration_ms);
                 self.follow_position();
                 return self.prepare_transition();
             }
             Event::NextStarted { id } => return self.next_song_started(&id),
             Event::Mixing(since) => self.mixing = since,
-            Event::Prepared { quality, path, .. } => {
-                self.lastfm.prepared();
+            Event::Prepared {
+                label,
+                quality,
+                path,
+            } => {
+                self.lastfm.deck_ready(&label);
                 self.path = path;
                 self.path.source = Some(quality);
             }

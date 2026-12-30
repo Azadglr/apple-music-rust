@@ -1,6 +1,7 @@
 //! Optional Last.fm desktop connection. The UI dispatcher owns all state;
 //! only the signed request and the reading of local tags leave that thread.
 
+mod activity;
 mod api;
 mod play;
 mod store;
@@ -32,6 +33,8 @@ pub(crate) struct Profile {
     pub(crate) history: bool,
     pub(crate) now_playing: bool,
     pub(crate) local: bool,
+    #[serde(default)]
+    pub(crate) private: bool,
     queue: VecDeque<Scrobble>,
     month: u32,
     calls: u32,
@@ -47,6 +50,7 @@ impl Profile {
             history: true,
             now_playing: true,
             local: false,
+            private: false,
             queue: VecDeque::new(),
             month: month(),
             calls: 2,
@@ -89,6 +93,9 @@ pub enum Action {
     History,
     NowPlaying,
     Local,
+    Privacy,
+    ClearPending,
+    OpenApproval,
     Skip(u64),
     Tags(u64, Option<Song>),
     Answer(u64, Result<Reply, Error>),
@@ -142,6 +149,7 @@ pub(crate) struct LastFm {
     play: Play,
     generation: u64,
     ready: bool,
+    expected: Option<String>,
     read_tags: bool,
     #[cfg(test)]
     endpoint: Option<String>,
@@ -164,6 +172,7 @@ impl LastFm {
             play: Play::default(),
             generation: 0,
             ready: false,
+            expected: None,
             read_tags: false,
             #[cfg(test)]
             endpoint: None,
@@ -272,7 +281,29 @@ impl LastFm {
     /// the previous deck's remaining positions until Prepared arrives.
     pub(crate) fn new_song(&mut self) {
         self.ready = false;
+        self.expected = None;
+        // A live request belongs to this play only. A scrobble batch is
+        // independent of the current deck and must be allowed to finish.
+        if matches!(self.flight.as_ref().map(|f| f.kind), Some(Kind::NowPlaying)) {
+            self.flight = None;
+        }
         self.forget_play();
+    }
+
+    /// A previous load or an output change may still have a Prepared event
+    /// in the channel. Match the label the engine takes from this source.
+    pub(crate) fn expect_deck(&mut self, label: String) {
+        self.ready = false;
+        self.expected = Some(label);
+    }
+
+    pub(crate) fn deck_ready(&mut self, label: &str) {
+        if self.expected.as_deref() == Some(label) {
+            self.prepared();
+        } else if self.ready {
+            // The same song on another output keeps its receipt and time.
+            self.interrupt();
+        }
     }
 
     fn forget_play(&mut self) {
@@ -281,7 +312,18 @@ impl LastFm {
         self.read_tags = false;
     }
 
+    /// Restart measurement without making a skipped or submitted play
+    /// eligible again when sharing is switched off and back on.
+    fn reset_sharing(&mut self) {
+        let before = std::mem::take(&mut self.play);
+        self.forget_play();
+        self.play.submitted = before.submitted;
+        self.play.skipped = before.skipped;
+        self.play.accepted = before.accepted;
+    }
+
     pub(crate) fn prepared(&mut self) {
+        self.expected = None;
         self.ready = true;
     }
 
@@ -291,7 +333,7 @@ impl LastFm {
 
     pub(crate) fn skip_action(&self) -> Option<Action> {
         let profile = self.profile.as_ref()?;
-        (profile.connected() && profile.history && self.play.may_skip())
+        (profile.connected() && !profile.private && profile.history && self.play.may_skip())
             .then_some(Action::Skip(self.generation))
     }
 
@@ -316,6 +358,7 @@ impl LastFm {
         let Some(track) = current else { return };
         let local = am_catalog::is_local(track.id.as_str());
         if !self.ready
+            || profile.private
             || self.storage.is_some()
             || !(profile.history || profile.now_playing)
             || (local && !profile.local)
@@ -414,6 +457,7 @@ impl LastFm {
     fn send_due(&mut self, playing: bool) -> Option<Task<Message>> {
         let profile = self.profile.as_ref()?;
         if !profile.connected()
+            || profile.private
             || self.storage_failed()
             || self.flight.is_some()
             || self.next > Instant::now()
@@ -429,7 +473,16 @@ impl LastFm {
             }
         }
         if profile.history && !profile.queue.is_empty() {
-            let batch = profile.queue.iter().take(api::BATCH).cloned().collect();
+            // Keep a batch to one origin so opting out of local files can
+            // cancel it without resending catalogue plays already in flight.
+            let local = profile.queue[0].song.local;
+            let batch = profile
+                .queue
+                .iter()
+                .take(api::BATCH)
+                .take_while(|item| item.song.local == local)
+                .cloned()
+                .collect();
             return Some(self.request(Request::Scrobble(batch)));
         }
         None
@@ -451,11 +504,11 @@ impl LastFm {
             match result {
                 Ok(Reply::Token(token)) => {
                     let url = auth.keys.approval_url(&token);
-                    if open(&url) {
-                        auth.token = Some(token);
-                    } else {
+                    // Keep the request available for Open Browser even if
+                    // the system could not launch a browser the first time.
+                    auth.token = Some(token);
+                    if !open(&url) {
                         self.error = Some(Error::Browser);
-                        self.auth = None;
                     }
                 }
                 Ok(Reply::Session { name, key }) => {
@@ -505,6 +558,15 @@ impl LastFm {
                 // Filtered tracks and permanent failures don't block the next
                 // batch and must never be retried as though they were offline.
                 if let Kind::Scrobble(count) = flight.kind {
+                    if matches!(reply, Ok(Reply::Scrobbled { ignored: 0 }))
+                        && profile
+                            .queue
+                            .iter()
+                            .take(count)
+                            .any(|s| self.play.matches(s))
+                    {
+                        self.play.accepted = true;
+                    }
                     profile.queue.drain(..count);
                     if matches!(reply, Ok(Reply::Scrobbled { ignored: 1.., .. })) {
                         self.error = Some(Error::Rejected);
@@ -542,6 +604,9 @@ impl LastFm {
                 self.flight = None;
                 self.error = None;
             }
+            Action::Privacy => self.toggle_privacy(),
+            Action::ClearPending => self.clear_pending(),
+            Action::OpenApproval => self.open_approval(),
             Action::Disconnect => self.disconnect(),
             Action::Retry => self.retry(),
             Action::Answer(id, result) => {
@@ -566,13 +631,13 @@ impl LastFm {
                     Action::Local => {
                         profile.local = !profile.local;
                         let local = self.read_tags;
-                        let queued = profile.has_local();
+                        let sending_local = profile.queue.front().is_some_and(|s| s.song.local);
                         profile.queue.retain(|p| !p.song.local);
                         if local {
-                            self.forget_play();
+                            self.reset_sharing();
                         }
                         match sending {
-                            Some(Kind::Scrobble(_)) => queued,
+                            Some(Kind::Scrobble(_)) => sending_local,
                             Some(Kind::NowPlaying) => local,
                             _ => false,
                         }
@@ -594,11 +659,43 @@ impl LastFm {
 }
 
 impl App {
+    pub(crate) fn lastfm_position(&mut self, position: u64, duration: Option<u64>) {
+        let Some(profile) = self.lastfm.profile.as_ref() else {
+            return;
+        };
+        if !profile.connected()
+            || profile.private
+            || !(profile.history || profile.now_playing)
+            || self.transport != am_audio::Transport::Playing
+            || self.library_link.blocked()
+            || self.video.open.is_some()
+        {
+            self.lastfm.interrupt();
+            return;
+        }
+        // Exclusive output bypasses the effects mixer. Use what the sink
+        // actually opened, including shared fallback after a refusal.
+        self.lastfm.play.speed = if self.path.caps.is_some_and(|caps| caps.exclusive) {
+            None
+        } else {
+            Some(self.effect().speed)
+        };
+        self.lastfm.position(
+            self.now.as_ref(),
+            position,
+            duration,
+            self.station.is_some(),
+        );
+    }
+
     /// Runs on the regular dispatcher tick, even when the window is hidden.
     /// No connection means no metadata lookup, disk writes or HTTP traffic.
     pub(crate) fn follow_lastfm(&mut self) -> Option<Task<Message>> {
         let service = &mut self.lastfm;
-        let profile = service.profile.as_ref().filter(|p| p.connected())?;
+        let profile = service
+            .profile
+            .as_ref()
+            .filter(|p| p.connected() && !p.private)?;
         let playing = self.transport == am_audio::Transport::Playing
             && self.video.open.is_none()
             && !self.library_link.blocked();

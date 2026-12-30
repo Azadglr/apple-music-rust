@@ -6230,6 +6230,138 @@ ru Подключён аккаунт {0}
 pt Conectado como {0}
 ko {0}(으)로 연결됨
 
+Pause Last.fm
+it Pausa Last.fm
+zh-Hans 暂停 Last.fm
+zh-Hant 暫停 Last.fm
+ja Last.fm を一時停止
+es Pausar Last.fm
+fr Suspendre Last.fm
+de Last.fm pausieren
+ru Приостановить Last.fm
+pt Pausar Last.fm
+ko Last.fm 일시 정지
+
+Resume Last.fm
+it Riprendi Last.fm
+zh-Hans 恢复 Last.fm
+zh-Hant 繼續使用 Last.fm
+ja Last.fm を再開
+es Reanudar Last.fm
+fr Reprendre Last.fm
+de Last.fm fortsetzen
+ru Возобновить Last.fm
+pt Retomar Last.fm
+ko Last.fm 다시 시작
+
+Stop sharing until you resume. Pending scrobbles stay on this device.
+it Sospendi la condivisione finché non la riattivi. Gli scrobble in attesa restano sul dispositivo.
+zh-Hans 暂停分享，直到你恢复为止。待提交的播放记录会保留在此设备上。
+zh-Hant 暫停分享，直到你恢復為止。待提交的播放記錄會保留在此裝置上。
+ja 再開するまで共有を停止します。保留中の Scrobble はこのデバイスに残ります。
+es Deja de compartir hasta que lo reanudes. Los scrobbles pendientes se conservan en este dispositivo.
+fr Suspendez le partage jusqu’à la reprise. Les scrobbles en attente restent sur cet appareil.
+de Die Übertragung pausiert, bis du sie fortsetzt. Ausstehende Scrobbles bleiben auf diesem Gerät.
+ru Отправка приостановлена до возобновления. Неотправленные скробблы остаются на этом устройстве.
+pt Pare de compartilhar até retomar. Os scrobbles pendentes ficam neste dispositivo.
+ko 다시 시작할 때까지 공유를 중지합니다. 대기 중인 스크로블은 이 기기에 남습니다.
+
+Waiting for Approval
+it In attesa di autorizzazione
+zh-Hans 等待授权
+zh-Hant 等待授權
+ja 承認待ち
+es Esperando autorización
+fr En attente d’autorisation
+de Warten auf Freigabe
+ru Ожидание подтверждения
+pt Aguardando autorização
+ko 승인 대기 중
+
+Open Browser
+it Apri browser
+zh-Hans 打开浏览器
+zh-Hant 打開瀏覽器
+ja ブラウザを開く
+es Abrir navegador
+fr Ouvrir le site
+de Browser öffnen
+ru Открыть сайт
+pt Abrir navegador
+ko 브라우저 열기
+
+Scrobbled
+it Scrobble inviato
+zh-Hans 播放记录已提交
+zh-Hant 播放記錄已提交
+ja Scrobble 済み
+es Scrobble enviado
+fr Scrobble envoyé
+de Gescrobbelt
+ru Скроббл отправлен
+pt Scrobble enviado
+ko 스크로블 완료
+
+Skipped for this play
+it Scrobble saltato per questo ascolto
+zh-Hans 已跳过本次播放记录
+zh-Hant 已略過本次播放記錄
+ja 今回の再生はスキップしました
+es Se omitió esta reproducción
+fr Cette écoute a été ignorée
+de Für diese Wiedergabe übersprungen
+ru Этот раз пропущен
+pt Esta reprodução foi ignorada
+ko 이번 재생은 건너뜀
+
+Scrobbles in {0} of listening time.
+it Ancora {0} di ascolto per lo scrobble.
+zh-Hans 再听 {0} 即可提交播放记录。
+zh-Hant 再聆聽 {0} 即可提交播放記錄。
+ja あと {0} 再生すると Scrobble されます。
+es Faltan {0} de escucha para el scrobble.
+fr Encore {0} d’écoute avant le scrobble.
+de Noch {0} Hörzeit bis zum Scrobble.
+ru До скроббла осталось послушать {0}.
+pt Faltam {0} de reprodução para o scrobble.
+ko {0} 더 들으면 스크로블됩니다.
+
+Sending…
+it Invio…
+zh-Hans 正在发送…
+zh-Hant 正在傳送…
+ja 送信中…
+es Enviando…
+fr Envoi…
+de Wird gesendet…
+ru Отправка…
+pt Enviando…
+ko 전송 중…
+
+Retry in {0}
+it Nuovo tentativo tra {0}
+zh-Hans 将在 {0} 后重试
+zh-Hant 將在 {0} 後重試
+ja {0} 後に再試行
+es Nuevo intento en {0}
+fr Nouvel essai dans {0}
+de Neuer Versuch in {0}
+ru Повтор через {0}
+pt Nova tentativa em {0}
+ko {0} 후 다시 시도
+
+Clear pending scrobbles?
+it Eliminare gli scrobble in attesa?
+zh-Hans 清除待提交的播放记录？
+zh-Hant 清除待提交的播放記錄？
+ja 保留中の Scrobble を消去しますか？
+es ¿Borrar los scrobbles pendientes?
+fr Effacer les scrobbles en attente ?
+de Ausstehende Scrobbles löschen?
+ru Удалить ожидающие скробблы?
+pt Limpar os scrobbles pendentes?
+ko 대기 중인 스크로블을 지우시겠습니까?
+
 Pending scrobbles · {0}
 it Scrobble in attesa · {0}
 zh-Hans 待提交的收听记录 · {0}

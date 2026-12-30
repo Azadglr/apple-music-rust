@@ -448,6 +448,17 @@ impl GlassApp {
             }
         }
         if current {
+            if let Some(profile) = app.lastfm.profile.as_ref().filter(|p| p.connected()) {
+                let (label, icon) = if profile.private {
+                    (tr("Resume Last.fm"), Icon::Play)
+                } else {
+                    (tr("Pause Last.fm"), Icon::Pause)
+                };
+                if ui.add(MenuItem::new(label).icon(icon)).clicked() {
+                    self.send(Message::LastFm(crate::lastfm::Action::Privacy));
+                    close(ui);
+                }
+            }
             if let Some(action) = app.lastfm.skip_action() {
                 if ui
                     .add(MenuItem::new(tr("Skip This Scrobble")).icon(Icon::Minus))

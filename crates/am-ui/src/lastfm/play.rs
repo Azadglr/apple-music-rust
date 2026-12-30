@@ -55,7 +55,7 @@ impl Song {
         .then_some(self)
     }
 
-    fn threshold(&self) -> Option<u64> {
+    pub(super) fn threshold(&self) -> Option<u64> {
         let duration = self.duration_ms?;
         (duration > 30_000).then(|| duration.div_ceil(2).min(240_000))
     }
@@ -73,10 +73,12 @@ pub(super) struct Play {
     pub(super) song: Option<Song>,
     pub(super) announced: bool,
     pub(super) submitted: bool,
+    pub(super) accepted: bool,
     pub(super) skipped: bool,
     pub(super) start: Option<u64>,
-    last: Option<(u64, Instant)>,
-    listened: Duration,
+    last: Option<(u64, Instant, u64)>,
+    pub(super) listened: Duration,
+    pub(super) speed: Option<f32>,
     spare: Duration,
 }
 
@@ -96,22 +98,38 @@ impl Play {
     /// offset. The engine reports roughly every 100 ms. Reject discontinuities
     /// even if an old report was still in the channel when a seek was issued.
     pub(super) fn observe(&mut self, position: u64, now: Instant, unix: u64) {
-        let Some((before, when)) = self.last.replace((position, now)) else {
+        let Some((before, when, started)) = self.last.replace((position, now, unix)) else {
             return;
         };
-        let progress = Duration::from_millis(position.saturating_sub(before));
+        // A second of output consumes half a second of source at 0.5×.
+        // Convert to elapsed listening time before checking for jumps.
+        let progress = Duration::from_millis(position.saturating_sub(before))
+            .div_f64(f64::from(self.speed.unwrap_or(1.0)));
         let elapsed = now.saturating_duration_since(when);
         const JITTER: Duration = Duration::from_millis(250);
         if progress.is_zero() || progress > elapsed + JITTER {
             self.spare = Duration::ZERO;
             return;
         }
-        self.start.get_or_insert(unix);
-        // The dispatcher may drain several reports in one tick. Credit at
-        // most the elapsed time, carrying only a little scheduling jitter.
+        // At most 65 reports can arrive together after the dispatcher was
+        // busy. Keep the time for that burst, never for a seek or stall.
+        const BACKLOG: Duration = Duration::from_millis(65 * 100);
         let available = elapsed + self.spare;
-        self.listened += progress.min(available);
-        self.spare = available.saturating_sub(progress).min(JITTER);
+        let heard = progress.min(available);
+        self.start.get_or_insert(started);
+        self.listened += heard;
+        self.spare = available.saturating_sub(heard).min(BACKLOG);
+    }
+
+    pub(super) fn matches(&self, item: &Scrobble) -> bool {
+        self.submitted
+            && self.start == Some(item.start)
+            && self.song.as_ref().is_some_and(|song| {
+                song.artist == item.song.artist
+                    && song.title == item.song.title
+                    && song.album == item.song.album
+                    && song.local == item.song.local
+            })
     }
 
     pub(super) fn may_skip(&self) -> bool {

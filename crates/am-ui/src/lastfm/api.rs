@@ -194,6 +194,9 @@ impl Request {
     }
 
     fn parse(&self, status: StatusCode, body: &Value, wait: u64) -> Result<Reply, Error> {
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            return Err(Error::Offline(wait.max(300)));
+        }
         if let Some(code) = number(&body["error"]) {
             return Err(match code {
                 4 | 15 if matches!(self, Self::Session(_)) => Error::Expired,
@@ -206,17 +209,10 @@ impl Request {
                 _ => Error::Rejected,
             });
         }
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            return Err(Error::Offline(wait.max(300)));
-        }
-        if status.is_server_error()
-            || status == StatusCode::REQUEST_TIMEOUT
-            || (status.is_success() && body.is_null())
-        {
+        // A proxy, captive portal or broken connection may return an HTTP
+        // error with no Last.fm error code. It cannot acknowledge a batch.
+        if !status.is_success() || body.is_null() {
             return Err(Error::Offline(wait));
-        }
-        if !status.is_success() {
-            return Err(Error::Rejected);
         }
         match self {
             Self::Token => Ok(Reply::Token(text(&body["token"])?)),

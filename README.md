@@ -241,6 +241,9 @@ and shared secret, choose **Connect**, approve access on Last.fm in your browser
 
 **Now Playing** and **Scrobble Songs** work independently. To leave one play out of your history,
 right-click the song title in the player and choose **Skip This Scrobble** before it counts.
+For a longer break, choose **Pause Last.fm** in the same menu or in Settings. This pauses
+both kinds of sharing and keeps any pending scrobbles until you resume, even after a restart.
+Settings shows how much more listening time a song needs and when Last.fm has accepted it.
 Local files stay private unless you enable **Include Local Files**. **Disconnect** removes the
 connection and pending scrobbles from this computer. [Setup and privacy details](docs/DEVELOPMENT.md#lastfm)
 

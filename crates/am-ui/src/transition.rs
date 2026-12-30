@@ -627,6 +627,7 @@ impl App {
         };
         self.prune_station_history();
         let shown = self.show_song(&track);
+        self.lastfm.expect_deck(id.to_owned());
         self.follow_effect();
         self.transport = Transport::Playing;
         self.status = None;

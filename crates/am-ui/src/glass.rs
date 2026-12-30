@@ -1406,6 +1406,12 @@ impl GlassApp {
                 tr("Sign Out"),
                 Message::DisconnectAccount,
             ),
+            Confirm::LastFm(crate::lastfm::Action::ClearPending) => (
+                tr("Clear pending scrobbles?"),
+                tr("This removes the affected pending scrobbles from this device. Your Last.fm history won’t change."),
+                tr("Clear"),
+                Message::LastFm(crate::lastfm::Action::ClearPending),
+            ),
             Confirm::LastFm(action) => (
                 if matches!(action, crate::lastfm::Action::Disconnect) {
                     tr("Disconnect Last.fm?")

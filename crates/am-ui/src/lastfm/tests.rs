@@ -63,7 +63,7 @@ fn listening_starts_with_real_progress_and_only_counts_once() {
         assert!(current.scrobble(false).is_none());
         current.observe(threshold, start + Duration::from_millis(threshold), 122);
         let played = current.scrobble(false).expect("qualified");
-        assert_eq!(played.start, 121);
+        assert_eq!(played.start, 120);
         current.observe(duration, start + Duration::from_millis(duration), 800);
         assert!(current.scrobble(false).is_none());
     }
@@ -96,7 +96,7 @@ fn paused_stalled_restored_and_skipped_time_never_counts() {
     observe(&mut current, 241, 34_000);
     assert!(current.scrobble(false).is_none());
     observe(&mut current, 242, 35_000);
-    assert_eq!(current.scrobble(true).unwrap().start, 520);
+    assert_eq!(current.scrobble(true).unwrap().start, 500);
 }
 
 #[test]
@@ -294,6 +294,24 @@ async fn exchange(
 }
 
 #[tokio::test]
+async fn failed_browser_launch_can_be_retried_without_a_second_token() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = LastFm::load(temp.path());
+    drop(service.update(Action::Connect(keys())));
+    let id = service.sequence;
+    service.answer(id, Ok(Reply::Token("approval".into())), |_| false);
+    assert!(service.can_finish());
+    assert_eq!(service.error, Some(Error::Browser));
+    assert_eq!(
+        service.auth.as_ref().unwrap().token.as_deref(),
+        Some("approval")
+    );
+    drop(service.update(Action::Cancel));
+    assert!(!service.authorizing());
+    assert!(!service.path.exists());
+}
+
+#[tokio::test]
 async fn desktop_auth_requires_approval_and_never_posts_the_shared_secret() {
     let temp = tempfile::tempdir().unwrap();
     let mut service = LastFm::load(temp.path());
@@ -472,12 +490,16 @@ fn privacy_switches_cancel_work_and_drop_only_the_affected_queue() {
     let _request = service.send_due(false).unwrap();
     let id = service.sequence;
     drop(service.update(Action::Local));
+    assert!(
+        service.flight.is_some(),
+        "catalogue play is still in flight"
+    );
     service.answer(id, Ok(Reply::Scrobbled { ignored: 0 }), |_| false);
     let filtered = LastFm::load(temp.path()).profile.unwrap();
     assert!(!filtered.local);
     assert_eq!(
         filtered.queue.iter().map(|p| p.start).collect::<Vec<_>>(),
-        [1, 3]
+        [3]
     );
 
     drop(service.update(Action::History));
@@ -544,6 +566,15 @@ async fn engine_events_wait_for_the_new_deck_and_ignore_paused_time() {
     drop(app.dispatch(position(15_000)));
     drop(app.dispatch(position(15_100)));
     assert!(app.lastfm.play.start.is_none());
+    app.lastfm.expect_deck("new deck".into());
+    let mut old = prepared.clone();
+    if let Message::Engine(Event::Prepared { label, .. }) = &mut old {
+        *label = "old deck".into();
+    }
+    drop(app.dispatch(old));
+    drop(app.dispatch(position(16_000)));
+    drop(app.dispatch(position(16_100)));
+    assert!(app.lastfm.play.start.is_none(), "late old deck");
     drop(app.dispatch(prepared.clone()));
     drop(app.dispatch(position(0)));
     drop(app.dispatch(Message::Engine(Event::TransportChanged(Transport::Paused))));
@@ -556,9 +587,20 @@ async fn engine_events_wait_for_the_new_deck_and_ignore_paused_time() {
     let skip = app.lastfm.skip_action().expect("playing");
     drop(app.dispatch(Message::LastFm(skip)));
     assert!(app.lastfm.skip_action().is_none());
+    drop(app.dispatch(prepared.clone()));
+    drop(app.dispatch(position(30_200)));
+    drop(app.dispatch(position(30_300)));
+    assert!(
+        app.lastfm.play.skipped,
+        "output change must not reset the play"
+    );
     app.expect_mix(60.0);
     drop(app.dispatch(Message::Engine(Event::NextStarted { id: String::new() })));
-    drop(app.dispatch(prepared));
+    let mut next = prepared;
+    if let Message::Engine(Event::Prepared { label, .. }) = &mut next {
+        label.clear();
+    }
+    drop(app.dispatch(next));
     drop(app.dispatch(position(4_000)));
     drop(app.dispatch(position(4_100)));
     assert_eq!(app.queue_index(), 1);
@@ -621,4 +663,152 @@ fn a_full_queue_keeps_the_batch_already_in_flight() {
     assert_eq!(queue.len(), CAPACITY);
     assert_eq!(queue.front().unwrap().start, 0);
     assert_eq!(queue[api::BATCH].start, api::BATCH as u64 + 1);
+}
+
+#[test]
+fn delayed_dispatch_credits_each_heard_report_exactly_once() {
+    let start = Instant::now();
+    let mut current = play(Some(60_000));
+    current.observe(0, start, 100);
+    for pos in (100..=3000).step_by(100) {
+        current.observe(pos, start + Duration::from_secs(3), 103);
+    }
+    assert_eq!(current.listened, Duration::from_secs(3));
+    current.observe(3000, start + Duration::from_secs(30), 130);
+    assert_eq!(current.listened, Duration::from_secs(3));
+}
+
+#[test]
+fn leaving_the_deck_cancels_its_unsent_now_playing_update() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    service.play = play(Some(60_000));
+    service.play.start = Some(1);
+    let _sending = service.send_due(true).unwrap();
+    let id = service.sequence;
+    service.new_song();
+    assert!(service.flight.is_none());
+    service.answer(id, Err(Error::Session), |_| false);
+    assert!(service.profile.unwrap().connected());
+}
+
+#[test]
+fn toggling_local_sharing_does_not_erase_a_skip_or_receipt() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    for submitted in [true, false] {
+        service.new_song();
+        drop(service.update(Action::Local));
+        service.read_tags = true;
+        service.play.submitted = submitted;
+        service.play.accepted = submitted;
+        service.play.skipped = !submitted;
+        drop(service.update(Action::Local));
+        assert_eq!(service.play.submitted, submitted);
+        assert_eq!(service.play.accepted, submitted);
+        assert_eq!(service.play.skipped, !submitted);
+    }
+}
+
+#[tokio::test]
+async fn a_proxy_error_is_not_a_permanent_scrobble_rejection() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    service
+        .profile
+        .as_mut()
+        .unwrap()
+        .queue
+        .push_back(queued(50));
+    exchange(
+        &mut service,
+        |s| s.send_due(false).unwrap(),
+        "403 Forbidden",
+        "<html>blocked</html>",
+    )
+    .await;
+    assert_eq!(service.profile.as_ref().unwrap().waiting(), 1);
+}
+
+#[test]
+fn changing_playback_speed_uses_listening_time_and_never_seek_distance() {
+    let start = Instant::now();
+    let mut current = play(Some(60_000));
+    current.speed = Some(0.5);
+    current.observe(0, start, 20);
+    current.observe(5000, start + Duration::from_secs(10), 30);
+    assert_eq!(current.listened, Duration::from_secs(10));
+    current.speed = Some(1.5);
+    current.observe(20_000, start + Duration::from_secs(20), 40);
+    assert_eq!(current.listened, Duration::from_secs(20));
+    current.interrupt();
+    current.observe(45_000, start + Duration::from_secs(25), 45);
+    current.observe(59_850, start + Duration::from_millis(34_900), 55);
+    assert!(current.scrobble(false).is_none());
+    current.observe(60_000, start + Duration::from_secs(35), 55);
+    assert_eq!(current.scrobble(false).unwrap().start, 20);
+}
+
+#[test]
+fn private_mode_and_stale_metadata_never_start_a_play() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    service.prepared();
+    service.play = play(Some(60_000));
+    service.play.start = Some(500);
+    let stale = service.generation;
+    drop(service.update(Action::Privacy));
+    drop(service.update(Action::Tags(stale, Some(queued(500).song))));
+    let song = track(Some(60_000));
+    for position in [0, 100, 200] {
+        service.position(Some(&song), position, None, false);
+    }
+    assert!(service.skip_action().is_none());
+    assert!(service.send_due(true).is_none());
+    assert!(service.play.song.is_none() && service.play.start.is_none());
+    let mut restored = LastFm::load(temp.path());
+    restored.prepared();
+    restored.position(Some(&song), 500, None, false);
+    restored.position(Some(&song), 600, None, false);
+    assert!(restored.play.start.is_none());
+}
+
+#[test]
+fn a_receipt_for_another_song_never_marks_the_current_one_scrobbled() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    let mut old = queued(100);
+    old.song.title = "Different song".into();
+    service.profile.as_mut().unwrap().queue.push_back(old);
+    let _sending = service.send_due(false).unwrap();
+    let id = service.sequence;
+    service.new_song();
+    service.play = play(Some(60_000));
+    service.play.start = Some(100);
+    service.play.submitted = true;
+    service.answer(id, Ok(Reply::Scrobbled { ignored: 0 }), |_| false);
+    assert!(!service.play.accepted);
+}
+
+#[test]
+fn local_opt_out_cancels_only_the_local_batch() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    drop(service.update(Action::Local));
+    let mut local = queued(1);
+    local.song.local = true;
+    service
+        .profile
+        .as_mut()
+        .unwrap()
+        .queue
+        .extend([local, queued(2)]);
+    let _sending = service.send_due(false).unwrap();
+    let id = service.sequence;
+    drop(service.update(Action::Local));
+    assert!(service.flight.is_none());
+    service.answer(id, Ok(Reply::Scrobbled { ignored: 0 }), |_| false);
+    let pending = &service.profile.as_ref().unwrap().queue;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].start, 2);
 }

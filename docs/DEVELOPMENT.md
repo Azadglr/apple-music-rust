@@ -182,6 +182,10 @@ a Last.fm password. To revoke permission on the server, visit [Last.fm’s appli
   counts forward progress from the audio engine, excluding seeks, pauses and buffering.
 - **Include Local Files** is off by default. When enabled, only files with embedded title
   and artist tags qualify. Filename and folder fallbacks stay on this computer.
+- **Pause Last.fm** cancels pending network work, stops measuring new plays and keeps the
+  queue on disk. Listening during the pause never counts. The player and Settings share
+  this switch. **Clear** discards queued scrobbles without disconnecting. A play shows
+  as scrobbled only after a matching, fully accepted batch comes back from Last.fm.
 - The private file holds up to 500 pending plays for one Last.fm account. Temporary failures
   back off and retry oldest first in batches of up to 50. A revoked session requires a new
   approval. Only the same listener can resume a queue. Turning off scrobbling or local sharing
