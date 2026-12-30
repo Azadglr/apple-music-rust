@@ -532,14 +532,6 @@ impl<A: App> Host<A> {
             g.config.height = height;
             g.surface.configure(&g.gpu.device, &g.config);
         }
-        {
-            use std::sync::atomic::{AtomicU32, Ordering};
-            static N: AtomicU32 = AtomicU32::new(0);
-            let n = N.fetch_add(1, Ordering::Relaxed);
-            if n < 5 || n % 100 == 0 {
-                eprintln!("DIAG frame {n} at {:?} size {width}x{height}", self.start.elapsed());
-            }
-        }
         let now = Instant::now();
         self.next_frame = self.options.max_fps.map(|fps| {
             now + Duration::from_secs_f64(1.0 / f64::from(fps.max(1)))
@@ -784,6 +776,7 @@ impl<A: App> Host<A> {
     }
 
     fn key(&mut self, k: &WKey) -> Option<Key> {
+        eprintln!("DIAG key {k:?}");
         Some(match k {
             WKey::Named(n) => match n {
                 NamedKey::Enter => Key::Enter,

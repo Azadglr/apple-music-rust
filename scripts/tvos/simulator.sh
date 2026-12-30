@@ -26,6 +26,17 @@ sleep 15
 xcrun simctl io "$device" screenshot target/tvos/first.png
 sleep 30
 xcrun simctl io "$device" screenshot target/tvos/screen.png
+if [ -n "${PRESS:-}" ]; then
+  open -a Simulator --args -CurrentDeviceUDID "$device"
+  sleep 20
+  # Return twice, then the arrow down.
+  for code in 36 36 125; do
+    osascript -e "tell application \"Simulator\" to activate" \
+      -e "delay 1" -e "tell application \"System Events\" to key code $code" || echo "DIAG could not press $code"
+    sleep 6
+    xcrun simctl io "$device" screenshot target/tvos/screen.png
+  done
+fi
 echo DIAG-OUT; grep -E "DIAG|cannot show|panicked" target/tvos/err.log | head -40; echo DIAG-END
 # Fails here when the app has already closed by itself.
 xcrun simctl terminate "$device" dev.apple-music-rust.tv

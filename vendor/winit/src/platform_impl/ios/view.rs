@@ -148,6 +148,28 @@ declare_class!(
             );
         }
 
+        // tvOS: the Siri Remote sends presses, not touches, to the view in
+        // focus. They arrive as the keys of a keyboard.
+        #[method(canBecomeFocused)]
+        fn can_become_focused(&self) -> bool {
+            cfg!(target_os = "tvos")
+        }
+
+        #[method(pressesBegan:withEvent:)]
+        fn presses_began(&self, presses: &NSSet<NSObject>, _event: Option<&UIEvent>) {
+            self.handle_presses(presses, ElementState::Pressed)
+        }
+
+        #[method(pressesEnded:withEvent:)]
+        fn presses_ended(&self, presses: &NSSet<NSObject>, _event: Option<&UIEvent>) {
+            self.handle_presses(presses, ElementState::Released)
+        }
+
+        #[method(pressesCancelled:withEvent:)]
+        fn presses_cancelled(&self, presses: &NSSet<NSObject>, _event: Option<&UIEvent>) {
+            self.handle_presses(presses, ElementState::Released)
+        }
+
         #[method(touchesBegan:withEvent:)]
         fn touches_began(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
             self.handle_touches(touches)
@@ -540,6 +562,49 @@ impl WinitView {
         }
         let mtm = MainThreadMarker::new().unwrap();
         app_state::handle_nonuser_events(mtm, touch_events);
+    }
+
+    fn handle_presses(&self, presses: &NSSet<NSObject>, state: ElementState) {
+        let window = self.window().unwrap();
+        let window_id = RootWindowId(window.id());
+        let mtm = MainThreadMarker::new().unwrap();
+        let events: Vec<_> = presses
+            .iter()
+            .filter_map(|press| {
+                // SAFETY: every member of the set is a `UIPress`, whose `type`
+                // is an integer.
+                let kind: isize = unsafe { msg_send![press, type] };
+                let key = match kind {
+                    0 => NamedKey::ArrowUp,
+                    1 => NamedKey::ArrowDown,
+                    2 => NamedKey::ArrowLeft,
+                    3 => NamedKey::ArrowRight,
+                    4 => NamedKey::Enter,
+                    // Menu, or Back on newer remotes.
+                    5 => NamedKey::Escape,
+                    // Play/Pause does what the space bar does.
+                    6 => NamedKey::Space,
+                    _ => return None,
+                };
+                Some(EventWrapper::StaticEvent(Event::WindowEvent {
+                    window_id,
+                    event: WindowEvent::KeyboardInput {
+                        device_id: DEVICE_ID,
+                        event: KeyEvent {
+                            state,
+                            logical_key: Key::Named(key),
+                            physical_key: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+                            platform_specific: KeyEventExtra {},
+                            repeat: false,
+                            location: KeyLocation::Standard,
+                            text: None,
+                        },
+                        is_synthetic: false,
+                    },
+                }))
+            })
+            .collect();
+        app_state::handle_nonuser_events(mtm, events);
     }
 
     fn handle_insert_text(&self, text: &NSString) {

@@ -18,6 +18,7 @@ jobs:
       - name: Build and open on the simulator
         env:
           CONFIGURATION: Debug
+          PRESS: "1"
         run: |
           if ! xcrun simctl list runtimes | grep -q tvOS; then xcodebuild -downloadPlatform tvOS; fi
           scripts/tvos/simulator.sh
