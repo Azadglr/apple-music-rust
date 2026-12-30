@@ -177,6 +177,7 @@ impl GlassApp {
         let head = Head {
             id: catalog.unwrap_or(&group.id),
             title: &group.title,
+            release: album.and_then(|album| album.release_date.as_deref()),
             motion: catalog
                 .filter(|_| app.connected())
                 .map(|id| format!("albums/{id}")),

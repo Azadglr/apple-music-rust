@@ -8964,3 +8964,63 @@ de Warteschlange in 3D
 ru Очередь в 3D
 pt Fila em 3D
 ko 3D 대기열
+
+Coming {0} {1}
+it In uscita il giorno {0} {1}
+zh-Hans {1}{0}日发行
+zh-Hant {1}{0}日發行
+ja {1}{0}日リリース
+es Disponible el {0} de {1}
+fr Sortie le {0} {1}
+de Erscheint am {0}. {1}
+ru Выйдет {0} {1}
+pt Disponível em {0} de {1}
+ko {1} {0}일 출시
+
+days|countdown
+it giorni
+zh-Hans 天
+zh-Hant 天
+ja 日
+es días
+fr jours
+de Tage
+ru дн.
+pt dias
+ko 일
+
+hours|countdown
+it ore
+zh-Hans 小时
+zh-Hant 小時
+ja 時間
+es horas
+fr heures
+de Std.
+ru ч
+pt horas
+ko 시간
+
+min|countdown
+it min
+zh-Hans 分
+zh-Hant 分
+ja 分
+es min
+fr min
+de Min.
+ru мин
+pt min
+ko 분
+
+sec|countdown
+it sec
+zh-Hans 秒
+zh-Hant 秒
+ja 秒
+es s
+fr s
+de Sek.
+ru сек
+pt s
+ko 초

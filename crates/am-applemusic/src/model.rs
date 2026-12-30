@@ -431,6 +431,9 @@ impl SongResource {
             } else {
                 None
             },
+            // Apple marks what it can play with `playParams`. A stub without
+            // attributes says nothing either way.
+            unavailable: !own.name.is_empty() && own.play_params.is_none(),
         }
     }
 }
@@ -514,6 +517,19 @@ pub fn tier_of(qualities: &[SourceQuality]) -> QualityTier {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_song_apple_cannot_play_is_unavailable() {
+        let unavailable = |json: &str| {
+            let song: SongResource = serde_json::from_str(json).expect("song");
+            song.to_track().info.unavailable
+        };
+        assert!(unavailable(r#"{"id":"1","attributes":{"name":"Soon"}}"#));
+        assert!(!unavailable(
+            r#"{"id":"1","attributes":{"name":"Out","playParams":{"id":"1"}}}"#
+        ));
+        assert!(!unavailable(r#"{"id":"1","type":"songs"}"#));
+    }
 
     const SONG: &str = r#"{
       "id": "1440857781",

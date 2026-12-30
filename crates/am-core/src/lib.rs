@@ -386,9 +386,11 @@ pub struct TrackInfo {
     pub genre: Option<String>,
     /// Advertised, not measured: playback still reads the manifest.
     pub audio: Option<AudioBadge>,
+    /// Apple offers no way to play it: not released yet, or withdrawn.
+    pub unavailable: bool,
 }
 
-/// A track that is playable right now.
+/// A track, playable unless its [`TrackInfo`] says otherwise.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub id: Id,

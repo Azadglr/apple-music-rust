@@ -519,6 +519,10 @@ impl GlassApp {
                 );
             }
             ui.focus_ring(response.id, response.rect, Corner::Radius(10.0));
+            let opacity = ui.opacity;
+            if item.track.as_ref().is_some_and(|t| t.info.unavailable) {
+                ui.opacity = opacity * widgets::UNAVAILABLE;
+            }
             let art = rect(
                 response.rect.min.x + 8.0,
                 response.rect.min.y + 8.0,
@@ -539,7 +543,8 @@ impl GlassApp {
                 widgets::playing_cover(ui, art, playing);
             }
             let mut room = width - 80.0;
-            if let Some(track) = item.track.as_ref().filter(|_| width >= 300.0) {
+            let listed = item.track.as_ref().filter(|t| !t.info.unavailable);
+            if let Some(track) = listed.filter(|_| width >= 300.0) {
                 let time = am_platform::format_duration(track.duration_ms);
                 let time = ui.layout_text(&time, &TextStyle::new(13.0));
                 let at = vec2(
@@ -569,6 +574,7 @@ impl GlassApp {
                 Weight::Regular,
                 colors::secondary(dark),
             );
+            ui.opacity = opacity;
         }
         self.request_visible_artwork(visible, item.artwork.as_ref());
         if response.clicked() {

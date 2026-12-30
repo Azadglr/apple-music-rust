@@ -3222,6 +3222,9 @@ impl App {
                 }
             }
             Message::PlayTrack(track) => {
+                if track.info.unavailable {
+                    return Task::none();
+                }
                 self.skipped = 0;
                 let station_track = self.station_queue_track(track.as_ref()).filter(|_| {
                     matches!(&self.screen, Screen::Queue)

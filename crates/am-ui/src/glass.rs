@@ -1103,7 +1103,10 @@ impl GlassApp {
                 .as_ref()
                 .is_some_and(|current| current.id == track.id);
             let image = self.listed_artwork(track.artwork.as_ref());
-            let duration = am_platform::format_duration(track.duration_ms);
+            let duration = match track.info.unavailable {
+                true => String::new(),
+                false => am_platform::format_duration(track.duration_ms),
+            };
             let audio = self.track_audio(app, track);
             let row = widgets::TrackRow {
                 title: &track.title,
@@ -1331,7 +1334,10 @@ impl GlassApp {
             .prepare_glass(id.with("plate"), &mut glass, true)
             .surface();
         ui.painter().glass(&glass);
-        let duration = am_platform::format_duration(track.duration_ms);
+        let duration = match track.info.unavailable {
+            true => String::new(),
+            false => am_platform::format_duration(track.duration_ms),
+        };
         let audio = self.track_audio(app, track);
         let view = widgets::TrackRow {
             title: &track.title,
@@ -2064,6 +2070,7 @@ pub(crate) mod preview_tests {
             has_lyrics: false,
             is_favourite: false,
             info: am_core::TrackInfo {
+                unavailable: false,
                 explicit: index % 3 == 1,
                 genre: Some("Electronic".into()),
                 audio: Some(if index % 4 == 3 {
@@ -3101,6 +3108,27 @@ pub(crate) mod preview_tests {
         render(&mut app, 1207, 787, "album-dark");
         render(&mut app, 1920, 1080, "album-wide");
         render(&mut app, 390, 844, "album-compact");
+        // Not out yet: two of its songs are, the others wait.
+        {
+            let mut state = app.app.lock();
+            let day = chrono::Local::now().date_naive() + chrono::Duration::days(15);
+            if let Some(album) = state.detail_album.as_mut() {
+                album.release_date = Some(day.to_string());
+                album.about.description = None;
+            }
+            for (index, track) in state.detail_tracks.iter_mut().enumerate() {
+                track.info.unavailable = index != 1 && index != 3;
+            }
+        }
+        render(&mut app, 1207, 900, "album-coming");
+        render(&mut app, 390, 844, "album-coming-compact");
+        {
+            let mut state = app.app.lock();
+            state.detail_tracks = (0..21).map(track).collect();
+            if let Some(album) = state.detail_album.as_mut() {
+                album.release_date = Some("2026-12-18".into());
+            }
+        }
         {
             let mut state = app.app.lock();
             state.detail_tracks.truncate(4);

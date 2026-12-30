@@ -672,7 +672,10 @@ impl App {
     /// account nobody can tell which ones: the other results follow then.
     pub(crate) fn play_found(&mut self, mut tracks: Vec<Track>, start: usize) -> Task<Message> {
         // Also without autoplay: the other results are mostly the same song.
-        if start >= tracks.len() || self.services.apple.read().is_none() {
+        if start >= tracks.len()
+            || tracks[start].info.unavailable
+            || self.services.apple.read().is_none()
+        {
             return self.play_tracks(tracks, start);
         }
         let track = tracks.swap_remove(start);
@@ -967,7 +970,8 @@ impl App {
             Ok(page) => {
                 station.loading = false;
                 station.ready = true;
-                let StationPage { tracks, next } = page;
+                let StationPage { mut tracks, next } = page;
+                tracks.retain(crate::queue::playable);
                 let received = tracks.len();
                 let page_ids: Vec<String> = tracks.iter().map(|track| track.id.0.clone()).collect();
                 let playlist_source =
