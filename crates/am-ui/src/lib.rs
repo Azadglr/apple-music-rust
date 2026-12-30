@@ -1860,9 +1860,8 @@ impl App {
     /// Rebuilds the visible library without discarding either local or cloud
     /// rows. This is called after either source changes.
     fn rebuild_library_tracks(&mut self) {
-        self.library.tracks =
+        (self.library.tracks, self.shared_songs) =
             merge_library_tracks(&self.library.local_tracks, &self.library.account_tracks);
-        self.shared_songs = shared_songs(&self.library.local_tracks, &self.library.account_tracks);
         self.library.artists = artists_of(&self.library.tracks);
         self.refresh_search_library();
     }
@@ -4872,26 +4871,49 @@ async fn download_artwork(
 }
 
 /// Merges the two library sources without duplicating a local/cloud twin.
-fn merge_library_tracks(local: &[Track], account: &[Track]) -> Vec<Track> {
+fn merge_library_tracks(local: &[Track], account: &[Track]) -> (Vec<Track>, HashSet<String>) {
     let mut tracks = local.to_vec();
+    let mut shared = HashSet::new();
+    if account.is_empty() {
+        return (tracks, shared);
+    }
     // Twins share the id, or title and artist: only those are compared, because
     // every pair of a big library is millions.
     let key = |track: &Track| (track.title.to_lowercase(), track.artist.to_lowercase());
-    let mut ids: HashSet<String> = local.iter().map(|track| track.id.0.clone()).collect();
+    let mut ids: HashMap<_, _> = local
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id.as_str(), i))
+        .collect();
     let mut named: HashMap<(String, String), Vec<usize>> = HashMap::new();
     for (index, track) in local.iter().enumerate() {
         named.entry(key(track)).or_default().push(index);
     }
     for track in account {
         let twins = named.entry(key(track)).or_default();
-        if ids.contains(&track.id.0) || twins.iter().any(|at| App::same_song(&tracks[*at], track)) {
-            continue;
+        // Mark every matching file here. A separate scan through the entire
+        // account for each local song stalls the window on large libraries.
+        let same_id = ids.get(track.id.as_str());
+        if same_id.is_some_and(|&i| i < local.len()) {
+            shared.insert(track.id.0.clone());
         }
-        twins.push(tracks.len());
-        ids.insert(track.id.0.clone());
-        tracks.push(track.clone());
+        let mut known = same_id.is_some();
+        for &i in twins.iter() {
+            if App::same_song(&tracks[i], track) {
+                known = true;
+                if i >= local.len() {
+                    break;
+                }
+                shared.insert(tracks[i].id.0.clone());
+            }
+        }
+        if !known {
+            twins.push(tracks.len());
+            ids.insert(track.id.as_str(), tracks.len());
+            tracks.push(track.clone());
+        }
     }
-    tracks
+    (tracks, shared)
 }
 
 /// The albums of this computer and those of the account, by artist and title. An
@@ -4931,15 +4953,6 @@ fn artists_of(tracks: &[Track]) -> Vec<am_core::Artist> {
         .collect();
     artists.sort_by_cached_key(|artist| artist.name.to_lowercase());
     artists
-}
-
-/// The ids of the songs of this computer that the account has too.
-fn shared_songs(local: &[Track], account: &[Track]) -> std::collections::HashSet<String> {
-    local
-        .iter()
-        .filter(|track| account.iter().any(|other| App::same_song(track, other)))
-        .map(|track| track.id.0.clone())
-        .collect()
 }
 
 /// Rounds a float millisecond value into `u64`.
@@ -5460,12 +5473,12 @@ mod account_sync_tests {
         let local = track("local:1", "Song", 1_000);
         let cloud_twin = track("i.cloud", "Song", 1_000);
         let new_cloud = track("i.other", "Other", 2_000);
-        let merged = merge_library_tracks(&[local], &[cloud_twin, new_cloud.clone()]);
+        let (merged, _) = merge_library_tracks(&[local], &[cloud_twin, new_cloud.clone()]);
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].id.0, "local:1");
         let only_here = track("local:2", "Mine", 3_000);
         let local = [track("local:1", "Song", 1_000), only_here];
-        let shared = super::shared_songs(&local, &[track("i.cloud", "Song", 1_000)]);
+        let (_, shared) = merge_library_tracks(&local, &[track("i.cloud", "Song", 1_000)]);
         assert!(shared.contains("local:1") && shared.len() == 1);
         assert_eq!(merged[1].id, new_cloud.id);
     }
@@ -5474,9 +5487,26 @@ mod account_sync_tests {
     fn different_durations_are_not_treated_as_the_same_song() {
         let local = track("local:1", "Song", 1_000);
         let different = track("i.other", "Song", 5_000);
-        let merged = merge_library_tracks(&[local], std::slice::from_ref(&different));
+        let (merged, shared) = merge_library_tracks(&[local], std::slice::from_ref(&different));
+        assert!(shared.is_empty());
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[1].id, different.id);
+    }
+
+    #[test]
+    fn shared_files_match_by_id_and_by_name_even_when_the_account_row_is_already_known() {
+        let local = [
+            track("local:1", "Other", 10_000),
+            track("local:2", "Song", 1_000),
+            track("local:3", "SONG", 2_000),
+        ];
+        let account = [
+            track("local:1", "Song", 1_000),
+            track("i.new", "New", 5_000),
+        ];
+        let (rows, shared) = merge_library_tracks(&local, &account);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(shared, local.map(|t| t.id.0).into_iter().collect());
     }
 
     fn snapshot() -> AccountSyncSnapshot {
@@ -5696,7 +5726,7 @@ mod account_sync_tests {
             .map(|n| track(&format!("i.{n}"), &format!("Song {n}"), 1_000))
             .collect();
         let start = std::time::Instant::now();
-        assert_eq!(merge_library_tracks(&[], &songs).len(), songs.len());
+        assert_eq!(merge_library_tracks(&[], &songs).0.len(), songs.len());
         assert!(start.elapsed() < Duration::from_secs(2));
     }
 }
