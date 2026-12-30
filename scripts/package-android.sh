@@ -5,6 +5,7 @@
 # and `rustup target add aarch64-linux-android armv7-linux-androideabi`.
 # ANDROID_KEYSTORE (with ANDROID_KEYSTORE_PASSWORD) signs with a key of your own;
 # without it a throwaway test key is made.
+# ANDROID_X86=1 builds a quick, unoptimised package for the emulator instead.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,15 +18,27 @@ out=target/android-package
 rm -rf "$out" && mkdir -p "$out" dist
 
 # Older TV boxes and the Chromecast run 32-bit programs.
-for pair in aarch64-linux-android:arm64-v8a:aarch64-linux-android26 \
-    armv7-linux-androideabi:armeabi-v7a:armv7a-linux-androideabi26; do
+targets=(aarch64-linux-android:arm64-v8a:aarch64-linux-android26
+    armv7-linux-androideabi:armeabi-v7a:armv7a-linux-androideabi26)
+profile=release
+apk=dist/apple-music-rust-android-tv.apk
+if [ -n "${ANDROID_X86:-}" ]; then
+    targets=(x86_64-linux-android:x86_64:x86_64-linux-android26)
+    profile=dev
+    apk=dist/apple-music-rust-android-tv-emulator.apk
+fi
+
+for pair in "${targets[@]}"; do
     IFS=: read -r target abi clang <<<"$pair"
     env="${target//-/_}"
     export "CC_$env=$llvm/$clang-clang" "CXX_$env=$llvm/$clang-clang++" "AR_$env=$llvm/llvm-ar"
     export "CARGO_TARGET_${env^^}_LINKER=$llvm/$clang-clang"
-    cargo build --release --locked -p am-android --target "$target"
+    cargo build --profile "$profile" --locked -p am-android --target "$target"
     mkdir -p "$out/lib/$abi"
-    cp "target/$target/release/libapple_music_tv.so" "$out/lib/$abi/"
+    folder=release
+    [ "$profile" = dev ] && folder=debug
+    cp "target/$target/$folder/libapple_music_tv.so" "$out/lib/$abi/"
+    "$llvm/llvm-strip" "$out/lib/$abi/libapple_music_tv.so"
     # The C++ runtime, when a dependency asks for it.
     if "$llvm/llvm-readelf" -d "$out/lib/$abi/libapple_music_tv.so" | grep -q libc++_shared; then
         cp "$llvm/../sysroot/usr/lib/${target/armv7/arm}/libc++_shared.so" "$out/lib/$abi/"
@@ -49,6 +62,6 @@ if [ -z "$keystore" ]; then
         -alias key -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Test" >/dev/null 2>&1
 fi
 "$tools/apksigner" sign --ks "$keystore" --ks-pass "pass:$password" \
-    --out dist/apple-music-rust-android-tv.apk "$out/aligned.apk"
-"$tools/apksigner" verify dist/apple-music-rust-android-tv.apk
-ls -lh dist/apple-music-rust-android-tv.apk
+    --out "$apk" "$out/aligned.apk"
+"$tools/apksigner" verify "$apk"
+ls -lh "$apk"
