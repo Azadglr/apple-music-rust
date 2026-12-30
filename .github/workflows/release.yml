@@ -37,6 +37,11 @@ jobs:
             os: macos-15
             target: aarch64-apple-darwin
             optional: true
+          # On an Intel machine, so that the program is started before it is published.
+          - name: macos-x64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            optional: true
     runs-on: ${{ matrix.os }}
     name: ${{ matrix.name }}
     timeout-minutes: 90
