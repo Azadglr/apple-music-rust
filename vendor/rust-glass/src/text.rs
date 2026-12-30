@@ -473,6 +473,12 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        // fontdb looks for them where Linux has them. The simulator keeps the
+        // TV's own inside its runtime.
+        if cfg!(target_os = "tvos") {
+            let root = std::env::var("IPHONE_SIMULATOR_ROOT").unwrap_or_default();
+            db.load_fonts_dir(format!("{root}/System/Library/Fonts"));
+        }
         // The fonts the user installed only for themselves.
         if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
             let theirs: Vec<fontdb::ID> = db
@@ -498,6 +504,7 @@ impl TextEngine {
             &[
                 "SF Pro Text",
                 ".SF NS",
+                ".SF UI",
                 "Inter",
                 "Segoe UI Variable",
                 "Segoe UI",
@@ -505,6 +512,7 @@ impl TextEngine {
                 "Noto Sans",
                 "DejaVu Sans",
                 "Arial",
+                "Helvetica",
             ],
         )
         .unwrap_or_else(|| "sans-serif".into());
