@@ -43,13 +43,15 @@ tap() {
 }
 swipe_up() {
     read -r width height < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
-    adb shell input swipe $((width / 2)) $((height * 9 / 10)) $((width / 2)) $((height * 3 / 10)) 250
+    adb shell input swipe $((width / 2)) $((height * 8 / 10)) $((width / 2)) $((height * 3 / 10)) 250
     shot "$1" "$2"
 }
 # The emulator's own home screen can hang and put its question over the app.
 adb shell settings put global hide_error_dialogs 1
 adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null || true
-shot 10 01-start
+# The first frames take long on the emulator: a swipe before them goes to the
+# home screen behind the splash.
+shot 45 01-start
 # The greeting is left with a swipe, then the language and the theme have their
 # button near the bottom.
 swipe_up 8 02-language
