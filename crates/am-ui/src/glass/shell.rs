@@ -11,6 +11,7 @@ use crate::theme::Metrics;
 use crate::theme::{colors, SIDEBAR_WIDTH};
 use crate::widgets;
 use crate::{App, Message, Screen};
+use am_config::{Corners, WindowButtons};
 #[cfg(target_os = "linux")]
 use rust_glass::winit::window::ResizeDirection;
 
@@ -588,13 +589,15 @@ impl GlassApp {
                 return;
             }
         }
-        if pointer.y >= TITLE_BAR {
+        if pointer.y >= TITLE_BAR || self.window_buttons == WindowButtons::System {
             return;
         }
-        let right_inset = if metrics.sidebar { 0.0 } else { 72.0 };
-        let drag = rect(84.0, 0.0, (width - 84.0 - right_inset).max(0.0), TITLE_BAR);
-        let buttons = rect(12.0, 10.0, 64.0, 20.0);
-        if drag.contains(pointer) && !buttons.contains(pointer) {
+        let (left, right) = title_insets(self.window_buttons, metrics.sidebar);
+        let drag = rect(left, 0.0, (width - left - right).max(0.0), TITLE_BAR);
+        let dots = rect(12.0, 10.0, 64.0, 20.0);
+        if drag.contains(pointer)
+            && (self.window_buttons != WindowButtons::Mac || !dots.contains(pointer))
+        {
             if ctx.input.double_clicked {
                 self.window_maximized = !self.window_maximized;
                 ctx.toggle_maximize_window();
@@ -604,8 +607,29 @@ impl GlassApp {
         }
     }
 
-    /// Close, minimise and maximise inside the client.
-    pub(super) fn draw_window_buttons(&mut self, ctx: &mut Context) {
+    /// Takes the frame and the corners chosen in Settings to the window.
+    pub(super) fn follow_window_style(
+        &mut self,
+        ctx: &mut Context,
+        buttons: WindowButtons,
+        corners: Corners,
+    ) {
+        let system = buttons == WindowButtons::System;
+        if let Some(window) = self.window {
+            window.set_frame(corner_radius(corners), system);
+        }
+        if system != (self.window_buttons == WindowButtons::System) {
+            ctx.set_window_decorations(system);
+        }
+        if self.window_buttons != buttons {
+            self.window_buttons = buttons;
+            ctx.request_repaint();
+        }
+    }
+
+    /// Close, minimise and maximise inside the client. `on_dark` says that what
+    /// is below them is dark.
+    pub(super) fn draw_window_buttons(&mut self, ctx: &mut Context, on_dark: bool) {
         if !cfg!(any(
             target_os = "windows",
             target_os = "linux",
@@ -613,8 +637,13 @@ impl GlassApp {
         )) {
             return;
         }
+        let style = match self.window_buttons {
+            // Full screen hides the frame of the system, and its buttons.
+            WindowButtons::System if !self.big_player.fullscreen => return,
+            WindowButtons::System => WindowButtons::Windows,
+            style => style,
+        };
         let maximized = self.window_maximized;
-        let mut toggle_maximize = false;
         // Above the immersive player, the welcome and the videos, which cover
         // the whole window.
         let covered = self.big_player.risen || self.welcome.shown || self.video.on_screen();
@@ -623,71 +652,209 @@ impl GlassApp {
         } else {
             Order::Content
         };
+        let width = ctx.screen.width();
         let layer = ctx.layer(Id::new("window-buttons"), order);
-        let place = rect(12.0, 10.0, 70.0, 20.0);
+        let place = match style {
+            WindowButtons::Mac => rect(12.0, 10.0, 70.0, 20.0),
+            _ => rect(width - 3.0 * CAPTION.x, 0.0, 3.0 * CAPTION.x, CAPTION.y),
+        };
         let mut ui = Ui::new(ctx, layer, Id::new("window-buttons"), place);
+        let mut chosen = None;
+        let restore = if maximized {
+            tr("Restore")
+        } else {
+            tr("Maximise")
+        };
         ui.scope(|ui| {
-            let buttons = [
-                (tr("Close"), Color::hex(0xFF5F57), Icon::Close),
-                (tr("Minimise"), Color::hex(0xFEBC2E), Icon::Minus),
-                (
-                    if maximized {
-                        tr("Restore")
-                    } else {
-                        tr("Maximise")
-                    },
-                    Color::hex(0x28C840),
-                    if maximized {
-                        Icon::ChevronsUpDown
-                    } else {
-                        Icon::Plus
-                    },
-                ),
-            ];
-            let group = rect(12.0, 10.0, 64.0, 20.0);
-            let group_hovered = ui
-                .ctx
-                .input
-                .pointer
-                .is_some_and(|pointer| group.contains(pointer));
-            for (index, (name, color, icon)) in buttons.into_iter().enumerate() {
-                let area = rect(12.0 + index as f32 * 22.0, 10.0, 20.0, 20.0);
-                let id = ui.make_id(("window-button", index));
-                let response = ui.interact(id, area, Sense::Click);
-                ui.ctx.focusable(response.id);
-                ui.ctx.access_label(response.id, name);
-                let pressed = ui
-                    .ctx
-                    .animate_bool(response.id, response.held, Tuning::PRESS);
-                let dot = Rect::from_center_size(area.center(), vec2(13.0, 13.0));
-                ui.painter().fill(
-                    dot,
-                    Corner::Capsule,
-                    color.lerp(Color::hex(0x000000), pressed * 0.3),
-                );
-                if group_hovered {
-                    ui.painter()
-                        .icon(area.center(), 10.0, icon, Color::rgba(0.0, 0.0, 0.0, 0.65));
-                }
-                ui.focus_ring(response.id, area, Corner::Capsule);
-                if response.clicked {
-                    match index {
-                        0 => ui.ctx.close_window(),
-                        1 => ui.ctx.minimize_window(),
-                        _ if self.big_player.fullscreen => {
-                            self.big_player.immersive.windowed = true;
-                            ui.ctx.request_repaint();
-                        }
-                        _ => {
-                            toggle_maximize = true;
-                            ui.ctx.toggle_maximize_window();
-                        }
-                    }
-                }
+            if style == WindowButtons::Mac {
+                chosen = mac_buttons(ui, restore, maximized);
+            } else {
+                let ink = if on_dark || self.big_player.risen {
+                    Color::WHITE
+                } else {
+                    Color::BLACK
+                };
+                // In the order of Windows: the one that closes is last.
+                chosen = caption_buttons(ui, place, restore, maximized, ink);
             }
         });
-        if toggle_maximize {
-            self.window_maximized = !self.window_maximized;
+        match chosen {
+            Some(Pressed::Close) => ui.ctx.close_window(),
+            Some(Pressed::Minimise) => ui.ctx.minimize_window(),
+            Some(Pressed::Maximise) if self.big_player.fullscreen => {
+                self.big_player.immersive.windowed = true;
+                ui.ctx.request_repaint();
+            }
+            Some(Pressed::Maximise) => {
+                ui.ctx.toggle_maximize_window();
+                self.window_maximized = !self.window_maximized;
+            }
+            None => {}
         }
     }
+}
+
+/// Size of one of the buttons drawn as Windows does.
+const CAPTION: Vec2 = vec2(46.0, 32.0);
+
+#[derive(Clone, Copy)]
+enum Pressed {
+    Close,
+    Minimise,
+    Maximise,
+}
+
+/// The style in use for the one in the configuration.
+pub(super) fn window_style(chosen: WindowButtons) -> WindowButtons {
+    match chosen {
+        // The Mac keeps its own frame under the content.
+        WindowButtons::System if cfg!(target_os = "macos") => WindowButtons::Mac,
+        chosen => chosen,
+    }
+}
+
+/// Radius, in points, of the corners of the window.
+pub(super) fn corner_radius(corners: Corners) -> u32 {
+    match corners {
+        Corners::Round => 14,
+        Corners::Soft => 8,
+        Corners::Square => 0,
+    }
+}
+
+/// Widths at the two ends of the title strip that do not drag the window: the
+/// window buttons and, in narrow windows, the account button.
+pub(super) fn title_insets(buttons: WindowButtons, sidebar: bool) -> (f32, f32) {
+    let account = if sidebar { 0.0 } else { 72.0 };
+    match buttons {
+        WindowButtons::Mac => (84.0, account),
+        WindowButtons::Windows => (0.0, 3.0 * CAPTION.x),
+        WindowButtons::System => (0.0, account),
+    }
+}
+
+/// The three dots at the top left.
+fn mac_buttons(ui: &mut Ui, restore: &str, maximized: bool) -> Option<Pressed> {
+    let buttons = [
+        (
+            Pressed::Close,
+            tr("Close"),
+            Color::hex(0xFF5F57),
+            Icon::Close,
+        ),
+        (
+            Pressed::Minimise,
+            tr("Minimise"),
+            Color::hex(0xFEBC2E),
+            Icon::Minus,
+        ),
+        (
+            Pressed::Maximise,
+            restore,
+            Color::hex(0x28C840),
+            if maximized {
+                Icon::ChevronsUpDown
+            } else {
+                Icon::Plus
+            },
+        ),
+    ];
+    let group = rect(12.0, 10.0, 64.0, 20.0);
+    let group_hovered = ui
+        .ctx
+        .input
+        .pointer
+        .is_some_and(|pointer| group.contains(pointer));
+    let mut chosen = None;
+    for (index, (button, name, color, icon)) in buttons.into_iter().enumerate() {
+        let area = rect(12.0 + index as f32 * 22.0, 10.0, 20.0, 20.0);
+        let id = ui.make_id(("window-button", index));
+        let response = ui.interact(id, area, Sense::Click);
+        ui.ctx.focusable(response.id);
+        ui.ctx.access_label(response.id, name);
+        let pressed = ui
+            .ctx
+            .animate_bool(response.id, response.held, Tuning::PRESS);
+        let dot = Rect::from_center_size(area.center(), vec2(13.0, 13.0));
+        ui.painter().fill(
+            dot,
+            Corner::Capsule,
+            color.lerp(Color::hex(0x000000), pressed * 0.3),
+        );
+        if group_hovered {
+            ui.painter()
+                .icon(area.center(), 10.0, icon, Color::rgba(0.0, 0.0, 0.0, 0.65));
+        }
+        ui.focus_ring(response.id, area, Corner::Capsule);
+        if response.clicked {
+            chosen = Some(button);
+        }
+    }
+    chosen
+}
+
+/// Minimise, maximise and close at the top right, as Windows draws them.
+fn caption_buttons(
+    ui: &mut Ui,
+    place: Rect,
+    restore: &str,
+    maximized: bool,
+    ink: Color,
+) -> Option<Pressed> {
+    let buttons = [
+        (Pressed::Minimise, tr("Minimise")),
+        (Pressed::Maximise, restore),
+        (Pressed::Close, tr("Close")),
+    ];
+    let mut chosen = None;
+    for (index, (button, name)) in buttons.into_iter().enumerate() {
+        let x = place.min.x + index as f32 * CAPTION.x;
+        let area = rect(x, place.min.y, CAPTION.x, CAPTION.y);
+        let id = ui.make_id(("window-button", index));
+        let response = ui.interact(id, area, Sense::Click);
+        ui.ctx.focusable(response.id);
+        ui.ctx.access_label(response.id, name);
+        let close = matches!(button, Pressed::Close);
+        let mut color = ink.alpha(0.9);
+        if response.hovered || response.held {
+            let fill = if close {
+                color = Color::WHITE;
+                Color::hex(0xC42B1C).alpha(if response.held { 0.85 } else { 1.0 })
+            } else {
+                ink.alpha(if response.held { 0.06 } else { 0.1 })
+            };
+            ui.painter().fill(area, 0.0, fill);
+        }
+        let middle = area.center();
+        let painter = &mut ui.painter();
+        match button {
+            Pressed::Minimise => {
+                painter.line(middle - vec2(5.0, 0.0), middle + vec2(5.0, 0.0), 1.0, color);
+            }
+            Pressed::Maximise if maximized => {
+                let front = rect(middle.x - 5.0, middle.y - 3.0, 8.0, 8.0);
+                painter.stroke(front, 1.5, 1.0, color);
+                // What shows of the window behind.
+                let (left, top) = (middle.x - 3.0, middle.y - 5.0);
+                let (right, bottom) = (middle.x + 5.0, middle.y + 3.0);
+                painter.line(vec2(left, top), vec2(right, top), 1.0, color);
+                painter.line(vec2(right, top), vec2(right, bottom), 1.0, color);
+            }
+            Pressed::Maximise => {
+                let square = Rect::from_center_size(middle, vec2(10.0, 10.0));
+                painter.stroke(square, 1.5, 1.0, color);
+            }
+            Pressed::Close => {
+                for side in [5.0, -5.0] {
+                    let to = vec2(side, 5.0);
+                    painter.line(middle - to, middle + to, 1.0, color);
+                }
+            }
+        }
+        ui.focus_ring(response.id, area, Corner::Radius(0.0));
+        if response.clicked {
+            chosen = Some(button);
+        }
+    }
+    chosen
 }
