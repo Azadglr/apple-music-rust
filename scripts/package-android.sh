@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Android TV package: dist/apple-music-rust-android-tv.apk
+# Builds the Android package for phones and TVs: dist/apple-music-rust-android.apk
 #
 # Needs ANDROID_HOME (platform 35, build-tools 35.0.0), ANDROID_NDK_HOME, a JDK
 # and `rustup target add aarch64-linux-android armv7-linux-androideabi`.
@@ -21,11 +21,11 @@ rm -rf "$out" && mkdir -p "$out" dist
 targets=(aarch64-linux-android:arm64-v8a:aarch64-linux-android26
     armv7-linux-androideabi:armeabi-v7a:armv7a-linux-androideabi26)
 profile=release
-apk=dist/apple-music-rust-android-tv.apk
+apk=dist/apple-music-rust-android.apk
 if [ -n "${ANDROID_X86:-}" ]; then
     targets=(x86_64-linux-android:x86_64:x86_64-linux-android26)
     profile=dev
-    apk=dist/apple-music-rust-android-tv-emulator.apk
+    apk=dist/apple-music-rust-android-emulator.apk
 fi
 
 for pair in "${targets[@]}"; do
@@ -37,10 +37,10 @@ for pair in "${targets[@]}"; do
     mkdir -p "$out/lib/$abi"
     folder=release
     [ "$profile" = dev ] && folder=debug
-    cp "target/$target/$folder/libapple_music_tv.so" "$out/lib/$abi/"
-    "$llvm/llvm-strip" "$out/lib/$abi/libapple_music_tv.so"
+    cp "target/$target/$folder/libapple_music.so" "$out/lib/$abi/"
+    "$llvm/llvm-strip" "$out/lib/$abi/libapple_music.so"
     # The C++ runtime, when a dependency asks for it.
-    if "$llvm/llvm-readelf" -d "$out/lib/$abi/libapple_music_tv.so" | grep -q libc++_shared; then
+    if "$llvm/llvm-readelf" -d "$out/lib/$abi/libapple_music.so" | grep -q libc++_shared; then
         cp "$llvm/../sysroot/usr/lib/${target/armv7/arm}/libc++_shared.so" "$out/lib/$abi/"
     fi
 done
@@ -48,10 +48,15 @@ done
 "$tools/aapt2" compile --dir crates/am-android/res -o "$out/res.zip"
 "$tools/aapt2" link -o "$out/unsigned.apk" -I "$platform" \
     --manifest crates/am-android/AndroidManifest.xml \
-    --min-sdk-version 26 --target-sdk-version 35 \
+    --min-sdk-version 26 --target-sdk-version 34 \
     --version-code $((major * 10000 + minor * 100 + patch)) --version-name "$version" \
     "$out/res.zip"
-(cd "$out" && zip -q -r unsigned.apk lib)
+# The few lines of Java around the native app.
+mkdir -p "$out/classes"
+javac -nowarn --release 8 -classpath "$platform" -d "$out/classes" \
+    crates/am-android/java/dev/applemusicrust/*.java
+"$tools/d8" --min-api 26 --lib "$platform" --output "$out" "$out"/classes/dev/applemusicrust/*.class
+(cd "$out" && zip -q -r unsigned.apk lib classes.dex)
 "$tools/zipalign" -p -f 4 "$out/unsigned.apk" "$out/aligned.apk"
 
 keystore="${ANDROID_KEYSTORE:-}"

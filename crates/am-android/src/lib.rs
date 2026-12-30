@@ -1,4 +1,4 @@
-//! The entry point on Android TV: what `am-app` does on a computer, without the
+//! The entry point on Android, phones and TVs: what `am-app` does on a computer, without the
 //! command line.
 #![cfg(target_os = "android")]
 

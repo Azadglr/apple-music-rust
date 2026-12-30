@@ -174,7 +174,9 @@ impl Input {
                     self.pointer = Some(*p);
                 }
                 Event::PointerLeft => {
-                    if self.down {
+                    // With the release in this frame it is still needed to
+                    // tell what was clicked.
+                    if self.down || self.released {
                         self.left = true;
                     } else {
                         self.pointer = None;
@@ -241,6 +243,15 @@ impl Input {
     /// Another frame is needed to deliver everything.
     pub(crate) fn pending(&self) -> bool {
         self.deferred_up
+    }
+
+    /// Keeps this frame's press from the widgets, as for one on the screen
+    /// keyboard.
+    pub(crate) fn swallow_press(&mut self) {
+        self.pressed = false;
+        self.down = false;
+        self.deferred_up = false;
+        self.secondary_clicked = false;
     }
 
     /// Adds a press of `key` to this frame.

@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Starts the Android TV package on a running emulator, presses the remote a few
-# times and keeps pictures and the log in target/android-check.
+# Starts the Android package on a running phone emulator, taps a few times and keeps pictures and the log in target/android-check.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=target/android-check
-package=dev.applemusicrust.tv
+package=dev.applemusicrust
 mkdir -p "$out"
 
-adb install dist/apple-music-rust-android-tv-emulator.apk
+adb install dist/apple-music-rust-android-emulator.apk
 adb logcat -c
 # Followed as it comes: the emulator itself can die and take the log with it.
 adb logcat -v threadtime AppleMusicRust:V '*:F' > >(tee "$out/live.txt") &
@@ -21,7 +20,7 @@ finish() {
         -dump "$out/live.txt" | head -150 || true
 }
 trap finish EXIT
-adb shell am start -W -n "$package/android.app.NativeActivity"
+adb shell am start -W -n "$package/.MainActivity"
 
 # A small copy of each picture also goes in the log, for who can't get the
 # artifact. Right away: the emulator can die before the end.
@@ -35,16 +34,25 @@ press() {
     adb shell input keyevent "$1"
     shot "$2" "$3"
 }
+# A tap at a place given in thousandths of the screen.
+tap() {
+    read -r width height < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+    adb shell input tap $((width * $1 / 1000)) $((height * $2 / 1000))
+    shot "$3" "$4"
+}
 shot 3 01-start
 shot 5 02-greeting
 shot 20 03-later
-press DPAD_CENTER 10 04-after-ok
-press DPAD_DOWN 4 05-after-down
-press DPAD_DOWN 4 06-after-down
-press DPAD_CENTER 8 07-after-ok
-press DPAD_DOWN 4 08-after-down
-press DPAD_CENTER 8 09-after-ok
-press BACK 6 10-after-back
+# The greeting, then the language and the theme: their button is at the bottom.
+tap 500 900 8 04-tap
+tap 500 900 8 05-tap
+tap 500 900 8 06-tap
+tap 500 900 8 07-tap
+# Another app in front and back: the surface goes and comes.
+adb shell input keyevent HOME
+shot 5 08-home
+adb shell am start -W -n "$package/.MainActivity"
+shot 8 09-back-in-the-app
 
 adb logcat -d >"$out/logcat.txt"
 grep -E 'AppleMusicRust|Fatal signal|F DEBUG' "$out/logcat.txt" | tail -80 || true

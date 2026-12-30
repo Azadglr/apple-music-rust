@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [lib]
-name = "apple_music_tv"
+name = "apple_music"
 crate-type = ["cdylib"]
 
 # Empty on every other system, so that the workspace still builds there.

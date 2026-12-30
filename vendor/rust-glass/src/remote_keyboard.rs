@@ -1,11 +1,12 @@
-//! A keyboard on the screen for a remote control, as on a TV.
+//! A keyboard on the screen, for a remote control as on a TV and for the
+//! fingers on a phone.
 //!
-//! While it is open it takes the arrows, OK and Back. What is chosen reaches
+//! While it is open it takes the arrows, OK, Back and the presses on it. What is chosen reaches
 //! the widgets as ordinary typing, so they need to know nothing about it.
 
 use crate::color::Color;
 use crate::context::{Context, Id, Order};
-use crate::geometry::{Rect, rect, vec2};
+use crate::geometry::{Rect, Vec2, rect, vec2};
 use crate::input::Key;
 use crate::text::{TextStyle, Weight};
 
@@ -15,6 +16,8 @@ const SYMBOLS: [&str; 4] = ["1234567890", "!\"#$%&'()*", "+,/:;<=>?@", "[\\]^`{|
 const ACTIONS: [Action; 5] =
     [Action::Shift, Action::Symbols, Action::Space, Action::Delete, Action::Done];
 const COLUMNS: usize = 10;
+/// The room between two keys.
+const GAP: f32 = 6.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Action {
@@ -33,6 +36,10 @@ pub(crate) struct Keyboard {
     symbols: bool,
     /// Opened by a text field, so it leaves with the field.
     pub(crate) for_field: bool,
+    /// The height of the field being typed in, so as not to cover it.
+    pub(crate) field_y: Option<f32>,
+    /// Where it was drawn last, for presses on it.
+    panel: Option<Rect>,
 }
 
 impl Keyboard {
@@ -48,6 +55,17 @@ impl Keyboard {
     /// Each action is two columns wide.
     fn action(&self) -> Action {
         ACTIONS[self.column / 2]
+    }
+
+    /// The key at `p`, as row and column.
+    fn key_at(&self, p: Vec2) -> Option<(usize, usize)> {
+        let panel = self.panel.filter(|panel| panel.contains(p))?;
+        let step = |length: f32, count: usize| (length - GAP) / count as f32;
+        let column = ((p.x - panel.min.x - GAP / 2.0) / step(panel.width(), COLUMNS)).max(0.0);
+        let row = ((p.y - panel.min.y - GAP / 2.0) / step(panel.height(), 5)).max(0.0);
+        let (row, column) = ((row as usize).min(LETTERS.len()), (column as usize).min(COLUMNS - 1));
+        // The keys of the bottom row are two columns wide.
+        Some((row, if row == LETTERS.len() { column / 2 * 2 } else { column }))
     }
 
     fn step(&mut self, dx: isize, dy: isize) {
@@ -93,8 +111,18 @@ impl Context {
         }
         let mut close = self.input.take_key(Key::Escape);
         // A held OK types one character only.
-        let ok = self.input.key_once(Key::Enter);
+        let mut ok = self.input.key_once(Key::Enter);
         self.input.take_key(Key::Enter);
+        if self.input.pressed
+            && let Some(p) = self.input.pointer
+            && board.panel.is_some_and(|panel| panel.contains(p))
+        {
+            if let Some((row, column)) = board.key_at(p) {
+                (board.row, board.column) = (row, column);
+                ok = true;
+            }
+            self.input.swallow_press();
+        }
         if ok {
             if board.row < LETTERS.len() {
                 if let Some(c) = board.typed(board.row, board.column) {
@@ -126,18 +154,24 @@ impl Context {
         if self.keyboard.as_ref().is_some_and(|k| k.for_field && self.typing.is_none()) {
             self.keyboard = None;
         }
-        let Some(board) = self.keyboard.take() else { return };
+        let Some(mut board) = self.keyboard.take() else { return };
         let screen = self.screen;
-        let key = vec2((screen.width() * 0.6 / COLUMNS as f32).min(64.0), (screen.height() * 0.07).min(46.0));
-        let gap = 6.0;
+        // A phone is narrow: the keys take its whole width.
+        let narrow = screen.width() < 600.0;
+        let share = if narrow { 0.96 } else { 0.6 };
+        let width = ((screen.width() * share - GAP * (COLUMNS + 1) as f32) / COLUMNS as f32).clamp(1.0, 64.0);
+        let height = if narrow { 46.0 } else { (screen.height() * 0.07).min(46.0) };
+        let key = vec2(width, height);
+        let gap = GAP;
         let size = vec2(
             key.x * COLUMNS as f32 + gap * (COLUMNS + 1) as f32,
             key.y * 5.0 + gap * 6.0,
         );
-        let panel = Rect::from_min_size(
-            vec2(screen.center().x - size.x / 2.0, screen.max.y - size.y - 12.0),
-            size,
-        );
+        // At the bottom, unless that would cover the field.
+        let bottom = screen.max.y - size.y - 12.0;
+        let top = if board.field_y.is_some_and(|y| y > bottom - 30.0) { 12.0 } else { bottom };
+        let panel = Rect::from_min_size(vec2(screen.center().x - size.x / 2.0, top), size);
+        board.panel = Some(panel);
         let layer = self.layer(Id::new("remote-keyboard"), Order::Toast);
         let (ground, face, ink, chosen) = if self.theme.dark {
             (Color::black(0.94), Color::white(0.14), Color::WHITE, self.theme.accent)
@@ -209,5 +243,29 @@ mod tests {
         }
         assert_eq!(press(&mut ctx, Key::Enter), (String::new(), true));
         assert!(!ctx.remote_keyboard_open());
+    }
+
+    #[test]
+    fn a_finger_types_on_the_keyboard_on_the_screen() {
+        let mut ctx = Context::new();
+        ctx.screen_keyboard = true;
+        ctx.open_remote_keyboard();
+        let mut time = 0.0;
+        let mut step = |ctx: &mut Context, events: &[Event]| {
+            time += 1.0 / 60.0;
+            ctx.begin_frame(vec2(390.0, 800.0), 2.0, time, events);
+            let typed = ctx.input.text.clone();
+            let pressed = ctx.input.pressed;
+            ctx.end_frame();
+            (typed, pressed)
+        };
+        // The first frame puts it on the screen.
+        step(&mut ctx, &[]);
+        let panel = ctx.keyboard.as_ref().and_then(|board| board.panel).unwrap();
+        // The second key of the second row, "w".
+        let at = vec2(panel.min.x + panel.width() * 0.15, panel.min.y + panel.height() * 0.3);
+        let tap = [Event::PointerMoved(at), Event::TouchDown, Event::PointerUp, Event::PointerLeft];
+        // Typed, and the widgets below see no press.
+        assert_eq!(step(&mut ctx, &tap), ("w".into(), false));
     }
 }

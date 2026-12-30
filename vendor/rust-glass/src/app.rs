@@ -337,6 +337,8 @@ struct Host<A: App> {
     hidden: bool,
     minimized: bool,
     suspended: bool,
+    /// Android has taken the surface of the window away.
+    surface_taken: bool,
     /// Native size before the asynchronous initial resize and its requested target.
     initial_window_size: Option<(PhysicalSize<u32>, PhysicalSize<u32>)>,
     /// Keep the native window hidden until that initial resize has arrived.
@@ -372,10 +374,23 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         let android = ANDROID_APP.get().ok_or("set_android_app was not called")?;
         builder.with_android_app(android.clone());
     }
+    // A TV is used with its remote, anything else with the fingers.
+    #[cfg(target_os = "android")]
+    let tv = ANDROID_APP.get().is_some_and(|app| {
+        use winit::platform::android::activity::ndk::configuration::UiModeType;
+        app.config().ui_mode_type() == UiModeType::Television
+    });
     let el = builder.build().map_err(|e| e.to_string())?;
+    #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
+    let mut ctx = Context::new();
+    #[cfg(target_os = "android")]
+    {
+        ctx.remote = tv;
+        ctx.screen_keyboard = !tv;
+    }
     let mut host = Host {
         app,
-        ctx: Context::new(),
+        ctx,
         options,
         live: None,
         proxy: el.create_proxy(),
@@ -396,6 +411,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         hidden: false,
         minimized: false,
         suspended: false,
+        surface_taken: false,
         initial_window_size: None,
         show_pending: false,
         show_deadline: None,
@@ -411,6 +427,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
 impl<A: App> Host<A> {
     fn suspension_requested(&self) -> bool {
         self.hidden
+            || self.surface_taken
             || self.minimized
             || self.occluded
             || self.live.as_ref().is_some_and(|live| {
@@ -888,6 +905,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
         if self.live.is_some() {
             // Android gave the window a new surface.
             #[cfg(target_os = "android")]
+            {
+                self.surface_taken = false;
+                self.update_suspension();
+            }
+            #[cfg(target_os = "android")]
             if self.restore_graphics() {
                 self.redraw = true;
             }
@@ -917,9 +939,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     // Android takes the surface away while another app is in front.
     #[cfg(target_os = "android")]
     fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.surface_taken = true;
         if let Some(live) = &mut self.live {
             live.graphics = None;
         }
+        self.update_suspension();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {

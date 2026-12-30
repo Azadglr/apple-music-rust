@@ -326,6 +326,9 @@ pub struct Context {
     /// The app is used with a remote control, as on a TV: an arrow key that no
     /// widget takes moves the focus to the nearest widget on that side.
     pub remote: bool,
+    /// The device has a touch screen and no keyboard: a tap on a text field
+    /// brings up the keyboard drawn on the screen.
+    pub screen_keyboard: bool,
     pub(crate) keyboard: Option<crate::remote_keyboard::Keyboard>,
     /// The keyboard of the remote was closed with its "OK" in this frame.
     pub(crate) keyboard_done: bool,
@@ -451,7 +454,8 @@ impl Context {
             long_press_at: None,
             focus: None,
             focus_by_key: false,
-            remote: cfg!(any(target_os = "android", target_os = "tvos")),
+            remote: cfg!(target_os = "tvos"),
+            screen_keyboard: false,
             focus_rects: Vec::new(),
             keyboard: None,
             keyboard_done: false,
@@ -522,10 +526,11 @@ impl Context {
             self.drag = None;
             self.repaint = true;
         }
-        // Let go outside the window, the pointer is over nothing.
+        // Let go outside the window, the pointer is over nothing. Neither is a
+        // finger that was lifted.
         if self.input.left && !self.input.down && !self.input.released {
             self.input.left = false;
-            if self.input.pointer.is_some_and(|p| !self.screen.contains(p)) {
+            if self.input.touch || self.input.pointer.is_some_and(|p| !self.screen.contains(p)) {
                 self.input.pointer = None;
             }
         }
@@ -2211,6 +2216,29 @@ mod tests {
         }
         assert_eq!(shown, large);
         assert!(!c.is_morphing(key));
+    }
+
+    #[test]
+    fn a_finger_that_stays_down_a_while_still_clicks() {
+        let mut ctx = Context::new();
+        let id = Id::new("a");
+        let at = vec2(10.0, 10.0);
+        let step = |ctx: &mut Context, events: &[Event]| {
+            let mut clicked = false;
+            frame(ctx, events, |ctx| {
+                let layer = ctx.layer(Id::new("page"), Order::Background);
+                let clip = ctx.screen;
+                clicked = ctx.interact(id, rect(0.0, 0.0, 40.0, 40.0), clip, layer, Sense::Click).clicked;
+            });
+            clicked
+        };
+        step(&mut ctx, &[]);
+        step(&mut ctx, &[Event::PointerMoved(at), Event::TouchDown]);
+        step(&mut ctx, &[]);
+        // As the window sends the end of a touch.
+        assert!(step(&mut ctx, &[Event::PointerMoved(at), Event::PointerUp, Event::PointerLeft]));
+        step(&mut ctx, &[]);
+        assert_eq!(ctx.input.pointer, None);
     }
 
     #[test]
