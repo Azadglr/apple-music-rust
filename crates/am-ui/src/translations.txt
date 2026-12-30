@@ -2738,6 +2738,270 @@ ru Поделиться
 pt Compartilhar
 ko 공유
 
+Profile Text
+it Testo del profilo
+zh-Hans 个人资料文字
+zh-Hant 個人檔案文字
+ja プロフィールのテキスト
+es Texto del perfil
+fr Texte du profil
+de Profiltext
+ru Текст профиля
+pt Texto do perfil
+ko 프로필 텍스트
+
+Format|discord
+it Formato
+zh-Hans 格式
+zh-Hant 格式
+ja 形式
+es Formato
+fr Format
+de Format
+ru Формат
+pt Formato
+ko 형식
+
+Line 1
+it Riga 1
+zh-Hans 第 1 行
+zh-Hant 第 1 行
+ja 1 行目
+es Línea 1
+fr Ligne 1
+de Zeile 1
+ru Строка 1
+pt Linha 1
+ko 첫째 줄
+
+Line 2
+it Riga 2
+zh-Hans 第 2 行
+zh-Hant 第 2 行
+ja 2 行目
+es Línea 2
+fr Ligne 2
+de Zeile 2
+ru Строка 2
+pt Linha 2
+ko 둘째 줄
+
+Audio Quality|discord
+it Qualità audio
+zh-Hans 音质
+zh-Hant 音質
+ja 音質
+es Calidad de audio
+fr Qualité audio
+de Audioqualität
+ru Качество звука
+pt Qualidade de áudio
+ko 오디오 음질
+
+Show the format actually playing.
+it Mostra il formato in riproduzione.
+zh-Hans 显示实际播放的音频格式。
+zh-Hant 顯示實際播放的音訊格式。
+ja 実際の再生形式を表示します。
+es Muestra el formato que se está reproduciendo.
+fr Affiche le format en cours de lecture.
+de Zeigt das tatsächlich wiedergegebene Format.
+ru Показывать фактический формат воспроизведения.
+pt Mostre o formato em reprodução.
+ko 실제로 재생 중인 형식을 표시합니다.
+
+Sharing Options
+it Opzioni di condivisione
+zh-Hans 共享选项
+zh-Hant 分享選項
+ja 共有オプション
+es Opciones para compartir
+fr Options de partage
+de Freigabeoptionen
+ru Параметры публикации
+pt Opções de compartilhamento
+ko 공유 옵션
+
+Privacy|discord
+it Privacy
+zh-Hans 隐私
+zh-Hant 隱私權
+ja プライバシー
+es Privacidad
+fr Confidentialité
+de Datenschutz
+ru Конфиденциальность
+pt Privacidade
+ko 개인정보 보호
+
+Catalog Songs Only
+it Solo brani del catalogo
+zh-Hans 仅限目录中的歌曲
+zh-Hant 僅限目錄中的歌曲
+ja カタログの曲のみ
+es Solo canciones del catálogo
+fr Titres du catalogue uniquement
+de Nur Katalogtitel
+ru Только песни из каталога
+pt Só músicas do catálogo
+ko 카탈로그 노래만
+
+Hide songs without a public Apple Music ID.
+it Nascondi i brani senza un ID pubblico di Apple Music.
+zh-Hans 隐藏没有公开 Apple Music ID 的歌曲。
+zh-Hant 隱藏沒有公開 Apple Music ID 的歌曲。
+ja 公開 Apple Music ID のない曲を非表示にします。
+es Oculta las canciones sin un ID público de Apple Music.
+fr Masque les titres sans identifiant Apple Music public.
+de Titel ohne öffentliche Apple Music-ID ausblenden.
+ru Скрывать песни без общедоступного ID Apple Music.
+pt Oculte músicas sem um ID público do Apple Music.
+ko 공개 Apple Music ID가 없는 노래를 숨깁니다.
+
+Hide Explicit Songs
+it Nascondi i brani espliciti
+zh-Hans 隐藏含露骨内容的歌曲
+zh-Hant 隱藏含有兒少不宜內容的歌曲
+ja 露骨な表現を含む曲を非表示
+es Ocultar canciones explícitas
+fr Masquer les titres explicites
+de Anstößige Titel ausblenden
+ru Скрывать песни с пометкой «Е»
+pt Ocultar músicas explícitas
+ko 유해 콘텐츠 노래 숨기기
+
+Excluded Songs|discord
+it Brani esclusi
+zh-Hans 排除的歌曲
+zh-Hant 排除的歌曲
+ja 除外する曲
+es Canciones excluidas
+fr Titres exclus
+de Ausgeschlossene Titel
+ru Исключённые песни
+pt Músicas excluídas
+ko 제외할 노래
+
+Excluded Artists|discord
+it Artisti esclusi
+zh-Hans 排除的艺人
+zh-Hant 排除的藝人
+ja 除外するアーティスト
+es Artistas excluidos
+fr Artistes exclus
+de Ausgeschlossene Künstler
+ru Исключённые исполнители
+pt Artistas excluídos
+ko 제외할 아티스트
+
+Separate titles or artist names with a semicolon.
+it Separa titoli o nomi degli artisti con un punto e virgola.
+zh-Hans 请用英文分号 (;) 分隔歌名或艺人名。
+zh-Hant 請用半形分號 (;) 分隔歌名或藝人名稱。
+ja 曲名またはアーティスト名は半角のセミコロン (;) で区切ります。
+es Separa los títulos o artistas con punto y coma.
+fr Séparez les titres ou les artistes par un point-virgule.
+de Titel oder Künstlernamen mit einem Semikolon trennen.
+ru Разделяйте названия песен или имена исполнителей точкой с запятой.
+pt Separe títulos ou nomes dos artistas com um ponto e vírgula.
+ko 곡명 또는 아티스트 이름을 세미콜론(;)으로 구분합니다.
+
+Matches any part of the artist credit.
+it Vale anche per una parte del nome degli artisti.
+zh-Hans 匹配艺人署名中的任意部分。
+zh-Hant 比對藝人署名中的任意部分。
+ja アーティスト表記の一部に一致すると除外されます。
+es Basta con que coincida parte del nombre del artista.
+fr Une partie du nom des artistes suffit.
+de Auch Teile des Künstlernamens werden berücksichtigt.
+ru Достаточно совпадения с частью имени исполнителя.
+pt Basta corresponder a parte do nome dos artistas.
+ko 아티스트 표기의 일부만 일치해도 제외합니다.
+
+Use {song}, {artist}, {album} or {quality}.
+it Usa {song}, {artist}, {album} o {quality}.
+zh-Hans 可使用 {song}、{artist}、{album} 或 {quality}。
+zh-Hant 可使用 {song}、{artist}、{album} 或 {quality}。
+ja {song}、{artist}、{album}、{quality} が使えます。
+es Usa {song}, {artist}, {album} o {quality}.
+fr Utilisez {song}, {artist}, {album} ou {quality}.
+de {song}, {artist}, {album} oder {quality} verwenden.
+ru Используйте {song}, {artist}, {album} или {quality}.
+pt Use {song}, {artist}, {album} ou {quality}.
+ko {song}, {artist}, {album}, {quality}를 사용할 수 있습니다.
+
+Check the tags and use up to 128 characters per line.
+it Controlla i tag e usa al massimo 128 caratteri per riga.
+zh-Hans 请检查标签，每行最多 128 个字符。
+zh-Hant 請檢查標籤，每行最多 128 個字元。
+ja タグを確認し、1 行 128 文字以内で入力してください。
+es Revisa las etiquetas y usa hasta 128 caracteres por línea.
+fr Vérifiez les balises et limitez chaque ligne à 128 caractères.
+de Tags prüfen und höchstens 128 Zeichen pro Zeile verwenden.
+ru Проверьте теги и введите не более 128 символов в строке.
+pt Confira as tags e use até 128 caracteres por linha.
+ko 태그를 확인하고 한 줄에 최대 128자까지 입력하세요.
+
+After saving, turn on Rich Presence to share.
+it Dopo aver salvato, attiva Rich Presence per condividere.
+zh-Hans 保存后，开启丰富状态即可共享。
+zh-Hant 儲存後，開啟豐富動態即可分享。
+ja 保存後、Rich Presence をオンにすると共有されます。
+es Tras guardar, activa Rich Presence para compartir.
+fr Après l’enregistrement, activez Rich Presence pour partager.
+de Nach dem Speichern Rich Presence zum Teilen einschalten.
+ru После сохранения включите расширенный статус для публикации.
+pt Após salvar, ative o Rich Presence para compartilhar.
+ko 저장한 후 Rich Presence를 켜면 공유됩니다.
+
+Time stays still when paused.
+it Il tempo si ferma durante la pausa.
+zh-Hans 暂停时，时间保持不变。
+zh-Hant 暫停時，時間保持不變。
+ja 一時停止中は時間表示が止まります。
+es El tiempo se detiene al pausar.
+fr Le temps se fige pendant la pause.
+de Bei einer Pause bleibt die Zeit stehen.
+ru На паузе время останавливается.
+pt O tempo para durante a pausa.
+ko 일시 정지하면 시간 표시도 멈춥니다.
+
+Add a button for albums with a public Apple Music link.
+it Aggiungi un pulsante per gli album con un link pubblico ad Apple Music.
+zh-Hans 为带有公开 Apple Music 链接的专辑添加按钮。
+zh-Hant 為具有公開 Apple Music 連結的專輯加入按鈕。
+ja 公開の Apple Music リンクがあるアルバムにボタンを追加します。
+es Añade un botón a los álbumes con enlace público de Apple Music.
+fr Ajoutez un bouton pour les albums avec un lien Apple Music public.
+de Für Alben mit öffentlichem Apple Music-Link eine Taste hinzufügen.
+ru Добавлять кнопку для альбомов с общедоступной ссылкой Apple Music.
+pt Adicione um botão aos álbuns com link público do Apple Music.
+ko 공개 Apple Music 링크가 있는 앨범에 버튼을 추가합니다.
+
+Sample Preview
+it Anteprima di esempio
+zh-Hans 示例预览
+zh-Hant 範例預覽
+ja サンプルプレビュー
+es Ejemplo de vista previa
+fr Aperçu d’exemple
+de Beispielvorschau
+ru Пример статуса
+pt Prévia de exemplo
+ko 예시 미리보기
+
+Song hidden · Sample preview
+it Brano nascosto · Esempio
+zh-Hans 歌曲已隐藏 · 示例预览
+zh-Hant 歌曲已隱藏 · 範例預覽
+ja 曲は非表示 · サンプル
+es Canción oculta · Ejemplo
+fr Titre masqué · Exemple
+de Titel ausgeblendet · Beispiel
+ru Песня скрыта · Пример
+pt Música oculta · Exemplo
+ko 숨겨진 노래 · 예시 미리보기
+
 Rich Presence
 it Rich Presence
 zh-Hans 丰富状态
@@ -2809,18 +3073,6 @@ de Erstelle eine Discord-Anwendung und kopiere ihre öffentliche ID. Du brauchst
 ru Создайте приложение Discord и скопируйте его публичный ID. Токен и пароль не нужны.
 pt Crie um aplicativo do Discord e copie o ID público. Não é preciso usar token ou senha.
 ko Discord 애플리케이션을 만들고 공개 ID를 복사하세요. 토큰이나 비밀번호는 필요하지 않습니다.
-
-Saving turns on Rich Presence. Local files and live radio stay private.
-it Il salvataggio attiva Rich Presence. I file locali e la radio in diretta restano privati.
-zh-Hans 保存后将启用丰富状态。本地文件和直播电台不会公开。
-zh-Hant 儲存後會啟用豐富動態。本機檔案和即時廣播不會公開。
-ja 保存すると Rich Presence がオンになります。ローカルファイルとライブ放送は共有されません。
-es Al guardar se activa Rich Presence. No se comparten los archivos locales ni la radio en directo.
-fr L’enregistrement active Rich Presence. Les fichiers locaux et la radio en direct restent privés.
-de Speichern aktiviert Rich Presence. Lokale Dateien und Live-Radio bleiben privat.
-ru При сохранении включится расширенный статус. Локальные файлы и прямой эфир останутся скрыты.
-pt Salvar ativa o Rich Presence. Arquivos locais e rádio ao vivo continuam privados.
-ko 저장하면 Rich Presence가 켜집니다. 로컬 파일과 실시간 라디오는 공유되지 않습니다.
 
 Show the song and artist on your Discord profile. Local files and live radio stay private.
 it Mostra brano e artista sul profilo Discord. I file locali e la radio in diretta restano privati.
@@ -3013,18 +3265,6 @@ de Wiedergabefortschritt
 ru Ход воспроизведения
 pt Progresso da reprodução
 ko 재생 진행 상황
-
-Show elapsed and remaining time.
-it Mostra il tempo trascorso e quello rimanente.
-zh-Hans 显示已播放和剩余时间。
-zh-Hant 顯示已播放和剩餘時間。
-ja 経過時間と残り時間を表示します。
-es Muestra el tiempo transcurrido y el restante.
-fr Affichez le temps écoulé et le temps restant.
-de Zeige verstrichene und verbleibende Zeit.
-ru Показывать прошедшее и оставшееся время.
-pt Mostre o tempo decorrido e o restante.
-ko 경과 시간과 남은 시간을 표시합니다.
 
 Listen on Apple Music
 it Ascolta su Apple Music

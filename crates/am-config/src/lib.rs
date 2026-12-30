@@ -8,6 +8,7 @@
 //! The file is optional. A missing or corrupt file yields defaults plus a warning;
 //! the app is always startable.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 pub mod location;
@@ -522,6 +523,16 @@ pub enum DiscordPause {
     Extended,
 }
 
+/// The text on the two lines of a Discord listening activity.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordFormat {
+    #[default]
+    Song,
+    Album,
+    Custom,
+}
+
 /// Public application ID only. Discord sign-in stays in its desktop client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -530,6 +541,16 @@ pub struct DiscordConfig {
     pub application_id: String,
     pub display: DiscordDisplay,
     pub paused: DiscordPause,
+    pub format: DiscordFormat,
+    // Defaults stay borrowed when the player snapshots its settings.
+    pub first_line: Cow<'static, str>,
+    pub second_line: Cow<'static, str>,
+    pub quality: bool,
+    pub album_link: bool,
+    pub public_only: bool,
+    pub hide_explicit: bool,
+    pub excluded_songs: String,
+    pub excluded_artists: String,
     pub artwork: bool,
     pub progress: bool,
     pub link: bool,
@@ -542,6 +563,15 @@ impl Default for DiscordConfig {
             application_id: String::new(),
             display: DiscordDisplay::default(),
             paused: DiscordPause::default(),
+            format: DiscordFormat::default(),
+            first_line: "{song}".into(),
+            second_line: "{artist}".into(),
+            quality: false,
+            album_link: false,
+            public_only: false,
+            hide_explicit: false,
+            excluded_songs: String::new(),
+            excluded_artists: String::new(),
             artwork: true,
             progress: true,
             link: true,
@@ -816,6 +846,11 @@ mod tests {
         config.discord.display = DiscordDisplay::Artist;
         config.discord.paused = DiscordPause::Brief;
         config.discord.artwork = false;
+        config.discord.format = DiscordFormat::Custom;
+        config.discord.first_line = "{song} · {quality}".into();
+        config.discord.album_link = true;
+        config.discord.excluded_songs = "Demo; Test".into();
+        config.discord.excluded_artists = "An artist".into();
         let loaded: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
         assert_eq!(loaded.discord, config.discord);
     }

@@ -286,7 +286,7 @@ impl GlassApp {
             self.sound_settings(ui, &config, app.services.engine.held());
             self.output_settings(ui, app, &config);
             self.local_settings(ui, app);
-            self.discord_settings(ui, &config.discord, app.discord_status);
+            self.discord_settings(ui, app, &config.discord, app.discord_status);
             self.storage_settings(ui, app);
             group(ui, tr("Info"), |ui| {
                 row(ui, tr("Version"), "", 130.0, |ui, width| {

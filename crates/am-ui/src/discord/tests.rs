@@ -1,5 +1,31 @@
 use super::*;
+use am_config::{DiscordDisplay, DiscordFormat};
 use am_core::{Artwork, Id};
+use serde_json::Value;
+
+fn source() -> SourceQuality {
+    am_core::SourceQuality::new(
+        am_core::Codec::Alac,
+        am_core::SampleKind::S24,
+        48_000,
+        am_core::ChannelLayout::Stereo,
+    )
+}
+
+fn activity(
+    track: &Track,
+    settings: &DiscordConfig,
+    country: &str,
+    paused: bool,
+    times: Option<(i64, i64)>,
+) -> Value {
+    let progress = if paused {
+        Progress::Paused(None)
+    } else {
+        Progress::Playing(times.filter(|_| settings.progress))
+    };
+    Content::song(track, settings, &source(), progress).activity(country, progress)
+}
 
 fn track(id: &str) -> Track {
     Track {
@@ -44,7 +70,7 @@ fn only_a_public_application_id_is_accepted() {
 fn listening_payload_is_configurable_and_truncates_on_character_boundaries() {
     let mut config = DiscordConfig::default();
     let mut song = track("1234");
-    let data = activity(&song, &config, "de", false, Some((1200, 1800)));
+    let data = activity(&song, &config, "de", false, Some((1_200_000, 1_800_000)));
     assert_eq!(data["type"], 2);
     assert_eq!(data["status_display_type"], 2);
     assert_eq!(data["details"], "Song 🎧");
@@ -81,6 +107,7 @@ fn library_identifiers_and_nonpublic_images_never_leave_the_player() {
         "https://is1.mzstatic.com/image/thumb/a.jpg?signature=private",
         "https://is1.mzstatic.com/image/thumb/a.jpg#private",
         "https://store-023.blobstore.apple.com/picture",
+        "https://is1.mzstatic.com/image/thumb/PersonalData/private.jpg",
         "http://is1.mzstatic.com/image/thumb/1.jpg",
     ] {
         song.artwork.as_mut().unwrap().url_template = src.into();
@@ -165,5 +192,146 @@ async fn off_does_not_start_a_worker_and_private_sources_are_ineligible() {
     app.now = Some(track("123"));
     app.transport = Transport::Ended;
     assert!(eligible(&app).is_none());
+    services.engine.shutdown();
+}
+
+#[test]
+fn custom_text_does_not_expand_tags_in_song_titles_or_disclose_omitted_fields() {
+    let mut song = track("123");
+    song.title = "A {quality} name".into();
+    song.album_id = Some(Id::new("6789"));
+    let mut settings = DiscordConfig {
+        format: DiscordFormat::Custom,
+        first_line: "{artist} / {song}".into(),
+        second_line: "{quality}".into(),
+        album_link: true,
+        artwork: false,
+        ..Default::default()
+    };
+    let mut measured = source();
+    let playing = Progress::Playing(None);
+    let listing = |source| Content::song(&song, &settings, &source, playing);
+    let content = listing(measured);
+    assert_eq!(content.details, "Someone / A {quality} name");
+    assert_eq!(content.status(), content.details);
+    assert_eq!(content.state, "Lossless");
+    let data = content.activity("fr", playing);
+    assert!(!data.to_string().contains("An album"));
+    assert_eq!(
+        data["buttons"][1]["url"],
+        "https://music.apple.com/fr/album/6789"
+    );
+    measured.sample_rate = 96_000;
+    assert_eq!(listing(measured).state, "Hi-Res Lossless");
+    measured.codec = am_core::Codec::Aac;
+    assert_eq!(listing(measured).state, "AAC");
+    measured.dolby = true;
+    assert_eq!(listing(measured).state, "Dolby Atmos");
+    settings.first_line = "".into();
+    settings.link = false;
+    song.album_id = Some(Id::new("l.private"));
+    let data = activity(&song, &settings, "fr", false, None);
+    assert_eq!(data["status_display_type"], 0);
+    for field in ["details", "buttons", "assets"] {
+        assert!(data.get(field).is_none());
+    }
+    for invalid in ["{unknown}", "{", "}", "{album", "{song}}", "{{song}"] {
+        assert!(!valid_template(invalid));
+    }
+    assert!(valid_template("{song} · {artist} / {album} [{quality}]"));
+    assert!(!valid_template(&"x".repeat(129)));
+}
+
+#[test]
+fn exclusions_use_original_titles_and_include_collaborators() {
+    let mut song = track("i.library");
+    song.title = "  ÉTÉ ".into();
+    song.artist = "One & Two".into();
+    let mut settings = DiscordConfig {
+        public_only: true,
+        ..Default::default()
+    };
+    assert!(excluded(&song, &settings));
+    settings.public_only = false;
+    settings.hide_explicit = true;
+    song.info.explicit = true;
+    assert!(excluded(&song, &settings));
+    song.info.explicit = false;
+    settings.excluded_songs = " ; été ;  ".into();
+    assert!(excluded(&song, &settings));
+    settings.excluded_songs = "ét".into();
+    assert!(!excluded(&song, &settings));
+    settings.excluded_artists = "missing; two ".into();
+    assert!(excluded(&song, &settings));
+}
+
+#[tokio::test]
+async fn preview_matches_sending_and_private_changes_clear_once() {
+    let services = crate::glass::preview_tests::services().await;
+    let (mut app, _) = App::new(services.clone());
+    *services.apple.write() = Some(std::sync::Arc::new(
+        am_applemusic::AppleClient::new(Default::default()).unwrap(),
+    ));
+    app.trust_library();
+    let mut settings = DiscordConfig {
+        application_id: "123456789012345678".into(),
+        paused: DiscordPause::Extended,
+        format: DiscordFormat::Album,
+        quality: true,
+        ..Default::default()
+    };
+    assert!(preview(&app, &settings).sample);
+    app.now = Some(track("123"));
+    app.transport = Transport::Playing;
+    app.path.source = Some(source());
+    app.position_ms = 62_000;
+    let local = preview(&app, &settings);
+    assert!(!local.sample);
+    assert_eq!(local.time.as_deref(), Some("1:02 / 3:00"));
+    let (worker, mut updates) = ipc::Worker::simulated(&settings.application_id);
+    let mut presence = Presence {
+        worker: Some(worker),
+        ..Default::default()
+    };
+    let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+    settings.enabled = true;
+    services.config.lock().discord = settings.clone();
+    presence.sync(&app, &tx);
+    let shared = updates.borrow_and_update().clone().unwrap();
+    assert_eq!(shared["details"], local.content.details);
+    assert_eq!(shared["state"], local.content.state);
+    assert_eq!(shared["state"], "Someone · An album · Lossless");
+    assert!(shared["timestamps"]["end"].as_i64().unwrap() < 10_000_000_000);
+    for _ in 0..100 {
+        presence.sync(&app, &tx);
+    }
+    assert!(!updates.has_changed().unwrap());
+    app.transport = Transport::Paused;
+    presence.sync(&app, &tx);
+    let paused = updates.borrow_and_update().clone().unwrap();
+    assert!(paused.get("timestamps").is_none());
+    assert!(paused["state"].as_str().unwrap().contains("1:02 / 3:00"));
+    assert_eq!(paused["state"], preview(&app, &settings).content.state);
+    settings.progress = false;
+    services.config.lock().discord = settings.clone();
+    presence.sync(&app, &tx);
+    let private = updates.borrow_and_update().clone().unwrap();
+    assert!(!private.to_string().contains("1:02"));
+    settings.excluded_artists = "someone".into();
+    services.config.lock().discord = settings.clone();
+    let hidden = preview(&app, &settings);
+    assert!(hidden.sample && hidden.hidden);
+    assert!(!hidden.content.state.contains("Someone"));
+    presence.sync(&app, &tx);
+    assert!(updates.borrow_and_update().is_none());
+    app.transport = Transport::Playing;
+    presence.sync(&app, &tx);
+    assert!(!updates.has_changed().unwrap());
+    services.config.lock().discord.excluded_artists.clear();
+    presence.sync(&app, &tx);
+    assert!(updates.borrow_and_update().is_some());
+    services.config.lock().discord.enabled = false;
+    presence.sync(&app, &tx);
+    assert!(presence.worker.is_none());
     services.engine.shutdown();
 }

@@ -73,6 +73,20 @@ impl Worker {
         }
     }
 
+    /// Observe the dispatcher's output without opening a pipe.
+    #[cfg(test)]
+    pub(super) fn simulated(id: &str) -> (Self, watch::Receiver<Option<Value>>) {
+        let (tx, rx) = watch::channel(None);
+        (
+            Self {
+                id: id.to_owned(),
+                tx,
+                handle: tokio::spawn(async {}),
+            },
+            rx,
+        )
+    }
+
     pub fn publish(&self, value: Option<Value>) {
         self.tx.send_replace(value);
     }
@@ -87,7 +101,7 @@ impl Worker {
 async fn connect() -> io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
     use tokio::net::windows::named_pipe::ClientOptions;
     for n in 0..10 {
-        if let Ok(pipe) = ClientOptions::new().open(format!(r"\\.\pipe\discord-ipc-{n}")) {
+        if let Ok(pipe) = ClientOptions::new().open(format!(r"\\?\pipe\discord-ipc-{n}")) {
             return Ok(pipe);
         }
     }
@@ -114,11 +128,18 @@ async fn connect() -> io::Result<tokio::net::UnixStream> {
 }
 
 async fn send(writer: &mut (impl AsyncWrite + Unpin), op: u32, data: &Value) -> io::Result<()> {
-    let body = serde_json::to_vec(data)?;
+    // Keep the header with its body, including on message-mode pipes.
+    let mut frame = Vec::with_capacity(512);
+    frame.extend_from_slice(&op.to_le_bytes());
+    frame.extend_from_slice(&[0; 4]);
+    serde_json::to_writer(&mut frame, data)?;
+    let size = frame.len() - 8;
+    if size > MAX_FRAME {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    frame[4..8].copy_from_slice(&(size as u32).to_le_bytes());
     timeout(WAIT, async {
-        writer.write_u32_le(op).await?;
-        writer.write_u32_le(body.len() as u32).await?;
-        writer.write_all(&body).await?;
+        writer.write_all(&frame).await?;
         writer.flush().await
     })
     .await?
@@ -147,7 +168,7 @@ async fn session(
 ) -> io::Result<()> {
     send(&mut stream, HANDSHAKE, &json!({"v":1,"client_id":id})).await?;
     let (op, hello) = timeout(WAIT, receive(&mut stream)).await??;
-    if op != FRAME || hello["evt"] != "READY" {
+    if op != FRAME || hello["cmd"] != "DISPATCH" || hello["evt"] != "READY" {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     if rx.has_changed().is_err() {

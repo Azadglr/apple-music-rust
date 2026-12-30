@@ -4099,6 +4099,8 @@ pub(crate) mod preview_tests {
         for (width, height, dark, name) in [
             (1200, 900, true, "discord"),
             (390, 920, false, "discord-compact"),
+            (2100, 900, true, "discord-wide"),
+            (2560, 720, false, "discord-ultrawide"),
         ] {
             let mut app = preview_app(services.clone());
             let (tx, mut sent) = tokio::sync::mpsc::unbounded_channel();
@@ -4126,10 +4128,18 @@ pub(crate) mod preview_tests {
                     .unwrap_or_else(|| panic!("no control for {name}"))
                     .rect
             };
-            let y = find(&host, tr("Rich Presence")).center().y;
+            let y = host
+                .ctx
+                .access_nodes()
+                .iter()
+                .find(|n| n.label.starts_with(tr("Sample Preview")))
+                .expect("preview before setup")
+                .rect
+                .min
+                .y;
             let at = vec2(width as f32 * 0.55, 300.0);
             host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(at)]);
-            host.step(&mut app, 1.0 / 60.0, &[Event::Scroll(vec2(0., 150.0 - y))]);
+            host.step(&mut app, 1.0 / 60.0, &[Event::Scroll(vec2(0., 100.0 - y))]);
             host.settle(&mut app, 1.1);
             for title in [
                 tr("Album Cover"),
@@ -4140,6 +4150,10 @@ pub(crate) mod preview_tests {
                 assert!(bounds.min.x >= 0.0 && bounds.max.x <= width as f32);
             }
             save_preview(&host, width, height, name);
+            let y = find(&host, tr("Album Cover")).center().y;
+            host.step(&mut app, 1.0 / 60.0, &[Event::Scroll(vec2(0., 200.0 - y))]);
+            host.settle(&mut app, 1.1);
+            save_preview(&host, width, height, &format!("{name}-privacy"));
             let at = find(&host, tr("Album Cover")).center();
             for event in [
                 Event::PointerMoved(at),
@@ -4150,11 +4164,43 @@ pub(crate) mod preview_tests {
             }
             assert!(std::iter::from_fn(|| sent.try_recv().ok())
                 .any(|msg| matches!(msg, Message::SetDiscord(config) if !config.artwork)));
+            {
+                let state = app.app.lock();
+                state.services.config.lock().discord = am_config::DiscordConfig::default();
+            }
             host.ctx
                 .set(Id::new("discord-application-id"), Some(String::new()));
             host.settle(&mut app, 0.8);
-            find(&host, tr("Application ID"));
+            let y = find(&host, tr("Application ID")).center().y;
+            host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(at)]);
+            host.step(&mut app, 1.0 / 60.0, &[Event::Scroll(vec2(0., 400.0 - y))]);
+            host.settle(&mut app, 1.1);
             save_preview(&host, width, height, &format!("{name}-setup"));
+
+            // A saved application ID alone must never start sharing.
+            let field = find(&host, tr("Application ID")).center();
+            let app_id = "123456789012345678";
+            for event in [
+                Event::PointerMoved(field),
+                Event::PointerDown,
+                Event::PointerUp,
+                Event::Text(app_id.into()),
+            ] {
+                host.step(&mut app, 1.0 / 60.0, &[event]);
+            }
+            host.settle(&mut app, 0.2);
+            let save = find(&host, tr("Save")).center();
+            for event in [
+                Event::PointerMoved(save),
+                Event::PointerDown,
+                Event::PointerUp,
+            ] {
+                host.step(&mut app, 1.0 / 60.0, &[event]);
+            }
+            assert!(std::iter::from_fn(|| sent.try_recv().ok()).any(|msg| {
+                matches!(msg, Message::SetDiscord(config)
+                    if !config.enabled && config.application_id == app_id)
+            }));
         }
         services.engine.shutdown();
     }

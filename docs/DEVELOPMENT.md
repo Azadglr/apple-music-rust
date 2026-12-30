@@ -144,26 +144,43 @@ logged. Unknown keys are rejected, so a typo doesn't go unnoticed. The schema is
 
 **`[discord]`**
 
-Rich Presence is off by default. In Settings → Discord, choose **Set Up Discord**,
-register an application in the [Developer Portal](https://discord.com/developers/applications)
-and enter only its public Application ID. A build may supply a default public ID
-through `AM_DISCORD_APPLICATION_ID` at compile time. No bot, token or client secret is used.
-The [desktop client](https://docs.discord.com/developers/topics/rpc) must be running
-and activity sharing must be allowed in Discord.
+Rich Presence is off by default. Open Discord in Settings to preview the current
+eligible song or a labeled example on this computer. You can change the format,
+buttons and exclusions before you connect.
+
+Choose **Set Up Discord**, register your application in the
+[Developer Portal](https://discord.com/developers/applications), enter only its
+public Application ID and save. A build may supply an ID through
+`AM_DISCORD_APPLICATION_ID` at compile time. No bot, token or client secret is used.
+Run the [Discord desktop client](https://docs.discord.com/developers/topics/rpc),
+allow activity sharing in Discord, then turn on **Rich Presence** in the player.
+Saving a new ID leaves sharing off.
 
 | Key | Default | Purpose |
 |---|---|---|
-| `enabled` | `false` | Start local IPC only when enabled |
+| `enabled` | `false` | Open local IPC only when enabled |
 | `application_id` | empty | Override the public application ID |
-| `display` | `song` | Show the app, song or artist on the status line |
+| `display` | `song` | Show the app, first line (`song`) or second line (`artist`) on the status line |
+| `format` | `song` | Show song and artist, add album (`album`) or use your own text (`custom`) |
+| `first_line`, `second_line` | `{song}`, `{artist}` | Custom text accepts `{song}`, `{artist}`, `{album}` and `{quality}`. Leave a line blank to omit it |
+| `quality` | `false` | Append the measured playback format in the song and album presets |
 | `paused` | `hide` | Hide immediately, after 30 seconds (`brief`) or after 5 minutes (`extended`) |
 | `artwork` | `true` | Send the public cover URL and album title when available |
-| `progress` | `true` | Send timestamps while playing |
-| `link` | `true` | Offer an Apple Music button for public song IDs |
+| `progress` | `true` | Send timestamps while playing and a fixed time in text while paused |
+| `link`, `album_link` | `true`, `false` | Add song and album buttons for public Apple Music IDs |
+| `public_only` | `false` | Exclude songs without a public catalog ID |
+| `hide_explicit` | `false` | Exclude songs marked explicit |
+| `excluded_songs` | empty | Semicolon-separated exact titles, ignoring case |
+| `excluded_artists` | empty | Semicolon-separated names matched anywhere in artist credits, ignoring case |
 
-Local files, stations broadcasting live audio, video and unplayed restored sessions
-are excluded. No music data is uploaded to a cover service. Only unsigned public
-Apple artwork URLs are eligible. Discord decides which parts each viewer sees.
+Local files, live radio, video and unplayed restored sessions are excluded.
+Only unsigned public Apple album artwork URLs are eligible. Text, cover and link
+options are independent. A public link or cover can still identify a song when
+a line is blank. Use the exclusions to hide a song entirely.
+
+The preview shows the player's fields. Discord decides how to display them.
+The registered application's name is set in the portal and
+[buttons appear only to other people](https://docs.discord.com/developers/discord-social-sdk/development-guides/setting-rich-presence#setting-buttons).
 Run `cargo test -p am-ui --lib discord` for in-memory IPC and privacy tests.
 
 **`[ui]`**

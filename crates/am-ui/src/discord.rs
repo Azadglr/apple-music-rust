@@ -1,5 +1,6 @@
 //! Optional Discord Rich Presence. Only the desktop dispatcher owns an IPC
 //! connection, so the status also follows playback with the window minimised.
+mod content;
 mod ipc;
 #[cfg(test)]
 mod tests;
@@ -7,13 +8,13 @@ mod tests;
 use std::time::{Duration, Instant};
 
 use am_audio::Transport;
-use am_config::{DiscordConfig, DiscordDisplay, DiscordPause};
-use am_core::Track;
-use serde_json::{json, Value};
+use am_config::{DiscordConfig, DiscordPause};
+use am_core::{SourceQuality, Track};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::lang::tr;
 use crate::{App, Message};
+pub(crate) use content::valid_template;
+use content::{elapsed, excluded, Content, Progress};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Status {
@@ -41,73 +42,47 @@ pub(crate) fn valid_id(id: &str) -> bool {
         && id.parse::<u64>().is_ok()
 }
 
-/// Never pass through a file path, a signed account image or a custom host.
-fn public_cover(track: &Track) -> Option<String> {
-    let image = track.artwork.as_ref()?.sized(512);
-    let url = reqwest::Url::parse(&image).ok()?;
-    let public = url.scheme() == "https"
-        && url.host_str()?.ends_with(".mzstatic.com")
-        && url.path().starts_with("/image/thumb/")
-        && url.query().is_none()
-        && url.fragment().is_none()
-        && url.username().is_empty()
-        && url.password().is_none()
-        && url.port().is_none()
-        && url.as_str().len() <= 256;
-    public.then(|| url.into())
+/// No network, IPC or artwork requests. Private sources only show sample data.
+pub(crate) struct Preview<'a> {
+    pub content: Content<'a>,
+    pub sample: bool,
+    pub hidden: bool,
+    pub time: Option<String>,
 }
 
-fn field(text: &str) -> String {
-    text.trim()
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(128)
-        .collect()
+fn static_time(app: &App, show_time: bool) -> Progress {
+    Progress::Paused(show_time.then(|| (app.position_ms, app.duration_ms())))
 }
 
-fn activity(
-    track: &Track,
-    settings: &DiscordConfig,
-    storefront: &str,
-    paused: bool,
-    times: Option<(i64, i64)>,
-) -> Value {
-    let display = match settings.display {
-        DiscordDisplay::App => 0,
-        DiscordDisplay::Artist => 1,
-        DiscordDisplay::Song => 2,
-    };
-    let artist = if paused {
-        format!("{} · {}", tr("Paused"), track.artist)
-    } else {
-        track.artist.clone()
-    };
-    let mut result = json!({
-        "type": 2,
-        "status_display_type": display,
-        "details": field(&track.title),
-        "state": field(&artist),
+pub(crate) fn preview<'a>(app: &'a App, settings: &DiscordConfig) -> Preview<'a> {
+    let song = eligible(app);
+    let paused = app.transport == Transport::Paused;
+    let hidden = song.is_some_and(|(track, _)| {
+        excluded(track, settings) || (paused && settings.paused == DiscordPause::Hide)
     });
-    if settings.progress && !paused {
-        if let Some((start, end)) = times {
-            result["timestamps"] = json!({"start": start, "end": end});
+    if let Some((track, source)) = song.filter(|_| !hidden) {
+        let progress = if paused {
+            static_time(app, settings.progress)
+        } else {
+            Progress::Playing(None)
+        };
+        Preview {
+            content: Content::song(track, settings, source, progress),
+            sample: false,
+            hidden,
+            time: (!paused
+                && settings.progress
+                && app.duration_ms().is_some_and(|d| app.position_ms < d))
+            .then(|| elapsed(app.position_ms, app.duration_ms())),
+        }
+    } else {
+        Preview {
+            content: Content::example(settings),
+            sample: true,
+            hidden,
+            time: settings.progress.then(|| elapsed(68_000, Some(214_000))),
         }
     }
-    if settings.artwork {
-        if let Some(image) = public_cover(track) {
-            result["assets"] = json!({"large_image": image});
-            if !track.album.trim().is_empty() {
-                result["assets"]["large_text"] = json!(field(&track.album));
-            }
-        }
-    }
-    let id = track.id.as_str();
-    if settings.link && !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) {
-        let country = am_core::Storefront::new(storefront).0;
-        let url = format!("https://music.apple.com/{country}/song/{id}");
-        result["buttons"] = json!([{"label": tr("Listen on Apple Music"), "url": url}]);
-    }
-    result
 }
 
 #[derive(Default)]
@@ -122,8 +97,8 @@ pub(crate) struct Presence {
 #[derive(PartialEq)]
 struct Displayed {
     track: Track,
-    paused: bool,
-    times: Option<(i64, i64)>,
+    progress: Option<Progress>,
+    source: SourceQuality,
     settings: DiscordConfig,
     country: String,
 }
@@ -198,67 +173,89 @@ impl Presence {
             self.sent = None;
             self.worker = Some(ipc::Worker::new(id, input.clone()));
         }
-        let paused = settings.paused;
-        let progress = settings.progress;
         drop(config);
-
         let Some(worker) = &self.worker else { return };
-        let Some(track) = eligible(app) else {
+        let Some((track, source)) = eligible(app) else {
             self.clock = Clock::default();
-            if self.sent.take().is_some() {
+            if self.sent.take().is_some_and(|last| last.progress.is_some()) {
                 worker.publish(None);
             }
             return;
         };
+        let config = app.services.config.lock();
+        let settings = &config.discord;
+        // Only match the filters once per song or preferences change. This
+        // includes excluded songs while they continue to play.
+        let previous = self.sent.as_ref().filter(|last| {
+            &last.track == track && &last.settings == settings && &last.source == source
+        });
+        if previous.is_some_and(|last| last.progress.is_none()) {
+            return;
+        }
+        if previous.is_none() && excluded(track, settings) {
+            self.clock = Clock::default();
+            if self
+                .sent
+                .as_ref()
+                .is_some_and(|last| last.progress.is_some())
+            {
+                worker.publish(None);
+            }
+            self.sent = Some(Displayed {
+                track: track.clone(),
+                settings: settings.clone(),
+                source: *source,
+                progress: None,
+                country: String::new(),
+            });
+            return;
+        }
         let playing = app.transport == Transport::Playing;
         if !self
             .clock
-            .visible(track.id.as_str(), playing, paused, Instant::now())
+            .visible(track.id.as_str(), playing, settings.paused, Instant::now())
         {
-            if self.sent.take().is_some() {
+            if self.sent.take().is_some_and(|last| last.progress.is_some()) {
                 worker.publish(None);
             }
             return;
         }
-        let times = if playing && progress {
+        let show_time = settings.progress;
+        drop(config);
+        let progress = if !playing {
+            static_time(app, show_time)
+        } else if show_time {
             let speed = if app.path.caps.is_some_and(|caps| caps.exclusive) {
                 1.0
             } else {
                 app.effect().speed
             };
-            self.clock.timeline(
+            Progress::Playing(self.clock.timeline(
                 app.position_ms,
                 app.duration_ms().unwrap_or(0),
                 speed,
                 chrono::Utc::now().timestamp_millis(),
-            )
+            ))
         } else {
-            None
+            Progress::Playing(None)
         };
-        let config = app.services.config.lock();
-        let country = app.services.storefront.lock();
-        if self.sent.as_ref().is_some_and(|last| {
-            last.paused != playing
-                && last.times == times
-                && last.settings == config.discord
-                && last.country == country.0
-                && &last.track == track
-        }) {
+        let country_guard = app.services.storefront.lock();
+        if previous
+            .is_some_and(|last| last.progress == Some(progress) && last.country == country_guard.0)
+        {
             return;
         }
-        worker.publish(Some(activity(
-            track,
-            &config.discord,
-            &country.0,
-            !playing,
-            times,
-        )));
+        let country = country_guard.0.clone();
+        drop(country_guard);
+        let settings = app.services.config.lock().discord.clone();
+        let content = Content::song(track, &settings, source, progress);
+        worker.publish(Some(content.activity(&country, progress)));
         self.sent = Some(Displayed {
             track: track.clone(),
-            settings: config.discord.clone(),
-            paused: !playing,
-            times,
-            country: country.0.clone(),
+            source: *source,
+            settings,
+            progress: Some(progress),
+            country,
         });
     }
 
@@ -271,13 +268,12 @@ impl Presence {
 
 /// Do not send restored cursors, local files, broadcast streams or video
 /// metadata. A selected song is not proof of playback until the deck opens.
-fn eligible(app: &App) -> Option<&Track> {
+fn eligible(app: &App) -> Option<(&Track, &SourceQuality)> {
     let track = app.now.as_ref()?;
     if app.library_link.blocked()
         || app.services.apple.read().is_none()
         || app.video.open.is_some()
         || app.pending_restore.is_some()
-        || app.path.source.is_none()
         || !matches!(app.transport, Transport::Playing | Transport::Paused)
         || (app.transport == Transport::Playing && app.position_ms == 0)
         || app.on_radio()
@@ -287,5 +283,5 @@ fn eligible(app: &App) -> Option<&Track> {
     {
         return None;
     }
-    Some(track)
+    Some((track, app.path.source.as_ref()?))
 }
