@@ -71,11 +71,22 @@ declare_class!(
 
 impl WinitViewController {
     pub(crate) fn set_prefers_status_bar_hidden(&self, val: bool) {
+        // tvOS has no status bar, home indicator, edge gestures or rotation.
+        #[cfg(target_os = "tvos")]
+        let _ = self;
+        #[cfg(not(target_os = "tvos"))]
+        {
         self.ivars().prefers_status_bar_hidden.set(val);
         self.setNeedsStatusBarAppearanceUpdate();
+        }
     }
 
     pub(crate) fn set_preferred_status_bar_style(&self, val: StatusBarStyle) {
+        // tvOS has no status bar, home indicator, edge gestures or rotation.
+        #[cfg(target_os = "tvos")]
+        let _ = self;
+        #[cfg(not(target_os = "tvos"))]
+        {
         let val = match val {
             StatusBarStyle::Default => UIStatusBarStyle::Default,
             StatusBarStyle::LightContent => UIStatusBarStyle::LightContent,
@@ -83,9 +94,15 @@ impl WinitViewController {
         };
         self.ivars().preferred_status_bar_style.set(val);
         self.setNeedsStatusBarAppearanceUpdate();
+        }
     }
 
     pub(crate) fn set_prefers_home_indicator_auto_hidden(&self, val: bool) {
+        // tvOS has no status bar, home indicator, edge gestures or rotation.
+        #[cfg(target_os = "tvos")]
+        let _ = self;
+        #[cfg(not(target_os = "tvos"))]
+        {
         self.ivars().prefers_home_indicator_auto_hidden.set(val);
         let os_capabilities = app_state::os_capabilities();
         if os_capabilities.home_indicator_hidden {
@@ -93,9 +110,15 @@ impl WinitViewController {
         } else {
             os_capabilities.home_indicator_hidden_err_msg("ignoring")
         }
+        }
     }
 
     pub(crate) fn set_preferred_screen_edges_deferring_system_gestures(&self, val: ScreenEdge) {
+        // tvOS has no status bar, home indicator, edge gestures or rotation.
+        #[cfg(target_os = "tvos")]
+        let _ = self;
+        #[cfg(not(target_os = "tvos"))]
+        {
         let val = {
             assert_eq!(val.bits() & !ScreenEdge::ALL.bits(), 0, "invalid `ScreenEdge`");
             UIRectEdge(val.bits().into())
@@ -107,6 +130,7 @@ impl WinitViewController {
         } else {
             os_capabilities.defer_system_gestures_err_msg("ignoring")
         }
+        }
     }
 
     pub(crate) fn set_supported_interface_orientations(
@@ -114,6 +138,11 @@ impl WinitViewController {
         mtm: MainThreadMarker,
         valid_orientations: ValidOrientations,
     ) {
+        // tvOS has no status bar, home indicator, edge gestures or rotation.
+        #[cfg(target_os = "tvos")]
+        let _ = self;
+        #[cfg(not(target_os = "tvos"))]
+        {
         let mask = match (valid_orientations, UIDevice::currentDevice(mtm).userInterfaceIdiom()) {
             (ValidOrientations::LandscapeAndPortrait, UIUserInterfaceIdiom::Phone) => {
                 UIInterfaceOrientationMask::AllButUpsideDown
@@ -131,6 +160,7 @@ impl WinitViewController {
         self.ivars().supported_orientations.set(mask);
         #[allow(deprecated)]
         UIViewController::attemptRotationToDeviceOrientation(mtm);
+        }
     }
 
     pub(crate) fn new(
