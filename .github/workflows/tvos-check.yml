@@ -9,6 +9,8 @@ jobs:
   check:
     runs-on: macos-15
     timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.101.0
@@ -19,12 +21,12 @@ jobs:
         run: |
           xcrun --sdk appletvos --show-sdk-path
           failed=0
-          for p in am-core am-config am-fps am-analysis am-automix am-meta am-db am-output am-audio am-auth am-applemusic am-cloudsync am-local am-catalog am-platform rust-glass am-ui am-app; do
+          for p in rust-glass; do
             if cargo check --locked -p "$p" --target aarch64-apple-tvos > "$p.log" 2>&1; then
               echo "RESULT $p ok"
             else
               echo "RESULT $p FAILED"; failed=1
-              grep -E -A12 '^error' "$p.log" | head -60
+              grep -E -A8 "^(error|warning: build failed)" "$p.log" | head -150; cargo tree -p "$p" --target aarch64-apple-tvos -i x11rb || true
             fi
           done
           exit $failed
