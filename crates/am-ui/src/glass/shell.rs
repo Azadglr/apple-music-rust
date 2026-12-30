@@ -5,7 +5,7 @@ use rust_glass::prelude::*;
 
 use super::{logo, GlassApp, PlaylistDeletion};
 use crate::chrome::TITLE_BAR;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::theme::Metrics;
 use crate::theme::{colors, SIDEBAR_WIDTH};
 use crate::widgets;
