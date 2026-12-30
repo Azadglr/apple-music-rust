@@ -206,6 +206,9 @@ fn empty_provisioning_body() -> Result<Vec<u8>, AuthError> {
     to_xml(&Value::Dictionary(root))
 }
 
+/// Waits before asking again a server that says it is down for a moment.
+const RETRY_AFTER: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
+
 async fn send(
     http: &Client,
     method: Method,
@@ -214,17 +217,28 @@ async fn send(
     body: Option<Vec<u8>>,
     what: &str,
 ) -> Result<Vec<u8>, AuthError> {
-    let mut request = http.request(method, url).headers(headers.clone());
-    if let Some(body) = body {
-        request = request.body(body);
+    let mut waits = RETRY_AFTER.iter();
+    loop {
+        let mut request = http.request(method.clone(), url).headers(headers.clone());
+        if let Some(body) = &body {
+            request = request.body(body.clone());
+        }
+        let response = request.send().await?;
+        let status = response.status().as_u16();
+        let answer = response.bytes().await?;
+        if status == 200 {
+            return Ok(answer.to_vec());
+        }
+        if !matches!(status, 502..=504) {
+            return Err(err(format!("{what}: HTTP {status} {}", snippet(&answer))));
+        }
+        tracing::warn!(what, status, "Apple's server is unavailable");
+        match waits.next() {
+            Some(wait) => tokio::time::sleep(*wait).await,
+            // The body is a web page, no use to whoever is signing in.
+            None => return Err(AuthError::Unavailable(status)),
+        }
     }
-    let response = request.send().await?;
-    let status = response.status().as_u16();
-    let body = response.bytes().await?;
-    if status != 200 {
-        return Err(err(format!("{what}: HTTP {status} {}", snippet(&body))));
-    }
-    Ok(body.to_vec())
 }
 
 fn response_dict(doc: &Value) -> Result<&Dictionary, AuthError> {
@@ -546,6 +560,53 @@ pub async fn ensure_device_state(data_dir: &Path) -> Result<ProvisioningReport, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read as _, Write as _};
+
+    /// Answers one request per status, in order, and returns the address.
+    fn answering(statuses: &'static [u16]) -> String {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let url = format!("http://{}", server.local_addr().expect("address"));
+        std::thread::spawn(move || {
+            for status in statuses {
+                let (mut stream, _) = server.accept().expect("request");
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let body = "<html>spim</html>";
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        url
+    }
+
+    async fn ask(url: &str) -> Result<Vec<u8>, AuthError> {
+        let http = Client::builder().no_proxy().build().expect("client");
+        send(&http, Method::GET, url, &HeaderMap::new(), None, "test").await
+    }
+
+    #[tokio::test]
+    async fn a_server_that_is_briefly_down_is_asked_again() {
+        let url = answering(&[503, 502, 200]);
+        assert_eq!(ask(&url).await.expect("answer"), b"<html>spim</html>");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_stays_down_is_reported_without_its_page() {
+        let url = answering(&[503, 503, 503]);
+        let message = ask(&url).await.expect_err("refused").to_string();
+        assert!(message.contains("HTTP 503"), "{message}");
+        assert!(!message.contains("<html>"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn other_refusals_are_not_repeated() {
+        let url = answering(&[403]);
+        let message = ask(&url).await.expect_err("refused").to_string();
+        assert!(message.contains("HTTP 403"), "{message}");
+    }
 
     /// What the first sign-in on a new computer does. It uses no account.
     #[tokio::test]

@@ -47,6 +47,8 @@ pub enum AuthError {
     OldClient(String),
     #[error("the account is locked or must be verified: {0}")]
     AccountLocked(String),
+    #[error("Apple's server is unavailable right now (HTTP {0}). Try again in a few minutes.")]
+    Unavailable(u16),
     #[error("the request failed: {0}")]
     Transport(String),
     #[error("FPS refused the SPC: {0}")]
