@@ -49,6 +49,8 @@ pub enum AuthError {
     AccountLocked(String),
     #[error("the request failed: {0}")]
     Transport(String),
+    #[error("FPS refused the SPC: {0}")]
+    KeyRefused(String),
     #[error("unexpected answer {0}: {1}")]
     Unexpected(u16, String),
 }

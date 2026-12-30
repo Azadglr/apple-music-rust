@@ -3,6 +3,9 @@
 //! A song in the user's library may be an upload, or point at a catalog id that the
 //! storefront no longer answers for (404). The official client plays those through
 //! `webPlayback`, keyed by the *library* id (`i.*`); this module does the same.
+//!
+//! It also serves a catalog song, as AAC, to an account the store key service
+//! refuses (status -1004).
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -194,14 +197,32 @@ pub(crate) async fn library_asset(client: &AppleClient, library_id: &str) -> Res
         &request,
     )
     .await?;
-    parse(client, &body, library_id)
+    parse(client, &body, library_id, true)
 }
 
-fn parse(client: &AppleClient, body: &Value, library_id: &str) -> Result<LibraryAsset> {
+/// The web player's offer for a catalog song.
+pub(crate) async fn catalog_asset(client: &AppleClient, song_id: &str) -> Result<LibraryAsset> {
+    let request = json!({ "salableAdamId": song_id });
+    let body = post(
+        &client.http_client(),
+        &client.credentials(),
+        WEB_PLAYBACK_URL,
+        &request,
+    )
+    .await?;
+    parse(client, &body, song_id, false)
+}
+
+fn parse(
+    client: &AppleClient,
+    body: &Value,
+    asked_id: &str,
+    is_library: bool,
+) -> Result<LibraryAsset> {
     let song = &body["songList"][0];
     let assets = song["assets"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let unavailable = || {
-        let reason = body["customerMessage"].as_str().unwrap_or(library_id);
+        let reason = body["customerMessage"].as_str().unwrap_or(asked_id);
         AppleError::NoRendition(reason.to_string())
     };
     if let Some(url) = assets
@@ -225,7 +246,7 @@ fn parse(client: &AppleClient, body: &Value, library_id: &str) -> Result<Library
                 client,
                 field("hls-key-server-url")?,
                 field("hls-key-cert-url")?,
-                json!({ "adamId": &song_id, "isLibrary": true, "user-initiated": true }),
+                json!({ "adamId": &song_id, "isLibrary": is_library, "user-initiated": true }),
             ),
             song_id,
         });
@@ -246,7 +267,7 @@ mod tests {
 
     fn parse_one(body: &Value) -> Result<LibraryAsset> {
         let client = AppleClient::new(Default::default()).expect("client");
-        parse(&client, body, "i.one")
+        parse(&client, body, "i.one", true)
     }
 
     #[test]
@@ -263,6 +284,19 @@ mod tests {
             LibraryAsset::Protected { song_id, playlist_url, .. }
                 if song_id == "101" && playlist_url == "https://a/cbc.m3u8"
         ));
+    }
+
+    #[test]
+    fn a_catalog_song_is_licensed_as_one() {
+        let client = AppleClient::new(Default::default()).expect("client");
+        let body = json!({"songList": [{"songId": "101",
+        "hls-key-server-url": "https://a/license", "hls-key-cert-url": "https://a/cert",
+        "assets": [{"flavor": "30:cbcp256", "URL": "https://a/cbc.m3u8"}]}]});
+        let asset = parse(&client, &body, "101", false).expect("asset");
+        let LibraryAsset::Protected { keys, .. } = asset else {
+            panic!("not protected");
+        };
+        assert_eq!(keys.extra["isLibrary"], false);
     }
 
     #[test]

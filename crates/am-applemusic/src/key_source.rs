@@ -100,7 +100,10 @@ impl KeySource for FpsKeySource {
             uri,
         )
         .await
-        .map_err(|error| AppleError::KeySource(error.to_string()))
+        .map_err(|error| match error {
+            am_auth::AuthError::KeyRefused(message) => AppleError::KeyRefused(message),
+            other => AppleError::KeySource(other.to_string()),
+        })
     }
 
     fn describe(&self) -> String {

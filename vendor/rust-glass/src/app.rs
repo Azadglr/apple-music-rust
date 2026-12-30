@@ -341,6 +341,8 @@ struct Host<A: App> {
     initial_window_size: Option<(PhysicalSize<u32>, PhysicalSize<u32>)>,
     /// Keep the native window hidden until that initial resize has arrived.
     show_pending: bool,
+    /// Fallback deadline so a tiling WM that ignores resize requests cannot keep the window hidden forever.
+    show_deadline: Option<Instant>,
     /// The minimum size last given to the window, from the content.
     min_applied: Option<Vec2>,
 }
@@ -396,6 +398,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         suspended: false,
         initial_window_size: None,
         show_pending: false,
+        show_deadline: None,
         min_applied: None,
     };
     el.run_app(&mut host).map_err(|e| e.to_string())?;
@@ -434,6 +437,9 @@ impl<A: App> Host<A> {
     fn initial_size_ready(&self) -> bool {
         let Some(live) = &self.live else { return false };
         let Some((original, target)) = self.initial_window_size else { return true };
+        if self.show_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return true;
+        }
         let current = live.window.inner_size();
         let usable_fallback = current.width >= target.width.min(390)
             && current.height >= target.height.min(480);
@@ -445,6 +451,7 @@ impl<A: App> Host<A> {
             return;
         }
         self.show_pending = false;
+        self.show_deadline = None;
         self.initial_window_size = None;
         self.frame();
         if self.options.visible {
@@ -512,6 +519,7 @@ impl<A: App> Host<A> {
             Some((original_size, target_size))
         };
         self.show_pending = o.visible;
+        self.show_deadline = o.visible.then(|| Instant::now() + Duration::from_millis(250));
         let graphics = Some(Graphics::new(&window, o)?);
         let cursor = Cursor::Default;
         Ok(Live { window, graphics, failed: 0, cursor, access, ime: None, finger: None })
@@ -1132,8 +1140,7 @@ fn fit_on_screen(
     let requested = LogicalSize::new(requested.0, requested.1)
         .to_physical::<u32>(window.scale_factor());
     let Some(m) = window.current_monitor().or_else(|| window.primary_monitor()) else {
-        let _ = window.request_inner_size(requested.clone());
-        return requested;
+        return window.request_inner_size(requested).unwrap_or(requested);
     };
     let (area, at) = (m.size(), m.position());
     // Room for a taskbar or dock and the title bar.
@@ -1146,9 +1153,11 @@ fn fit_on_screen(
         (requested.width, requested.height)
     };
     let target = PhysicalSize::new(w.max(1), h.max(1));
-    if target != window.inner_size() {
-        let _ = window.request_inner_size(target.clone());
-    }
+    let target = if target != window.inner_size() {
+        window.request_inner_size(target).unwrap_or(target)
+    } else {
+        target
+    };
     let x = at.x + (area.width.saturating_sub(target.width) / 2) as i32;
     let y = at.y
         + (area.height.saturating_sub(target.height + reserve / 2) / 3) as i32;
