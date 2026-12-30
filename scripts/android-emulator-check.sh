@@ -52,20 +52,21 @@ adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 
 # The first frames take long on the emulator: a swipe before them goes to the
 # home screen behind the splash.
 shot 45 01-start
-# The greeting is left with a swipe, then the language and the theme have their
-# button near the bottom.
-swipe_up 8 02-language
-tap 500 900 8 03-tap
-tap 500 900 8 04-tap
-tap 500 900 8 05-tap
-# A tap on a field brings up the keyboard.
-tap 500 450 6 06-field
-tap 500 550 6 07-field
+# The greeting is left with a swipe, then a language is chosen (Italian) and the
+# theme confirmed, which leads to the sign in.
+swipe_up 10 02-language
+tap 500 822 10 03-theme
+tap 500 630 12 04-sign-in
+# A tap on a field brings up the keyboard; then two of its letters are typed.
+tap 500 450 6 05-field
+tap 500 520 6 06-field
+tap 150 850 4 07-typed
+tap 500 850 4 08-typed
 # Another app in front and back: the surface goes and comes.
 adb shell input keyevent HOME
-shot 5 08-home
+shot 5 09-home
 adb shell am start -W -n "$package/.MainActivity"
-shot 8 09-back-in-the-app
+shot 8 10-back-in-the-app
 
 adb logcat -d >"$out/logcat.txt"
 # What the system did with the app: starts, deaths, configuration changes.
