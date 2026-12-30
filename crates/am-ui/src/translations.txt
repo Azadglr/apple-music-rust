@@ -9253,3 +9253,87 @@ de Eckig
 ru Прямые
 pt Retos
 ko 각지게
+
+The app is on another disk
+it L’app è su un altro disco
+zh-Hans 应用已移到另一个磁盘
+zh-Hant App 已移到另一個磁碟
+ja アプリは別のディスクにあります
+es La app está en otro disco
+fr L’app est sur un autre disque
+de Die App ist auf einem anderen Laufwerk
+ru Приложение теперь на другом диске
+pt O app está em outro disco
+ko 앱이 다른 디스크에 있음
+
+Make the folder with your session and downloads on {0}, or keep using the old one? The old folder is not deleted.
+it Vuoi creare la cartella con la sessione e i download su {0} o continuare a usare quella vecchia? La cartella vecchia non viene eliminata.
+zh-Hans 要在 {0} 上创建包含登录会话和下载内容的文件夹，还是继续使用旧文件夹？旧文件夹不会被删除。
+zh-Hant 要在 {0} 上建立包含登入工作階段和下載項目的檔案夾，還是繼續使用舊檔案夾？舊檔案夾不會被刪除。
+ja セッションとダウンロードのフォルダを{0}に作成しますか、それとも古いフォルダを使い続けますか？古いフォルダは削除されません。
+es ¿Crear la carpeta con tu sesión y tus descargas en {0} o seguir usando la antigua? La carpeta antigua no se elimina.
+fr Créer le dossier de votre session et de vos téléchargements sur {0} ou garder l’ancien ? L’ancien dossier n’est pas supprimé.
+de Den Ordner mit deiner Sitzung und deinen Downloads auf {0} anlegen oder den alten weiter verwenden? Der alte Ordner wird nicht gelöscht.
+ru Создать папку с сеансом и загрузками на {0} или оставить старую? Старая папка не удаляется.
+pt Criar a pasta com sua sessão e seus downloads em {0} ou continuar usando a antiga? A pasta antiga não é apagada.
+ko {0}에 세션과 다운로드 폴더를 만들까요, 아니면 기존 폴더를 계속 사용할까요? 기존 폴더는 삭제되지 않습니다.
+
+Create on the New Disk
+it Crea sul disco nuovo
+zh-Hans 在新磁盘上创建
+zh-Hant 在新磁碟上建立
+ja 新しいディスクに作成
+es Crear en el disco nuevo
+fr Créer sur le nouveau disque
+de Auf neuem Laufwerk anlegen
+ru Создать на новом диске
+pt Criar no disco novo
+ko 새 디스크에 만들기
+
+Keep the Old One
+it Mantieni quella vecchia
+zh-Hans 保留旧文件夹
+zh-Hant 保留舊檔案夾
+ja 古いフォルダを使う
+es Mantener la antigua
+fr Garder l’ancien
+de Alten behalten
+ru Оставить старую
+pt Manter a antiga
+ko 기존 폴더 유지
+
+Copying your data…
+it Copio i tuoi dati…
+zh-Hans 正在拷贝数据…
+zh-Hant 正在複製資料…
+ja データをコピー中…
+es Copiando tus datos…
+fr Copie de vos données…
+de Daten werden kopiert…
+ru Копирование данных…
+pt Copiando seus dados…
+ko 데이터 복사 중…
+
+The app restarts by itself when the copy is finished.
+it L’app si riavvia da sola quando la copia è finita.
+zh-Hans 拷贝完成后应用会自动重新启动。
+zh-Hant 複製完成後 App 會自動重新啟動。
+ja コピーが終わるとアプリは自動的に再起動します。
+es La app se reinicia sola cuando termina la copia.
+fr L’app redémarre toute seule à la fin de la copie.
+de Die App startet nach dem Kopieren von selbst neu.
+ru Приложение перезапустится само после копирования.
+pt O app reinicia sozinho quando a cópia terminar.
+ko 복사가 끝나면 앱이 자동으로 다시 시작됩니다.
+
+The data was not moved: {0}
+it Dati non spostati: {0}
+zh-Hans 数据未移动：{0}
+zh-Hant 資料未移動：{0}
+ja データは移動されませんでした：{0}
+es Los datos no se han movido: {0}
+fr Les données n’ont pas été déplacées : {0}
+de Die Daten wurden nicht verschoben: {0}
+ru Данные не перемещены: {0}
+pt Os dados não foram movidos: {0}
+ko 데이터를 옮기지 못했습니다: {0}

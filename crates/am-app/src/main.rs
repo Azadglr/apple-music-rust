@@ -348,6 +348,7 @@ fn run() -> Result<()> {
     am_ui::clean_up_update();
 
     let db = runtime.block_on(Db::open(&paths.data_dir.join("library.sqlite")))?;
+    runtime.block_on(follow_data_folder(&db, &paths));
 
     let session = session_store.load();
     // The account decides the storefront, so search and playback stay in the right one.
@@ -465,6 +466,25 @@ fn run() -> Result<()> {
         }
     }
     result.map_err(|e| anyhow::anyhow!("ui: {e}"))
+}
+
+/// After the program and the data folder beside it were moved together, points
+/// the downloads and covers written in the database to where they are now.
+async fn follow_data_folder(db: &Db, paths: &Paths) {
+    let file = paths.location_file();
+    let mut location = am_config::location::Location::load(&file);
+    let Some(old) = location.travelled_from(&paths.data_dir) else {
+        return;
+    };
+    match db.move_paths(&old, &paths.data_dir).await {
+        Ok(()) => {
+            location.data = Some(paths.data_dir.clone());
+            if let Err(error) = location.save(&file) {
+                tracing::warn!(%error, "the new data folder can't be remembered");
+            }
+        }
+        Err(error) => tracing::warn!(%error, "the moved files are not found yet"),
+    }
 }
 
 fn build_client(config: &Config, storefront: Storefront) -> Result<am_applemusic::AppleClient> {
