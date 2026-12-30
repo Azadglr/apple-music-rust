@@ -29,6 +29,11 @@ press() {
     shot "$2" "$3"
 }
 shot 3 01-start
+# A crash in the first seconds: the names behind its addresses, while the
+# emulator is still there to ask.
+adb logcat -d -v threadtime |
+    "$ANDROID_NDK_HOME/ndk-stack" -sym target/x86_64-linux-android/debug |
+    sed -n '/Stack frame\|Crash dump/,+60p' | head -150 || true
 shot 5 02-greeting
 shot 20 03-later
 press DPAD_CENTER 10 04-after-ok
