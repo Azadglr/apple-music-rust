@@ -8,25 +8,28 @@ on:
 jobs:
   simulator:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.101.0
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - name: Build and open on the simulator
         env:
-          PROFILE: dev
+          CONFIGURATION: Debug
         run: |
           if ! xcrun simctl list runtimes | grep -q tvOS; then xcodebuild -downloadPlatform tvOS; fi
           scripts/tvos/simulator.sh
-      - name: Keep the picture and the logs
+      - name: Show the picture and the logs
         if: always()
         run: |
-          mkdir -p out; cp target/tvos/*.png target/tvos/*.log out/ 2>/dev/null || true
-          cp ~/Library/Logs/DiagnosticReports/*.ips out/ 2>/dev/null || true
-          cat out/*.log | tail -80
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: tvos
-          path: out
+          cat target/tvos/*.log | tail -80 || true
+          if [ -f target/tvos/screen.png ]; then
+            sips -Z 1280 -s format jpeg -s formatOptions 70 target/tvos/screen.png --out screen.jpg >/dev/null
+            echo "PICTURE-BEGIN"; base64 -i screen.jpg | fold -w 200; echo "PICTURE-END"
+          fi
+      - name: Build for a real Apple TV, unsigned
+        run: |
+          xcodebuild -project scripts/tvos/AMRust.xcodeproj -scheme AMRust -sdk appletvos \
+            -configuration Debug CODE_SIGNING_ALLOWED=NO build | tail -40
