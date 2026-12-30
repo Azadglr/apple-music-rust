@@ -438,6 +438,7 @@ impl<A: App> Host<A> {
     }
 
     fn create(&mut self, el: &ActiveEventLoop) -> Result<Live, String> {
+        eprintln!("DIAG create");
         let o = &self.options;
         let attrs = Window::default_attributes()
             .with_title(&o.title)
@@ -511,6 +512,7 @@ impl<A: App> Host<A> {
     }
 
     fn frame(&mut self) {
+        eprintln!("DIAG frame show_pending={} suspended={} occluded={} size={:?}", self.show_pending, self.suspended, self.occluded, self.live.as_ref().map(|l| l.window.inner_size()));
         self.update_suspension();
         if self.is_suspended() {
             self.suspend_frame();
