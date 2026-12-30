@@ -47,9 +47,13 @@ version = "0.25.2"
 [dependencies.accesskit_winit]
 version = "0.34.2"
 
-[dependencies.arboard]
+# tvOS has no clipboard.
+[target.'cfg(not(target_os = "tvos"))'.dependencies.arboard]
 version = "3"
 default-features = false
+
+[target.'cfg(target_os = "tvos")'.dependencies.no-clipboard]
+path = "../no-clipboard"
 
 [dependencies.bytemuck]
 version = "1.25"

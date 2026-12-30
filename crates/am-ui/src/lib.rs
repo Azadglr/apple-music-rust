@@ -13,6 +13,9 @@
 //! mini player float above it. Wide windows use a glass sidebar; compact windows
 //! use the native liquid tab bar and keep the mini player above it.
 
+#[cfg(target_os = "tvos")]
+extern crate no_clipboard as arboard;
+
 mod app_icon;
 mod apple_fonts;
 mod artist;

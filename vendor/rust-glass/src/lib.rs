@@ -35,6 +35,9 @@
 
 #![warn(missing_docs)]
 
+#[cfg(target_os = "tvos")]
+extern crate no_clipboard as arboard;
+
 pub mod accessibility;
 pub mod animation;
 pub mod app;

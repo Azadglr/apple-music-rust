@@ -99,6 +99,11 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 2
 
-# Local copy: fonts compiled into the program and Apple emoji ahead of the system's.
+# Local copies. rust-glass: fonts compiled into the program and Apple emoji ahead of the system's.
+# winit, cpal and coreaudio: the same as iOS on tvOS too, which they leave out.
 [patch.crates-io]
 rust-glass = { path = "vendor/rust-glass" }
+winit = { path = "vendor/winit" }
+cpal = { path = "vendor/cpal" }
+coreaudio-rs = { path = "vendor/coreaudio-rs" }
+coreaudio-sys = { path = "vendor/coreaudio-sys" }

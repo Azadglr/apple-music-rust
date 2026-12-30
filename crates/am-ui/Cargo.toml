@@ -19,8 +19,6 @@ am-cloudsync.workspace = true
 am-auth.workspace = true
 am-platform.workspace = true
 am-output.workspace = true
-# The one rust-glass already uses for text, here for copied pictures.
-arboard = { version = "3", default-features = false, features = ["image-data"] }
 chrono.workspace = true
 image.workspace = true
 lzfse_rust.workspace = true
@@ -37,6 +35,14 @@ tokio.workspace = true
 tracing.workspace = true
 # The rasterizer rust-glass draws its icons with, for the sidebar logo.
 zeno = "0.3"
+
+[target.'cfg(not(target_os = "tvos"))'.dependencies]
+# The one rust-glass already uses for text, here for copied pictures.
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+
+# tvOS has no clipboard.
+[target.'cfg(target_os = "tvos")'.dependencies]
+no-clipboard = { path = "../../vendor/no-clipboard" }
 
 [target.'cfg(not(windows))'.dependencies]
 # The animated covers, which Windows plays with a decoder of its own.
