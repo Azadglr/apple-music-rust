@@ -866,8 +866,8 @@ pub struct AccountSyncSnapshot {
     /// Requested only on library screens, so a background playlist refresh
     /// does not download the whole cloud library.
     pub library: Option<Result<Vec<Track>, String>>,
-    /// Positive Apple ratings, requested only on the favourites screen.
-    pub favourites: Option<Result<Vec<Track>, String>>,
+    /// Apple's favourite songs, requested only on the favourites screen.
+    pub favourites: Option<Result<am_catalog::AppleFavourites, String>>,
     pub open_playlist: Option<AccountPlaylistSnapshot>,
     /// Incremented by a local edit after this request started. A stale open
     /// playlist snapshot must not undo that edit.
@@ -2012,8 +2012,8 @@ impl App {
         if let Some(Ok(tracks)) = &mut snapshot.library {
             self.freshen(tracks);
         }
-        if let Some(Ok(tracks)) = &mut snapshot.favourites {
-            self.freshen(tracks);
+        if let Some(Ok(favourites)) = &mut snapshot.favourites {
+            self.freshen(&mut favourites.tracks);
         }
         if let Some(open) = &mut snapshot.open_playlist {
             if let Ok((_, tracks, _)) = &mut open.result {
@@ -2093,7 +2093,16 @@ impl App {
         let mut favourites_changed = false;
         if let Some(result) = snapshot.favourites {
             match result {
-                Ok(tracks) => {
+                Ok(read) => {
+                    let mut tracks = read.tracks;
+                    // A partial answer adds songs but takes none away.
+                    if !read.complete {
+                        for known in self.account_favourites.iter().flatten() {
+                            if !tracks.iter().any(|track| track.id == known.id) {
+                                tracks.push(known.clone());
+                            }
+                        }
+                    }
                     favourites_changed = self.account_favourites.as_ref() != Some(&tracks);
                     if favourites_changed {
                         self.account_favourites = Some(tracks);
@@ -2106,7 +2115,7 @@ impl App {
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "Apple ratings sync failed; keeping the previous favourites");
+                    tracing::warn!(%error, "Apple favourites sync failed; keeping the previous ones");
                 }
             }
         }
@@ -4622,14 +4631,13 @@ async fn sync_account(
         None
     };
     let favourites = if include_favourites {
-        Some(match &library {
-            Some(Ok(tracks)) => catalog
-                .apple_favourites_from_library(tracks)
+        let tracks = library.as_ref().and_then(|library| library.as_deref().ok());
+        Some(
+            catalog
+                .apple_favourites(tracks)
                 .await
                 .map_err(|e| e.to_string()),
-            Some(Err(error)) => Err(error.clone()),
-            None => unreachable!("the favourites request also includes the library"),
-        })
+        )
     } else {
         None
     };

@@ -190,6 +190,8 @@ pub struct PlaylistAttributes {
     #[serde(rename = "dateAdded")]
     pub date_added: Option<String>,
     pub copyright: Option<String>,
+    /// Apple's own marks, such as `favorited` on the Favourite Songs playlist.
+    pub tags: Vec<String>,
     /// Whether the account may change the tracks of this playlist.
     #[serde(rename = "canEdit")]
     pub can_edit: bool,

@@ -46,6 +46,14 @@ pub enum CatalogError {
     NotSynced(String),
 }
 
+/// The favourite songs read from Apple.
+#[derive(Debug, Clone)]
+pub struct AppleFavourites {
+    pub tracks: Vec<Track>,
+    /// `false` when a request failed, so that some favourites may be missing.
+    pub complete: bool,
+}
+
 /// Where a track comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -1570,23 +1578,70 @@ impl Catalog {
         Ok(resources.iter().map(|song| song.to_track()).collect())
     }
 
-    /// Positive ratings among a previously fetched account library. Apple has
-    /// no favourites listing endpoint: ratings are requested in batches for
-    /// both catalog and library-song resource kinds, and `1` means favourite.
-    pub async fn apple_favourites_from_library(
+    /// The account's favourite songs: those of Apple's "Favourite Songs"
+    /// playlist, which also holds the ones that are not in the library. Without
+    /// that playlist, the rated songs of `library` are used instead.
+    pub async fn apple_favourites(
+        &self,
+        library: Option<&[Track]>,
+    ) -> Result<AppleFavourites, CatalogError> {
+        let playlist_failed = match self.apple_favourite_songs().await {
+            Ok(Some(tracks)) => {
+                return Ok(AppleFavourites {
+                    tracks,
+                    complete: true,
+                })
+            }
+            Ok(None) => false,
+            Err(error) => {
+                tracing::warn!(%error, "Favourite Songs playlist not read; using the ratings");
+                true
+            }
+        };
+        let library = library.ok_or_else(|| {
+            CatalogError::NotFound("the library, needed to read the ratings".into())
+        })?;
+        let mut favourites = self.apple_favourites_from_library(library).await?;
+        // The ratings cannot name a favourite that is outside the library.
+        favourites.complete &= !playlist_failed;
+        Ok(favourites)
+    }
+
+    async fn apple_favourite_songs(&self) -> Result<Option<Vec<Track>>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let Some(id) = apple.favourite_songs_playlist().await? else {
+            return Ok(None);
+        };
+        let playlist = apple.library_playlist(&id).await?;
+        let tracks = playlist.track_list().data.iter();
+        Ok(Some(tracks.map(|song| song.to_track()).collect()))
+    }
+
+    /// Positive ratings among a previously fetched account library: they are
+    /// requested in batches for both catalog and library-song resource kinds,
+    /// and a `value` of 1 means favourite. A batch Apple refuses is skipped, so
+    /// that it does not hide the favourites of all the others.
+    async fn apple_favourites_from_library(
         &self,
         library: &[Track],
-    ) -> Result<Vec<Track>, CatalogError> {
+    ) -> Result<AppleFavourites, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         let mut favourites: Vec<Track> = Vec::new();
+        let mut answered = false;
+        let mut refused = None;
         for batch in library.chunks(50) {
             let ids: Vec<String> = batch.iter().map(|track| track.id.0.clone()).collect();
-            if ids.is_empty() {
-                continue;
-            }
-            let ratings = apple.song_ratings(&ids).await?;
+            let ratings = match apple.song_ratings(&ids).await {
+                Ok(ratings) => ratings,
+                Err(error) => {
+                    tracing::warn!(%error, "a batch of ratings was not read");
+                    refused = Some(error);
+                    continue;
+                }
+            };
+            answered = true;
             for rating in ratings["data"].as_array().into_iter().flatten() {
-                if rating["attributes"]["rating"].as_i64() != Some(1) {
+                if rating["attributes"]["value"].as_i64() != Some(1) {
                     continue;
                 }
                 let Some(id) = rating["id"].as_str() else {
@@ -1599,7 +1654,14 @@ impl Catalog {
                 }
             }
         }
-        Ok(favourites)
+        let complete = refused.is_none();
+        match refused {
+            Some(error) if !answered => Err(error.into()),
+            _ => Ok(AppleFavourites {
+                tracks: favourites,
+                complete,
+            }),
+        }
     }
 
     /// Changes the Apple rating of a catalog or library song.
@@ -2280,8 +2342,11 @@ mod tests {
             .expect("toggle"));
     }
 
-    #[tokio::test]
-    async fn apple_favourites_use_only_positive_catalog_ratings() {
+    /// A catalog on a fake Apple that answers each request, in order, with the
+    /// next status and body; the request lines come back from the task.
+    async fn apple_answering(
+        answers: Vec<(u16, &'static str)>,
+    ) -> (Catalog, tokio::task::JoinHandle<Vec<String>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -2290,30 +2355,19 @@ mod tests {
         let address = listener.local_addr().expect("server address");
         let server = tokio::spawn(async move {
             let mut requests = Vec::new();
-            for _ in 0..2 {
+            for (status, body) in answers {
                 let (mut socket, _) = listener.accept().await.expect("connection");
                 let mut buffer = [0u8; 4096];
                 let read = socket.read(&mut buffer).await.expect("request");
-                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
-                let body = if request.contains("library-songs") {
-                    r#"{"data":[{"id":"i.custom","attributes":{"rating":1}}]}"#
-                } else {
-                    r#"{"data":[
-                        {"id":"101","attributes":{"rating":1}},
-                        {"id":"102","attributes":{"rating":-1}}
-                    ]}"#
-                }
-                .to_string();
+                requests.push(String::from_utf8_lossy(&buffer[..read]).into_owned());
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len(),
-                    body
                 );
                 socket
                     .write_all(response.as_bytes())
                     .await
                     .expect("response");
-                requests.push(request);
             }
             requests
         });
@@ -2328,7 +2382,11 @@ mod tests {
             Db::open_memory().await.expect("db"),
             Some(std::sync::Arc::new(client)),
         );
-        let track = |id: &str| Track {
+        (catalog, server)
+    }
+
+    fn library_track(id: &str) -> Track {
+        Track {
             id: Id::new(id),
             title: id.into(),
             artist: "Artist".into(),
@@ -2343,22 +2401,111 @@ mod tests {
             has_lyrics: false,
             is_favourite: false,
             info: Default::default(),
-        };
-        let library = vec![track("101"), track("102"), track("i.custom")];
+        }
+    }
+
+    fn ids(tracks: &[Track]) -> Vec<&str> {
+        tracks.iter().map(|track| track.id.0.as_str()).collect()
+    }
+
+    const NO_FAVOURITES_PLAYLIST: &str =
+        r#"{"data":[{"id":"p.other","attributes":{"name":"Mine"}}]}"#;
+
+    #[tokio::test]
+    async fn apple_favourites_come_from_the_tagged_playlist() {
+        let (catalog, server) = apple_answering(vec![
+            (
+                200,
+                r#"{"data":[{"id":"p.other","attributes":{"name":"Mine"}}],
+                    "next":"/v1/me/library/playlists?offset=1"}"#,
+            ),
+            (
+                200,
+                r#"{"data":[{"id":"p.fav","attributes":{"name":"Brani preferiti","tags":["favorited"]}}]}"#,
+            ),
+            (
+                200,
+                r#"{"data":[{"id":"p.fav","attributes":{"name":"Brani preferiti"},
+                    "relationships":{"tracks":{"data":[
+                        {"id":"101","attributes":{"name":"Not in the library"}}]}}}]}"#,
+            ),
+        ])
+        .await;
+        // No library at all: the playlist does not need it.
+        let favourites = catalog.apple_favourites(None).await.expect("favourites");
+        assert_eq!(ids(&favourites.tracks), ["101"]);
+        assert!(favourites.complete);
+        let requests = server.await.expect("server task");
+        for request in &requests[..2] {
+            assert!(request.contains("extend%5Blibrary-playlists%5D=tags"));
+        }
+        assert!(requests[2].starts_with("GET /v1/me/library/playlists/p.fav?"));
+    }
+
+    #[tokio::test]
+    async fn apple_favourites_fall_back_to_the_positive_ratings() {
+        let (catalog, server) = apple_answering(vec![
+            (200, NO_FAVOURITES_PLAYLIST),
+            (
+                200,
+                r#"{"data":[
+                    {"id":"101","type":"ratings","attributes":{"value":1}},
+                    {"id":"102","type":"ratings","attributes":{"value":-1}}]}"#,
+            ),
+            (
+                200,
+                r#"{"data":[{"id":"i.custom","type":"ratings","attributes":{"value":1}}]}"#,
+            ),
+        ])
+        .await;
+        let library = ["101", "102", "i.custom"].map(library_track);
         let favourites = catalog
-            .apple_favourites_from_library(&library)
+            .apple_favourites(Some(&library))
             .await
             .expect("favourites");
-        assert_eq!(favourites.len(), 2);
-        assert!(favourites.iter().any(|track| track.id.0 == "101"));
-        assert!(favourites.iter().any(|track| track.id.0 == "i.custom"));
+        assert_eq!(ids(&favourites.tracks), ["101", "i.custom"]);
+        assert!(favourites.complete);
         let requests = server.await.expect("server task");
-        assert!(requests[0].starts_with("GET /v1/me/ratings/songs?"));
-        assert!(requests[0].contains("101"));
-        assert!(requests[0].contains("102"));
-        assert!(!requests[0].contains("i.custom"));
-        assert!(requests[1].starts_with("GET /v1/me/ratings/library-songs?"));
-        assert!(requests[1].contains("i.custom"));
+        assert!(requests[1].starts_with("GET /v1/me/ratings/songs?"));
+        assert!(requests[1].contains("101") && requests[1].contains("102"));
+        assert!(!requests[1].contains("i.custom"));
+        assert!(requests[2].starts_with("GET /v1/me/ratings/library-songs?"));
+        assert!(requests[2].contains("i.custom"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_batch_of_ratings_keeps_the_others() {
+        let (catalog, _server) = apple_answering(vec![
+            (200, NO_FAVOURITES_PLAYLIST),
+            (400, "{}"),
+            (200, r#"{"data":[{"id":"150","attributes":{"value":1}}]}"#),
+        ])
+        .await;
+        let library: Vec<Track> = (100..151)
+            .map(|id| library_track(&id.to_string()))
+            .collect();
+        let favourites = catalog
+            .apple_favourites(Some(&library))
+            .await
+            .expect("favourites");
+        assert_eq!(ids(&favourites.tracks), ["150"]);
+        assert!(!favourites.complete);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_playlist_makes_the_ratings_partial() {
+        let (catalog, _server) = apple_answering(vec![
+            (400, "{}"),
+            (200, r#"{"data":[{"id":"101","attributes":{"value":1}}]}"#),
+        ])
+        .await;
+        let library = [library_track("101")];
+        let favourites = catalog
+            .apple_favourites(Some(&library))
+            .await
+            .expect("favourites");
+        assert_eq!(ids(&favourites.tracks), ["101"]);
+        assert!(!favourites.complete);
     }
 
     #[tokio::test]
