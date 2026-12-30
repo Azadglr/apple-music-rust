@@ -73,6 +73,11 @@ impl KeySource for FpsKeySource {
             .session
             .load()
             .ok_or_else(|| AppleError::KeySource("no saved session: sign in".into()))?;
+        // Refused like the store refuses a key, so that playback and downloads
+        // take the web player's copy.
+        if session.web_only {
+            return Err(AppleError::KeyRefused("web access only".into()));
+        }
         let store = session.store.as_ref().ok_or_else(|| {
             AppleError::KeySource("no Store session: sign in with email and password".into())
         })?;
@@ -114,6 +119,18 @@ impl KeySource for FpsKeySource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn web_access_sends_playback_to_the_web_player() {
+        let dir = tempfile::tempdir().expect("folder");
+        let store = SessionStore::new(dir.path().join("session.json"));
+        let mut session = crate::session::Session::new("user", "developer");
+        session.web_only = true;
+        store.save(&session).expect("saved");
+        let source = FpsKeySource::new(Client::new(), store, dir.path().join("cert.der"));
+        let answer = source.key("1", "skd://song").await;
+        assert!(matches!(answer, Err(AppleError::KeyRefused(_))));
+    }
 
     #[test]
     fn key_source_describes_itself() {
