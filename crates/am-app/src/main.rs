@@ -16,6 +16,7 @@
 //! ```
 
 mod crash;
+mod startup;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -95,10 +96,16 @@ fn tune_allocator() {}
 const TOKEN_SKEW: Duration = Duration::from_secs(600);
 
 fn main() -> Result<()> {
+    let program = std::env::current_exe().unwrap_or_default();
+    startup::note(&format!("started from {}", program.display()));
     // Opened from a folder or a link: nobody would see an error otherwise.
     let windowed = std::env::args().nth(1).is_none_or(|arg| arg == "--open");
     crash::watch(Paths::resolve().ok().map(|paths| paths.log_dir), windowed);
     let result = run();
+    match &result {
+        Ok(()) => startup::note("ended"),
+        Err(error) => startup::note(&format!("ended with an error: {error:#}")),
+    }
     #[cfg(windows)]
     if let Err(error) = &result {
         if windowed {
@@ -172,6 +179,7 @@ fn run() -> Result<()> {
     // The window already open takes the link, or just comes to the front.
     let shown = link.as_deref().or(args.is_empty().then_some(""));
     if shown.is_some_and(am_ui::link_handler::hand_over) {
+        startup::note("handed over to the copy already open");
         return Ok(());
     }
     if !args.is_empty() && link.is_none() {
@@ -194,6 +202,7 @@ fn run() -> Result<()> {
         .context("cannot create the configuration directories")?;
     check_writable(&paths.data_dir)?;
     init_logging(&paths)?;
+    startup::note("folders ready, app.log open");
 
     let (mut config, warnings) = Config::load(&paths.config_file);
     for warning in &warnings {
