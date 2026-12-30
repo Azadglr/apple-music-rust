@@ -29,6 +29,7 @@ pub mod token;
 use serde::Deserialize;
 use thiserror::Error;
 
+pub use gsa::PhoneNumber;
 pub use token::StoreToken;
 
 /// Sign-in failures worth telling apart.
@@ -40,6 +41,8 @@ pub enum AuthError {
     TwoFactorRequired,
     #[error("the two-factor code is wrong or has expired")]
     BadTwoFactorCode,
+    #[error("Apple can't complete the sign-in right now (ec={0}). Wait a minute and try again.")]
+    Busy(i64),
     #[error("the account is locked or must be verified: {0}")]
     AccountLocked(String),
     #[error("the request failed: {0}")]
@@ -63,6 +66,8 @@ pub struct PendingTwoFactor {
     pub validate_url: String,
     /// True when Apple already pushed the code to the trusted devices.
     pub code_sent: bool,
+    /// The number the code was texted to, when it went by SMS.
+    pub sms: Option<PhoneNumber>,
 }
 
 /// Completed sign-in.
@@ -216,8 +221,35 @@ impl SignIn {
         })
     }
 
-    /// Password step through GrandSlam SRP.
+    /// Password step through GrandSlam SRP. An account without trusted devices
+    /// gets its code by SMS, asked for here.
     pub async fn begin(&self) -> Result<Outcome, AuthError> {
+        match self.password_step().await? {
+            (Outcome::TwoFactor(pending), true) => {
+                Ok(Outcome::TwoFactor(self.send_sms(pending).await?))
+            }
+            (outcome, _) => Ok(outcome),
+        }
+    }
+
+    /// Texts the code to the trusted phone number, for who did not get it on a
+    /// device or has none.
+    pub async fn send_sms(&self, pending: PendingTwoFactor) -> Result<PendingTwoFactor, AuthError> {
+        let device = self
+            .device
+            .clone()
+            .ok_or_else(|| AuthError::Unexpected(0, "the device state is missing".into()))?;
+        let phone =
+            gsa::send_sms(&self.http, &device, now_seconds(), &pending.identity_token).await?;
+        tracing::info!("two-factor code sent by SMS");
+        Ok(PendingTwoFactor {
+            sms: Some(phone),
+            ..pending
+        })
+    }
+
+    /// The outcome of the password, and whether the code can only go by SMS.
+    async fn password_step(&self) -> Result<(Outcome, bool), AuthError> {
         let device = self
             .device
             .clone()
@@ -229,8 +261,13 @@ impl SignIn {
         let complete = gsa::sign_in(&self.http, &self.email, &self.password, &device, now).await?;
         let answer = complete.answer;
         let session = complete.session;
-        if session.status_code == Some(409) || answer.hsc() == Some(409) {
-            tracing::info!(email = %self.email, "two-factor verification needed: code sent to the trusted devices");
+        let au = answer.au();
+        let au = au.as_deref();
+        if session.status_code == Some(409)
+            || answer.hsc() == Some(409)
+            || matches!(au, Some(gsa::AU_SMS | gsa::AU_DEVICE))
+        {
+            tracing::info!(email = %self.email, ?au, "two-factor verification needed");
             let adsid = session
                 .adsid
                 .clone()
@@ -243,11 +280,14 @@ impl SignIn {
             let identity_token =
                 base64::engine::general_purpose::STANDARD.encode(format!("{adsid}:{idms}"));
             let validate_url = gsa::bag_url(&self.http, &device, now, "validateCode").await?;
-            return Ok(Outcome::TwoFactor(PendingTwoFactor {
+            let sms_only = au == Some(gsa::AU_SMS);
+            let pending = PendingTwoFactor {
                 identity_token,
                 validate_url,
-                code_sent: true,
-            }));
+                code_sent: !sms_only,
+                sms: None,
+            };
+            return Ok((Outcome::TwoFactor(pending), sms_only));
         }
         let dsid = session
             .dsid
@@ -270,7 +310,7 @@ impl SignIn {
             })
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string().to_uppercase());
         let signed = self.finish(pet, dsid, guid, answer.string("fn")).await?;
-        Ok(Outcome::Done(signed))
+        Ok((Outcome::Done(signed), false))
     }
 
     /// SAP setup, then the retried sign-in carrying the signature.
@@ -479,20 +519,35 @@ impl SignIn {
             .clone()
             .ok_or_else(|| AuthError::Unexpected(0, "the device state is missing".into()))?;
         let now = now_seconds();
-        gsa::submit_code(
-            &self.http,
-            &device,
-            now,
-            &pending.validate_url,
-            &pending.identity_token,
-            code,
-        )
-        .await?;
+        match &pending.sms {
+            Some(phone) => {
+                gsa::submit_sms_code(
+                    &self.http,
+                    &device,
+                    now,
+                    &pending.identity_token,
+                    phone,
+                    code,
+                )
+                .await?
+            }
+            None => {
+                gsa::submit_code(
+                    &self.http,
+                    &device,
+                    now,
+                    &pending.validate_url,
+                    &pending.identity_token,
+                    code,
+                )
+                .await?
+            }
+        }
         tracing::info!("two-factor code accepted, signing in again");
         // Apple throttles bursts, so let the verification settle before replaying.
         tokio::time::sleep(std::time::Duration::from_secs(3)).await;
         // After the code is accepted the exchange starts over.
-        match self.begin().await? {
+        match self.password_step().await?.0 {
             Outcome::Done(signed) => Ok(signed),
             Outcome::TwoFactor(_) => Err(AuthError::BadTwoFactorCode),
             Outcome::NeedsSetup(step) => Err(AuthError::AccountLocked(step)),

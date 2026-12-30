@@ -1044,7 +1044,10 @@ async fn login_with_password(
             return Ok(());
         }
         am_auth::Outcome::TwoFactor(pending) => {
-            println!("the two-factor code is needed (6 digits)");
+            match &pending.sms {
+                Some(phone) => println!("code sent by SMS to {} (6 digits)", phone.number),
+                None => println!("the two-factor code is needed (6 digits)"),
+            }
             let code = rpassword_prompt("code: ")?;
             sign_in
                 .verify(pending, code.trim())

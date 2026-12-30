@@ -738,6 +738,8 @@ pub enum Message {
     LoginSubmit,
     LoginStarted(Result<am_auth::Outcome, String>),
     LoginCodeSubmit,
+    /// Asks for the verification code by SMS.
+    LoginSendSms,
     /// Goes back from the verification code to the email and password.
     LoginCancelled,
     /// Language asked to the Apple Music catalog.
@@ -3929,6 +3931,29 @@ impl App {
                         self.error = Some(lang::known(error));
                     }
                 }
+            }
+            Message::LoginSendSms => {
+                let Some(pending) = self.pending_2fa.clone() else {
+                    return Task::none();
+                };
+                let email = self.login_email.trim().to_string();
+                let password = self.login_password.clone();
+                self.account_busy = true;
+                self.error = None;
+                let data_dir = self.services.paths.data_dir.clone();
+                let storefront = self.services.storefront.lock().clone();
+                let language = self.config().apple_music.language;
+                return Task::perform(
+                    async move {
+                        login_client(email, password, data_dir, storefront, language)
+                            .await?
+                            .send_sms(pending)
+                            .await
+                            .map(am_auth::Outcome::TwoFactor)
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::LoginStarted,
+                );
             }
             Message::LoginCancelled => {
                 self.pending_2fa = None;

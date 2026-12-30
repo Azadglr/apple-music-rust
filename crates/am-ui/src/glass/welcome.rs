@@ -888,6 +888,8 @@ impl GlassApp {
         let texts = self.welcome.texts();
         let busy = self.welcome_busy(ui.ctx, app);
         let before = self.welcome.code.len();
+        let sms = app.pending_2fa.as_ref().and_then(|p| p.sms.as_ref());
+        let mut by_sms = false;
         if active && !busy {
             let typed = std::mem::take(&mut ui.ctx.input.text);
             let code = &mut self.welcome.code;
@@ -906,7 +908,17 @@ impl GlassApp {
             ui.space(18.0);
             paragraph(ui, texts.code_title, 28.0, Weight::Bold, look::text());
             ui.space(12.0);
-            paragraph(ui, texts.code_text, 16.0, Weight::Regular, look::text());
+            match sms {
+                Some(phone) => {
+                    paragraph(ui, texts.sms_text, 16.0, Weight::Regular, look::text());
+                    if !phone.number.is_empty() {
+                        ui.space(6.0);
+                        let number = phone.number.as_str();
+                        paragraph(ui, number, 16.0, Weight::Semibold, look::text());
+                    }
+                }
+                None => paragraph(ui, texts.code_text, 16.0, Weight::Regular, look::text()),
+            }
             ui.space(28.0);
 
             let row = ui.allocate(vec2(ui.available_width(), 58.0));
@@ -942,6 +954,10 @@ impl GlassApp {
             ui.space(34.0);
             submit |= proceed_button(ui, texts.proceed, complete && !busy, busy);
             submit |= complete && active && ui.ctx.input.take_key(Key::Enter);
+            if sms.is_none() {
+                ui.space(10.0);
+                by_sms = text_button(ui, texts.sms_button, 15.0) && !busy;
+            }
             ui.space(20.0);
         });
         let back = self.back_button(ui, area);
@@ -954,6 +970,9 @@ impl GlassApp {
             self.send(Message::LoginCodeChanged(self.welcome.code.clone()));
             self.send(Message::LoginCodeSubmit);
             ui.ctx.request_repaint();
+        } else if by_sms {
+            self.welcome.code.clear();
+            self.send(Message::LoginSendSms);
         } else if back {
             self.send(Message::LoginCancelled);
         }
