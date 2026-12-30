@@ -61,6 +61,10 @@ jobs:
       - name: Test
         run: cargo test --workspace
 
+      - name: Test the media controls on Linux
+        if: matrix.os == 'ubuntu-latest'
+        run: dbus-run-session -- cargo test -p am-ui --lib mpris -- --include-ignored
+
       - name: Build release
         run: cargo build --release -p am-app
 
