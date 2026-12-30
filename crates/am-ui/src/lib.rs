@@ -5352,6 +5352,7 @@ mod account_sync_tests {
 
     fn snapshot() -> AccountSyncSnapshot {
         AccountSyncSnapshot {
+            folders: None,
             playlists: Vec::new(),
             pins: Ok(Vec::new()),
             song_pins: None,
