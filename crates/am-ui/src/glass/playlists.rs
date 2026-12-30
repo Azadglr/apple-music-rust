@@ -464,8 +464,8 @@ pub(super) fn plain_text(html: &str) -> String {
         .to_string()
 }
 
-/// `2024-05-31T10:00:00Z` as "31 May 2024".
-pub(super) fn long_date(iso: &str) -> Option<String> {
+/// The English name of a month, counted from zero, to be translated.
+pub(super) fn month_name(month: usize) -> Option<&'static str> {
     const MONTHS: [&str; 12] = [
         "January",
         "February",
@@ -480,11 +480,16 @@ pub(super) fn long_date(iso: &str) -> Option<String> {
         "November",
         "December",
     ];
+    MONTHS.get(month).copied()
+}
+
+/// `2024-05-31T10:00:00Z` as "31 May 2024".
+pub(super) fn long_date(iso: &str) -> Option<String> {
     let mut parts = iso.get(..10)?.split('-');
     let year: u32 = parts.next()?.parse().ok()?;
     let month: usize = parts.next()?.parse().ok()?;
     let day: u32 = parts.next()?.parse().ok()?;
-    let month = MONTHS.get(month.checked_sub(1)?)?;
+    let month = month_name(month.checked_sub(1)?)?;
     Some(fill("{0} {1} {2}", &[&day, &tr(month), &year]))
 }
 
@@ -561,6 +566,7 @@ fn playlist_head<'a>(app: &'a App, id: &'a str, tracks: &'a [am_core::Track]) ->
         .and_then(|p| p.curator.as_deref());
     let written = summary(app).into_iter().map(|text| (None, text));
     Head {
+        release: None,
         id,
         motion: catalog.then(|| format!("playlists/{id}")),
         subtitle: curator.unwrap_or(tr("Playlist")),

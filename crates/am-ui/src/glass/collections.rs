@@ -222,6 +222,8 @@ impl GlassApp {
         let library_song = track.id.0.starts_with("i.");
         let catalog_song = !track.id.0.is_empty() && track.id.0.bytes().all(|b| b.is_ascii_digit());
         let close = |ui: &mut Ui| ui.ctx.set_popup(menu, false);
+        // What cannot be played offers neither playing nor keeping it.
+        let playable = !track.info.unavailable;
 
         // Pin: shared with the account, so the other devices show it too.
         if library_song {
@@ -252,7 +254,7 @@ impl GlassApp {
             });
             close(ui);
         }
-        if !am_catalog::is_local(&track.id.0) {
+        if playable && !am_catalog::is_local(&track.id.0) {
             if app.is_downloaded(&track.id.0) {
                 if ui
                     .add(MenuItem::new(tr("Remove Download")).icon(Icon::Download))
@@ -273,13 +275,14 @@ impl GlassApp {
                 close(ui);
             }
         }
-        if ui
-            .add(
-                MenuItem::new(tr("Add to Playlist"))
-                    .icon(Icon::Plus)
-                    .shortcut(">"),
-            )
-            .clicked()
+        if playable
+            && ui
+                .add(
+                    MenuItem::new(tr("Add to Playlist"))
+                        .icon(Icon::Plus)
+                        .shortcut(">"),
+                )
+                .clicked()
         {
             ui.ctx.set(face_id, 1u8);
             ui.ctx.request_repaint();
@@ -298,7 +301,7 @@ impl GlassApp {
                 self.send(Message::TogglePlay);
                 close(ui);
             }
-        } else if ui.add(MenuItem::new(tr("Play")).icon(Icon::Play)).clicked() {
+        } else if playable && ui.add(MenuItem::new(tr("Play")).icon(Icon::Play)).clicked() {
             self.send(if app.screen == Screen::Search {
                 Message::PlayFound {
                     tracks: vec![track.clone()],
@@ -309,13 +312,14 @@ impl GlassApp {
             });
             close(ui);
         }
-        if ui
-            .add(
-                MenuItem::new(tr("Add to Queue"))
-                    .icon(Icon::Layers)
-                    .shortcut(">"),
-            )
-            .clicked()
+        if playable
+            && ui
+                .add(
+                    MenuItem::new(tr("Add to Queue"))
+                        .icon(Icon::Layers)
+                        .shortcut(">"),
+                )
+                .clicked()
         {
             ui.ctx.set(face_id, 2u8);
             ui.ctx.request_repaint();
@@ -333,7 +337,8 @@ impl GlassApp {
             self.send(Message::QueueRemove(track.id.0.clone()));
             close(ui);
         }
-        if (catalog_song || local_row.is_some())
+        if playable
+            && (catalog_song || local_row.is_some())
             && ui
                 .add(MenuItem::new(tr("Create Station")).icon(Icon::Flash))
                 .clicked()

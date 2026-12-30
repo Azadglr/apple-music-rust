@@ -936,7 +936,7 @@ async fn home_generated_playlist_without_next_uses_offset_endpoint() {
         let mut buffer = [0u8; 4096];
         let read = socket.read(&mut buffer).await.expect("request");
         let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
-        let body = r#"{"data":[{"id":"local:2","type":"songs","attributes":{"name":"Second","artistName":"Artist"}}]}"#;
+        let body = r#"{"data":[{"id":"local:2","type":"songs","attributes":{"name":"Second","artistName":"Artist","playParams":{"id":"local:2"}}}]}"#;
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             body.len(), body
@@ -1074,7 +1074,7 @@ async fn natural_station_end_requests_and_plays_another_track() {
                 (1..=10)
                     .map(|id| {
                         format!(
-                            r#"{{"id":"local:{id}","type":"songs","attributes":{{"name":"track {id}","artistName":"artist","durationInMillis":50}}}}"#
+                            r#"{{"id":"local:{id}","type":"songs","attributes":{{"name":"track {id}","artistName":"artist","durationInMillis":50,"playParams":{{"id":"local:{id}"}}}}}}"#
                         )
                     })
                     .collect::<Vec<_>>()
@@ -1082,7 +1082,7 @@ async fn natural_station_end_requests_and_plays_another_track() {
             } else {
                 let id = 11;
                 format!(
-                    r#"{{"id":"local:{id}","type":"songs","attributes":{{"name":"track {id}","artistName":"artist","durationInMillis":50}}}}"#
+                    r#"{{"id":"local:{id}","type":"songs","attributes":{{"name":"track {id}","artistName":"artist","durationInMillis":50,"playParams":{{"id":"local:{id}"}}}}}}"#
                 )
             };
             let body = format!(r#"{{"data":[{data}]}}"#);

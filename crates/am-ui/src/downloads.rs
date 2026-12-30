@@ -573,14 +573,16 @@ async fn run_playlist_download(
 ) -> Result<usize, String> {
     send_playlist_progress(&sender, &playlist, generation, true, 0, 0, None, 0, None);
     let (group, tracks) = match playlist.strip_prefix(ALBUM_DOWNLOAD) {
-        Some(album) => catalog.apple_album(album).await.map(|(album, tracks)| {
+        Some(album) => catalog.apple_album(album).await.map(|(album, mut tracks)| {
+            tracks.retain(crate::queue::playable);
             let group = DownloadGroup::new(&playlist, album.title, album.artwork, &tracks);
             (group, tracks)
         }),
         None => catalog
             .apple_playlist(&playlist)
             .await
-            .map(|(list, tracks)| {
+            .map(|(list, mut tracks)| {
+                tracks.retain(crate::queue::playable);
                 let group = DownloadGroup::new(&playlist, list.name, list.artwork, &tracks);
                 (group, tracks)
             }),
