@@ -444,7 +444,8 @@ impl<A: App> Host<A> {
             .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
             .with_decorations(o.decorations)
             // Shown after the first frame, so there is no flash.
-            .with_visible(false);
+            // The TV's window is the whole screen: nothing to size or wait for.
+            .with_visible(cfg!(target_os = "tvos"));
         let attrs = match o.min_size {
             Some((w, h)) => attrs.with_min_inner_size(LogicalSize::new(w, h)),
             None => attrs,
@@ -468,8 +469,10 @@ impl<A: App> Host<A> {
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
         let original_size = window.inner_size();
         let target_size = fit_on_screen(&window, o.shrink_to_fit, o.size);
-        self.initial_window_size = Some((original_size, target_size));
-        self.show_pending = o.visible;
+        if cfg!(not(target_os = "tvos")) {
+            self.initial_window_size = Some((original_size, target_size));
+            self.show_pending = o.visible;
+        }
         let graphics = Some(Graphics::new(&window, o)?);
         let cursor = Cursor::Default;
         Ok(Live { window, graphics, failed: 0, cursor, access, ime: None, finger: None })

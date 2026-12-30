@@ -22,7 +22,9 @@ xcrun simctl bootstatus "$device"
 xcrun simctl install "$device" "$app"
 xcrun simctl launch --stdout="$PWD/target/tvos/out.log" --stderr="$PWD/target/tvos/err.log" \
   "$device" dev.apple-music-rust.tv
-sleep 45
+sleep 15
+xcrun simctl io "$device" screenshot target/tvos/first.png
+sleep 30
 xcrun simctl io "$device" screenshot target/tvos/screen.png
 # Fails here when the app has already closed by itself.
 xcrun simctl terminate "$device" dev.apple-music-rust.tv
