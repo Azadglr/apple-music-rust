@@ -4,7 +4,7 @@
 
 use crate::lang::{fill, tr};
 use am_applemusic::home::HomeSection;
-use am_core::AudioBadge;
+use am_core::{Album, AudioBadge};
 use rust_glass::paint::Feather;
 use rust_glass::prelude::*;
 
@@ -53,6 +53,7 @@ type Fact = (Option<&'static glyphs::Glyph>, String);
 /// What the head of an album and of a playlist do not share.
 pub(super) struct Head<'a> {
     pub id: &'a str,
+    pub title: &'a str,
     /// The key of the animated cover, if the catalog may have one.
     pub motion: Option<String>,
     pub subtitle: &'a str,
@@ -63,7 +64,8 @@ pub(super) struct Head<'a> {
     pub tracks: &'a [am_core::Track],
     /// How Apple calls it, when it can enter the library.
     pub addable: Option<&'static str>,
-    pub downloadable: bool,
+    /// What the download button asks for, and what it is called.
+    pub download: Option<(String, &'static str)>,
 }
 
 impl Page {
@@ -150,13 +152,14 @@ impl GlassApp {
         let catalog = id.bytes().all(|b| b.is_ascii_digit());
         let head = Head {
             id,
+            title: &app.detail_title,
             motion: catalog.then(|| format!("albums/{id}")),
             subtitle: album.map_or("", |album| album.artist.as_str()),
             artist: album_artist_track(app),
-            facts: album_facts(app),
+            facts: album_facts(app, album, &app.detail_tracks),
             tracks: &app.detail_tracks,
             addable: (catalog && app.connected()).then_some("albums"),
-            downloadable: false,
+            download: None,
         };
         let page = self.draw_head(ui, app, metrics, &head);
 
@@ -175,8 +178,9 @@ impl GlassApp {
             widgets::empty_state(ui, title, subtitle, app.dark);
             return;
         }
-        self.album_tracks(ui, app, page);
-        album_footer(ui, app, page);
+        let artist = album.map(|album| album.artist.as_str());
+        self.album_tracks(ui, app, page, &app.detail_tracks, artist);
+        album_footer(ui, page, album, &app.detail_tracks, &[]);
         self.album_videos(ui, app, metrics, id);
     }
 
@@ -226,9 +230,9 @@ impl GlassApp {
         // Title, artist and facts start where the cover is gone.
         let mut y = origin.y - ABOVE + side * MELTED;
         let text_width = width.min(620.0);
-        if !app.detail_title.is_empty() {
+        if !head.title.is_empty() {
             let title = TextStyle::new(28.0).weight(Weight::Bold).wrap(text_width);
-            y += centered(ui, middle, y, &app.detail_title, title, page.ink).y + 4.0;
+            y += centered(ui, middle, y, head.title, title, page.ink).y + 4.0;
             let subtitle = widgets::fitted(head.subtitle, text_width, 20.0);
             self.album_artist(ui, head.artist, page, middle, y, &subtitle);
             y += 32.0;
@@ -259,13 +263,19 @@ impl GlassApp {
     }
 
     pub(super) fn page_back(&self, ui: &mut Ui, app: &App, page: Page, origin: Vec2) {
-        if app.can_go_back() {
+        // A downloaded page reopened at start has no history, only the list.
+        let listed = matches!(app.screen, crate::Screen::DownloadedGroup(_));
+        if app.can_go_back() || listed {
             let row = rect(origin.x, origin.y, BUTTON, BUTTON);
             let back = ui.row_in_rect("album-back", row, |ui| round(ui, page, tr("Back")));
             ui.painter()
                 .icon(back.rect.center(), 22.0, Icon::ChevronLeft, page.ink);
             if back.clicked() {
-                self.send(Message::Back);
+                self.send(if app.can_go_back() {
+                    Message::Back
+                } else {
+                    Message::Navigate(crate::Screen::Downloaded)
+                });
             }
         }
     }
@@ -480,8 +490,11 @@ impl GlassApp {
         let row_width = |circles: u8| PLAY_WIDTH + (BUTTON + spacing::MD) * circles as f32;
         let mut circles = 2 + head.addable.is_some() as u8;
         // Without room for it the download is only in the menu of the dots.
-        let download = head.downloadable && row_width(circles + 1) <= ui.available_width();
-        circles += download as u8;
+        let download = head
+            .download
+            .as_ref()
+            .filter(|_| row_width(circles + 1) <= ui.available_width());
+        circles += download.is_some() as u8;
         let width = row_width(circles);
         let row = rect(middle - width * 0.5, y, width, BUTTON);
         ui.row_in_rect("album-actions", row, |ui| {
@@ -519,19 +532,15 @@ impl GlassApp {
                     }));
                 }
             }
-            if download {
+            if let Some((list, label)) = download {
                 let busy = app.playlist_download().is_some();
                 ui.add_enabled(!busy, |ui| {
-                    let name = if busy {
-                        tr("Downloading…")
-                    } else {
-                        tr("Download")
-                    };
+                    let name = if busy { tr("Downloading…") } else { label };
                     let response = round(ui, page, name);
                     ui.painter()
                         .icon(response.rect.center(), 21.0, Icon::Download, page.ink);
                     if response.clicked() {
-                        self.send(Message::DownloadPlaylist(id.to_string()));
+                        self.send(Message::DownloadPlaylist(list.clone()));
                     }
                 });
             }
@@ -542,11 +551,17 @@ impl GlassApp {
         });
     }
 
-    fn album_tracks(&mut self, ui: &mut Ui, app: &App, page: Page) {
+    /// The numbered songs of an album, credited to `artist`.
+    pub(super) fn album_tracks(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        page: Page,
+        tracks: &[am_core::Track],
+        artist: Option<&str>,
+    ) {
         // Nothing here can be reordered: a drag in flight ends without a move.
         self.track_drag = None;
-        let tracks = &app.detail_tracks;
-        let artist = app.detail_album.as_ref().map(|a| a.artist.as_str());
         // One artist for the whole album is not repeated under every song.
         let named = tracks.iter().any(|t| Some(t.artist.as_str()) != artist);
         let height = if named { TALL_ROW } else { SHORT_ROW };
@@ -562,7 +577,7 @@ impl GlassApp {
                 let at = area.min + vec2(0.0, 16.0);
                 widgets::text(ui, at, &title, 15.0, Weight::Bold, page.ink);
             }
-            self.album_track(ui, app, page, index, track, height, named);
+            self.album_track(ui, app, page, tracks, index, height, named);
             if index + 1 < tracks.len() {
                 line(ui, page, TITLES);
             }
@@ -576,11 +591,12 @@ impl GlassApp {
         ui: &mut Ui,
         app: &App,
         page: Page,
+        tracks: &[am_core::Track],
         index: usize,
-        track: &am_core::Track,
         height: f32,
         named: bool,
     ) {
+        let track = &tracks[index];
         let width = ui.available_width();
         let mut row = ui.allocate_response(vec2(width, height), Sense::Click);
         let menu_open = ui.ctx.popup_open(row.id.with("ctx"));
@@ -698,7 +714,7 @@ impl GlassApp {
 
         if row.clicked() {
             self.send(Message::PlayTracks {
-                tracks: app.detail_tracks.clone(),
+                tracks: tracks.to_vec(),
                 start: index,
             });
         }
@@ -710,8 +726,14 @@ impl GlassApp {
 
 /// A song by the artist the album is credited to, to find their page.
 pub(super) fn album_artist_track(app: &App) -> Option<&am_core::Track> {
-    let artist = &app.detail_album.as_ref()?.artist;
-    app.detail_tracks.iter().find(|t| t.artist == *artist)
+    song_by(&app.detail_tracks, &app.detail_album.as_ref()?.artist)
+}
+
+pub(super) fn song_by<'a>(
+    tracks: &'a [am_core::Track],
+    artist: &str,
+) -> Option<&'a am_core::Track> {
+    tracks.iter().find(|t| t.artist == artist)
 }
 
 pub(super) fn line(ui: &mut Ui, page: Page, inset: f32) {
@@ -730,8 +752,8 @@ pub(super) fn line(ui: &mut Ui, page: Page, inset: f32) {
 }
 
 /// The formats of the catalog, or for a local album those of its files.
-fn album_formats(app: &App) -> Vec<AudioBadge> {
-    let listed = app.detail_album.as_ref().map(|a| a.about.formats.clone());
+fn album_formats(app: &App, album: Option<&Album>, tracks: &[am_core::Track]) -> Vec<AudioBadge> {
+    let listed = album.map(|a| a.about.formats.clone());
     if let Some(formats) = listed.filter(|formats| !formats.is_empty()) {
         return formats;
     }
@@ -742,7 +764,7 @@ fn album_formats(app: &App) -> Vec<AudioBadge> {
     ]
     .into_iter()
     .filter(|format| {
-        app.detail_tracks
+        tracks
             .iter()
             .any(|track| app.audio_badge(track) == Some(*format))
     })
@@ -755,28 +777,35 @@ fn album_formats(app: &App) -> Vec<AudioBadge> {
 }
 
 /// The formats as facts, with their marks.
-pub(super) fn format_facts(app: &App) -> impl Iterator<Item = Fact> {
-    album_formats(app).into_iter().map(|format| match format {
-        AudioBadge::DolbyAtmos => (Some(&glyphs::DOLBY), "Dolby Atmos".to_string()),
-        AudioBadge::HiResLossless => (Some(&glyphs::LOSSLESS), "Hi-Res Lossless".to_string()),
-        AudioBadge::Lossless => (Some(&glyphs::LOSSLESS), "Lossless".to_string()),
-    })
+pub(super) fn format_facts(
+    app: &App,
+    album: Option<&Album>,
+    tracks: &[am_core::Track],
+) -> impl Iterator<Item = Fact> {
+    album_formats(app, album, tracks)
+        .into_iter()
+        .map(|format| match format {
+            AudioBadge::DolbyAtmos => (Some(&glyphs::DOLBY), "Dolby Atmos".to_string()),
+            AudioBadge::HiResLossless => (Some(&glyphs::LOSSLESS), "Hi-Res Lossless".to_string()),
+            AudioBadge::Lossless => (Some(&glyphs::LOSSLESS), "Lossless".to_string()),
+        })
 }
 
 /// "Dance · 2026 · Dolby Atmos · Lossless".
-fn album_facts(app: &App) -> Vec<Fact> {
-    let album = app.detail_album.as_ref();
-    let genre = album.and_then(|a| a.about.genre.clone()).or_else(|| {
-        app.detail_tracks
-            .iter()
-            .find_map(|track| track.info.genre.clone())
-    });
+pub(super) fn album_facts(
+    app: &App,
+    album: Option<&Album>,
+    tracks: &[am_core::Track],
+) -> Vec<Fact> {
+    let genre = album
+        .and_then(|a| a.about.genre.clone())
+        .or_else(|| tracks.iter().find_map(|track| track.info.genre.clone()));
     let year = album
         .and_then(|a| a.release_date.as_deref())
         .and_then(|date| date.get(..4))
         .map(str::to_string);
     let written = [genre, year].into_iter().flatten().map(|text| (None, text));
-    written.chain(format_facts(app)).collect()
+    written.chain(format_facts(app, album, tracks)).collect()
 }
 
 /// One line of facts, with a dot between them.
@@ -879,18 +908,24 @@ pub(super) fn description(ui: &mut Ui, page: Page, id: &str, text: &str) {
 }
 
 /// Release date, size and rights, under the last song.
-fn album_footer(ui: &mut Ui, app: &App, page: Page) {
-    let album = app.detail_album.as_ref();
+/// `more` follows the count of the songs on its line.
+pub(super) fn album_footer(
+    ui: &mut Ui,
+    page: Page,
+    album: Option<&Album>,
+    tracks: &[am_core::Track],
+    more: &[String],
+) {
     let mut lines = Vec::new();
     if let Some(date) = album.and_then(|a| long_date(a.release_date.as_deref()?)) {
         lines.push(date);
     }
-    let millis: u64 = app.detail_tracks.iter().filter_map(|t| t.duration_ms).sum();
-    lines.push(format!(
-        "{}, {}",
-        track_count(app.detail_tracks.len()),
-        length(millis / 60_000)
-    ));
+    let millis: u64 = tracks.iter().filter_map(|t| t.duration_ms).sum();
+    let mut count = format!("{}, {}", track_count(tracks.len()), length(millis / 60_000));
+    for part in more {
+        count = format!("{count} · {part}");
+    }
+    lines.push(count);
     if let Some(rights) = album.and_then(|a| a.about.copyright.clone()) {
         lines.push(rights);
     }

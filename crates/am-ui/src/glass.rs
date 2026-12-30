@@ -677,7 +677,7 @@ impl GlassApp {
             Screen::Library => self.draw_library(ui, app, metrics),
             Screen::Radio => self.draw_radio(ui, app, metrics),
             Screen::Downloaded => self.draw_downloaded(ui, app, metrics),
-            Screen::DownloadedGroup(id) => self.draw_downloaded_group(ui, app, id),
+            Screen::DownloadedGroup(id) => self.draw_downloaded_group(ui, app, metrics, id),
             Screen::Artist(name) if app.artists.pages.contains_key(name) => {
                 self.draw_artist(ui, app, metrics, name)
             }
@@ -707,7 +707,7 @@ impl GlassApp {
         // Keep playlist progress visible while the listener moves to another
         // page. The downloaded and playlist pages draw it in their own layout.
         let local_playlist_progress = matches!(&app.screen, Screen::Downloaded)
-            || matches!(&app.screen, Screen::Playlist(id) if app
+            || matches!(&app.screen, Screen::Playlist(id) | Screen::DownloadedGroup(id) if app
                 .playlist_download()
                 .is_some_and(|state| &state.playlist == id));
         if !local_playlist_progress {
@@ -1789,7 +1789,10 @@ impl AppTrait for GlassApp {
                         )
                         // These covers run behind the title bar.
                         .fade(
-                            if matches!(app.screen, Screen::Album(_) | Screen::Playlist(_)) {
+                            if matches!(
+                                app.screen,
+                                Screen::Album(_) | Screen::Playlist(_) | Screen::DownloadedGroup(_)
+                            ) {
                                 24.0
                             } else {
                                 0.0
@@ -4067,6 +4070,38 @@ pub(crate) mod preview_tests {
         render(&mut app, 390, 1500, "downloads-compact");
         app.app.lock().screen = Screen::DownloadedGroup("p.2".into());
         render(&mut app, 1280, 1000, "downloads-playlist");
+        {
+            let mut state = app.app.lock();
+            state.screen = Screen::DownloadedGroup("album:7".into());
+            let group = state
+                .download_groups
+                .iter_mut()
+                .find(|group| group.id == "album:7")
+                .expect("album");
+            group.album = Some(am_core::Album {
+                id: am_core::Id::new("7"),
+                title: group.title.clone(),
+                artist: "Studio Aurora".into(),
+                artwork: Some(artwork()),
+                track_count: Some(4),
+                release_date: Some("2014-08-18".into()),
+                best_quality: None,
+                about: am_core::AlbumAbout {
+                    genre: Some("Hip-Hop/Rap".into()),
+                    formats: vec![
+                        am_core::AudioBadge::DolbyAtmos,
+                        am_core::AudioBadge::HiResLossless,
+                    ],
+                    description: Some(
+                        "A preview of the notes the catalog writes about an album. ".repeat(5),
+                    ),
+                    copyright: Some("℗ 2014 Preview".into()),
+                    url: None,
+                },
+            });
+        }
+        render(&mut app, 1280, 1000, "downloads-album");
+        render(&mut app, 390, 1000, "downloads-album-compact");
         services.engine.shutdown();
     }
 

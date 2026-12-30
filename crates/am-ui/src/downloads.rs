@@ -16,7 +16,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::collection_menu::ALBUM_DOWNLOAD;
 use crate::collections::{remember, resolve};
-use crate::{download_groups, App, DownloadGroup, Message, PlaylistDownloadState, Task};
+use crate::{download_groups, App, DownloadGroup, Message, PlaylistDownloadState, Screen, Task};
 
 impl App {
     /// Handles all download messages in one place so pending flags and the
@@ -87,8 +87,16 @@ impl App {
                     }
                     Err(error) => tracing::warn!(%error, "download groups not read"),
                 }
-                Task::none()
+                // A page reopened at start was waiting for them.
+                match &self.screen {
+                    Screen::DownloadedGroup(id) => {
+                        let id = id.clone();
+                        self.load_group_details(&id)
+                    }
+                    _ => Task::none(),
+                }
             }
+            Message::DownloadGroupDetails(found) => self.group_details(found),
             Message::DownloadGroupFound(group) => self.keep_group(group),
             Message::OldDownloadsMatched(found) => self.old_downloads_matched(found),
             Message::RemoveDownloadGroup(id) => {
@@ -574,14 +582,21 @@ async fn run_playlist_download(
     send_playlist_progress(&sender, &playlist, generation, true, 0, 0, None, 0, None);
     let (group, tracks) = match playlist.strip_prefix(ALBUM_DOWNLOAD) {
         Some(album) => catalog.apple_album(album).await.map(|(album, tracks)| {
-            let group = DownloadGroup::new(&playlist, album.title, album.artwork, &tracks);
+            let mut group = DownloadGroup::new(
+                &playlist,
+                album.title.clone(),
+                album.artwork.clone(),
+                &tracks,
+            );
+            group.album = Some(album);
             (group, tracks)
         }),
         None => catalog
             .apple_playlist(&playlist)
             .await
             .map(|(list, tracks)| {
-                let group = DownloadGroup::new(&playlist, list.name, list.artwork, &tracks);
+                let mut group = DownloadGroup::new(&playlist, list.name, list.artwork, &tracks);
+                group.description = Some(list.description.unwrap_or_default());
                 (group, tracks)
             }),
     }

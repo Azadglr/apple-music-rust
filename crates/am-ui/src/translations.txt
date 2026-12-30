@@ -3637,17 +3637,17 @@ ru Нечего слушать
 pt Nada para ouvir
 ko 재생할 항목 없음
 
-{0} · {1} not downloaded
-it {0} · {1} non scaricati
-zh-Hans {0} · {1} 首未下载
-zh-Hant {0} · {1} 首未下載
-ja {0}・未ダウンロード{1}曲
-es {0} · {1} sin descargar
-fr {0} · {1} non téléchargés
-de {0} · {1} nicht geladen
-ru {0} · Не загружено: {1}
-pt {0} · {1} não baixadas
-ko {0} · {1}곡 다운로드 안 됨
+{0} not downloaded
+it {0} non scaricati
+zh-Hans {0} 首未下载
+zh-Hant {0} 首未下載
+ja 未ダウンロード{0}曲
+es {0} sin descargar
+fr {0} non téléchargés
+de {0} nicht geladen
+ru Не загружено: {0}
+pt {0} não baixadas
+ko {0}곡 다운로드 안 됨
 
 Complete
 it Completa

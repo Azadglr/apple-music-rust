@@ -399,6 +399,7 @@ pub enum Message {
     DownloadGroupsLoaded(Result<(Vec<DownloadGroup>, bool), String>),
     /// A playlist or an album is about to be downloaded.
     DownloadGroupFound(DownloadGroup),
+    DownloadGroupDetails(Option<(String, Option<am_core::Album>, Option<String>)>),
     OldDownloadsMatched(Vec<DownloadGroup>),
     RemoveDownloadGroup(String),
     DownloadGroupRemoved(Result<(), String>),
@@ -1639,7 +1640,11 @@ impl App {
                 Task::done(Message::SyncAccount),
             ]),
             Screen::History | Screen::Playlists => Task::done(Message::LoadCollections),
-            Screen::Downloaded | Screen::DownloadedGroup(_) => Task::done(Message::LoadDownloads),
+            Screen::Downloaded => Task::done(Message::LoadDownloads),
+            Screen::DownloadedGroup(id) => Task::batch([
+                Task::done(Message::LoadDownloads),
+                self.load_group_details(id),
+            ]),
             Screen::Stations => Task::done(Message::LoadNativeStations),
             Screen::Settings => Task::batch([
                 Task::done(Message::LoadDevices),
@@ -2397,6 +2402,7 @@ impl App {
             | Message::RemoveDownload(_)
             | Message::DownloadGroupsLoaded(_)
             | Message::DownloadGroupFound(_)
+            | Message::DownloadGroupDetails(_)
             | Message::OldDownloadsMatched(_)
             | Message::RemoveDownloadGroup(_)
             | Message::DownloadGroupRemoved(_)
@@ -4954,6 +4960,11 @@ impl App {
             if let Some(page) = self.artists.pages.get(name) {
                 return page.portrait.as_ref();
             }
+        }
+        if let Screen::DownloadedGroup(id) = &self.screen {
+            return self
+                .downloaded_group(id)
+                .and_then(|(group, _)| group.artwork.as_ref());
         }
         self.detail_artwork
             .as_ref()

@@ -4,7 +4,7 @@
 use crate::lang::tr;
 use std::collections::HashSet;
 
-use am_core::{Artwork, Track};
+use am_core::{Album, Artwork, Track};
 use am_db::{Db, DownloadStatus};
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +23,13 @@ pub struct DownloadGroup {
     pub artwork: Option<Artwork>,
     /// All its songs in order, downloaded or not.
     pub songs: Vec<String>,
+    /// What the catalog told about an album, for its page without a
+    /// connection.
+    #[serde(default)]
+    pub album: Option<Album>,
+    /// The notes of a playlist; empty when it has none, absent until asked.
+    #[serde(default)]
+    pub description: Option<String>,
 }
 
 impl DownloadGroup {
@@ -32,6 +39,8 @@ impl DownloadGroup {
             title,
             artwork: artwork.or_else(|| tracks.iter().find_map(|track| track.artwork.clone())),
             songs: tracks.iter().map(|track| track.id.0.clone()).collect(),
+            album: None,
+            description: None,
         }
     }
 
@@ -116,6 +125,60 @@ impl App {
     }
 
     /// Remembers `group`, first, in place of an earlier one of the same list.
+    /// Asks the catalog about a group saved without what its page shows.
+    pub(crate) fn load_group_details(&mut self, id: &str) -> Task<Message> {
+        let wanted = self.download_groups.iter().any(|group| {
+            group.id == id
+                && if group.is_album() {
+                    group.album.is_none()
+                } else {
+                    group.description.is_none()
+                }
+        });
+        if !wanted || !self.services.catalog.has_apple() {
+            return Task::none();
+        }
+        let catalog = self.services.catalog.clone_refs();
+        let id = id.to_string();
+        Task::perform(
+            async move {
+                let found = match id.strip_prefix(ALBUM_DOWNLOAD) {
+                    Some(album) => catalog
+                        .apple_album(album)
+                        .await
+                        .map(|(album, _)| (Some(album), None)),
+                    None => catalog
+                        .apple_playlist(&id)
+                        .await
+                        .map(|(list, _)| (None, Some(list.description.unwrap_or_default()))),
+                };
+                match found {
+                    Ok((album, description)) => Some((id, album, description)),
+                    Err(error) => {
+                        tracing::warn!(%error, "details of a download not read");
+                        None
+                    }
+                }
+            },
+            Message::DownloadGroupDetails,
+        )
+    }
+
+    pub(crate) fn group_details(
+        &mut self,
+        found: Option<(String, Option<Album>, Option<String>)>,
+    ) -> Task<Message> {
+        let Some((id, album, description)) = found else {
+            return Task::none();
+        };
+        let Some(group) = self.download_groups.iter_mut().find(|group| group.id == id) else {
+            return Task::none();
+        };
+        group.album = album;
+        group.description = description;
+        self.save_groups()
+    }
+
     pub(crate) fn keep_group(&mut self, group: DownloadGroup) -> Task<Message> {
         self.download_groups.retain(|known| known.id != group.id);
         self.download_groups.insert(0, group);
@@ -269,6 +332,8 @@ mod tests {
             title: "One".into(),
             artwork: None,
             songs: songs.iter().map(|id| id.to_string()).collect(),
+            album: None,
+            description: None,
         }
     }
 
@@ -279,6 +344,13 @@ mod tests {
         assert!(!group(&["1", "2", "3", "8", "9"]).came_whole(&here));
         assert!(!group(&["1"]).came_whole(&here));
         assert!(!group(&[]).came_whole(&here));
+    }
+
+    #[test]
+    fn groups_saved_before_their_details_are_still_read() {
+        let old = r#"[{"id":"p.1","title":"One","artwork":null,"songs":["1"]}]"#;
+        let read: Vec<DownloadGroup> = serde_json::from_str(old).expect("json");
+        assert_eq!(read, vec![group(&["1"])]);
     }
 
     #[tokio::test]
