@@ -1917,6 +1917,8 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         title: "Apple Music".into(),
         size: window_size,
         decorations: !cfg!(any(target_os = "windows", target_os = "linux")),
+        // On the Mac the title bar is the system's own, in the system's colours.
+        title_bar_follows_theme: !cfg!(target_os = "macos"),
         shrink_to_fit,
         min_size: Some(min_size),
         icon: crate::app_icon::load(),
