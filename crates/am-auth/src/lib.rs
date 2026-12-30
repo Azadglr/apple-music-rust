@@ -43,6 +43,8 @@ pub enum AuthError {
     BadTwoFactorCode,
     #[error("Apple can't complete the sign-in right now (ec={0}). Wait a minute and try again.")]
     Busy(i64),
+    #[error("Apple wants a newer client: {0}")]
+    OldClient(String),
     #[error("the account is locked or must be verified: {0}")]
     AccountLocked(String),
     #[error("the request failed: {0}")]
