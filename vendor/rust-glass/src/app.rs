@@ -675,23 +675,6 @@ impl<A: App> Host<A> {
         let enc = Instant::now();
         let view = frame.texture.create_view(&Default::default());
         g.renderer.render(&self.ctx.paint.data, &view, width, height);
-        #[cfg(target_os = "android")]
-        {
-            static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            let n = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if n < 5 || n % 100 == 0 {
-                let d = &self.ctx.paint.data;
-                log::info!(
-                    "frame {n} t={time:.2} {width}x{height} ppp {ppp} {:?} {:?}: {} shapes, {} glasses, {} commands, clear {:?}",
-                    g.config.format,
-                    g.config.alpha_mode,
-                    d.shapes.len(),
-                    d.glasses.len(),
-                    d.cmds.len(),
-                    d.clear,
-                );
-            }
-        }
         live.window.pre_present_notify();
         g.gpu.queue.present(frame);
         let encode_ms = enc.elapsed().as_secs_f32() * 1000.0;

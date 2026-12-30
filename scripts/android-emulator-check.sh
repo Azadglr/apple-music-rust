@@ -7,25 +7,19 @@ out=target/android-check
 package=dev.applemusicrust.tv
 mkdir -p "$out"
 
-# Small copies of the pictures also go in the log, for who can't get the artifact.
-show() {
-    command -v convert >/dev/null || return 0
-    for picture in "$out"/*.png; do
-        [ -s "$picture" ] || continue
-        echo "PICTURE $(basename "$picture" .png) $(convert "$picture" -resize 480x -quality 60 jpg:- | base64 -w0)"
-    done
-}
-trap show EXIT
-
 adb install dist/apple-music-rust-android-tv-emulator.apk
 adb logcat -c
 # Followed as it comes: the emulator itself can die and take the log with it.
 adb logcat -v time AppleMusicRust:V '*:F' &
 adb shell am start -W -n "$package/android.app.NativeActivity"
 
+# A small copy of each picture also goes in the log, for who can't get the
+# artifact. Right away: the emulator can die before the end.
 shot() {
     sleep "$1"
     adb exec-out screencap -p >"$out/$2.png"
+    command -v convert >/dev/null || return 0
+    echo "PICTURE $2 $(convert "$out/$2.png" -resize 480x -quality 60 jpg:- | base64 -w0)"
 }
 press() {
     adb shell input keyevent "$1"

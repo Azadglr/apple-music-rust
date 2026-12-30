@@ -373,14 +373,6 @@ impl GlassApp {
         let present = ctx.animate_bool(Id::new("welcome"), wanted, Tuning::new(0.6, 1.0));
         self.welcome.shown = present > 0.003;
         self.welcome.covers = wanted && present > 0.998;
-        if cfg!(target_os = "android") {
-            static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-            let n = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if n < 5 || n % 100 == 0 {
-                let step = self.welcome.step as u8;
-                tracing::info!(n, present, wanted, step, screen = ?ctx.screen, "welcome");
-            }
-        }
         if !self.welcome.shown {
             if let Some(image) = self.welcome.wallpaper.take() {
                 ctx.remove_image(image);
