@@ -1,3 +1,5 @@
+// A local copy of a published library: its warnings are not ours to fix.
+#![allow(warnings)]
 //! coreaudio-rs
 //! ------------
 //!
