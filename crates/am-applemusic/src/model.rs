@@ -135,6 +135,9 @@ pub struct AlbumAttributes {
     pub track_count: Option<u32>,
     #[serde(rename = "releaseDate")]
     pub release_date: Option<String>,
+    /// When it joined the library, for the albums of the account.
+    #[serde(rename = "dateAdded")]
+    pub date_added: Option<String>,
     pub artwork: Option<ArtworkUrl>,
     #[serde(default)]
     pub tracks: ResourceList<SongResource>,
@@ -227,6 +230,25 @@ pub struct ResourceList<T> {
     pub data: Vec<T>,
     pub next: Option<String>,
     pub href: Option<String>,
+}
+
+impl<T> ResourceList<T> {
+    /// Where the page after this one starts, `None` on the last one. Apple can
+    /// leave items out of a page, so a short page is the last one only when no
+    /// other is announced.
+    pub fn next_offset(&self, offset: u32, limit: u32) -> Option<u32> {
+        let Some(next) = &self.next else {
+            let count = self.data.len() as u32;
+            return (count >= limit).then(|| offset.saturating_add(count));
+        };
+        let (_, query) = next.split_once('?')?;
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("offset="))?
+            .parse()
+            .ok()
+            .filter(|start| *start > offset)
+    }
 }
 
 impl<T> Default for ResourceList<T> {
@@ -409,6 +431,9 @@ impl SongResource {
             } else {
                 None
             },
+            // Apple marks what it can play with `playParams`. A stub without
+            // attributes says nothing either way.
+            unavailable: !own.name.is_empty() && own.play_params.is_none(),
         }
     }
 }
@@ -492,6 +517,19 @@ pub fn tier_of(qualities: &[SourceQuality]) -> QualityTier {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_song_apple_cannot_play_is_unavailable() {
+        let unavailable = |json: &str| {
+            let song: SongResource = serde_json::from_str(json).expect("song");
+            song.to_track().info.unavailable
+        };
+        assert!(unavailable(r#"{"id":"1","attributes":{"name":"Soon"}}"#));
+        assert!(!unavailable(
+            r#"{"id":"1","attributes":{"name":"Out","playParams":{"id":"1"}}}"#
+        ));
+        assert!(!unavailable(r#"{"id":"1","type":"songs"}"#));
+    }
 
     const SONG: &str = r#"{
       "id": "1440857781",

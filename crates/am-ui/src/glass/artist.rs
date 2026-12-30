@@ -424,7 +424,7 @@ impl GlassApp {
         ui.ctx.focusable(row.id);
         ui.ctx.access_label(row.id, &track.title);
         let menu_open = ui.ctx.popup_open(row.id.with("ctx"));
-        if row.hovered || menu_open {
+        if menu_open || (row.hovered && !track.info.unavailable) {
             ui.painter().fill(
                 row.rect.expand2(vec2(8.0, 0.0)),
                 Corner::Radius(10.0),
@@ -432,6 +432,10 @@ impl GlassApp {
             );
         }
         ui.focus_ring(row.id, row.rect, Corner::Radius(10.0));
+        let opacity = ui.opacity;
+        if track.info.unavailable {
+            ui.opacity = opacity * widgets::UNAVAILABLE;
+        }
         let min = row.rect.min;
         let art = rect(min.x, min.y + 6.0, 48.0, 48.0);
         let image = self.listed_artwork(track.artwork.as_ref());
@@ -494,6 +498,7 @@ impl GlassApp {
             Weight::Regular,
             colors.soft(),
         );
+        ui.opacity = opacity;
 
         if row.clicked() {
             self.send(Message::PlayTracks {

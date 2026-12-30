@@ -48,13 +48,25 @@ fn following(index: usize, len: usize, repeat: Repeat) -> Option<usize> {
     }
 }
 
+/// Whether Apple has something to play for `track`.
+pub(crate) fn playable(track: &Track) -> bool {
+    !track.info.unavailable
+}
+
 impl App {
     /// Replaces the queue and starts the track at `start`.
-    pub(crate) fn play_tracks(&mut self, tracks: Vec<Track>, start: usize) -> Task<Message> {
+    pub(crate) fn play_tracks(&mut self, mut tracks: Vec<Track>, start: usize) -> Task<Message> {
         if tracks.is_empty() {
             return Task::none();
         }
         let start = start.min(tracks.len() - 1);
+        // Choosing one that cannot be played does nothing; the others of a
+        // list leave the unavailable ones behind.
+        if tracks[start].info.unavailable {
+            return Task::none();
+        }
+        let start = tracks[..start].iter().filter(|t| playable(t)).count();
+        tracks.retain(playable);
         self.skipped = 0;
         // A normal playlist or album replaces the station continuation.
         self.station = None;
@@ -73,7 +85,8 @@ impl App {
     }
 
     /// Turns shuffle on and plays `tracks`, beginning anywhere.
-    pub(crate) fn play_shuffled(&mut self, tracks: Vec<Track>) -> Task<Message> {
+    pub(crate) fn play_shuffled(&mut self, mut tracks: Vec<Track>) -> Task<Message> {
+        tracks.retain(playable);
         if tracks.is_empty() {
             return Task::none();
         }
@@ -86,7 +99,8 @@ impl App {
         self.play_tracks(tracks, start)
     }
 
-    pub(crate) fn enqueue(&mut self, tracks: Vec<Track>) {
+    pub(crate) fn enqueue(&mut self, mut tracks: Vec<Track>) {
+        tracks.retain(playable);
         if let Some(original) = self.unshuffled.as_mut() {
             original.extend(tracks.iter().cloned());
         }
@@ -182,6 +196,9 @@ impl App {
     /// Inserts immediately after the current track, so it is the next one to
     /// play. The original order is updated too when shuffle is on.
     pub(crate) fn enqueue_first(&mut self, track: Track) {
+        if !playable(&track) {
+            return;
+        }
         let current = self
             .queue
             .get(self.queue_index)
@@ -203,6 +220,9 @@ impl App {
 
     /// Inserts at a random upcoming position rather than always at the end.
     pub(crate) fn enqueue_random(&mut self, track: Track) {
+        if !playable(&track) {
+            return;
+        }
         let current = self
             .queue
             .get(self.queue_index)
@@ -385,6 +405,32 @@ mod tests {
         // The removed songs do not come back with the original order.
         app.toggle_shuffle();
         assert_eq!((titles(&app).len(), app.queue_index), (3, 2));
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn unavailable_songs_never_enter_the_queue() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let soon = |index| {
+            let mut track = track(index);
+            track.info.unavailable = true;
+            track
+        };
+        let ids = |app: &App| -> Vec<String> {
+            app.queue.iter().map(|track| track.title.clone()).collect()
+        };
+        let album = vec![soon(0), track(1), soon(2), track(3)];
+        let _ = app.play_tracks(album.clone(), 0);
+        assert!(app.queue.is_empty(), "choosing it does nothing");
+        let _ = app.play_tracks(album, 3);
+        assert_eq!(
+            (ids(&app), app.queue_index),
+            (vec!["1".into(), "3".into()], 1)
+        );
+        app.enqueue(vec![soon(4), track(5)]);
+        app.enqueue_first(soon(6));
+        app.enqueue_random(soon(7));
+        assert_eq!(ids(&app), ["1", "3", "5"]);
         app.services.engine.shutdown();
     }
 

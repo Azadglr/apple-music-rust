@@ -194,6 +194,9 @@ pub enum UploadBadge {
     Done,
 }
 
+/// How much is left of a song that cannot be played.
+pub const UNAVAILABLE: f32 = 0.38;
+
 /// Height of a track row: the cover plus a hair of air, as in Apple Music.
 pub const TRACK_ROW: f32 = 48.0;
 
@@ -215,7 +218,12 @@ pub fn track_row(
     if !response.rect.intersects(&ui.clip) {
         return (response, false);
     }
-    if response.hovered {
+    // Grey, and with nothing that invites a click.
+    let unavailable = row.info.unavailable;
+    let opacity = ui.opacity;
+    if unavailable {
+        ui.opacity = opacity * UNAVAILABLE;
+    } else if response.hovered {
         ui.painter().fill(
             response.rect,
             Corner::Radius(8.0),
@@ -301,7 +309,8 @@ pub fn track_row(
         crate::glyphs::EXPLICIT.draw(ui, at, 11.0, secondary);
     }
     if row.downloaded {
-        let at = vec2(left + layout.size.x + explicit_badge + 6.0, top + 10.0);
+        // `icon` takes the center, the mark above its top left corner.
+        let at = vec2(left + layout.size.x + explicit_badge + 11.5, top + 15.5);
         ui.painter().icon(at, 11.0, Icon::Download, secondary);
     }
 
@@ -329,7 +338,7 @@ pub fn track_row(
         }
     }
 
-    if !active {
+    if !active && !unavailable {
         ui.painter().icon(
             vec2(response.rect.max.x - 22.0, response.rect.center().y),
             20.0,
@@ -337,6 +346,7 @@ pub fn track_row(
             colors::label(dark),
         );
     }
+    ui.opacity = opacity;
     (response, artist_clicked)
 }
 

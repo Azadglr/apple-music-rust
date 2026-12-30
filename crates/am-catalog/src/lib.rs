@@ -54,6 +54,14 @@ pub struct AppleFavourites {
     pub complete: bool,
 }
 
+/// An album of the account's library.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LibraryAlbum {
+    pub album: Album,
+    /// When it was added, as the ISO date Apple sends.
+    pub added: Option<String>,
+}
+
 /// Where a track comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -586,22 +594,6 @@ impl Catalog {
             .filter(|r| r.album == album)
             .map(|row| local_to_track(row, covers.get(&row.path)))
             .collect())
-    }
-
-    /// Every distinct local artist.
-    pub async fn local_artists(&self) -> Result<Vec<am_core::Artist>, CatalogError> {
-        let rows = self.db.list_local_tracks().await?;
-        let mut out: Vec<am_core::Artist> = Vec::new();
-        for row in rows {
-            if out.iter().any(|a| a.name == row.artist) {
-                continue;
-            }
-            out.push(am_core::Artist {
-                id: Id::new(format!("local:{}", row.artist)),
-                name: row.artist.clone(),
-            });
-        }
-        Ok(out)
     }
 
     pub async fn search_suggestions(&self, term: &str) -> Result<Suggestions, CatalogError> {
@@ -1552,6 +1544,16 @@ impl Catalog {
             .collect())
     }
 
+    /// The playlist folders of the account.
+    pub async fn library_playlist_folders(
+        &self,
+    ) -> Result<Vec<am_core::PlaylistFolder>, CatalogError> {
+        let Some(apple) = self.apple() else {
+            return Ok(Vec::new());
+        };
+        Ok(apple.library_playlist_folders().await?)
+    }
+
     async fn apple_library_song_resources(
         &self,
     ) -> Result<Vec<am_applemusic::SongResource>, CatalogError> {
@@ -1560,14 +1562,31 @@ impl Catalog {
         let mut offset = 0u32;
         loop {
             let page = apple.library_songs(100, offset).await?;
-            let count = page.data.len();
+            let next = page.next_offset(offset, 100);
             resources.extend(page.data);
-            if count < 100 {
-                break;
-            }
-            offset = offset.saturating_add(count as u32);
+            let Some(next) = next else { break };
+            offset = next;
         }
         Ok(resources)
+    }
+
+    /// Every album in Apple's account library, following the offset pages.
+    pub async fn apple_library_albums(&self) -> Result<Vec<LibraryAlbum>, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let mut albums = Vec::new();
+        let mut offset = 0u32;
+        loop {
+            let page = apple.library_albums(100, offset).await?;
+            albums.extend(page.data.iter().map(|resource| LibraryAlbum {
+                album: resource.to_album(),
+                added: resource.attributes.date_added.clone(),
+            }));
+            let Some(next) = page.next_offset(offset, 100) else {
+                break;
+            };
+            offset = next;
+        }
+        Ok(albums)
     }
 
     /// Every song in Apple's account library, following the offset pages.
@@ -1580,7 +1599,8 @@ impl Catalog {
 
     /// The account's favourite songs: those of Apple's "Favourite Songs"
     /// playlist, which also holds the ones that are not in the library. Without
-    /// that playlist, the rated songs of `library` are used instead.
+    /// that playlist, the rated songs of the library are used instead: those of
+    /// `library`, or else the library is read here.
     pub async fn apple_favourites(
         &self,
         library: Option<&[Track]>,
@@ -1598,9 +1618,14 @@ impl Catalog {
                 true
             }
         };
-        let library = library.ok_or_else(|| {
-            CatalogError::NotFound("the library, needed to read the ratings".into())
-        })?;
+        let read;
+        let library = match library {
+            Some(library) => library,
+            None => {
+                read = self.apple_library_songs().await?;
+                &read
+            }
+        };
         let mut favourites = self.apple_favourites_from_library(library).await?;
         // The ratings cannot name a favourite that is outside the library.
         favourites.complete &= !playlist_failed;
@@ -2410,6 +2435,41 @@ mod tests {
 
     const NO_FAVOURITES_PLAYLIST: &str =
         r#"{"data":[{"id":"p.other","attributes":{"name":"Mine"}}]}"#;
+
+    #[tokio::test]
+    async fn library_albums_follow_every_page() {
+        let (catalog, server) = apple_answering(vec![
+            (
+                200,
+                r#"{"next":"/v1/me/library/albums?offset=100","data":[{"id":"l.1","attributes":{
+                    "name":"One","artistName":"A","trackCount":3,"dateAdded":"2022-08-06T02:18:57Z"}}]}"#,
+            ),
+            (200, r#"{"data":[{"id":"l.2","attributes":{"name":"Two"}}]}"#),
+        ])
+        .await;
+        let albums = catalog.apple_library_albums().await.expect("albums");
+        assert_eq!(albums.len(), 2);
+        assert_eq!(albums[0].album.id.0, "l.1");
+        assert_eq!(albums[0].album.track_count, Some(3));
+        assert_eq!(albums[0].added.as_deref(), Some("2022-08-06T02:18:57Z"));
+        // A page with items left out does not end the list, nor move the next.
+        let requests = server.await.expect("requests");
+        assert!(requests[0].starts_with("GET /v1/me/library/albums?limit=100&offset=0 "));
+        assert!(requests[1].starts_with("GET /v1/me/library/albums?limit=100&offset=100 "));
+    }
+
+    #[tokio::test]
+    async fn apple_favourites_read_the_library_when_the_playlist_is_missing() {
+        let (catalog, server) = apple_answering(vec![
+            (200, NO_FAVOURITES_PLAYLIST),
+            (200, r#"{"data":[{"id":"i.1"},{"id":"i.2"}]}"#),
+            (200, r#"{"data":[{"id":"i.2","attributes":{"value":1}}]}"#),
+        ])
+        .await;
+        let favourites = catalog.apple_favourites(None).await.expect("favourites");
+        assert_eq!(ids(&favourites.tracks), ["i.2"]);
+        server.await.expect("requests");
+    }
 
     #[tokio::test]
     async fn apple_favourites_come_from_the_tagged_playlist() {

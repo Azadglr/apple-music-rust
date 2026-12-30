@@ -527,7 +527,7 @@ impl App {
                     .find_map(|track| track.artwork.clone());
                 self.detail_title = name.clone();
                 self.detail_loading = false;
-                // The library list shows the local songs, not the catalog page.
+                // The library list shows the songs of the library, not the catalog page.
                 self.artists.remove_route(&name);
                 return self.navigate(Screen::Artist(name));
             }

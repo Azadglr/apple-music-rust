@@ -3097,6 +3097,18 @@ ru Слушайте, добавляйте в избранное или импо�
 pt Ouça, adicione favoritos ou importe músicas para preencher esta página.
 ko 음악을 듣거나 즐겨찾기에 추가하거나 가져와서 이 페이지를 채우세요.
 
+Apple Music isn’t answering. Trying again shortly.
+it Apple Music non risponde. Nuovo tentativo tra poco.
+zh-Hans Apple Music 没有响应。稍后将重试。
+zh-Hant Apple Music 沒有回應。稍後將重試。
+ja Apple Musicが応答しません。まもなく再試行します。
+es Apple Music no responde. Se volverá a intentar en breve.
+fr Apple Music ne répond pas. Nouvelle tentative dans un instant.
+de Apple Music antwortet nicht. Gleich wird es erneut versucht.
+ru Apple Music не отвечает. Скоро попробуем снова.
+pt O Apple Music não responde. Nova tentativa em breve.
+ko Apple Music이 응답하지 않습니다. 잠시 후 다시 시도합니다.
+
 No Albums
 it Nessun album
 zh-Hans 没有专辑
@@ -3637,17 +3649,17 @@ ru Нечего слушать
 pt Nada para ouvir
 ko 재생할 항목 없음
 
-{0} · {1} not downloaded
-it {0} · {1} non scaricati
-zh-Hans {0} · {1} 首未下载
-zh-Hant {0} · {1} 首未下載
-ja {0}・未ダウンロード{1}曲
-es {0} · {1} sin descargar
-fr {0} · {1} non téléchargés
-de {0} · {1} nicht geladen
-ru {0} · Не загружено: {1}
-pt {0} · {1} não baixadas
-ko {0} · {1}곡 다운로드 안 됨
+{0} not downloaded
+it {0} non scaricati
+zh-Hans {0} 首未下载
+zh-Hant {0} 首未下載
+ja 未ダウンロード{0}曲
+es {0} sin descargar
+fr {0} non téléchargés
+de {0} nicht geladen
+ru Не загружено: {0}
+pt {0} não baixadas
+ko {0}곡 다운로드 안 됨
 
 Complete
 it Completa
@@ -8808,3 +8820,207 @@ de Derzeit nicht bitgenau: Der Grund steht in den Einstellungen unter Audioausga
 ru Пока не bit-perfect: причина в настройках, раздел аудиовыхода.
 pt Por agora não é bit-perfect: o motivo está em Definições, Saída de áudio.
 ko 지금은 비트 퍼펙트가 아닙니다. 이유는 설정의 오디오 출력에 있습니다.
+
+What’s New
+it Novità
+zh-Hans 新功能
+zh-Hant 新功能
+ja 新機能
+es Novedades
+fr Nouveautés
+de Neuigkeiten
+ru Что нового
+pt Novidades
+ko 새로운 기능
+
+Version {0}
+it Versione {0}
+zh-Hans 版本 {0}
+zh-Hant 版本 {0}
+ja バージョン {0}
+es Versión {0}
+fr Version {0}
+de Version {0}
+ru Версия {0}
+pt Versão {0}
+ko 버전 {0}
+
+A song without a music video shows its cover.
+it Un brano senza video musicale mostra la copertina.
+zh-Hans 没有音乐视频的歌曲会显示封面。
+zh-Hant 沒有音樂錄影帶的歌曲會顯示封面。
+ja ミュージックビデオのない曲ではカバーを表示します。
+es Una canción sin videoclip muestra su portada.
+fr Un morceau sans clip affiche sa pochette.
+de Ein Titel ohne Musikvideo zeigt sein Cover.
+ru Для песни без клипа показывается обложка.
+pt Uma música sem videoclipe mostra a capa.
+ko 뮤직 비디오가 없는 노래는 커버를 표시합니다.
+
+Animated Cover
+it Copertina animata
+zh-Hans 动态封面
+zh-Hant 動態封面
+ja 動くカバー
+es Portada animada
+fr Pochette animée
+de Animiertes Cover
+ru Живая обложка
+pt Capa animada
+ko 움직이는 커버
+
+Background
+it Sfondo
+zh-Hans 背景
+zh-Hant 背景
+ja 背景
+es Fondo
+fr Arrière-plan
+de Hintergrund
+ru Фон
+pt Fundo
+ko 배경
+
+Clock
+it Orologio
+zh-Hans 时钟
+zh-Hant 時鐘
+ja 時計
+es Reloj
+fr Horloge
+de Uhr
+ru Часы
+pt Relógio
+ko 시계
+
+Covers in the Middle
+it Copertine al centro
+zh-Hans 中央的封面
+zh-Hant 中央的封面
+ja 中央のカバー
+es Portadas en el centro
+fr Pochettes au centre
+de Cover in der Mitte
+ru Обложки в центре
+pt Capas no centro
+ko 가운데 커버
+
+Customize the Player
+it Personalizza il player
+zh-Hans 自定义播放器
+zh-Hant 自訂播放器
+ja プレーヤーをカスタマイズ
+es Personalizar el reproductor
+fr Personnaliser le lecteur
+de Player anpassen
+ru Настроить плеер
+pt Personalizar o player
+ko 플레이어 사용자화
+
+Lyrics in the Middle
+it Testi al centro
+zh-Hans 中央的歌词
+zh-Hant 中央的歌詞
+ja 中央の歌詞
+es Letra en el centro
+fr Paroles au centre
+de Songtext in der Mitte
+ru Текст песни в центре
+pt Letra no centro
+ko 가운데 가사
+
+Moving Light on the Edges
+it Luce animata sui bordi
+zh-Hans 边缘流光
+zh-Hant 邊緣流光
+ja 縁の動く光
+es Luz animada en los bordes
+fr Lumière animée sur les bords
+de Bewegtes Licht am Rand
+ru Движущийся свет по краям
+pt Luz animada nas bordas
+ko 가장자리의 움직이는 빛
+
+Queue at the Side
+it Coda di lato
+zh-Hans 侧边队列
+zh-Hant 側邊佇列
+ja 横のキュー
+es Cola en el lateral
+fr File d’attente sur le côté
+de Warteschlange an der Seite
+ru Очередь сбоку
+pt Fila na lateral
+ko 측면 대기열
+
+Queue in 3D
+it Coda in 3D
+zh-Hans 3D 队列
+zh-Hant 3D 佇列
+ja キューを3D表示
+es Cola en 3D
+fr File d’attente en 3D
+de Warteschlange in 3D
+ru Очередь в 3D
+pt Fila em 3D
+ko 3D 대기열
+
+Coming {0} {1}
+it In uscita il giorno {0} {1}
+zh-Hans {1}{0}日发行
+zh-Hant {1}{0}日發行
+ja {1}{0}日リリース
+es Disponible el {0} de {1}
+fr Sortie le {0} {1}
+de Erscheint am {0}. {1}
+ru Выйдет {0} {1}
+pt Disponível em {0} de {1}
+ko {1} {0}일 출시
+
+days|countdown
+it giorni
+zh-Hans 天
+zh-Hant 天
+ja 日
+es días
+fr jours
+de Tage
+ru дн.
+pt dias
+ko 일
+
+hours|countdown
+it ore
+zh-Hans 小时
+zh-Hant 小時
+ja 時間
+es horas
+fr heures
+de Std.
+ru ч
+pt horas
+ko 시간
+
+min|countdown
+it min
+zh-Hans 分
+zh-Hant 分
+ja 分
+es min
+fr min
+de Min.
+ru мин
+pt min
+ko 분
+
+sec|countdown
+it sec
+zh-Hans 秒
+zh-Hant 秒
+ja 秒
+es s
+fr s
+de Sek.
+ru сек
+pt s
+ko 초

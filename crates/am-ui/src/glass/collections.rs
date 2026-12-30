@@ -13,20 +13,30 @@ use crate::widgets;
 use crate::{App, Message, Screen};
 
 impl GlassApp {
-    pub(super) fn draw_recently_added(&mut self, ui: &mut Ui, app: &App) {
+    pub(super) fn draw_recently_added(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         widgets::page_title(ui, tr("Recently Added"), None, app.dark);
-        self.track_page(ui, app, &app.recently_added, tr("No Imported Songs"));
+        let albums = &app.library.recent_albums;
+        let songs = &app.recently_added;
+        if albums.is_empty() && songs.is_empty() {
+            let wait = app.library_wait(app.library.account_albums.is_some());
+            self.track_page(ui, app, songs, tr("No Imported Songs"), wait);
+            return;
+        }
+        if !albums.is_empty() {
+            self.draw_albums(ui, albums, usize::MAX, metrics);
+        }
+        if !songs.is_empty() {
+            if !albums.is_empty() {
+                widgets::section_title(ui, tr("Local Songs"), app.dark);
+            }
+            self.draw_tracks(ui, songs, usize::MAX, app);
+        }
     }
 
     pub(super) fn draw_favourites(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(ui, tr("Favourites"), None, app.dark);
-        // The account's favourites have not arrived yet: not the same as none.
-        if app.favourites.is_empty() && app.account_favourites.is_none() && app.account_sync_running
-        {
-            widgets::empty_state(ui, tr("Favourites"), tr("Loading…"), app.dark);
-        } else {
-            self.track_page(ui, app, &app.favourites, tr("No Favourites"));
-        }
+        let wait = app.library_wait(app.account_favourites.is_some());
+        self.track_page(ui, app, &app.favourites, tr("No Favourites"), wait);
     }
 
     pub(super) fn draw_history(&mut self, ui: &mut Ui, app: &App) {
@@ -36,6 +46,7 @@ impl GlassApp {
             app,
             &app.played,
             tr("You Haven’t Listened to Anything Yet"),
+            None,
         );
     }
 
@@ -48,7 +59,9 @@ impl GlassApp {
             self.send(Message::Navigate(Screen::ImportTrack));
         }
         ui.space(spacing::LG);
-        self.track_page(ui, app, &app.library.tracks, tr("No Songs in the Library"));
+        let wait = app.library_wait(app.account_songs_read);
+        let none = tr("No Songs in the Library");
+        self.track_page(ui, app, &app.library.tracks, none, wait);
     }
 
     /// The songs added from this computer, newest first. With an account they
@@ -79,7 +92,7 @@ impl GlassApp {
             ui.space(spacing::MD);
         }
         if shown == 0 {
-            self.track_page(ui, app, songs, tr("No Local Songs"));
+            self.track_page(ui, app, songs, tr("No Local Songs"), None);
             return;
         }
         let chosen: Vec<_> = songs
@@ -105,8 +118,18 @@ impl GlassApp {
         }
     }
 
-    fn track_page(&mut self, ui: &mut Ui, app: &App, tracks: &[am_core::Track], empty: &str) {
-        if tracks.is_empty() {
+    /// `wait` says what an empty page is waiting for: not the same as nothing.
+    fn track_page(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        tracks: &[am_core::Track],
+        empty: &str,
+        wait: Option<&str>,
+    ) {
+        if let (true, Some(wait)) = (tracks.is_empty(), wait) {
+            widgets::empty_state(ui, wait, "", app.dark);
+        } else if tracks.is_empty() {
             widgets::empty_state(
                 ui,
                 empty,
@@ -120,7 +143,10 @@ impl GlassApp {
 
     pub(super) fn draw_album_page(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         widgets::page_title(ui, tr("Albums"), None, app.dark);
-        if app.library.albums.is_empty() {
+        let wait = app.library_wait(app.library.account_albums.is_some());
+        if let (true, Some(wait)) = (app.library.albums.is_empty(), wait) {
+            widgets::empty_state(ui, wait, "", app.dark);
+        } else if app.library.albums.is_empty() {
             widgets::empty_state(
                 ui,
                 tr("No Albums"),
@@ -134,7 +160,10 @@ impl GlassApp {
 
     pub(super) fn draw_artists(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(ui, tr("Artists"), None, app.dark);
-        if app.library.artists.is_empty() {
+        let wait = app.library_wait(app.account_songs_read);
+        if let (true, Some(wait)) = (app.library.artists.is_empty(), wait) {
+            widgets::empty_state(ui, wait, "", app.dark);
+        } else if app.library.artists.is_empty() {
             widgets::empty_state(
                 ui,
                 tr("No Artists"),
@@ -222,6 +251,8 @@ impl GlassApp {
         let library_song = track.id.0.starts_with("i.");
         let catalog_song = !track.id.0.is_empty() && track.id.0.bytes().all(|b| b.is_ascii_digit());
         let close = |ui: &mut Ui| ui.ctx.set_popup(menu, false);
+        // What cannot be played offers neither playing nor keeping it.
+        let playable = !track.info.unavailable;
 
         // Pin: shared with the account, so the other devices show it too.
         if library_song {
@@ -252,7 +283,7 @@ impl GlassApp {
             });
             close(ui);
         }
-        if !am_catalog::is_local(&track.id.0) {
+        if playable && !am_catalog::is_local(&track.id.0) {
             if app.is_downloaded(&track.id.0) {
                 if ui
                     .add(MenuItem::new(tr("Remove Download")).icon(Icon::Download))
@@ -273,13 +304,14 @@ impl GlassApp {
                 close(ui);
             }
         }
-        if ui
-            .add(
-                MenuItem::new(tr("Add to Playlist"))
-                    .icon(Icon::Plus)
-                    .shortcut(">"),
-            )
-            .clicked()
+        if playable
+            && ui
+                .add(
+                    MenuItem::new(tr("Add to Playlist"))
+                        .icon(Icon::Plus)
+                        .shortcut(">"),
+                )
+                .clicked()
         {
             ui.ctx.set(face_id, 1u8);
             ui.ctx.request_repaint();
@@ -298,7 +330,7 @@ impl GlassApp {
                 self.send(Message::TogglePlay);
                 close(ui);
             }
-        } else if ui.add(MenuItem::new(tr("Play")).icon(Icon::Play)).clicked() {
+        } else if playable && ui.add(MenuItem::new(tr("Play")).icon(Icon::Play)).clicked() {
             self.send(if app.screen == Screen::Search {
                 Message::PlayFound {
                     tracks: vec![track.clone()],
@@ -309,13 +341,14 @@ impl GlassApp {
             });
             close(ui);
         }
-        if ui
-            .add(
-                MenuItem::new(tr("Add to Queue"))
-                    .icon(Icon::Layers)
-                    .shortcut(">"),
-            )
-            .clicked()
+        if playable
+            && ui
+                .add(
+                    MenuItem::new(tr("Add to Queue"))
+                        .icon(Icon::Layers)
+                        .shortcut(">"),
+                )
+                .clicked()
         {
             ui.ctx.set(face_id, 2u8);
             ui.ctx.request_repaint();
@@ -333,7 +366,8 @@ impl GlassApp {
             self.send(Message::QueueRemove(track.id.0.clone()));
             close(ui);
         }
-        if (catalog_song || local_row.is_some())
+        if playable
+            && (catalog_song || local_row.is_some())
             && ui
                 .add(MenuItem::new(tr("Create Station")).icon(Icon::Flash))
                 .clicked()

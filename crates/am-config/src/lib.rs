@@ -335,6 +335,53 @@ impl PlayerStyle {
     }
 }
 
+/// What moves behind the immersive player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Backdrop {
+    /// The music video, or the animated cover of a song without one.
+    #[default]
+    Video,
+    /// Always the animated cover.
+    Cover,
+}
+
+/// What the immersive player shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ImmersiveConfig {
+    pub backdrop: Backdrop,
+    pub clock: bool,
+    /// The light that moves along the edges.
+    pub edge_light: bool,
+    pub queue: bool,
+    /// The queue is turned in perspective rather than flat.
+    pub queue_depth: bool,
+    /// The covers in the middle while nobody sings.
+    pub covers: bool,
+    pub lyrics: bool,
+}
+
+impl Default for ImmersiveConfig {
+    fn default() -> Self {
+        Self {
+            backdrop: Backdrop::default(),
+            clock: true,
+            edge_light: true,
+            queue: true,
+            queue_depth: true,
+            covers: true,
+            lyrics: true,
+        }
+    }
+}
+
+impl ImmersiveConfig {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 /// Interface section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -358,6 +405,8 @@ pub struct UiConfig {
     /// that versions without this setting can still read the file.
     #[serde(skip_serializing_if = "PlayerStyle::is_default")]
     pub player_style: PlayerStyle,
+    #[serde(skip_serializing_if = "ImmersiveConfig::is_default")]
+    pub immersive: ImmersiveConfig,
     /// Tag of the language chosen for the interface, Italian until then.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -380,6 +429,7 @@ impl Default for UiConfig {
             row_height: 36.0,
             playlist_sort: Default::default(),
             player_style: PlayerStyle::default(),
+            immersive: ImmersiveConfig::default(),
             language: None,
             font: None,
             emoji: None,
@@ -712,15 +762,18 @@ mod tests {
     fn what_is_new_is_written_only_when_chosen() {
         let mut config = Config::default();
         let text = toml::to_string(&config).unwrap();
-        assert!(!text.contains("player_style"));
+        assert!(!text.contains("player_style") && !text.contains("immersive"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         assert!(!text.contains("format =") && !text.contains("mix_length"));
         config.apple_music.format = AudioFormat::Dolby;
         config.ui.player_style = PlayerStyle::Immersive;
+        config.ui.immersive.clock = false;
+        config.ui.immersive.backdrop = Backdrop::Cover;
         config.audio.mix_length = MixLength::Short;
         let text = toml::to_string(&config).unwrap();
         assert!(text.contains("player_style = \"immersive\""));
         assert!(text.contains("mix_length = \"short\""));
+        assert!(text.contains("clock = false") && text.contains("backdrop = \"cover\""));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
     }
 }

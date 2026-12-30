@@ -30,7 +30,10 @@ impl GlassApp {
         let on_page = !self.big_player.risen
             && matches!(
                 app.screen,
-                Screen::Playlist(_) | Screen::Album(_) | Screen::Artist(_)
+                Screen::Playlist(_)
+                    | Screen::Album(_)
+                    | Screen::Artist(_)
+                    | Screen::DownloadedGroup(_)
             );
         let own = if on_page { app.page_artwork() } else { None };
         let waiting =

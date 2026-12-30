@@ -283,6 +283,10 @@ songs that aren't in the catalogue go through `webPlayback`.
 **Playlists** (`playlist_edit.rs`). Create, add, remove, reorder and delete under
 `/v1/me/library/playlists`. Reordering writes the whole order again.
 
+**Songs and albums of the account.** Read page by page from `/v1/me/library/songs` and
+`/v1/me/library/albums`, only while a page that lists them is open, and joined with the files of
+this computer. The artists are those of the songs. A list that doesn't come is asked for again.
+
 **Library sync** (`am-cloudsync/src/daap.rs`). The app needs it: without a first successful
 connection it shows the sign-in page, or one to try again. After that, a network failure
 doesn't close anything. Things worth knowing:

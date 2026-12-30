@@ -1,7 +1,8 @@
 //! Updates from the releases on GitHub.
 //!
 //! The app asks for the latest release and, when it is newer than itself, offers to
-//! install it now or later. On Windows the program replaces its own file: the new
+//! install it now or later, with what changed since this version. It asks again every
+//! few minutes, so that a release published while it is open is offered too. On Windows the program replaces its own file: the new
 //! one is downloaded beside it, checked against the digest GitHub gives, and put in
 //! its place. Elsewhere the page of the release is opened.
 //!
@@ -27,9 +28,12 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How long "later" lasts.
 const LATER: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often a window left open asks again.
-const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// GitHub answers 60 questions an hour to one address without a token.
+const EVERY: Duration = Duration::from_secs(5 * 60);
 /// What "later" wrote, in the data folder.
 const FILE: &str = "update.json";
+/// More lines of changes than these are not read.
+const LINES: usize = 200;
 /// No program of this app is this large.
 const LARGEST: u64 = 300 * 1024 * 1024;
 
@@ -42,6 +46,8 @@ pub struct Release {
     pub version: String,
     /// Its page on GitHub.
     pub page: String,
+    /// What changed since this program, the latest version first.
+    pub(crate) notes: Vec<Note>,
     /// The program for this computer, when it can replace itself.
     asset: Option<Asset>,
 }
@@ -50,6 +56,21 @@ impl Release {
     pub(crate) fn installs_itself(&self) -> bool {
         self.asset.is_some()
     }
+}
+
+/// What a release says about itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Note {
+    pub version: String,
+    pub lines: Vec<Line>,
+}
+
+/// A line of the description of a release, without the marks of Markdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Line {
+    Heading(String),
+    Item(String),
+    Text(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,6 +154,11 @@ fn asset_name(os: &str, arch: &str) -> Option<&'static str> {
 struct ReleaseJson {
     tag_name: String,
     html_url: String,
+    body: Option<String>,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     #[serde(default)]
     assets: Vec<AssetJson>,
 }
@@ -175,11 +201,109 @@ fn read_release(
                 })
         }
     };
+    let version = release.tag_name.trim_start_matches('v').to_string();
+    let lines = note_lines(release.body.as_deref().unwrap_or_default());
+    let notes = vec![Note {
+        version: version.clone(),
+        lines,
+    }];
     Ok(Some(Release {
-        version: release.tag_name.trim_start_matches('v').to_string(),
+        version,
         page: release.html_url,
+        notes: notes.into_iter().filter(|n| !n.lines.is_empty()).collect(),
         asset,
     }))
+}
+
+/// `text` without bold, code and the addresses of links.
+fn plain(text: &str) -> String {
+    let mut text = text.replace("**", "").replace('`', "");
+    // What GitHub writes after each change when it makes the notes itself.
+    if let Some(at) = text.rfind(" by @") {
+        if text[at..].contains(" in https://") {
+            text.truncate(at);
+        }
+    }
+    let mut out = String::new();
+    let mut rest = text.as_str();
+    while let Some((before, after)) = rest.split_once('[') {
+        out.push_str(before);
+        let link = after.split_once("](").and_then(|(label, after)| {
+            let (_, after) = after.split_once(')')?;
+            (!label.contains('[')).then_some((label, after))
+        });
+        match link {
+            Some((label, after)) => {
+                out.push_str(label);
+                rest = after;
+            }
+            None => {
+                out.push('[');
+                rest = after;
+            }
+        }
+    }
+    out + rest
+}
+
+/// The description of a release as lines to draw.
+fn note_lines(body: &str) -> Vec<Line> {
+    // Comments are not shown on GitHub either.
+    let mut visible = String::new();
+    let mut rest = body;
+    while let Some((before, after)) = rest.split_once("<!--") {
+        visible.push_str(before);
+        rest = after.split_once("-->").map_or("", |(_, after)| after);
+    }
+    visible.push_str(rest);
+    visible
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.starts_with("**Full Changelog**") {
+                return None;
+            }
+            let item = ["- ", "* ", "+ "]
+                .iter()
+                .find_map(|mark| line.strip_prefix(mark));
+            let line = if line.starts_with('#') {
+                Line::Heading(plain(line.trim_start_matches('#').trim()))
+            } else if let Some(item) = item {
+                Line::Item(plain(item.trim()))
+            } else {
+                Line::Text(plain(line))
+            };
+            let (Line::Heading(text) | Line::Item(text) | Line::Text(text)) = &line;
+            (!text.is_empty() && text != "What's Changed").then_some(line)
+        })
+        .take(LINES)
+        .collect()
+}
+
+/// The notes of every release after `current` and up to `latest`, from GitHub's
+/// list of releases: someone who skipped a few reads what they all changed.
+fn read_notes(body: &[u8], current: &str, latest: &str) -> Result<Vec<Note>, String> {
+    let releases: Vec<ReleaseJson> = serde_json::from_slice(body).map_err(|e| e.to_string())?;
+    let mut notes: Vec<Note> = releases
+        .into_iter()
+        .filter(|r| !r.draft && !r.prerelease)
+        .filter(|r| newer(&r.tag_name, current) && !newer(&r.tag_name, latest))
+        .map(|r| Note {
+            version: r.tag_name.trim_start_matches('v').to_string(),
+            lines: note_lines(r.body.as_deref().unwrap_or_default()),
+        })
+        .filter(|n| !n.lines.is_empty())
+        .collect();
+    notes.sort_by(|a, b| {
+        if newer(&a.version, &b.version) {
+            std::cmp::Ordering::Less
+        } else if newer(&b.version, &a.version) {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
+    Ok(notes)
 }
 
 fn client() -> Result<reqwest::Client, String> {
@@ -192,17 +316,17 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Where the latest release is asked for, from the address of the repository.
-fn latest_url() -> String {
+/// Where the releases are asked for, from the address of the repository.
+fn releases_url() -> String {
     let repository = env!("CARGO_PKG_REPOSITORY")
         .trim_start_matches("https://github.com/")
         .trim_end_matches('/');
-    format!("https://api.github.com/repos/{repository}/releases/latest")
+    format!("https://api.github.com/repos/{repository}/releases")
 }
 
-async fn check() -> Result<Option<Release>, String> {
-    let response = client()?
-        .get(latest_url())
+async fn ask(client: &reqwest::Client, url: String) -> Result<Vec<u8>, String> {
+    let response = client
+        .get(url)
         .header("Accept", "application/vnd.github+json")
         .send()
         .await
@@ -213,8 +337,23 @@ async fn check() -> Result<Option<Release>, String> {
     }
     let response = response.error_for_status().map_err(|e| e.to_string())?;
     let body = response.bytes().await.map_err(|e| e.to_string())?;
+    Ok(body.into())
+}
+
+async fn check() -> Result<Option<Release>, String> {
+    let client = client()?;
+    let body = ask(&client, format!("{}/latest", releases_url())).await?;
     let wanted = asset_name(std::env::consts::OS, std::env::consts::ARCH);
-    read_release(&body, VERSION, wanted)
+    let Some(mut release) = read_release(&body, VERSION, wanted)? else {
+        return Ok(None);
+    };
+    // Without the list, the notes of the latest release alone are shown.
+    let list = ask(&client, format!("{}?per_page=30", releases_url())).await;
+    match list.and_then(|body| read_notes(&body, VERSION, &release.version)) {
+        Ok(notes) => release.notes = notes,
+        Err(error) => tracing::info!(%error, "earlier release notes not read"),
+    }
+    Ok(Some(release))
 }
 
 /// `program` with `.ending` after its whole name.
@@ -361,9 +500,21 @@ pub fn take_restart() -> Option<PathBuf> {
 }
 
 impl App {
-    /// Asks again in a window that has been open for hours.
+    /// Keeps the question about the offered version away for a day.
+    fn put_off_update(&self) {
+        if let Status::Available(release) | Status::Downloading(release, _) = &self.updater.status {
+            let folder = &self.services.paths.data_dir;
+            if let Err(error) = postpone(folder, &release.version, now()) {
+                tracing::warn!(%error, "the reminder can't be saved");
+            }
+        }
+    }
+
+    /// Asks again in a window left open. Not while the question is on screen:
+    /// it stays as it is until it is answered.
     pub(crate) fn update_due(&self) -> bool {
         self.updater.checked.is_some_and(|at| at.elapsed() >= EVERY)
+            && !self.updater.asking
             && !matches!(
                 self.updater.status,
                 Status::Checking | Status::Downloading(..) | Status::Ready
@@ -380,35 +531,45 @@ impl App {
                     return Task::none();
                 }
                 self.updater.checked = Some(Instant::now());
-                self.updater.status = Status::Checking;
+                // The checks the app makes on its own are not seen.
+                if asked {
+                    self.updater.status = Status::Checking;
+                }
                 return Task::perform(check(), move |result| {
                     Message::Update(UpdateMessage::Checked { asked, result })
                 });
             }
-            UpdateMessage::Checked { asked, result } => match result {
-                Ok(Some(release)) => {
-                    let folder = &self.services.paths.data_dir;
-                    self.updater.asking = asked || !postponed(folder, &release.version, now());
-                    self.updater.status = Status::Available(release);
+            UpdateMessage::Checked { asked, result } => {
+                // A download started while the answer was on its way.
+                if matches!(self.updater.status, Status::Downloading(..) | Status::Ready) {
+                    return Task::none();
                 }
-                Ok(None) => self.updater.status = Status::Latest,
-                Err(error) => {
-                    tracing::info!(%error, "updates not checked");
-                    self.updater.status = Status::Failed(if asked {
-                        fill("Can’t check for updates: {0}", &[&error])
-                    } else {
-                        String::new()
-                    });
-                }
-            },
-            UpdateMessage::Later => {
-                self.updater.asking = false;
-                if let Status::Available(release) = &self.updater.status {
-                    let folder = &self.services.paths.data_dir;
-                    if let Err(error) = postpone(folder, &release.version, now()) {
-                        tracing::warn!(%error, "the reminder can't be saved");
+                // A silent check that finds nothing, or fails, doesn't take
+                // away a version already offered: the next release may still be
+                // getting its files.
+                let offered = matches!(self.updater.status, Status::Available(_));
+                match result {
+                    Ok(Some(release)) => {
+                        let folder = &self.services.paths.data_dir;
+                        self.updater.asking = asked || !postponed(folder, &release.version, now());
+                        self.updater.status = Status::Available(release);
+                    }
+                    Ok(None) if asked || !offered => self.updater.status = Status::Latest,
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::info!(%error, "updates not checked");
+                        if asked {
+                            self.updater.status =
+                                Status::Failed(fill("Can’t check for updates: {0}", &[&error]));
+                        } else if !offered {
+                            self.updater.status = Status::Failed(String::new());
+                        }
                     }
                 }
+            }
+            UpdateMessage::Later => {
+                self.updater.asking = false;
+                self.put_off_update();
             }
             UpdateMessage::Install => {
                 let Status::Available(release) = self.updater.status.clone() else {
@@ -417,6 +578,8 @@ impl App {
                 let program = std::env::current_exe();
                 let (Some(asset), Ok(program)) = (release.asset.clone(), program) else {
                     self.updater.asking = false;
+                    // Or the next check would ask again in a few minutes.
+                    self.put_off_update();
                     return self.open_link(&release.page);
                 };
                 self.updater.asking = true;
@@ -427,6 +590,7 @@ impl App {
             UpdateMessage::Cancel => {
                 self.updater.cancel.store(true, Ordering::Relaxed);
                 self.updater.asking = false;
+                self.put_off_update();
             }
             UpdateMessage::Progress(percent) => {
                 if let Status::Downloading(_, shown) = &mut self.updater.status {
@@ -448,6 +612,7 @@ impl App {
                         tracing::warn!(%error, "update not installed");
                         self.error = Some(fill("Update not installed: {0}", &[&error]));
                         self.updater.status = Status::Available(release);
+                        self.put_off_update();
                     }
                 }
             }
@@ -499,6 +664,47 @@ mod tests {
         assert_eq!(read_release(&body, "0.2.0", windows).unwrap(), None);
         let arm = asset_name("windows", "aarch64");
         assert_eq!(read_release(&body, "0.1.4", arm).unwrap(), None);
+    }
+
+    #[test]
+    fn the_notes_lose_their_marks() {
+        let body = "<!-- hidden\r\nstill -->## What's Changed\r\n\r\n## Fixes\r\n\
+            - **Songs** play (#23)\r\n* See [the page](https://x.test/a) and `crash.log`\r\n\
+            - Less memory by @someone in https://github.com/o/r/pull/1\r\n\
+            A [bracket] stays.\r\n\r\n**Full Changelog**: https://x.test";
+        assert_eq!(
+            note_lines(body),
+            [
+                Line::Heading("Fixes".into()),
+                Line::Item("Songs play (#23)".into()),
+                Line::Item("See the page and crash.log".into()),
+                Line::Item("Less memory".into()),
+                Line::Text("A [bracket] stays.".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn every_release_skipped_is_told() {
+        let entry = |tag: &str, body: &str, extra: &str| {
+            format!(r#"{{"tag_name":"{tag}","html_url":"u","body":{body}{extra}}}"#)
+        };
+        let list = format!(
+            "[{}]",
+            [
+                entry("v0.3.0", r#""too new""#, ""),
+                entry("v0.1.9", r#""- nine""#, ""),
+                entry("v0.2.0", r#""- two""#, ""),
+                entry("v0.1.10", "null", ""),
+                entry("v0.1.11", r#""draft""#, r#","draft":true"#),
+                entry("v0.1.12", r#""beta""#, r#","prerelease":true"#),
+                entry("v0.1.8", r#""had it""#, ""),
+            ]
+            .join(",")
+        );
+        let notes = read_notes(list.as_bytes(), "0.1.8", "0.2.0").unwrap();
+        let versions: Vec<&str> = notes.iter().map(|n| n.version.as_str()).collect();
+        assert_eq!(versions, ["0.2.0", "0.1.9"]);
     }
 
     #[test]

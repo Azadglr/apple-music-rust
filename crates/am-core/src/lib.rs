@@ -370,6 +370,17 @@ pub struct Playlist {
     pub editable: bool,
 }
 
+/// A folder of playlists of the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaylistFolder {
+    pub id: String,
+    pub name: String,
+    /// The folder this one is in, `None` at the top.
+    pub parent: Option<String>,
+    /// The playlists directly inside, in Apple's order.
+    pub playlists: Vec<String>,
+}
+
 /// The sound format the catalog advertises for a track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AudioBadge {
@@ -386,9 +397,11 @@ pub struct TrackInfo {
     pub genre: Option<String>,
     /// Advertised, not measured: playback still reads the manifest.
     pub audio: Option<AudioBadge>,
+    /// Apple offers no way to play it: not released yet, or withdrawn.
+    pub unavailable: bool,
 }
 
-/// A track that is playable right now.
+/// A track, playable unless its [`TrackInfo`] says otherwise.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub id: Id,
