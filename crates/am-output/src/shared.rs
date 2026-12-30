@@ -452,6 +452,25 @@ mod tests {
         assert!(taken.load(Ordering::Relaxed) > before);
     }
 
+    /// Some devices take less at a time than is asked of them.
+    #[test]
+    #[ignore = "requires an audio device"]
+    fn a_device_that_refuses_the_buffer_still_plays() {
+        let taken = Arc::new(AtomicU64::new(0));
+        let count = taken.clone();
+        let silence = move |out: &mut [u8], frames: usize| {
+            out.fill(0);
+            count.fetch_add(frames as u64, Ordering::Relaxed);
+            frames
+        };
+        let format = DeviceFormat::new(SampleKind::S16, 44_100, 2);
+        // More than any device takes.
+        let request = OpenRequest::new(format, OpenMode::Shared, 1 << 24);
+        let _sink = open(&request, Box::new(silence)).expect("audio device");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(taken.load(Ordering::Relaxed) > 0);
+    }
+
     /// Every core has several threads that never rest, as in a heavy game.
     #[test]
     #[ignore = "requires an audio device and keeps the processor busy"]

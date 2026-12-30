@@ -183,6 +183,10 @@ jobs:
       - name: Unit tests
         run: cargo test -p am-output
 
+      - name: A device that refuses the buffer
+        if: runner.os == 'macOS'
+        run: cargo test -p am-output --lib a_device_that_refuses -- --ignored --nocapture
+
       - name: Play and record in the virtual machine
         if: runner.os == 'Linux'
         run: |
