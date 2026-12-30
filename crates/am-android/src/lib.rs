@@ -129,7 +129,9 @@ fn run() -> Result<()> {
         )),
         config: parking_lot::Mutex::new(config),
         paths,
-        artwork_http: reqwest::Client::builder().pool_max_idle_per_host(8).build()?,
+        artwork_http: reqwest::Client::builder()
+            .pool_max_idle_per_host(8)
+            .build()?,
         platform: am_platform::PlatformInfo::current(),
         key_source,
         apple: apple_slot,
