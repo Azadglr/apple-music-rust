@@ -223,6 +223,8 @@ pub enum HostCommand {
     ToggleMaximize,
     /// Fill the monitor the window is on, or go back to the window.
     Fullscreen(bool),
+    /// Show or remove the title bar and frame of the system.
+    Decorations(bool),
     /// Start an interactive window move.
     Drag,
     /// Start an interactive window resize.
@@ -1902,6 +1904,11 @@ impl Context {
     /// the size and place it had.
     pub fn fullscreen_window(&mut self, on: bool) {
         self.host_commands.push(HostCommand::Fullscreen(on));
+    }
+
+    /// Shows or removes the title bar and frame of the system.
+    pub fn set_window_decorations(&mut self, on: bool) {
+        self.host_commands.push(HostCommand::Decorations(on));
     }
 
     /// Starts an interactive move of the window.

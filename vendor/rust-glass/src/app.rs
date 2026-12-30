@@ -757,6 +757,12 @@ impl<A: App> Host<A> {
                     }
                     self.redraw = true;
                 }
+                HostCommand::Decorations(on) => {
+                    if let Some(l) = &self.live {
+                        l.window.set_decorations(on);
+                    }
+                    self.redraw = true;
+                }
                 HostCommand::Drag => {
                     if let Some(l) = &self.live {
                         let _ = l.window.drag_window();

@@ -8,9 +8,6 @@
 /// Height, in points, of the strip that drags the window.
 pub const TITLE_BAR: f32 = 40.0;
 
-/// Corner radius of the window, in points.
-#[cfg(windows)]
-const CORNER_RADIUS: f32 = 14.0;
 /// Width, in points, of the edges that resize the window.
 #[cfg(windows)]
 const RESIZE_BORDER: f32 = 6.0;
@@ -40,6 +37,10 @@ mod native {
     static CLIENT_RIGHT: AtomicU32 = AtomicU32::new(0);
     /// The window of the app, for the links that come from other programs.
     static MAIN: AtomicIsize = AtomicIsize::new(0);
+    /// Corner radius of the window, in points.
+    static CORNER_RADIUS: AtomicU32 = AtomicU32::new(14);
+    /// The system draws the frame: nothing of it is replaced here.
+    static SYSTEM_FRAME: AtomicBool = AtomicBool::new(false);
     /// The window fills the monitor: square, and not to be moved or resized.
     static FULLSCREEN: AtomicBool = AtomicBool::new(false);
 
@@ -71,6 +72,15 @@ mod native {
             }
             apply_region(self.raw());
             MAIN.store(self.0, Ordering::Relaxed);
+        }
+
+        /// The corners of the window, and whether the system draws its frame.
+        pub fn set_frame(self, radius: u32, system: bool) {
+            let old_radius = CORNER_RADIUS.swap(radius, Ordering::Relaxed);
+            let old_system = SYSTEM_FRAME.swap(system, Ordering::Relaxed);
+            if old_radius != radius || old_system != system {
+                apply_region(self.raw());
+            }
         }
 
         /// Call it before the window changes size, in either direction.
@@ -140,11 +150,13 @@ mod native {
         let Some(rect) = window_rect(hwnd) else {
             return;
         };
-        let diameter = (super::CORNER_RADIUS * 2.0 * scale(hwnd)).round() as i32;
+        let radius = CORNER_RADIUS.load(Ordering::Relaxed);
+        let diameter = (radius as f32 * 2.0 * scale(hwnd)).round() as i32;
+        let square = radius == 0 || SYSTEM_FRAME.load(Ordering::Relaxed);
         // SAFETY: the region is handed to the system on success and deleted
         // otherwise; a null region restores the rectangular window.
         unsafe {
-            if IsZoomed(hwnd) != 0 || FULLSCREEN.load(Ordering::Relaxed) {
+            if square || IsZoomed(hwnd) != 0 || FULLSCREEN.load(Ordering::Relaxed) {
                 SetWindowRgn(hwnd, std::ptr::null_mut(), 1);
                 return;
             }
@@ -212,7 +224,7 @@ mod native {
         _data: usize,
     ) -> LRESULT {
         match message {
-            WM_NCHITTEST => {
+            WM_NCHITTEST if !SYSTEM_FRAME.load(Ordering::Relaxed) => {
                 if let Some(hit) = hit_test(hwnd, lparam) {
                     return hit as LRESULT;
                 }
@@ -243,6 +255,7 @@ mod native {
         }
         pub fn install(self, _window: &Window) {}
         pub fn set_fullscreen(self, _on: bool) {}
+        pub fn set_frame(self, _radius: u32, _system: bool) {}
     }
 
     pub fn raise() {}

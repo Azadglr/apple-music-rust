@@ -335,6 +335,52 @@ impl PlayerStyle {
     }
 }
 
+/// How the bars, menus and buttons over the content are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DesignStyle {
+    /// Glass that blurs and bends what is behind it.
+    #[default]
+    LiquidGlass,
+    /// Blurred glass with flat edges, which bends nothing.
+    Frosted,
+    /// Opaque surfaces.
+    Solid,
+}
+
+/// How much shows through the glass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GlassClarity {
+    Clear,
+    #[default]
+    Standard,
+    Tinted,
+}
+
+/// The buttons that close, minimise and maximise the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowButtons {
+    /// Three dots at the top left.
+    #[default]
+    Mac,
+    /// Drawn at the top right, as Windows does.
+    Windows,
+    /// The title bar and the frame of the system.
+    System,
+}
+
+/// The corners of the window on Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Corners {
+    #[default]
+    Round,
+    Soft,
+    Square,
+}
+
 /// What moves behind the immersive player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -382,6 +428,10 @@ impl ImmersiveConfig {
     }
 }
 
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 /// Interface section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -407,6 +457,16 @@ pub struct UiConfig {
     pub player_style: PlayerStyle,
     #[serde(skip_serializing_if = "ImmersiveConfig::is_default")]
     pub immersive: ImmersiveConfig,
+    /// The next four are written only when they are not the default, so that
+    /// versions without them can still read the file.
+    #[serde(skip_serializing_if = "is_default")]
+    pub design: DesignStyle,
+    #[serde(skip_serializing_if = "is_default")]
+    pub glass: GlassClarity,
+    #[serde(skip_serializing_if = "is_default")]
+    pub window_buttons: WindowButtons,
+    #[serde(skip_serializing_if = "is_default")]
+    pub corners: Corners,
     /// Tag of the language chosen for the interface, Italian until then.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -430,6 +490,10 @@ impl Default for UiConfig {
             playlist_sort: Default::default(),
             player_style: PlayerStyle::default(),
             immersive: ImmersiveConfig::default(),
+            design: DesignStyle::default(),
+            glass: GlassClarity::default(),
+            window_buttons: WindowButtons::default(),
+            corners: Corners::default(),
             language: None,
             font: None,
             emoji: None,

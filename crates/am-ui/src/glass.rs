@@ -407,6 +407,8 @@ struct GlassApp {
     artwork_requested: RefCell<HashSet<String>>,
     window: Option<WindowHandle>,
     window_maximized: bool,
+    /// The window buttons on screen.
+    window_buttons: am_config::WindowButtons,
     last_window_size: Option<(f32, f32)>,
     /// Size of the window in the points of the system, whatever the size chosen
     /// for the app.
@@ -661,10 +663,15 @@ impl GlassApp {
 
     fn draw_account_fab(&self, ctx: &mut Context, app: &App) {
         let width = ctx.screen.width();
+        // Below the window buttons, when they are on this side.
+        let top = match self.window_buttons {
+            am_config::WindowButtons::Windows => 36.0,
+            _ => 20.0,
+        };
         region(
             ctx,
             "account-lens",
-            rect(width - 64.0, 20.0, 44.0, 44.0),
+            rect(width - 64.0, top, 44.0, 44.0),
             |ui| {
                 let response = ui.allocate_response(vec2(44.0, 44.0), Sense::Click);
                 let surface = ui.glass(
@@ -1620,6 +1627,9 @@ impl AppTrait for GlassApp {
         self.window_maximized = window.is_maximized();
         if let Some(handle) = self.window {
             handle.install(window);
+            let corners = self.app.lock().config().ui.corners;
+            let system = self.window_buttons == am_config::WindowButtons::System;
+            handle.set_frame(shell::corner_radius(corners), system);
         }
         self.capture_window_size(window);
         let input = self.input.clone();
@@ -1742,6 +1752,13 @@ impl AppTrait for GlassApp {
                 ctx.request_repaint();
             }
         }
+        let ui = self.app.lock().config().ui;
+        theme::set_style(ui.design);
+        ctx.theme.glass_tint = theme::glass_tint(ui.glass);
+        // Opaque surfaces don't change their words with what is behind them.
+        ctx.theme.adaptive = !theme::solid();
+        let buttons = shell::window_style(ui.window_buttons);
+        self.follow_window_style(ctx, buttons, ui.corners);
         let shared = self.app.clone();
         let (request, signed_in) = {
             let app = shared.lock();
@@ -1755,9 +1772,9 @@ impl AppTrait for GlassApp {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.handle_window_input(ctx, Metrics::new(ctx.screen.width(), ctx.screen.height()));
             if !self.video.full {
-                self.draw_window_buttons(ctx);
+                self.draw_window_buttons(ctx, true);
             }
-            video::title_insets();
+            video::title_insets(self.window_buttons);
             self.handle_keyboard(ctx);
             return;
         }
@@ -1791,19 +1808,20 @@ impl AppTrait for GlassApp {
         ctx.theme.spacing = spacing::MD;
         ctx.theme.regular = theme::button(app.dark);
         ctx.theme.thick = theme::raised(app.dark);
-        ctx.theme.clear = theme::control();
+        ctx.theme.clear = theme::control(app.dark);
         ctx.theme.lens = theme::lens();
-        ctx.theme.blob = Material {
+        ctx.theme.blob = theme::moving(Material {
             tint: Some(colors::GLASS_LENS),
             ..Material::BLOB
-        };
+        });
         ctx.clear_color = colors::canvas(app.dark);
 
         if self.draw_welcome(ctx, &app) {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.handle_window_input(ctx, metrics);
-            self.draw_window_buttons(ctx);
-            chrome::set_title_bar_insets(84.0, 0.0);
+            self.draw_window_buttons(ctx, app.dark);
+            let (left, right) = shell::title_insets(self.window_buttons, true);
+            chrome::set_title_bar_insets(left, right);
             return;
         }
 
@@ -1877,8 +1895,10 @@ impl AppTrait for GlassApp {
         self.follow_fullscreen(ctx, !full_player);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.handle_window_input(ctx, metrics);
-        self.draw_window_buttons(ctx);
-        chrome::set_title_bar_insets(84.0, if metrics.sidebar { 0.0 } else { 72.0 });
+        let lyrics = matches!(app.screen, Screen::Lyrics);
+        self.draw_window_buttons(ctx, app.dark || lyrics);
+        let (left, right) = shell::title_insets(self.window_buttons, metrics.sidebar);
+        chrome::set_title_bar_insets(left, right);
         // A carried row keeps the hand closed wherever the pointer goes.
         if self.track_drag.is_some() {
             ctx.cursor = rust_glass::context::Cursor::Grab;
@@ -1970,10 +1990,13 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         })
         .map_err(|error| error.to_string())?;
 
+    let chosen = shared_app.lock().config().ui.window_buttons;
+    let window_buttons = shell::window_style(chosen);
     let options = Options {
         title: "Apple Music".into(),
         size: window_size,
-        decorations: !cfg!(any(target_os = "windows", target_os = "linux")),
+        decorations: !cfg!(any(target_os = "windows", target_os = "linux"))
+            || window_buttons == am_config::WindowButtons::System,
         // The Mac keeps the native frame, with our buttons in place of its own.
         content_under_title_bar: cfg!(target_os = "macos"),
         // Telling the Mac window its colours would hide the system's own choice.
@@ -2001,6 +2024,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             artwork_requested: Default::default(),
             window: None,
             window_maximized: false,
+            window_buttons,
             last_window_size: None,
             window_points: vec2(1440.0, 900.0),
             fonts: crate::fonts::Fonts::default(),
@@ -2338,6 +2362,7 @@ pub(crate) mod preview_tests {
             artwork_requested: Default::default(),
             window: None,
             window_maximized: false,
+            window_buttons: Default::default(),
             last_window_size: None,
             window_points: vec2(1440.0, 900.0),
             fonts: crate::fonts::Fonts::default(),
@@ -3747,6 +3772,7 @@ pub(crate) mod preview_tests {
             artwork_requested: Default::default(),
             window: None,
             window_maximized: false,
+            window_buttons: Default::default(),
             last_window_size: None,
             window_points: vec2(1440.0, 900.0),
             fonts: crate::fonts::Fonts::default(),

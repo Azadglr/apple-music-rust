@@ -4,7 +4,10 @@ use super::welcome::LANGUAGES;
 use crate::lang::{fill, tr};
 use crate::update::{Status, UpdateMessage};
 use am_audio::{Limitation, PathReport, Transport};
-use am_config::{Backdrop, ImmersiveConfig, MixLength, PlayerStyle, Transition};
+use am_config::{
+    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, MixLength, PlayerStyle,
+    Transition, WindowButtons,
+};
 use am_core::AudioFormat;
 use rust_glass::prelude::*;
 use rust_glass::widgets::segmented::Segmented;
@@ -366,6 +369,7 @@ impl GlassApp {
                 self.send(Message::SetAppearance(looks[index]));
             }
             self.size_setting(ui, config);
+            self.style_settings(ui, config);
             let styles = [PlayerStyle::Classic, PlayerStyle::Immersive];
             let on = usize::from(config.ui.player_style == PlayerStyle::Immersive);
             let text = tr("It opens from the cover in the bar below.");
@@ -379,6 +383,59 @@ impl GlassApp {
             self.font_settings(ui, config);
             self.language_setting(ui, config);
         });
+    }
+
+    /// The material of the bars and menus, and the frame of the window.
+    fn style_settings(&mut self, ui: &mut Ui, config: &am_config::Config) {
+        let designs = [
+            DesignStyle::LiquidGlass,
+            DesignStyle::Frosted,
+            DesignStyle::Solid,
+        ];
+        let on = designs
+            .iter()
+            .position(|design| *design == config.ui.design);
+        let text = tr("Of the player bar, menus and buttons.");
+        let labels = ["Liquid Glass", tr("Frosted"), tr("Solid")];
+        if let Some(index) = choice(ui, tr("Design"), text, on.unwrap_or(0), &labels) {
+            self.send(Message::SetDesign(designs[index]));
+        }
+        if config.ui.design != DesignStyle::Solid {
+            let clarities = [
+                GlassClarity::Clear,
+                GlassClarity::Standard,
+                GlassClarity::Tinted,
+            ];
+            let on = clarities.iter().position(|glass| *glass == config.ui.glass);
+            let text = tr("How much shows through the glass.");
+            let labels = [tr("Clear|glass"), tr("Standard"), tr("Tinted")];
+            if let Some(index) = choice(ui, tr("Transparency"), text, on.unwrap_or(1), &labels) {
+                self.send(Message::SetGlassClarity(clarities[index]));
+            }
+        }
+        let mut styles = vec![WindowButtons::Mac, WindowButtons::Windows];
+        let mut labels = vec!["macOS", "Windows"];
+        // The Mac keeps its own frame under the content.
+        if !cfg!(target_os = "macos") {
+            styles.push(WindowButtons::System);
+            labels.push(tr("System"));
+        }
+        let chosen = config.ui.window_buttons;
+        let on = styles.iter().position(|style| *style == chosen);
+        let text = tr("System uses the title bar and buttons of your computer.");
+        let text = if cfg!(target_os = "macos") { "" } else { text };
+        if let Some(index) = choice(ui, tr("Window Buttons"), text, on.unwrap_or(0), &labels) {
+            self.send(Message::SetWindowButtons(styles[index]));
+        }
+        // Elsewhere, and with its own frame, the system shapes the window.
+        if cfg!(windows) && chosen != WindowButtons::System {
+            let all = [Corners::Round, Corners::Soft, Corners::Square];
+            let on = all.iter().position(|corners| *corners == config.ui.corners);
+            let labels = [tr("Round"), tr("Soft"), tr("Square")];
+            if let Some(index) = choice(ui, tr("Window Corners"), "", on.unwrap_or(0), &labels) {
+                self.send(Message::SetCorners(all[index]));
+            }
+        }
     }
 
     /// What the immersive player shows, here and in its own menu.

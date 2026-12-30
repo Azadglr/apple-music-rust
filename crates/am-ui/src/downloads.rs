@@ -288,18 +288,18 @@ impl App {
                 self.playlist_download = None;
                 match result {
                     Ok(completed) => {
+                        let songs = if completed == 1 {
+                            tr("1 song").to_string()
+                        } else {
+                            fill("{0} songs", &[&completed])
+                        };
                         let status = format!(
-                            "{}: {completed} {}",
+                            "{} · {songs}",
                             if playlist.starts_with(ALBUM_DOWNLOAD) {
                                 tr("Album downloaded")
                             } else {
                                 tr("Playlist downloaded")
                             },
-                            if completed == 1 {
-                                tr("song")
-                            } else {
-                                tr("songs")
-                            }
                         );
                         self.status = Some(status.clone());
                         self.error = None;

@@ -4,6 +4,9 @@
 //! `SYSTEM_BLUE`, replaced by the color of the song while one is in the player,
 //! and raised glass is tinted with it too (see `song_tone`).
 
+use std::cell::Cell;
+
+use am_config::{DesignStyle, GlassClarity};
 use rust_glass::prelude::*;
 
 pub mod colors {
@@ -101,7 +104,93 @@ pub mod typography {
     pub const BUTTON: f32 = 22.0;
 }
 
+thread_local! {
+    /// The style chosen in Settings, for the thread that draws.
+    static STYLE: Cell<DesignStyle> = const { Cell::new(DesignStyle::LiquidGlass) };
+}
+
+/// Draws every material made from now on in this style.
+pub fn set_style(style: DesignStyle) {
+    STYLE.set(style);
+}
+
+pub fn solid() -> bool {
+    STYLE.get() == DesignStyle::Solid
+}
+
+/// The setting of rust-glass for how much shows through, 0 clear and 1 tinted.
+pub fn glass_tint(clarity: GlassClarity) -> f32 {
+    match clarity {
+        GlassClarity::Clear => 0.05,
+        GlassClarity::Standard => Theme::DEFAULT_GLASS_TINT,
+        GlassClarity::Tinted => 0.95,
+    }
+}
+
+/// `glass` without the liquid look: flat edges for frosted glass, and no
+/// glass at all for the solid style.
+fn styled(glass: Material, dark: bool) -> Material {
+    let flat = Material {
+        refraction: 0.0,
+        outer_refraction: 0.0,
+        pinch: 0.0,
+        dispersion: 0.0,
+        magnify: 1.0,
+        rim: glass.rim * 0.3,
+        light_spill: 0.0,
+        inner_glow: 0.0,
+        ..glass
+    };
+    match STYLE.get() {
+        DesignStyle::LiquidGlass => glass,
+        DesignStyle::Frosted => flat,
+        DesignStyle::Solid => {
+            let base = if dark {
+                colors::CANVAS_GROUPED_DARK
+            } else {
+                colors::CANVAS_GROUPED
+            };
+            // The tint laid over the page gives the color it had as glass.
+            let fill = glass
+                .tint
+                .map_or(base, |tint| base.lerp(tint.alpha(1.0), tint.a * 0.5));
+            Material {
+                blur: 0.0,
+                rim: 0.0,
+                dark_edge: 0.12,
+                edge_sides: 0.0,
+                inner_shadow: 0.0,
+                saturation: 1.0,
+                tint: Some(fill),
+                tint_follow: 0.0,
+                glass_tint_response: 0.0,
+                ..flat
+            }
+        }
+    }
+}
+
+/// Selections and knobs sit on top of their own labels: they keep letting
+/// them through, and only stop bending them.
+pub fn moving(glass: Material) -> Material {
+    if STYLE.get() == DesignStyle::LiquidGlass {
+        return glass;
+    }
+    Material {
+        refraction: 0.0,
+        outer_refraction: 0.0,
+        pinch: 0.0,
+        dispersion: 0.0,
+        magnify: 1.0,
+        ..glass
+    }
+}
+
 pub fn regular(dark: bool) -> Material {
+    styled(plain(dark), dark)
+}
+
+fn plain(dark: bool) -> Material {
     Material {
         blur: 24.0,
         saturation: 1.8,
@@ -121,15 +210,16 @@ pub fn regular(dark: bool) -> Material {
 
 /// `regular` for buttons and the other controls, in the color of the song.
 pub fn button(dark: bool) -> Material {
-    let glass = regular(dark);
-    Material {
+    let glass = plain(dark);
+    let tinted = Material {
         tint: glass.tint.map(|tint| crate::song_tone::button(tint, dark)),
         ..glass
-    }
+    };
+    styled(tinted, dark)
 }
 
 pub fn raised(dark: bool) -> Material {
-    Material {
+    let glass = Material {
         blur: 30.0,
         saturation: 1.8,
         refraction: 28.0,
@@ -147,26 +237,28 @@ pub fn raised(dark: bool) -> Material {
             dark,
         )),
         ..Material::THICK
-    }
+    };
+    styled(glass, dark)
 }
 
-pub fn control() -> Material {
-    Material {
+pub fn control(dark: bool) -> Material {
+    let glass = Material {
         blur: 20.0,
         saturation: 1.8,
         tint: Some(crate::song_tone::accent(colors::GLASS_CONTROL)),
         ..Material::CLEAR
-    }
+    };
+    styled(glass, dark)
 }
 
 pub fn lens() -> Material {
-    Material {
+    moving(Material {
         blur: 24.0,
         saturation: 1.8,
         magnify: 1.08,
         tint: Some(colors::GLASS_LENS),
         ..Material::LENS
-    }
+    })
 }
 
 /// Width of the sidebar; its separator sits right after it.
