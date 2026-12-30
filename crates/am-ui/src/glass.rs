@@ -1698,7 +1698,7 @@ impl AppTrait for GlassApp {
             self.forget_videos();
         }
         if self.draw_video(ctx, request) {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.handle_window_input(ctx, Metrics::new(ctx.screen.width(), ctx.screen.height()));
             if !self.video.full {
                 self.draw_window_buttons(ctx);
@@ -1746,7 +1746,7 @@ impl AppTrait for GlassApp {
         ctx.clear_color = colors::canvas(app.dark);
 
         if self.draw_welcome(ctx, &app) {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             self.handle_window_input(ctx, metrics);
             self.draw_window_buttons(ctx);
             chrome::set_title_bar_insets(84.0, 0.0);
@@ -1818,7 +1818,7 @@ impl AppTrait for GlassApp {
             self.draw_big_player(ctx, &app);
         }
         self.follow_fullscreen(ctx, !full_player);
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.handle_window_input(ctx, metrics);
         self.draw_window_buttons(ctx);
         chrome::set_title_bar_insets(84.0, if metrics.sidebar { 0.0 } else { 72.0 });
@@ -1917,7 +1917,9 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         title: "Apple Music".into(),
         size: window_size,
         decorations: !cfg!(any(target_os = "windows", target_os = "linux")),
-        // On the Mac the title bar is the system's own, in the system's colours.
+        // The Mac keeps the native frame, with our buttons in place of its own.
+        content_under_title_bar: cfg!(target_os = "macos"),
+        // Telling the Mac window its colours would hide the system's own choice.
         title_bar_follows_theme: !cfg!(target_os = "macos"),
         shrink_to_fit,
         min_size: Some(min_size),

@@ -5,7 +5,7 @@ use rust_glass::prelude::*;
 
 use super::{logo, GlassApp, PlaylistDeletion};
 use crate::chrome::TITLE_BAR;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::theme::Metrics;
 use crate::theme::{colors, SIDEBAR_WIDTH};
 use crate::widgets;
@@ -433,8 +433,9 @@ impl GlassApp {
         }
     }
 
-    /// Handles title-bar dragging and edge resizing without native Linux decorations.
-    #[cfg(target_os = "linux")]
+    /// Handles title-bar dragging and, on Linux, edge resizing without native
+    /// decorations. The Mac window keeps its own frame, which resizes it.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn handle_window_input(&mut self, ctx: &mut Context, metrics: Metrics) {
         if !ctx.input.pressed {
             return;
@@ -443,16 +444,15 @@ impl GlassApp {
             return;
         };
         let width = ctx.screen.width();
-        let height = ctx.screen.height();
-        const BORDER: f32 = 6.0;
-        let left = pointer.x < BORDER;
-        let right = pointer.x >= width - BORDER;
-        let top = pointer.y < BORDER;
-        let bottom = pointer.y >= height - BORDER;
-        let direction = if self.window_maximized {
-            None
-        } else {
-            match (left, right, top, bottom) {
+        #[cfg(target_os = "linux")]
+        if !self.window_maximized {
+            let height = ctx.screen.height();
+            const BORDER: f32 = 6.0;
+            let left = pointer.x < BORDER;
+            let right = pointer.x >= width - BORDER;
+            let top = pointer.y < BORDER;
+            let bottom = pointer.y >= height - BORDER;
+            let direction = match (left, right, top, bottom) {
                 (true, _, true, _) => Some(ResizeDirection::NorthWest),
                 (_, true, true, _) => Some(ResizeDirection::NorthEast),
                 (true, _, _, true) => Some(ResizeDirection::SouthWest),
@@ -462,11 +462,11 @@ impl GlassApp {
                 (_, _, true, _) => Some(ResizeDirection::North),
                 (_, _, _, true) => Some(ResizeDirection::South),
                 _ => None,
+            };
+            if let Some(direction) = direction {
+                ctx.resize_window(direction);
+                return;
             }
-        };
-        if let Some(direction) = direction {
-            ctx.resize_window(direction);
-            return;
         }
         if pointer.y >= TITLE_BAR {
             return;
@@ -484,9 +484,13 @@ impl GlassApp {
         }
     }
 
-    /// Close, minimise and maximise inside the client on Windows and Linux.
+    /// Close, minimise and maximise inside the client.
     pub(super) fn draw_window_buttons(&mut self, ctx: &mut Context) {
-        if !cfg!(any(target_os = "windows", target_os = "linux")) {
+        if !cfg!(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "macos"
+        )) {
             return;
         }
         let maximized = self.window_maximized;
