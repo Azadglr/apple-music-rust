@@ -10,6 +10,8 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod location;
+
 use am_core::effect::{Effect, SavedEffect};
 use am_core::{AudioFormat, CoreError, SampleKind};
 use serde::{Deserialize, Serialize};
@@ -533,7 +535,10 @@ impl Paths {
         let dirs = directories::ProjectDirs::from("dev", "apple-music-rust", "AppleMusicRust")
             .ok_or(ConfigError::NoHome)?;
         let config_file = dirs.config_dir().join("config.toml");
-        let data_dir = dirs.data_dir().to_path_buf();
+        let program = std::env::current_exe().ok();
+        let location = location::Location::load(&location_file(&config_file));
+        let data_dir =
+            location.data_dir(dirs.data_dir(), program.as_deref().and_then(Path::parent));
         let cache_dir = dirs.cache_dir().to_path_buf();
         Ok(Self {
             log_dir: data_dir.join("logs"),
@@ -543,6 +548,17 @@ impl Paths {
             data_dir,
             cache_dir,
         })
+    }
+
+    /// The data folder of the system, used until the user chooses another.
+    pub fn usual_data_dir() -> Option<PathBuf> {
+        directories::ProjectDirs::from("dev", "apple-music-rust", "AppleMusicRust")
+            .map(|dirs| dirs.data_dir().to_path_buf())
+    }
+
+    /// Where the choice of the data folder is written.
+    pub fn location_file(&self) -> PathBuf {
+        location_file(&self.config_file)
     }
 
     /// Directory for persistent Apple Music offline downloads.
@@ -568,6 +584,10 @@ impl Paths {
         }
         Ok(())
     }
+}
+
+fn location_file(config_file: &Path) -> PathBuf {
+    config_file.with_file_name("location.toml")
 }
 
 #[derive(Debug, Error)]

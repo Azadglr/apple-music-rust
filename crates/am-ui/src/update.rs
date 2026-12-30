@@ -500,6 +500,12 @@ pub fn take_restart() -> Option<PathBuf> {
 }
 
 impl App {
+    /// Closes the window so that `program` starts in its place.
+    pub(crate) fn restart_into(&mut self, program: PathBuf) {
+        *RESTART.lock() = Some(program);
+        self.updater.status = Status::Ready;
+    }
+
     /// Keeps the question about the offered version away for a day.
     fn put_off_update(&self) {
         if let Status::Available(release) | Status::Downloading(release, _) = &self.updater.status {

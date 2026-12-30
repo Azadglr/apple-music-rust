@@ -54,6 +54,12 @@ pub(crate) struct Language {
     pub(super) light: &'static str,
     pub(super) dark: &'static str,
     pub(super) auto: &'static str,
+    /// The temporary way in, on the web.
+    pub(super) web_offer: &'static str,
+    pub(super) web_title: &'static str,
+    pub(super) web_text: &'static str,
+    pub(super) web_open: &'static str,
+    pub(super) web_paste: &'static str,
 }
 
 const ENGLISH: Language = Language {
@@ -80,6 +86,11 @@ const ENGLISH: Language = Language {
     light: "Light",
     dark: "Dark",
     auto: "Auto",
+    web_offer: "Can’t sign in? Use web access (temporary)",
+    web_title: "Temporary Web Access",
+    web_text: "A stopgap until the normal sign-in works for you. Native Apple Music features are not available: no lossless or Dolby Atmos (songs play in AAC), no live sync between devices, no uploads to your library and no syncing of song info.",
+    web_open: "Sign In on music.apple.com",
+    web_paste: "Sign in at music.apple.com in your browser, press F12, find the cookie media-user-token and paste its value here.",
 };
 
 /// In the order of the iPhone.
@@ -114,6 +125,11 @@ pub(crate) const LANGUAGES: &[Language] = &[
         light: "浅色",
         dark: "深色",
         auto: "自动",
+        web_offer: "无法登录？使用网页访问（临时）",
+        web_title: "临时网页访问",
+        web_text: "在正常登录可用之前的临时办法。Apple Music 的原生功能不可用：没有无损和杜比全景声（歌曲以 AAC 播放），设备间不会实时同步，无法上传到资料库，也不会同步歌曲信息。",
+        web_open: "在 music.apple.com 登录",
+        web_paste: "在浏览器中登录 music.apple.com，按 F12，找到 Cookie “media-user-token”，并将其值粘贴到这里。",
     },
     Language {
         name: "繁體中文",
@@ -139,6 +155,11 @@ pub(crate) const LANGUAGES: &[Language] = &[
         light: "淺色",
         dark: "深色",
         auto: "自動",
+        web_offer: "無法登入？使用網頁存取（暫時）",
+        web_title: "暫時網頁存取",
+        web_text: "在一般登入可用之前的暫時辦法。Apple Music 的原生功能無法使用：沒有無損與杜比全景聲（歌曲以 AAC 播放），裝置間不會即時同步，無法上傳到資料庫，也不會同步歌曲資訊。",
+        web_open: "在 music.apple.com 登入",
+        web_paste: "在瀏覽器中登入 music.apple.com，按 F12，找到 Cookie「media-user-token」，再將其值貼到這裡。",
     },
     Language {
         name: "日本語",
@@ -164,6 +185,11 @@ pub(crate) const LANGUAGES: &[Language] = &[
         light: "ライト",
         dark: "ダーク",
         auto: "自動",
+        web_offer: "サインインできませんか？Webアクセスを使う（一時的）",
+        web_title: "一時的なWebアクセス",
+        web_text: "通常のサインインが使えるようになるまでの一時的な方法です。Apple Musicのネイティブ機能は使えません。ロスレスとドルビーアトモスはなく（曲はAACで再生）、デバイス間のリアルタイム同期、ライブラリへのアップロード、曲情報の同期もできません。",
+        web_open: "music.apple.comでサインイン",
+        web_paste: "ブラウザでmusic.apple.comにサインインし、F12を押してCookie「media-user-token」を探し、その値をここに貼り付けてください。",
     },
     Language {
         name: "Español",
@@ -189,6 +215,11 @@ pub(crate) const LANGUAGES: &[Language] = &[
         light: "Claro",
         dark: "Oscuro",
         auto: "Automático",
+        web_offer: "¿No puedes iniciar sesión? Usa el acceso web (temporal)",
+        web_title: "Acceso web temporal",
+        web_text: "Una solución provisional hasta que te funcione el inicio de sesión normal. Las funciones nativas de Apple Music no están disponibles: ni audio sin pérdida ni Dolby Atmos (las canciones suenan en AAC), ni sincronización al momento entre dispositivos, ni subidas a la biblioteca, ni sincronización de la información de las canciones.",
+        web_open: "Iniciar sesión en music.apple.com",
+        web_paste: "Inicia sesión en music.apple.com en el navegador, pulsa F12, busca la cookie media-user-token y pega aquí su valor.",
     },
     Language {
         name: "Français",
@@ -214,6 +245,11 @@ pub(crate) const LANGUAGES: &[Language] = &[
         light: "Clair",
         dark: "Sombre",
         auto: "Automatique",
+        web_offer: "Connexion impossible ? Utiliser l’accès web (temporaire)",
+        web_title: "Accès web temporaire",
+        web_text: "Une solution de dépannage en attendant que la connexion normale fonctionne. Les fonctions natives d’Apple Music ne sont pas disponibles : ni lossless ni Dolby Atmos (les morceaux sont lus en AAC), pas de synchronisation en direct entre appareils, pas d’envoi vers la bibliothèque ni de synchronisation des infos des morceaux.",
+        web_open: "Se connecter sur music.apple.com",
+        web_paste: "Connectez-vous sur music.apple.com dans votre navigateur, appuyez sur F12, trouvez le cookie media-user-token et collez sa valeur ici.",
     },
     Language {
         name: "Deutsch",
@@ -239,6 +275,11 @@ pub(crate) const LANGUAGES: &[Language] = &[
         light: "Hell",
         dark: "Dunkel",
         auto: "Automatisch",
+        web_offer: "Anmeldung nicht möglich? Webzugang nutzen (vorübergehend)",
+        web_title: "Vorübergehender Webzugang",
+        web_text: "Eine Übergangslösung, bis die normale Anmeldung klappt. Die nativen Funktionen von Apple Music fehlen: kein Lossless und kein Dolby Atmos (Titel laufen in AAC), keine Live-Synchronisierung zwischen Geräten, keine Uploads in die Mediathek und kein Abgleich der Titelinfos.",
+        web_open: "Auf music.apple.com anmelden",
+        web_paste: "Melde dich im Browser auf music.apple.com an, drücke F12, suche das Cookie media-user-token und füge seinen Wert hier ein.",
     },
     Language {
         name: "Русский",
@@ -264,6 +305,11 @@ pub(crate) const LANGUAGES: &[Language] = &[
         light: "Светлое",
         dark: "Темное",
         auto: "Авто",
+        web_offer: "Не получается войти? Веб-доступ (временно)",
+        web_title: "Временный веб-доступ",
+        web_text: "Временный выход, пока не заработает обычный вход. Собственные функции Apple Music недоступны: нет lossless и Dolby Atmos (песни играют в AAC), нет мгновенной синхронизации между устройствами, загрузки в медиатеку и синхронизации сведений о песнях.",
+        web_open: "Войти на music.apple.com",
+        web_paste: "Войдите на music.apple.com в браузере, нажмите F12, найдите cookie media-user-token и вставьте сюда его значение.",
     },
     Language {
         name: "Português",
@@ -289,6 +335,11 @@ pub(crate) const LANGUAGES: &[Language] = &[
         light: "Claro",
         dark: "Escuro",
         auto: "Automático",
+        web_offer: "Não consegue entrar? Use o acesso web (temporário)",
+        web_title: "Acesso web temporário",
+        web_text: "Um quebra-galho até o login normal funcionar. Os recursos nativos do Apple Music não ficam disponíveis: sem lossless nem Dolby Atmos (as músicas tocam em AAC), sem sincronização imediata entre dispositivos, sem envios para a biblioteca e sem sincronizar as informações das músicas.",
+        web_open: "Entrar em music.apple.com",
+        web_paste: "Entre em music.apple.com no navegador, pressione F12, encontre o cookie media-user-token e cole o valor aqui.",
     },
     Language {
         name: "Italiano",
@@ -314,6 +365,11 @@ pub(crate) const LANGUAGES: &[Language] = &[
         light: "Chiaro",
         dark: "Scuro",
         auto: "Automatico",
+        web_offer: "Non riesci ad accedere? Usa l’accesso web (temporaneo)",
+        web_title: "Accesso web temporaneo",
+        web_text: "Una soluzione temporanea finché l’accesso normale non funziona. Le funzioni native di Apple Music non sono disponibili: niente lossless né Dolby Atmos (i brani suonano in AAC), niente sincronizzazione in tempo reale tra i dispositivi, niente caricamenti nella libreria né sincronizzazione delle informazioni dei brani.",
+        web_open: "Accedi su music.apple.com",
+        web_paste: "Accedi a music.apple.com nel browser, premi F12, trova il cookie media-user-token e incolla qui il suo valore.",
     },
     Language {
         name: "한국어",
@@ -339,5 +395,10 @@ pub(crate) const LANGUAGES: &[Language] = &[
         light: "라이트",
         dark: "다크",
         auto: "자동",
+        web_offer: "로그인할 수 없나요? 웹 접속 사용(임시)",
+        web_title: "임시 웹 접속",
+        web_text: "일반 로그인이 될 때까지 쓰는 임시 방법입니다. Apple Music의 기본 기능은 사용할 수 없습니다. 무손실과 Dolby Atmos가 없고(노래는 AAC로 재생), 기기 간 실시간 동기화, 보관함 업로드, 노래 정보 동기화도 되지 않습니다.",
+        web_open: "music.apple.com에서 로그인",
+        web_paste: "브라우저에서 music.apple.com에 로그인한 다음 F12를 눌러 media-user-token 쿠키를 찾아 값을 여기에 붙여 넣으세요.",
     },
 ];

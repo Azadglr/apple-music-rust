@@ -49,12 +49,14 @@ impl Stage {
                 Message::LoginSubmit => sent.push("submit".to_string()),
                 Message::LoginCodeSubmit => sent.push("code".to_string()),
                 Message::LoginSendSms => sent.push("sms".to_string()),
+                Message::ConnectWeb(_) => sent.push("web".to_string()),
                 Message::SetLanguage(_)
                 | Message::LoginEmailChanged(_)
                 | Message::LoginPasswordChanged(_)
                 | Message::LoginCodeChanged(_)
                 | Message::SetAppearance(_)
                 | Message::SignInAgain
+                | Message::LoginCancelled
                 | Message::Navigate(_) => drop(self.app.app.lock().update(message)),
                 _ => {}
             }
@@ -330,6 +332,60 @@ async fn the_first_check_ends_in_the_app_or_in_the_sign_in() {
     stage.app.app.lock().library_link = LibraryLink::Delayed(1);
     stage.wait(CHECK_LIMIT + 1.0);
     assert!(stage.app.welcome.let_in && !stage.app.welcome.shown);
+    stage.finish();
+}
+
+#[tokio::test]
+#[ignore = "requires a GPU"]
+async fn who_cannot_sign_in_is_offered_the_web_access() {
+    let mut stage = Stage::new(1200, 800, 1.0).await;
+    stage.app.welcome.language = 9;
+    stage.app.welcome.step = Step::Account;
+    stage.app.welcome.opened = true;
+    stage.app.welcome.lift.value = 1.0;
+    stage.app.welcome.wanted = true;
+    stage.app.welcome.asks_sign_in = true;
+    stage.wait(1.0);
+    let offer = "Non riesci ad accedere? Usa l’accesso web (temporaneo)";
+
+    // Offered after a sign-in that failed, not before.
+    stage.headless.ctx.set_accessibility(true);
+    stage.step(&[]);
+    let offered = |stage: &Stage| {
+        let nodes = stage.headless.ctx.access_nodes();
+        nodes.iter().any(|node| node.label == offer)
+    };
+    assert!(!offered(&stage));
+    stage.app.welcome.attempted = true;
+    stage.app.app.lock().error = Some("accesso non riuscito".into());
+    stage.wait(1.0);
+    stage.save("web-offer");
+    stage.click(offer);
+    stage.wait(1.2);
+    assert!(stage.app.welcome.web);
+    stage.save("web-access");
+
+    // Where Apple's page can't be shown, the token is pasted.
+    stage.app.welcome.token = " token ".into();
+    stage.wait(0.2);
+    assert_eq!(stage.step(&[Event::Key(Key::Enter)]), ["web"]);
+    stage.wait(1.0);
+    stage.click("Indietro");
+    stage.wait(1.0);
+    assert!(!stage.app.welcome.web);
+
+    // And where the code never arrives.
+    stage.app.app.lock().pending_2fa = Some(am_auth::PendingTwoFactor {
+        identity_token: String::new(),
+        validate_url: String::new(),
+        code_sent: true,
+        sms: None,
+    });
+    stage.wait(1.2);
+    stage.save("web-offer-code");
+    stage.click(offer);
+    stage.wait(1.2);
+    assert!(stage.app.welcome.web && stage.app.app.lock().pending_2fa.is_none());
     stage.finish();
 }
 

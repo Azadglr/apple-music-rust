@@ -281,10 +281,12 @@ Take the file for your system from the [latest release](https://github.com/chedi
 | **Windows 11 on ARM**, such as Snapdragon laptops | `windows-arm64.exe` | The same |
 | **Ubuntu, Debian, Linux Mint, Pop!_OS** | `linux-x64.deb` | `sudo apt install ./apple-music-rust-linux-x64.deb`, then open it from your apps |
 | **Fedora** | `linux-x64.rpm` | `sudo dnf install ./apple-music-rust-linux-x64.rpm`, then open it from your apps |
+| **Arch Linux**, Manjaro, EndeavourOS | `linux-x64.pkg.tar.zst` | `sudo pacman -U ./apple-music-rust-linux-x64.pkg.tar.zst`, then open it from your apps. From version 0.2.4; [more here](packaging/aur/README.md) |
 | **Any Linux (AppImage)** | `linux-x64.AppImage` | `chmod +x apple-music-rust-linux-x64.AppImage && ./apple-music-rust-linux-x64.AppImage` |
 | **Any other Linux** | `linux-x64.tar.gz` | `tar -xzf apple-music-rust-linux-x64.tar.gz && ./apple-music-rust` |
 | **Linux on ARM** | the same, with `linux-arm64` | The same |
 | **Mac** with an Apple processor | `macos-arm64.zip` | Open the zip and move the app to Applications |
+| **Mac** with an Intel processor | `macos-x64.zip` | The same |
 
 - **The ARM and Mac files are new and have not been tried on a real computer yet.** If one doesn't work, open an issue. A release may leave out a system that could not be built.
 - **The programs aren't signed.** Windows may show a warning the first time. On a Mac, after the first attempt, allow the app in System Settings, Privacy & Security.
