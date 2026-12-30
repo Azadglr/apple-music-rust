@@ -82,33 +82,43 @@ jobs:
             name: macos
             out: BlackHole
             in: BlackHole
+            rates: "44100,96000,192000"
           - os: ubuntu-latest
             name: linux
-            out: hw:CARD=Loopback,DEV=0
-            in: hw:CARD=Loopback,DEV=1
           - os: windows-latest
             name: windows
-            out: CABLE
-            in: CABLE
+            out: Speakers (VB-Audio
+            in: CABLE Output
+            # The only one at which this cable does not resample by itself.
+            rates: "48000"
     runs-on: ${{ matrix.os }}
     name: bit-perfect ${{ matrix.name }}
     timeout-minutes: 30
     env:
       AM_CABLE_OUT: ${{ matrix.out }}
       AM_CABLE_IN: ${{ matrix.in }}
+      AM_CABLE_RATES: ${{ matrix.rates }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Add a virtual cable on Linux
+      # The kernel of the runner has no sound: the cable is in a virtual machine.
+      - name: Install the tools of the virtual machine
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev pkg-config "linux-modules-extra-$(uname -r)"
-          sudo modprobe snd-aloop
-          sudo chmod a+rw /dev/snd/*
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config \
+            qemu-system-x86 busybox-static kmod zstd
+          sudo chmod a+rw /dev/kvm || true
 
-      - name: Add a virtual cable on Windows and macOS
-        if: runner.os != 'Linux'
+      - name: Add a virtual cable on macOS
+        if: runner.os == 'macOS'
+        run: |
+          brew install --cask blackhole-2ch
+          sudo killall coreaudiod || true
+          sleep 5
+
+      - name: Add a virtual cable on Windows
+        if: runner.os == 'Windows'
         uses: LABSN/sound-ci-helpers@v1
 
       - uses: dtolnay/rust-toolchain@1.101.0
@@ -123,5 +133,13 @@ jobs:
       - name: Unit tests
         run: cargo test -p am-output
 
+      - name: Play and record in the virtual machine
+        if: runner.os == 'Linux'
+        run: |
+          program=$(cargo test -p am-output --test loopback --no-run --message-format=json |
+            sed -n 's/.*"executable":"\([^"]*loopback-[^"]*\)".*/\1/p')
+          scripts/loopback-vm.sh "$program"
+
       - name: Play and record
+        if: runner.os != 'Linux'
         run: cargo test -p am-output --test loopback -- --ignored --nocapture
