@@ -10,10 +10,17 @@ mkdir -p "$out"
 adb install dist/apple-music-rust-android-tv-emulator.apk
 adb logcat -c
 # Followed as it comes: the emulator itself can die and take the log with it.
-adb logcat -v time AppleMusicRust:V '*:F' &
+adb logcat -v threadtime AppleMusicRust:V '*:F' > >(tee "$out/live.txt") &
 # Left running it would hold the step of a CI job open.
 follower=$!
-trap 'kill $follower 2>/dev/null || true' EXIT
+# The names behind the addresses of a crash, from what was followed: this works
+# even when the emulator is gone.
+finish() {
+    kill "$follower" 2>/dev/null || true
+    "$ANDROID_NDK_HOME/ndk-stack" -sym target/x86_64-linux-android/debug \
+        -dump "$out/live.txt" | head -150 || true
+}
+trap finish EXIT
 adb shell am start -W -n "$package/android.app.NativeActivity"
 
 # A small copy of each picture also goes in the log, for who can't get the
@@ -29,11 +36,6 @@ press() {
     shot "$2" "$3"
 }
 shot 3 01-start
-# A crash in the first seconds: the names behind its addresses, while the
-# emulator is still there to ask.
-adb logcat -d -v threadtime |
-    "$ANDROID_NDK_HOME/ndk-stack" -sym target/x86_64-linux-android/debug |
-    sed -n '/Stack frame\|Crash dump/,+60p' | head -150 || true
 shot 5 02-greeting
 shot 20 03-later
 press DPAD_CENTER 10 04-after-ok
