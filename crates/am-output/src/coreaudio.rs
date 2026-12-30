@@ -375,6 +375,18 @@ fn best(all: &[Ranged], song: DeviceFormat, channels: u32) -> Option<Description
         .map(|one| Description { rate, ..one.format })
 }
 
+/// Waits for a stream to have a format: it changes later, on a thread of the system.
+fn settled(stream: ObjectId, wanted: Description) -> bool {
+    let limit = Instant::now() + PATIENCE;
+    loop {
+        match get::<Description>(stream, at(PHYSICAL, GLOBAL)) {
+            Ok(now) if now.rate == wanted.rate && now.bits == wanted.bits => return true,
+            Ok(_) if Instant::now() < limit => std::thread::sleep(Duration::from_millis(10)),
+            _ => return false,
+        }
+    }
+}
+
 /// A device in hog mode; it is left when this is dropped, with its format as it was.
 struct Hogged {
     device: ObjectId,
@@ -421,17 +433,8 @@ impl Hogged {
             }
             self.before.push((stream, now));
             set(stream, at(PHYSICAL, GLOBAL), wanted)?;
-            // It happens later, on a thread of the system.
-            let limit = Instant::now() + PATIENCE;
-            loop {
-                let now = get::<Description>(stream, at(PHYSICAL, GLOBAL))?;
-                if now.rate == wanted.rate && now.bits == wanted.bits {
-                    break;
-                }
-                if Instant::now() >= limit {
-                    return Err(rejected());
-                }
-                std::thread::sleep(Duration::from_millis(10));
+            if !settled(stream, wanted) {
+                return Err(rejected());
             }
         }
         let limit = Instant::now() + PATIENCE;
@@ -448,8 +451,13 @@ impl Hogged {
 impl Drop for Hogged {
     fn drop(&mut self) {
         for (stream, format) in self.before.drain(..) {
-            if let Err(error) = set(stream, at(PHYSICAL, GLOBAL), format) {
-                tracing::info!(%error, "the format of the device was not put back");
+            // Waited for, or it would happen under the next song.
+            match set(stream, at(PHYSICAL, GLOBAL), format) {
+                Ok(()) if settled(stream, format) => {}
+                Ok(()) => tracing::info!("the format of the device is not back yet"),
+                Err(error) => {
+                    tracing::info!(%error, "the format of the device was not put back");
+                }
             }
         }
         // Setting the property again, by its owner, leaves it.

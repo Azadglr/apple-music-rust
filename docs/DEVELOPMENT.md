@@ -233,7 +233,7 @@ transitions don't apply. The device is given back when the music pauses.
 - `PathReport::is_bit_perfect` needs the rate of the song, a layout with room for all its bits,
   the volume at its maximum and exclusive access. A song of 16 bits in a container of 24 or 32
   is intact: the added bits are zeros. It comes from what the device accepted; the proof from
-  end to end is `crates/am-output/tests/loopback.rs`, which records a virtual cable in the CI.
+  end to end is `crates/am-output/tests/loopback.rs`, which records a virtual cable in the CI (on Linux: `scripts/loopback-vm.sh`).
 - On macOS samples travel as floats, exact up to 24 bits: a song of 32 is reported as changed.
 - Codec, rate, depth and channels come from the manifest or the file. An unknown rendition is
   treated as AAC.

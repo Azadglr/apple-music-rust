@@ -2,10 +2,11 @@
 //! end: what comes out has to be what went in, to the last bit.
 //!
 //! `AM_CABLE_OUT` and `AM_CABLE_IN` are parts of the names of the two ends. On Linux
-//! they are ALSA names, such as `hw:CARD=Loopback,DEV=0` and `hw:CARD=Loopback,DEV=1`.
+//! they are ALSA names, such as `hw:CARD=Loopback,DEV=0` and `hw:CARD=Loopback,DEV=1`;
+//! on Windows the second is the address the Scream driver sends to.
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use am_core::SampleKind;
 use am_output::{DeviceFormat, OpenMode, OpenRequest};
@@ -77,7 +78,7 @@ fn record(name: &str, format: DeviceFormat, tape: Tape) -> impl Drop {
     Stop(stop, Some(thread))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
 fn record(name: &str, format: DeviceFormat, tape: Tape) -> cpal::Stream {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 
@@ -111,6 +112,61 @@ fn record(name: &str, format: DeviceFormat, tape: Tape) -> cpal::Stream {
     stream
 }
 
+/// The Scream driver sends what the card would play to an address, in packets with the
+/// rate, the bits and the channels before the samples. Microsoft's own recorders go
+/// through the mixer, and the other cables resample.
+#[cfg(target_os = "windows")]
+fn record(address: &str, format: DeviceFormat, tape: Tape) -> impl Drop {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Stop(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Relaxed);
+            let result = self.1.take().map(std::thread::JoinHandle::join);
+            if !std::thread::panicking() {
+                result.expect("thread").expect("recording");
+            }
+        }
+    }
+
+    let socket = std::net::UdpSocket::bind(address).expect("address");
+    socket
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .expect("timeout");
+    let stop = Arc::new(AtomicBool::new(false));
+    let over = stop.clone();
+    let thread = std::thread::spawn(move || {
+        let mut packet = [0; 2048];
+        let mut before = None;
+        while !over.load(Ordering::Relaxed) {
+            let Ok(length) = socket.recv(&mut packet) else {
+                continue;
+            };
+            let (header, sound) = packet[..length].split_at(5);
+            let base = if header[0] & 128 == 0 { 48_000 } else { 44_100 };
+            let rate = base * u32::from(header[0] & 127);
+            if before != Some(header[..3].to_vec()) {
+                println!(
+                    "the card is at {rate} Hz, {} bit, {} channels",
+                    header[1], header[2]
+                );
+                before = Some(header[..3].to_vec());
+            }
+            assert_eq!((rate, header[2]), (format.sample_rate, 2));
+            let width = usize::from(header[1] / 8);
+            tape.lock()
+                .expect("tape")
+                .extend(sound.chunks_exact(width).map(|sample| {
+                    let mut top = [0; 4];
+                    top[4 - width..].copy_from_slice(sample);
+                    i32::from_le_bytes(top)
+                }));
+        }
+    });
+    Stop(stop, Some(thread))
+}
+
 fn passes(kind: SampleKind, rate: u32) {
     let out = std::env::var("AM_CABLE_OUT").expect("AM_CABLE_OUT");
     let input = std::env::var("AM_CABLE_IN").expect("AM_CABLE_IN");
@@ -142,10 +198,27 @@ fn passes(kind: SampleKind, rate: u32) {
 
     let tape = Tape::default();
     let recorder = record(&input, format, tape.clone());
-    std::thread::sleep(Duration::from_millis(500));
+    let until = |done: &dyn Fn(&[i32]) -> bool| {
+        let limit = Instant::now() + Duration::from_secs(5);
+        while !done(&tape.lock().expect("tape")) && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // The recorder takes a while to begin.
+    until(&|tape| tape.len() > 2 * FRAMES / 10);
+    let silence = tape.lock().expect("tape").len();
     sink.start().expect("start");
-    let length = Duration::from_secs_f64(FRAMES as f64 / f64::from(rate));
-    std::thread::sleep(length + Duration::from_millis(700));
+    until(&|tape| {
+        let begin = tape.iter().position(|sample| *sample != 0);
+        begin.is_some_and(|begin| tape.len() >= begin + song.len())
+    });
+    let begin = tape.lock().expect("tape").iter().position(|x| *x != 0);
+    println!("the noise begins at {begin:?}");
+    println!(
+        "{silence} samples of silence, then {} frames sent, {} underruns",
+        sink.frames_written(),
+        sink.underruns()
+    );
     assert_eq!(sink.last_error(), None);
     drop(recorder);
     drop(sink);

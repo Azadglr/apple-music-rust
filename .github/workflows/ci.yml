@@ -87,10 +87,9 @@ jobs:
             name: linux
           - os: windows-latest
             name: windows
-            out: Speakers (VB-Audio
-            in: CABLE Output
-            # The only one at which this cable does not resample by itself.
-            rates: "48000"
+            out: Scream
+            in: 127.0.0.1:4010
+            rates: "44100,96000,192000"
     runs-on: ${{ matrix.os }}
     name: bit-perfect ${{ matrix.name }}
     timeout-minutes: 30
@@ -117,9 +116,29 @@ jobs:
           sudo killall coreaudiod || true
           sleep 5
 
+      # A driver that sends the untouched samples over the network, here to this machine.
       - name: Add a virtual cable on Windows
         if: runner.os == 'Windows'
-        uses: LABSN/sound-ci-helpers@v1
+        run: |
+          $url = "https://github.com/duncanthrax/scream/releases/download/4.0/Scream4.0.zip"
+          Invoke-WebRequest $url -OutFile scream.zip
+          $hash = "FA33E25F9A46C61E4E0CD83362C51C3D2A45C6FE4091AAD7507E240E40F1A520"
+          if ((Get-FileHash scream.zip).Hash -ne $hash) { throw "another file" }
+          Expand-Archive scream.zip scream
+          $driver = "scream/Install/driver/x64"
+          $signer = (Get-AuthenticodeSignature "$driver/Scream.sys").SignerCertificate
+          $store = [Security.Cryptography.X509Certificates.X509Store]::new("TrustedPublisher", "LocalMachine")
+          $store.Open("ReadWrite")
+          $store.Add($signer)
+          $store.Close()
+          $options = "HKLM:/SYSTEM/CurrentControlSet/Services/Scream/Options"
+          New-Item $options -Force
+          New-ItemProperty $options -Name UnicastIPv4 -Value 127.0.0.1 -PropertyType String
+          New-ItemProperty $options -Name UnicastPort -Value 4010 -PropertyType DWord
+          Start-Service audiosrv
+          scream/Install/helpers/devcon-x64.exe install "$driver/Scream.inf" *Scream
+          Start-Sleep 5
+          Get-PnpDevice -Class MEDIA, AudioEndpoint | Format-List FriendlyName, Status, Problem
 
       - uses: dtolnay/rust-toolchain@1.101.0
         with:
