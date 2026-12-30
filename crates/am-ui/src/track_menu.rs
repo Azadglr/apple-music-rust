@@ -308,6 +308,9 @@ pub enum TrackMenuMessage {
         track: Box<Track>,
     },
     AddedRandom(Result<String, String>),
+    /// A local library row, never a catalogue URL or a download cache path.
+    RevealFile(i64),
+    FileRevealed(bool),
     Properties(Box<Track>),
     PropertiesLoaded(Box<PropertiesData>),
     /// The lyrics Apple Music has for the song with this id.
@@ -353,6 +356,26 @@ impl App {
 
     pub(crate) fn update_track_menu(&mut self, message: TrackMenuMessage) -> Task<Message> {
         match message {
+            TrackMenuMessage::RevealFile(row) => {
+                let catalog = self.services.catalog.clone_refs();
+                return Task::perform(
+                    async move {
+                        let Ok(path) = catalog.local_path(row).await else {
+                            return false;
+                        };
+                        // A removable drive or the file manager can take a while.
+                        tokio::task::spawn_blocking(move || am_platform::reveal_file(&path))
+                            .await
+                            .is_ok_and(|result| result.is_ok())
+                    },
+                    |ok| Message::TrackMenu(TrackMenuMessage::FileRevealed(ok)),
+                );
+            }
+            TrackMenuMessage::FileRevealed(ok) => {
+                if !ok {
+                    self.error = Some(tr("Couldn’t show this song in its folder. Check that the file is still available.").into());
+                }
+            }
             TrackMenuMessage::Pin { id, pin } => {
                 self.song_pin_pending.insert(id.clone());
                 // The change shows at once; Apple's refusal puts it back.
@@ -798,6 +821,23 @@ mod tests {
         assert_eq!(value["year"].as_u64(), Some(2024));
         assert_eq!(value["track_number"].as_u64(), Some(3));
         assert_eq!(value["disc_number"].as_u64(), Some(2));
+    }
+
+    #[tokio::test]
+    async fn revealing_a_song_removed_since_the_menu_opened_reports_an_error() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.dispatch(Message::TrackMenu(TrackMenuMessage::RevealFile(42)))
+            .spawn(tx);
+        let result = rx.recv().await.expect("reveal result");
+        assert!(matches!(
+            result,
+            Message::TrackMenu(TrackMenuMessage::FileRevealed(false))
+        ));
+        drop(app.dispatch(result));
+        assert!(app.error_message().is_some());
+        assert!(app.now_playing().is_none());
+        app.services.engine.shutdown();
     }
 
     #[test]

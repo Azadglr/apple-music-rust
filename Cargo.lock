@@ -435,6 +435,7 @@ version = "0.2.3"
 dependencies = [
  "thiserror 2.0.21",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
