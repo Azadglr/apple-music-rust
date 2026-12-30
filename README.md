@@ -285,6 +285,7 @@ Take the file for your system from the [latest release](https://github.com/chedi
 | **Any other Linux** | `linux-x64.tar.gz` | `tar -xzf apple-music-rust-linux-x64.tar.gz && ./apple-music-rust` |
 | **Linux on ARM** | the same, with `linux-arm64` | The same |
 | **Mac** with an Apple processor | `macos-arm64.zip` | Open the zip and move the app to Applications |
+| **Mac** with an Intel processor | `macos-x64.zip` | The same |
 
 - **The ARM and Mac files are new and have not been tried on a real computer yet.** If one doesn't work, open an issue. A release may leave out a system that could not be built.
 - **The programs aren't signed.** Windows may show a warning the first time. On a Mac, after the first attempt, allow the app in System Settings, Privacy & Security.

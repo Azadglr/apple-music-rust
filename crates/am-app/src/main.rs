@@ -16,6 +16,7 @@
 //! ```
 
 mod crash;
+mod startup;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -95,10 +96,16 @@ fn tune_allocator() {}
 const TOKEN_SKEW: Duration = Duration::from_secs(600);
 
 fn main() -> Result<()> {
+    let program = std::env::current_exe().unwrap_or_default();
+    startup::note(&format!("started from {}", program.display()));
     // Opened from a folder or a link: nobody would see an error otherwise.
     let windowed = std::env::args().nth(1).is_none_or(|arg| arg == "--open");
     crash::watch(Paths::resolve().ok().map(|paths| paths.log_dir), windowed);
     let result = run();
+    match &result {
+        Ok(()) => startup::note("ended"),
+        Err(error) => startup::note(&format!("ended with an error: {error:#}")),
+    }
     #[cfg(windows)]
     if let Err(error) = &result {
         if windowed {
@@ -172,6 +179,7 @@ fn run() -> Result<()> {
     // The window already open takes the link, or just comes to the front.
     let shown = link.as_deref().or(args.is_empty().then_some(""));
     if shown.is_some_and(am_ui::link_handler::hand_over) {
+        startup::note("handed over to the copy already open");
         return Ok(());
     }
     if !args.is_empty() && link.is_none() {
@@ -194,6 +202,7 @@ fn run() -> Result<()> {
         .context("cannot create the configuration directories")?;
     check_writable(&paths.data_dir)?;
     init_logging(&paths)?;
+    startup::note("folders ready, app.log open");
 
     let (mut config, warnings) = Config::load(&paths.config_file);
     for warning in &warnings {
@@ -339,6 +348,7 @@ fn run() -> Result<()> {
     am_ui::clean_up_update();
 
     let db = runtime.block_on(Db::open(&paths.data_dir.join("library.sqlite")))?;
+    runtime.block_on(follow_data_folder(&db, &paths));
 
     let session = session_store.load();
     // The account decides the storefront, so search and playback stay in the right one.
@@ -456,6 +466,25 @@ fn run() -> Result<()> {
         }
     }
     result.map_err(|e| anyhow::anyhow!("ui: {e}"))
+}
+
+/// After the program and the data folder beside it were moved together, points
+/// the downloads and covers written in the database to where they are now.
+async fn follow_data_folder(db: &Db, paths: &Paths) {
+    let file = paths.location_file();
+    let mut location = am_config::location::Location::load(&file);
+    let Some(old) = location.travelled_from(&paths.data_dir) else {
+        return;
+    };
+    match db.move_paths(&old, &paths.data_dir).await {
+        Ok(()) => {
+            location.data = Some(paths.data_dir.clone());
+            if let Err(error) = location.save(&file) {
+                tracing::warn!(%error, "the new data folder can't be remembered");
+            }
+        }
+        Err(error) => tracing::warn!(%error, "the moved files are not found yet"),
+    }
 }
 
 fn build_client(config: &Config, storefront: Storefront) -> Result<am_applemusic::AppleClient> {
