@@ -4,7 +4,7 @@ use super::welcome::LANGUAGES;
 use crate::lang::{fill, tr};
 use crate::update::{Status, UpdateMessage};
 use am_audio::{Limitation, PathReport, Transport};
-use am_config::{MixLength, PlayerStyle, Transition};
+use am_config::{Backdrop, ImmersiveConfig, MixLength, PlayerStyle, Transition};
 use am_core::AudioFormat;
 use rust_glass::prelude::*;
 use rust_glass::widgets::segmented::Segmented;
@@ -373,9 +373,40 @@ impl GlassApp {
             if let Some(index) = choice(ui, tr("Large Player"), text, on, &labels) {
                 self.send(Message::SetPlayerStyle(styles[index]));
             }
+            if config.ui.player_style == PlayerStyle::Immersive {
+                self.immersive_settings(ui, config.ui.immersive);
+            }
             self.font_settings(ui, config);
             self.language_setting(ui, config);
         });
+    }
+
+    /// What the immersive player shows, here and in its own menu.
+    pub(super) fn immersive_settings(&mut self, ui: &mut Ui, shown: ImmersiveConfig) {
+        const WIDTH: f32 = 300.0;
+        let mut new = shown;
+        let mut selected = usize::from(shown.backdrop == Backdrop::Cover);
+        let labels = [tr("Music Video"), tr("Animated Cover")];
+        let text = tr("A song without a music video shows its cover.");
+        row(ui, tr("Background"), text, WIDTH, |ui, width| {
+            ui.add(Segmented::new(&mut selected, &labels).width(width));
+        });
+        new.backdrop = [Backdrop::Video, Backdrop::Cover][selected];
+        for (name, on) in [
+            (tr("Clock"), &mut new.clock),
+            (tr("Moving Light on the Edges"), &mut new.edge_light),
+            (tr("Queue at the Side"), &mut new.queue),
+            (tr("Queue in 3D"), &mut new.queue_depth),
+            (tr("Covers in the Middle"), &mut new.covers),
+            (tr("Lyrics in the Middle"), &mut new.lyrics),
+        ] {
+            if switch(ui, name, "", *on) {
+                *on = !*on;
+            }
+        }
+        if new != shown {
+            self.send(Message::SetImmersive(new));
+        }
     }
 
     /// The size of everything, in the same steps as Windows.

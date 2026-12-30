@@ -3333,7 +3333,7 @@ pub(crate) mod preview_tests {
     }
 
     /// The immersive player in its moments and sizes. `AM_FRAME` may name a
-    /// picture to stand in for the music video.
+    /// picture to stand in for the music video, `AM_MOMENT` the only ones to draw.
     #[tokio::test]
     #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
     async fn render_immersive_previews() {
@@ -3383,7 +3383,33 @@ pub(crate) mod preview_tests {
             ("monitor-covers", 82_000, (2560, 1440), true, false),
             ("long", 5_000, (1440, 900), false, true),
             ("long-compact", 5_000, (430, 860), false, true),
+            ("flat", 68_000, (1440, 900), false, true),
+            ("bare", 82_000, (1440, 900), false, false),
+            ("options", 68_000, (1440, 900), false, true),
+            ("options-small", 68_000, (900, 600), false, true),
+            ("options-compact", 68_000, (430, 860), false, true),
         ] {
+            if std::env::var("AM_MOMENT").is_ok_and(|only| !name.contains(&only)) {
+                continue;
+            }
+            services.config.lock().ui.immersive = am_config::ImmersiveConfig {
+                queue_depth: name != "flat",
+                ..if name == "bare" {
+                    am_config::ImmersiveConfig {
+                        backdrop: am_config::Backdrop::Cover,
+                        clock: false,
+                        edge_light: false,
+                        queue: false,
+                        covers: false,
+                        lyrics: false,
+                        ..Default::default()
+                    }
+                } else {
+                    Default::default()
+                }
+            };
+            let (input, mut asked) = tokio::sync::mpsc::unbounded_channel();
+            app.input = input;
             {
                 let mut state = app.app.lock();
                 if name.starts_with("long") {
@@ -3461,7 +3487,34 @@ pub(crate) mod preview_tests {
                     "paused, yet it hurries"
                 );
             }
+            let films: Vec<_> = std::iter::from_fn(|| asked.try_recv().ok())
+                .filter(|message| {
+                    matches!(message, Message::LoadCardMotion(..) | Message::LoadClip(..))
+                })
+                .collect();
+            assert!(
+                matches!(
+                    (films.as_slice(), name),
+                    ([Message::LoadCardMotion(..)], "bare") | ([Message::LoadClip(..)], _)
+                ),
+                "one film, the one chosen: {films:?}"
+            );
+            if name.starts_with("options") {
+                headless.ctx.set_popup(immersive::options_id(), true);
+                for _ in 0..90 {
+                    headless.step(&mut app, 1.0 / 60.0, &[]);
+                }
+            }
             save_preview(&headless, width, height, &format!("immersive-{name}"));
+            if name.starts_with("options") {
+                use rust_glass::input::{Event, Key};
+                headless.step(&mut app, 1.0 / 60.0, &[Event::Key(Key::Escape)]);
+                assert!(!headless.ctx.popup_open(immersive::options_id()));
+                assert!(app.big_player.open, "only the menu closes");
+                for _ in 0..60 {
+                    headless.step(&mut app, 1.0 / 60.0, &[]);
+                }
+            }
             use rust_glass::input::Event;
             if name == "words" {
                 // The second row below the card, where the tilt shows it.

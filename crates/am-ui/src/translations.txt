@@ -8844,3 +8844,123 @@ de Version {0}
 ru Версия {0}
 pt Versão {0}
 ko 버전 {0}
+
+A song without a music video shows its cover.
+it Un brano senza video musicale mostra la copertina.
+zh-Hans 没有音乐视频的歌曲会显示封面。
+zh-Hant 沒有音樂錄影帶的歌曲會顯示封面。
+ja ミュージックビデオのない曲ではカバーを表示します。
+es Una canción sin videoclip muestra su portada.
+fr Un morceau sans clip affiche sa pochette.
+de Ein Titel ohne Musikvideo zeigt sein Cover.
+ru Для песни без клипа показывается обложка.
+pt Uma música sem videoclipe mostra a capa.
+ko 뮤직 비디오가 없는 노래는 커버를 표시합니다.
+
+Animated Cover
+it Copertina animata
+zh-Hans 动态封面
+zh-Hant 動態封面
+ja 動くカバー
+es Portada animada
+fr Pochette animée
+de Animiertes Cover
+ru Живая обложка
+pt Capa animada
+ko 움직이는 커버
+
+Background
+it Sfondo
+zh-Hans 背景
+zh-Hant 背景
+ja 背景
+es Fondo
+fr Arrière-plan
+de Hintergrund
+ru Фон
+pt Fundo
+ko 배경
+
+Clock
+it Orologio
+zh-Hans 时钟
+zh-Hant 時鐘
+ja 時計
+es Reloj
+fr Horloge
+de Uhr
+ru Часы
+pt Relógio
+ko 시계
+
+Covers in the Middle
+it Copertine al centro
+zh-Hans 中央的封面
+zh-Hant 中央的封面
+ja 中央のカバー
+es Portadas en el centro
+fr Pochettes au centre
+de Cover in der Mitte
+ru Обложки в центре
+pt Capas no centro
+ko 가운데 커버
+
+Customize the Player
+it Personalizza il player
+zh-Hans 自定义播放器
+zh-Hant 自訂播放器
+ja プレーヤーをカスタマイズ
+es Personalizar el reproductor
+fr Personnaliser le lecteur
+de Player anpassen
+ru Настроить плеер
+pt Personalizar o player
+ko 플레이어 사용자화
+
+Lyrics in the Middle
+it Testi al centro
+zh-Hans 中央的歌词
+zh-Hant 中央的歌詞
+ja 中央の歌詞
+es Letra en el centro
+fr Paroles au centre
+de Songtext in der Mitte
+ru Текст песни в центре
+pt Letra no centro
+ko 가운데 가사
+
+Moving Light on the Edges
+it Luce animata sui bordi
+zh-Hans 边缘流光
+zh-Hant 邊緣流光
+ja 縁の動く光
+es Luz animada en los bordes
+fr Lumière animée sur les bords
+de Bewegtes Licht am Rand
+ru Движущийся свет по краям
+pt Luz animada nas bordas
+ko 가장자리의 움직이는 빛
+
+Queue at the Side
+it Coda di lato
+zh-Hans 侧边队列
+zh-Hant 側邊佇列
+ja 横のキュー
+es Cola en el lateral
+fr File d’attente sur le côté
+de Warteschlange an der Seite
+ru Очередь сбоку
+pt Fila na lateral
+ko 측면 대기열
+
+Queue in 3D
+it Coda in 3D
+zh-Hans 3D 队列
+zh-Hant 3D 佇列
+ja キューを3D表示
+es Cola en 3D
+fr File d’attente en 3D
+de Warteschlange in 3D
+ru Очередь в 3D
+pt Fila em 3D
+ko 3D 대기열

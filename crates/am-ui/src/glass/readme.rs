@@ -458,6 +458,7 @@ impl Film {
             | Message::SetFade(_)
             | Message::SetFormat(_)
             | Message::SetPlayerStyle(_)
+            | Message::SetImmersive(_)
             | Message::MoveQueued { .. }
             | Message::Editor(_)
             | Message::LoginEmailChanged(_)
