@@ -22,7 +22,11 @@ targets=(aarch64-linux-android:arm64-v8a:aarch64-linux-android26
     armv7-linux-androideabi:armeabi-v7a:armv7a-linux-androideabi26)
 profile=release
 apk=dist/apple-music-rust-android.apk
-if [ -n "${ANDROID_X86:-}" ]; then
+# ANDROID_X86=release builds an optimised one, for an emulator on a PC.
+if [ "${ANDROID_X86:-}" = release ]; then
+    targets=(x86_64-linux-android:x86_64:x86_64-linux-android26)
+    apk=dist/apple-music-rust-android-emulator-pc.apk
+elif [ -n "${ANDROID_X86:-}" ]; then
     targets=(x86_64-linux-android:x86_64:x86_64-linux-android26)
     profile=dev
     apk=dist/apple-music-rust-android-emulator.apk

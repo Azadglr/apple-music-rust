@@ -6,6 +6,7 @@ out=target/android-check
 package=dev.applemusicrust
 mkdir -p "$out"
 
+adb shell settings put global hide_error_dialogs 1
 adb install dist/apple-music-rust-android-emulator.apk
 adb logcat -c
 # Followed as it comes: the emulator itself can die and take the log with it.
@@ -40,14 +41,24 @@ tap() {
     adb shell input tap $((width * $1 / 1000)) $((height * $2 / 1000))
     shot "$3" "$4"
 }
-shot 3 01-start
-shot 5 02-greeting
-shot 20 03-later
-# The greeting, then the language and the theme: their button is at the bottom.
+swipe_up() {
+    read -r width height < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
+    adb shell input swipe $((width / 2)) $((height * 9 / 10)) $((width / 2)) $((height * 3 / 10)) 250
+    shot "$1" "$2"
+}
+# The emulator's own home screen can hang and put its question over the app.
+adb shell settings put global hide_error_dialogs 1
+adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null || true
+shot 10 01-start
+# The greeting is left with a swipe, then the language and the theme have their
+# button near the bottom.
+swipe_up 8 02-language
+tap 500 900 8 03-tap
 tap 500 900 8 04-tap
 tap 500 900 8 05-tap
-tap 500 900 8 06-tap
-tap 500 900 8 07-tap
+# A tap on a field brings up the keyboard.
+tap 500 450 6 06-field
+tap 500 550 6 07-field
 # Another app in front and back: the surface goes and comes.
 adb shell input keyevent HOME
 shot 5 08-home
