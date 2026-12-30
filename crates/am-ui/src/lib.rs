@@ -488,7 +488,7 @@ pub enum Message {
     /// The account's playlists and, alongside, the ids of the pinned ones
     /// in pin order, as saved on Apple's servers.
     /// `None` pins means that both pin readers failed; keep the old pins.
-    PlaylistsLoaded(Result<(Vec<am_core::Playlist>, Option<Pins>, Option<Folders>), String>),
+    PlaylistsLoaded(Result<LoadedPlaylists, String>),
     SyncAccount,
     /// One step of the DAAP change listener has finished.
     DaapWatchStep {
@@ -1006,6 +1006,8 @@ type Watched = (
 /// Ids of the pinned playlists in pin order, as Apple's servers save them.
 type Pins = Vec<(String, Option<String>)>;
 type Folders = Vec<am_core::PlaylistFolder>;
+/// The account playlists, with their pins and folders when those were read.
+type LoadedPlaylists = (Vec<am_core::Playlist>, Option<Pins>, Option<Folders>);
 
 impl std::fmt::Debug for WatchHandoff {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
