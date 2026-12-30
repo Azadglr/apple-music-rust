@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request stops the run of the one before. Every commit on main is checked.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-Dwarnings"
@@ -65,11 +70,14 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: dbus-run-session -- cargo test -p am-ui --lib mpris -- --include-ignored
 
+      # The slowest step: pull requests skip it, and main runs it after the merge.
       - name: Build release
+        if: github.event_name != 'pull_request'
         run: cargo build --release -p am-app
 
+      # The installer builds in release too.
       - name: Install on Linux
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'ubuntu-latest' && github.event_name != 'pull_request'
         run: |
           bash scripts/install-linux.sh
           "$HOME/.local/bin/apple-music-rust" --version
