@@ -20,6 +20,7 @@ mod artwork_disk;
 mod chrome;
 mod collection_menu;
 mod collections;
+mod data_move;
 mod download_groups;
 mod downloads;
 mod fonts;
@@ -372,6 +373,7 @@ pub enum Message {
 
     Update(UpdateMessage),
     LastFm(lastfm::Action),
+    DataMove(data_move::DataMoveMessage),
     Editor(local_editor::EditorMessage),
     /// Confirmed in the dialog: removes the local song and its cloud twin.
     RemoveTrackFromLibrary(Box<Track>),
@@ -931,6 +933,15 @@ impl SyncScope {
     }
 }
 
+/// Width of the animated cover asked for behind the immersive player, which
+/// stretches it over the whole screen. Phones and televisions decode it without
+/// help, and theirs stays lighter.
+pub(crate) const BACKDROP_WIDTH: u32 = if cfg!(target_os = "android") {
+    720
+} else {
+    1080
+};
+
 /// Failed tracks skipped in a row before playback stops.
 const MAX_CONSECUTIVE_SKIPS: u32 = 3;
 const MAX_HISTORY: usize = 32;
@@ -1341,6 +1352,8 @@ pub struct App {
     saved_config: String,
     updater: update::Updater,
     lastfm: lastfm::LastFm,
+    /// Asked after the program was moved to another disk.
+    data_move: Option<data_move::Ask>,
 }
 
 impl App {
@@ -1585,6 +1598,7 @@ impl App {
             storage: None,
             listening: None,
             updater: Default::default(),
+            data_move: None,
             saved_config: format!("{config:?}"),
         };
         let saved = app.load_song_sound();
@@ -3671,6 +3685,7 @@ impl App {
             }
             Message::Update(message) => return self.update_updater(message),
             Message::LastFm(action) => return self.lastfm.update(action),
+            Message::DataMove(message) => return self.update_data_move(message),
             Message::Tick => {
                 self.follow_system_theme();
                 self.save_config_if_changed();
@@ -3812,7 +3827,14 @@ impl App {
                                 Err(error) => tracing::warn!(%error, %song, "no music video"),
                             }
                         }
-                        client.motion_video(&song).await
+                        // Behind the immersive player it fills the screen.
+                        if clip {
+                            client
+                                .cover_motion(&format!("songs/{song}"), BACKDROP_WIDTH)
+                                .await
+                        } else {
+                            client.motion_video(&song).await
+                        }
                     }
                 });
                 let cancel_slot = slot.clone();

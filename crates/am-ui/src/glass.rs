@@ -1456,7 +1456,11 @@ impl GlassApp {
             return false;
         }
         // Not over the first start or a video.
-        if !app.updater.asking || self.welcome.shown || self.video.on_screen() {
+        if !app.updater.asking
+            || app.data_move.is_some()
+            || self.welcome.shown
+            || self.video.on_screen()
+        {
             return false;
         }
         let mut open = true;
@@ -1523,6 +1527,61 @@ impl GlassApp {
                 }
             }
             _ => return false,
+        }
+        true
+    }
+
+    /// Asks what to do with the data after the app was moved to another disk.
+    /// Returns true while the modal is open.
+    fn draw_data_move(&mut self, ctx: &mut Context, app: &App) -> bool {
+        use crate::data_move::DataMoveMessage;
+        let Some(ask) = &app.data_move else {
+            return false;
+        };
+        // Not over the first start or a video.
+        if self.welcome.shown || self.video.on_screen() {
+            return false;
+        }
+        let mut open = true;
+        let mut choice = None;
+        let width = 380.0_f32.min(ctx.screen.width() - 24.0);
+        modal(ctx, Id::new("data-move"), &mut open, width, |ui| {
+            ui.align = Align::Center;
+            let soft = ui.surface.secondary_color();
+            let style = TextStyle::new(ui.ctx.theme.body_size).align(TextAlign::Center);
+            if ask.copying {
+                ui.subheading(tr("Copying your data…"));
+                ui.styled_text(
+                    tr("The app restarts by itself when the copy is finished."),
+                    style,
+                    soft,
+                );
+                return;
+            }
+            ui.subheading(tr("The app is on another disk"));
+            let text = fill(
+                "Make the folder with your session and downloads on {0}, or keep using the old one? The old folder is not deleted.",
+                &[&ask.disk],
+            );
+            ui.styled_text(&text, style, soft);
+            ui.space(8.0);
+            let width = ui.available_width();
+            let copy = Button::new(tr("Create on the New Disk"))
+                .kind(ButtonKind::Prominent)
+                .width(width);
+            if ui.add(copy).clicked() {
+                choice = Some(DataMoveMessage::Copy);
+            }
+            if ui
+                .add(Button::new(tr("Keep the Old One")).width(width))
+                .clicked()
+            {
+                choice = Some(DataMoveMessage::Keep);
+            }
+        });
+        // Escape decides nothing: the question comes back at the next start.
+        if let Some(choice) = choice.or((!open).then_some(DataMoveMessage::Dismiss)) {
+            self.send(Message::DataMove(choice));
         }
         true
     }
@@ -1936,6 +1995,7 @@ impl AppTrait for GlassApp {
         let confirming_track_delete = self.draw_track_deletion_confirmation(ctx);
         let showing_properties = self.draw_properties(ctx);
         let showing_update = self.draw_update(ctx, &shared.lock());
+        let asking_about_data = self.draw_data_move(ctx, &shared.lock());
         if pasted && !confirming_playlist_delete && !confirming_track_delete {
             self.paste_cover(&shared.lock(), words);
         }
@@ -1943,6 +2003,7 @@ impl AppTrait for GlassApp {
             && !confirming_track_delete
             && !showing_properties
             && !showing_update
+            && !asking_about_data
         {
             self.handle_keyboard(ctx);
         }
@@ -1966,7 +2027,8 @@ fn zoom_in(window: Vec2, chosen: f32) -> f32 {
 use rust_glass::App as AppTrait;
 
 pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> {
-    let (app, initial_task) = App::new(services);
+    let (mut app, initial_task) = App::new(services);
+    app.data_move = crate::data_move::question(&app.services.paths);
     let saved_window_size = app.window_size;
     let window_size = saved_window_size.unwrap_or((1440.0, 900.0));
     // A saved size is a preference, not a reason to open off-screen or with
