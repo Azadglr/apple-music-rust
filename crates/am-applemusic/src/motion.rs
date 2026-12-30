@@ -262,8 +262,7 @@ fn pick_variant(master: &str, base: &str, wanted: u32) -> Option<String> {
     let chosen = if wanted < FULL_SCREEN {
         lightest
     } else {
-        same.filter(|variant| variant.1 <= MAX_BANDWIDTH)
-            .last()
+        same.rfind(|variant| variant.1 <= MAX_BANDWIDTH)
             .unwrap_or(lightest)
     };
     absolute(base, chosen.2)
