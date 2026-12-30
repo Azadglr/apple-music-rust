@@ -137,6 +137,10 @@ pub struct Options {
     pub size: (f32, f32),
     /// Whether the native title bar and border are shown.
     pub decorations: bool,
+    /// The content fills the whole window and the app draws its own title bar
+    /// and window buttons, while the window keeps its native frame, corners
+    /// and shadow. macOS only, with `decorations`.
+    pub content_under_title_bar: bool,
     /// Reduce the initial size when it does not fit the current monitor.
     /// The window is centered either way.
     pub shrink_to_fit: bool,
@@ -169,6 +173,7 @@ impl Default for Options {
             title: "rust-glass".into(),
             size: (1180.0, 780.0),
             decorations: true,
+            content_under_title_bar: false,
             shrink_to_fit: true,
             min_size: None,
             vsync: true,
@@ -445,6 +450,17 @@ impl<A: App> Host<A> {
             .with_decorations(o.decorations)
             // Shown after the first frame, so there is no flash.
             .with_visible(false);
+        #[cfg(target_os = "macos")]
+        let attrs = if o.content_under_title_bar {
+            use winit::platform::macos::WindowAttributesExtMacOS;
+            attrs
+                .with_titlebar_transparent(true)
+                .with_title_hidden(true)
+                .with_titlebar_buttons_hidden(true)
+                .with_fullsize_content_view(true)
+        } else {
+            attrs
+        };
         let attrs = match o.min_size {
             Some((w, h)) => attrs.with_min_inner_size(LogicalSize::new(w, h)),
             None => attrs,
