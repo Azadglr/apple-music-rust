@@ -2,7 +2,7 @@
 //! cover of the mini player.
 
 use crate::lang::tr;
-use am_config::PlayerStyle;
+use am_config::{Backdrop, PlayerStyle};
 use am_core::QualityTier;
 use rust_glass::prelude::*;
 
@@ -35,12 +35,26 @@ pub(super) struct BigPlayer {
     page: Option<Screen>,
 }
 
+/// Which film of a song is played.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Film {
+    /// The animated cover, for the panel.
+    #[default]
+    Cover,
+    /// The same, large enough for the whole window.
+    LargeCover,
+    /// The music video, or the animated cover of a song without one.
+    Clip,
+}
+
+/// Width of the animated cover behind the immersive player.
+const LARGE_COVER: u32 = 720;
+
 /// The animated cover of one song.
 #[derive(Default)]
 pub(super) struct Motion {
     pub(super) song: String,
-    /// Whether the music video was asked for, rather than the cover.
-    clip: bool,
+    film: Film,
     /// Filled once the download ends; empty when Apple has no video.
     slot: MotionSlot,
     video: Option<Vec<u8>>,
@@ -139,14 +153,22 @@ impl GlassApp {
         if app.now.is_none() {
             self.big_player.open = false;
         }
-        if self.big_player.open && ctx.input.take_key(rust_glass::input::Key::Escape) {
+        // The menu of the immersive player closes before the player does.
+        let menu = self.big_player.risen && ctx.popup_open(super::immersive::options_id());
+        if self.big_player.open && !menu && ctx.input.take_key(rust_glass::input::Key::Escape) {
             self.big_player.open = false;
         }
         let screen = ctx.screen;
         let width = (screen.width() * 0.36)
             .clamp(360.0, 460.0)
             .min(screen.width());
-        let immersive = app.services.config.lock().ui.player_style == PlayerStyle::Immersive;
+        let (immersive, backdrop) = {
+            let ui = &app.services.config.lock().ui;
+            (
+                ui.player_style == PlayerStyle::Immersive,
+                ui.immersive.backdrop,
+            )
+        };
         // A name opened its page: get out of the way if the player would hide it.
         if self.big_player.page.as_ref() != Some(&app.screen) {
             let hidden = immersive || screen.width() - width < 360.0;
@@ -170,7 +192,12 @@ impl GlassApp {
             self.stop_motion(ctx);
             return;
         }
-        self.follow_motion(ctx, app, immersive);
+        let film = match backdrop {
+            _ if !immersive => Film::Cover,
+            Backdrop::Cover => Film::LargeCover,
+            Backdrop::Video => Film::Clip,
+        };
+        self.follow_motion(ctx, app, film);
         if risen > 0.005 {
             self.draw_immersive(ctx, app, risen);
         }
@@ -387,29 +414,31 @@ impl GlassApp {
             .text_scaled(position, &layout, Color::WHITE, pop, centre);
     }
 
-    /// Downloads and plays the animated cover of the current song, or its music
-    /// video with `clip`.
-    fn follow_motion(&mut self, ctx: &mut Context, app: &App, clip: bool) {
+    /// Downloads and plays a film of the current song.
+    fn follow_motion(&mut self, ctx: &mut Context, app: &App, film: Film) {
         let song = app
             .now
             .as_ref()
             .map(|track| track.id.0.as_str())
             .filter(|id| !am_catalog::is_local(id))
             .unwrap_or_default();
-        if self.big_player.motion.song != song || self.big_player.motion.clip != clip {
+        if self.big_player.motion.song != song || self.big_player.motion.film != film {
             self.stop_motion(ctx);
             let motion = &mut self.big_player.motion;
             motion.song = song.to_string();
-            motion.clip = clip;
+            motion.film = film;
             motion.bands = None;
             motion.video = None;
             motion.slot = MotionSlot::default();
             if !song.is_empty() {
                 let slot = motion.slot.clone();
-                self.send(if clip {
-                    Message::LoadClip(song.to_string(), slot)
-                } else {
-                    Message::LoadMotion(song.to_string(), slot)
+                let song = song.to_string();
+                self.send(match film {
+                    Film::Cover => Message::LoadMotion(song, slot),
+                    Film::LargeCover => {
+                        Message::LoadCardMotion(format!("songs/{song}"), LARGE_COVER, slot)
+                    }
+                    Film::Clip => Message::LoadClip(song, slot),
                 });
             }
         }
@@ -429,7 +458,7 @@ impl GlassApp {
             if let Some(old) = motion.image.take() {
                 ctx.remove_image(old);
             }
-            if clip {
+            if film == Film::Clip {
                 if let Some(band) = black_band(frame.width, frame.height, &frame.rgba) {
                     motion.bands = Some(motion.bands.map_or(band, |old| old.min(band)));
                 }

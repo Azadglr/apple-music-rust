@@ -770,6 +770,7 @@ pub enum Message {
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     SetPlayerStyle(am_config::PlayerStyle),
+    SetImmersive(am_config::ImmersiveConfig),
     /// Jumps to a place of the queue, which stays as it is.
     PlayQueued(usize),
     CreatePlaylist,
@@ -3352,6 +3353,7 @@ impl App {
             Message::SetPlayerStyle(style) => {
                 self.services.config.lock().ui.player_style = style;
             }
+            Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
             Message::SetScale(scale) => self.services.config.lock().ui.scale = scale,
             Message::SetAppearance(appearance) => {
                 self.dark = match appearance {
