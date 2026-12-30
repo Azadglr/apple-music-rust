@@ -359,6 +359,7 @@ impl App {
     /// Elsewhere in the song, a mix that should have begun by now has to be
     /// chosen again. One that is still to come is as good as before.
     pub(crate) fn moved_in_song(&mut self) {
+        self.lastfm.interrupt();
         let position = self.position_ms + MARGIN_MS;
         let late = |song: &Upcoming| match song.stage {
             Stage::Plain => true,

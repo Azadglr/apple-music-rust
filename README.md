@@ -232,6 +232,18 @@ From the first start to the last page, in order.
 </tr>
 </table>
 
+### Last.fm
+
+Last.fm is off by default. To connect it, open **Settings → Last.fm → Set Up**. Choose
+**Get API Key** to [register a desktop app](https://www.last.fm/api/account/create).
+Last.fm [requires Pro for API access](https://www.last.fm/api/authentication). Enter your API key
+and shared secret, choose **Connect**, approve access on Last.fm in your browser, then choose **Finish**.
+
+**Now Playing** and **Scrobble Songs** work independently. To leave one play out of your history,
+right-click the song title in the player and choose **Skip This Scrobble** before it counts.
+Local files stay private unless you enable **Include Local Files**. **Disconnect** removes the
+connection and pending scrobbles from this computer. [Setup and privacy details](docs/DEVELOPMENT.md#lastfm)
+
 ## Always in sync with Apple's apps
 
 <img src="docs/media/25-in-sync.webp" alt="A song is liked and a playlist is pinned from the sidebar" width="100%"/>
@@ -259,7 +271,7 @@ A fair question for anything that asks for your Apple password. Here is what the
 - **Your password goes to nobody but Apple, and never as plain text.** Sign-in uses SRP, a method that proves you know the password without sending it. The app doesn't save it.
 - **It checks who it is talking to.** Every connection has its certificate verified, so nobody on the same Wi-Fi can pose as Apple.
 - **Two-factor authentication stays on.** Apple still asks for your code.
-- **No accounts, servers, ads or analytics of ours.** The app talks to Apple. What you play is reported to Apple Music, as in Apple's app, so that Recently Played works.
+- **No accounts, servers, ads or analytics of ours.** The app reports plays to Apple Music for Recently Played. Sharing with [Last.fm](#lastfm) starts only if you connect it.
 - **You can check.** The source is all here, and automatic tests run on every change for Windows and Linux.
 
 **What you should know**

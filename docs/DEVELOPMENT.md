@@ -46,6 +46,7 @@ Francisco there or on the system, `crates/am-ui/src/apple_fonts.rs` takes it fro
 | `config.toml` | settings |
 | `session.json` and the device files | credentials and device state, kept on this computer only |
 | `ui-state.json` | window, page, queue, position, shuffle and repeat |
+| `lastfm.dat` | optional Last.fm registration, session, preferences and pending scrobbles |
 | `tokens/`, `artwork/`, `logs/` | caches and logs |
 | SQLite database | library, history, favourites and song analysis |
 
@@ -159,6 +160,45 @@ Some keys are read but not used everywhere yet: `audio.mode`, `audio.allow_conve
 
 `AM_LOG` sets the log filter. The other `AM_…` variables are overrides for diagnostics,
 described where the code reads them; dumps and session files made with them are private.
+
+### Last.fm
+
+The desktop player makes no Last.fm requests until the listener chooses **Connect**.
+The standard build includes no shared API credentials. Use **Settings → Last.fm → Set Up**
+with [your own API account](https://www.last.fm/api/accounts), or supply both
+`AM_LASTFM_API_KEY` and `AM_LASTFM_SHARED_SECRET` in the app’s environment at launch to go
+straight to **Connect**. Keep these values out of source, build logs and release packages.
+Last.fm [requires an active Pro subscription](https://www.last.fm/api/authentication).
+
+[Desktop authorization](https://www.last.fm/api/authspec) opens Last.fm in the system browser.
+**Finish** exchanges the approved, single-use token for a session. The player never asks for
+a Last.fm password. To revoke permission on the server, visit [Last.fm’s application settings](https://www.last.fm/settings/applications).
+
+- **Now Playing** shares artist, title and available album, track number and duration. A failed
+  update isn’t replayed. Live radio streams are excluded.
+- **Scrobble Songs** adds the start time in UTC and marks station selections. Following
+  [Last.fm’s rules](https://www.last.fm/api/scrobbling), songs must be longer than 30 seconds.
+  A play qualifies after half the duration or four minutes, whichever comes first. The player
+  counts forward progress from the audio engine, excluding seeks, pauses and buffering.
+- **Include Local Files** is off by default. When enabled, only files with embedded title
+  and artist tags qualify. Filename and folder fallbacks stay on this computer.
+- The private file holds up to 500 pending plays for one Last.fm account. Temporary failures
+  back off and retry oldest first in batches of up to 50. A revoked session requires a new
+  approval. Only the same listener can resume a queue. Turning off scrobbling or local sharing
+  removes the corresponding pending plays after confirmation. **Disconnect** or signing out
+  of Apple Music clears the local connection and queue without changing Last.fm history.
+- Windows protects the file with the current user’s DPAPI key. Unix uses an owner-only file
+  (mode 0600). The registration saved after approval includes the shared secret, even when
+  supplied in the environment. Never share this file. If signing out can’t remove or read
+  the file, an empty `lastfm.off` marker requests fresh authorization on recovery.
+
+The client spaces requests at least one second apart and limits the saved connection to
+50,000 calls per UTC calendar month. [Last.fm’s limits](https://www.last.fm/api/tos) apply
+across all apps, keys and accounts you control. A single installation can’t track use elsewhere.
+
+The tests use a loopback server and invented plays. Run `cargo test -p am-ui --lib lastfm`.
+With a GPU, `cargo test -p am-ui --lib render_lastfm_previews -- --ignored` also renders
+the Settings form and player menu under `target/ui-previews`.
 
 ## Architecture
 
@@ -318,7 +358,7 @@ of that account, read only; without it, songs are invented. `AM_CLIPS=02,14` rec
 
 ## Keeping secrets out
 
-Never commit or paste into an issue: passwords, cookies, tokens, `session.json`, device files,
+Never commit or paste into an issue: passwords, cookies, tokens, `session.json`, `lastfm.dat`, device files,
 account identifiers, network dumps or personal paths. Test vectors in `testdata/` hold no
 account data. Before every commit, check that none of these slipped in.
 

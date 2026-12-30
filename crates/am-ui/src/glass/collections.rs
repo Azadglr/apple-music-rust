@@ -438,6 +438,26 @@ impl GlassApp {
                 close(ui);
             }
         }
+        if let Some(url) = app.lastfm.song_link(track) {
+            if ui
+                .add(MenuItem::new(tr("Open on Last.fm")).icon(Icon::Link))
+                .clicked()
+            {
+                self.send(Message::OpenLink(url));
+                close(ui);
+            }
+        }
+        if current {
+            if let Some(action) = app.lastfm.skip_action() {
+                if ui
+                    .add(MenuItem::new(tr("Skip This Scrobble")).icon(Icon::Minus))
+                    .clicked()
+                {
+                    self.send(Message::LastFm(action));
+                    close(ui);
+                }
+            }
+        }
         if catalog_song
             && ui
                 .add(MenuItem::new(tr("Share")).icon(Icon::Share))

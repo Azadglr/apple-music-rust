@@ -1,0 +1,634 @@
+//! Optional Last.fm desktop connection. The UI dispatcher owns all state;
+//! only the signed request and the reading of local tags leave that thread.
+
+mod api;
+mod play;
+mod store;
+#[cfg(test)]
+mod tests;
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use chrono::{Datelike, Utc};
+use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
+
+use crate::{App, Message, Task};
+use api::{Error, Reply, Request};
+use play::{Play, Scrobble, Song};
+
+pub(crate) use api::{link, Keys};
+
+const CAPACITY: usize = 500;
+const MONTHLY_LIMIT: u32 = 50_000;
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Profile {
+    keys: Keys,
+    pub(crate) name: String,
+    session: String,
+    pub(crate) history: bool,
+    pub(crate) now_playing: bool,
+    pub(crate) local: bool,
+    queue: VecDeque<Scrobble>,
+    month: u32,
+    calls: u32,
+    retry_at: i64,
+}
+
+impl Profile {
+    fn new(keys: Keys, name: String, session: String) -> Self {
+        Self {
+            keys,
+            name,
+            session,
+            history: true,
+            now_playing: true,
+            local: false,
+            queue: VecDeque::new(),
+            month: month(),
+            calls: 2,
+            retry_at: 0,
+        }
+    }
+
+    pub(crate) fn connected(&self) -> bool {
+        !self.session.is_empty()
+    }
+
+    pub(crate) fn reconnect(&self) -> Action {
+        Action::Connect(self.keys.clone())
+    }
+
+    pub(crate) fn waiting(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub(crate) fn has_local(&self) -> bool {
+        self.queue.iter().any(|s| s.song.local)
+    }
+
+    pub(crate) fn limited(&self) -> bool {
+        self.month == month() && self.calls >= MONTHLY_LIMIT
+    }
+}
+
+fn month() -> u32 {
+    let today = Utc::now();
+    today.year() as u32 * 100 + today.month()
+}
+
+#[derive(Clone)]
+pub enum Action {
+    Connect(Keys),
+    Finish,
+    Cancel,
+    Disconnect,
+    History,
+    NowPlaying,
+    Local,
+    Skip(u64),
+    Tags(u64, Option<Song>),
+    Answer(u64, Result<Reply, Error>),
+    Retry,
+}
+
+// Messages may be printed in diagnostics. Even a failed request may contain
+// a one-time token, a session or the user's own API secret.
+impl std::fmt::Debug for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Last.fm")
+    }
+}
+
+struct Authorization {
+    keys: Keys,
+    token: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Authentication,
+    NowPlaying,
+    Scrobble(usize),
+}
+
+struct Flight {
+    id: u64,
+    kind: Kind,
+    // Dropping this cancels a request on sign-out, even before it starts.
+    _cancel: oneshot::Sender<()>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum StorageFailure {
+    Read,
+    Save,
+    Remove,
+}
+
+pub(crate) struct LastFm {
+    path: PathBuf,
+    pub(crate) profile: Option<Profile>,
+    auth: Option<Authorization>,
+    flight: Option<Flight>,
+    sequence: u64,
+    next: Instant,
+    failures: u32,
+    error: Option<Error>,
+    storage: Option<StorageFailure>,
+    play: Play,
+    generation: u64,
+    ready: bool,
+    read_tags: bool,
+    #[cfg(test)]
+    endpoint: Option<String>,
+}
+
+impl LastFm {
+    pub(crate) fn load(dir: &Path) -> Self {
+        let path = dir.join("lastfm.dat");
+        let saved = store::read(&path);
+        Self {
+            path,
+            storage: saved.is_err().then_some(StorageFailure::Read),
+            profile: saved.unwrap_or_default(),
+            auth: None,
+            flight: None,
+            sequence: 0,
+            next: Instant::now(),
+            failures: 0,
+            error: None,
+            play: Play::default(),
+            generation: 0,
+            ready: false,
+            read_tags: false,
+            #[cfg(test)]
+            endpoint: None,
+        }
+    }
+
+    pub(crate) fn storage_failed(&self) -> bool {
+        self.storage.is_some()
+    }
+
+    fn save(&mut self) {
+        if let Some(profile) = &self.profile {
+            self.storage = store::save(&self.path, profile)
+                .err()
+                .map(|_| StorageFailure::Save);
+        }
+    }
+
+    fn retry(&mut self) {
+        match self.storage {
+            Some(StorageFailure::Read) => {
+                if let Ok(saved) = store::read(&self.path) {
+                    self.profile = saved;
+                    if let Some(profile) = &mut self.profile {
+                        profile.session.clear();
+                    }
+                    self.storage = None;
+                }
+            }
+            Some(StorageFailure::Save) => self.save(),
+            Some(StorageFailure::Remove) => self.disconnect(),
+            None => {}
+        }
+    }
+
+    pub(crate) fn account_changed(&mut self) {
+        // An unreadable file is not proof that the connection is gone.
+        // Never discard it automatically or on a retry of the read.
+        if self.storage == Some(StorageFailure::Read) {
+            store::require_reconnect(&self.path);
+        } else {
+            self.disconnect();
+        }
+    }
+
+    fn disconnect(&mut self) {
+        self.flight = None;
+        self.failures = 0;
+        self.auth = None;
+        self.error = None;
+        self.forget_play();
+        if self.profile.take().is_some() || self.storage_failed() {
+            self.storage = store::remove(&self.path)
+                .err()
+                .map(|_| StorageFailure::Remove);
+        }
+    }
+
+    pub(crate) fn needs_keys(&self) -> bool {
+        self.error == Some(Error::Keys)
+    }
+
+    pub(crate) fn authorizing(&self) -> bool {
+        self.auth.is_some()
+    }
+
+    pub(crate) fn can_finish(&self) -> bool {
+        self.auth.as_ref().is_some_and(|a| a.token.is_some()) && self.flight.is_none()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn preview(&mut self, track: &am_core::Track) {
+        self.profile = Some(Profile::new(
+            Keys::default(),
+            "Aurora".into(),
+            "preview".into(),
+        ));
+        self.play.song = Song::catalogue(track);
+    }
+
+    pub(crate) fn notice(&self) -> Option<&'static str> {
+        use crate::lang::tr;
+        if self.storage_failed() {
+            return Some(tr(
+                "Can’t read or save the Last.fm connection on this device.",
+            ));
+        }
+        if self.profile.as_ref().is_some_and(Profile::limited) {
+            return Some(tr("Last.fm’s monthly request limit has been reached."));
+        }
+        Some(match self.error? {
+            Error::Offline(_) if self.profile.as_ref().is_some_and(Profile::connected) => {
+                tr("Last.fm is unavailable. Pending scrobbles will be sent later.")
+            }
+            Error::Offline(_) => tr("Can’t reach Last.fm. Please try again later."),
+            Error::Keys => tr("Check your Last.fm API key and shared secret."),
+            Error::Pro => tr("Last.fm requires an active Pro subscription for API access."),
+            Error::Approval => tr("Approve access in your browser first."),
+            Error::Expired | Error::Session => tr("Reconnect to Last.fm to continue."),
+            Error::Rejected => tr("Last.fm didn’t accept the request."),
+            Error::Browser => tr("Couldn’t open the browser. Try connecting again."),
+        })
+    }
+
+    /// The UI can show a new title before the new decoder is ready. Ignore
+    /// the previous deck's remaining positions until Prepared arrives.
+    pub(crate) fn new_song(&mut self) {
+        self.ready = false;
+        self.forget_play();
+    }
+
+    fn forget_play(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.play = Play::default();
+        self.read_tags = false;
+    }
+
+    pub(crate) fn prepared(&mut self) {
+        self.ready = true;
+    }
+
+    pub(crate) fn interrupt(&mut self) {
+        self.play.interrupt();
+    }
+
+    pub(crate) fn skip_action(&self) -> Option<Action> {
+        let profile = self.profile.as_ref()?;
+        (profile.connected() && profile.history && self.play.may_skip())
+            .then_some(Action::Skip(self.generation))
+    }
+
+    pub(crate) fn song_link(&self, track: &am_core::Track) -> Option<String> {
+        if !self.profile.as_ref()?.connected() {
+            return None;
+        }
+        let song = Song::catalogue(track)?;
+        Some(link(&["music", &song.artist, "_", &song.title]))
+    }
+
+    pub(crate) fn position(
+        &mut self,
+        current: Option<&am_core::Track>,
+        position: u64,
+        duration: Option<u64>,
+        station: bool,
+    ) {
+        let Some(profile) = self.profile.as_mut().filter(|p| p.connected()) else {
+            return;
+        };
+        let Some(track) = current else { return };
+        let local = am_catalog::is_local(track.id.as_str());
+        if !self.ready
+            || self.storage.is_some()
+            || !(profile.history || profile.now_playing)
+            || (local && !profile.local)
+            || am_applemusic::radio::is_radio(track.id.as_str())
+        {
+            return;
+        }
+        self.play.observe(
+            position,
+            Instant::now(),
+            Utc::now().timestamp().max(0) as u64,
+        );
+        if !local && self.play.start.is_some() && self.play.song.is_none() {
+            self.play.song = Song::catalogue(track);
+        }
+        if let Some(song) = &mut self.play.song {
+            song.duration_ms = duration.filter(|&ms| ms > 0).or(song.duration_ms);
+        }
+        if profile.history {
+            if let Some(heard) = self.play.scrobble(station) {
+                if profile.queue.len() == CAPACITY {
+                    // Keep the in-flight head intact. The oldest unsent play
+                    // outside that batch makes room during prolonged outages.
+                    let first = match self.flight.as_ref().map(|f| f.kind) {
+                        Some(Kind::Scrobble(count)) => count,
+                        _ => 0,
+                    };
+                    profile.queue.remove(first);
+                }
+                profile.queue.push_back(heard);
+                self.save();
+            }
+        }
+    }
+
+    fn request(&mut self, request: Request) -> Task<Message> {
+        let (keys, session, kind) = match &request {
+            Request::Token | Request::Session(_) => {
+                let Some(auth) = &self.auth else {
+                    return Task::none();
+                };
+                (auth.keys.clone(), String::new(), Kind::Authentication)
+            }
+            _ => {
+                let Some(profile) = &mut self.profile else {
+                    return Task::none();
+                };
+                if profile.month != month() {
+                    profile.month = month();
+                    profile.calls = 0;
+                }
+                profile.calls += 1;
+                let kind = match &request {
+                    Request::Scrobble(batch) => Kind::Scrobble(batch.len()),
+                    _ => Kind::NowPlaying,
+                };
+                let keys = profile.keys.clone();
+                let session = profile.session.clone();
+                self.save();
+                if self.storage_failed() {
+                    return Task::none();
+                }
+                (keys, session, kind)
+            }
+        };
+        let id = self.sequence.wrapping_add(1);
+        self.sequence = id;
+        let (cancel, cancelled) = oneshot::channel();
+        self.flight = Some(Flight {
+            id,
+            kind,
+            _cancel: cancel,
+        });
+        let start = self.next.max(Instant::now());
+        self.next = start + Duration::from_secs(1);
+        let endpoint = api::API.to_string();
+        #[cfg(test)]
+        let endpoint = self.endpoint.clone().unwrap_or(endpoint);
+        Task::perform(
+            async move {
+                tokio::select! {
+                    biased;
+                    _ = cancelled => Err(Error::Rejected),
+                    result = async {
+                        tokio::time::sleep_until(start.into()).await;
+                        request.send(keys, session, &endpoint).await
+                    } => result,
+                }
+            },
+            move |result| Message::LastFm(Action::Answer(id, result)),
+        )
+    }
+
+    /// Only one HTTP call at a time. Live updates are ephemeral. History is
+    /// sent oldest first in batches of at most 50, including after a restart.
+    fn send_due(&mut self, playing: bool) -> Option<Task<Message>> {
+        let profile = self.profile.as_ref()?;
+        if !profile.connected()
+            || self.storage_failed()
+            || self.flight.is_some()
+            || self.next > Instant::now()
+            || profile.retry_at > Utc::now().timestamp()
+            || profile.limited()
+        {
+            return None;
+        }
+        if playing && profile.now_playing && !self.play.announced && self.play.start.is_some() {
+            if let Some(song) = &self.play.song {
+                self.play.announced = true;
+                return Some(self.request(Request::NowPlaying(song.clone())));
+            }
+        }
+        if profile.history && !profile.queue.is_empty() {
+            let batch = profile.queue.iter().take(api::BATCH).cloned().collect();
+            return Some(self.request(Request::Scrobble(batch)));
+        }
+        None
+    }
+
+    fn answer(&mut self, id: u64, result: Result<Reply, Error>, open: impl FnOnce(&str) -> bool) {
+        if self.flight.as_ref().is_none_or(|flight| flight.id != id) {
+            return;
+        }
+        let flight = self.flight.take().unwrap();
+        self.error = result.as_ref().err().copied();
+        if matches!(flight.kind, Kind::Authentication) {
+            if let Err(Error::Offline(wait)) = result {
+                self.next = self
+                    .next
+                    .max(Instant::now() + Duration::from_secs(wait.min(86_400)));
+            }
+            let Some(auth) = &mut self.auth else { return };
+            match result {
+                Ok(Reply::Token(token)) => {
+                    let url = auth.keys.approval_url(&token);
+                    if open(&url) {
+                        auth.token = Some(token);
+                    } else {
+                        self.error = Some(Error::Browser);
+                        self.auth = None;
+                    }
+                }
+                Ok(Reply::Session { name, key }) => {
+                    let keys = auth.keys.clone();
+                    self.auth = None;
+                    self.forget_play();
+                    self.failures = 0;
+                    // A renewed session may drain its own queue. A different
+                    // Last.fm account starts with fresh privacy settings.
+                    let same = self
+                        .profile
+                        .as_mut()
+                        .filter(|p| p.name.eq_ignore_ascii_case(&name));
+                    if let Some(profile) = same {
+                        profile.session = key;
+                        profile.keys = keys;
+                        profile.retry_at = 0;
+                        profile.calls = profile.calls.saturating_add(2);
+                    } else {
+                        self.profile = Some(Profile::new(keys, name, key));
+                    }
+                    self.save();
+                }
+                Err(Error::Approval | Error::Offline(_)) if auth.token.is_some() => {}
+                _ => self.auth = None,
+            }
+            return;
+        }
+        let Some(profile) = &mut self.profile else {
+            return;
+        };
+        match result {
+            Err(Error::Offline(wait)) => {
+                let delay = (30u64 << self.failures.min(6)).max(wait);
+                self.failures = self.failures.saturating_add(1);
+                profile.retry_at = Utc::now()
+                    .timestamp()
+                    .saturating_add(i64::try_from(delay).unwrap_or(i64::MAX));
+            }
+            Err(Error::Session | Error::Pro | Error::Keys) => {
+                profile.session.clear();
+                self.forget_play();
+            }
+            reply => {
+                self.failures = 0;
+                profile.retry_at = 0;
+                // Filtered tracks and permanent failures don't block the next
+                // batch and must never be retried as though they were offline.
+                if let Kind::Scrobble(count) = flight.kind {
+                    profile.queue.drain(..count);
+                    if matches!(reply, Ok(Reply::Scrobbled { ignored: 1.., .. })) {
+                        self.error = Some(Error::Rejected);
+                    }
+                }
+            }
+        }
+        self.save();
+    }
+
+    pub(crate) fn update(&mut self, action: Action) -> Task<Message> {
+        match action {
+            Action::Connect(keys) => {
+                if self.storage_failed()
+                    || self.auth.is_some()
+                    || self.profile.as_ref().is_some_and(Profile::connected)
+                {
+                    return Task::none();
+                }
+                if !keys.valid() {
+                    self.error = Some(Error::Keys);
+                    return Task::none();
+                }
+                self.error = None;
+                self.auth = Some(Authorization { keys, token: None });
+                return self.request(Request::Token);
+            }
+            Action::Finish if self.can_finish() => {
+                self.error = None;
+                let token = self.auth.as_ref().unwrap().token.clone().unwrap();
+                return self.request(Request::Session(token));
+            }
+            Action::Cancel if !self.profile.as_ref().is_some_and(Profile::connected) => {
+                self.auth = None;
+                self.flight = None;
+                self.error = None;
+            }
+            Action::Disconnect => self.disconnect(),
+            Action::Retry => self.retry(),
+            Action::Answer(id, result) => {
+                self.answer(id, result, |url| am_platform::open_url(url).is_ok())
+            }
+            Action::Tags(generation, song) if generation == self.generation => {
+                self.play.song = song
+            }
+            Action::Skip(generation) if generation == self.generation => self.play.skipped = true,
+            Action::History | Action::Local | Action::NowPlaying => {
+                let Some(profile) = &mut self.profile else {
+                    return Task::none();
+                };
+                let sending = self.flight.as_ref().map(|f| f.kind);
+                let cancel = match action {
+                    Action::History => {
+                        profile.history = !profile.history;
+                        profile.queue.clear();
+                        self.play.reset_history();
+                        matches!(sending, Some(Kind::Scrobble(_)))
+                    }
+                    Action::Local => {
+                        profile.local = !profile.local;
+                        let local = self.read_tags;
+                        let queued = profile.has_local();
+                        profile.queue.retain(|p| !p.song.local);
+                        if local {
+                            self.forget_play();
+                        }
+                        match sending {
+                            Some(Kind::Scrobble(_)) => queued,
+                            Some(Kind::NowPlaying) => local,
+                            _ => false,
+                        }
+                    }
+                    _ => {
+                        profile.now_playing = !profile.now_playing;
+                        matches!(sending, Some(Kind::NowPlaying))
+                    }
+                };
+                if cancel {
+                    self.flight = None;
+                }
+                self.save();
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+}
+
+impl App {
+    /// Runs on the regular dispatcher tick, even when the window is hidden.
+    /// No connection means no metadata lookup, disk writes or HTTP traffic.
+    pub(crate) fn follow_lastfm(&mut self) -> Option<Task<Message>> {
+        let service = &mut self.lastfm;
+        let profile = service.profile.as_ref().filter(|p| p.connected())?;
+        let playing = self.transport == am_audio::Transport::Playing
+            && self.video.open.is_none()
+            && !self.library_link.blocked();
+        if playing
+            && profile.local
+            && !service.read_tags
+            && service.play.start.is_some()
+            && service.play.song.is_none()
+        {
+            if let Some(row) = self
+                .now
+                .as_ref()
+                .and_then(|t| am_catalog::local_row(t.id.as_str()))
+            {
+                service.read_tags = true;
+                let generation = service.generation;
+                let catalog = self.services.catalog.clone_refs();
+                return Some(Task::perform(
+                    async move {
+                        let path = catalog.local_path(row).await.ok()?;
+                        let tags = tokio::task::spawn_blocking(move || am_meta::read_tags(&path))
+                            .await
+                            .ok()?
+                            .ok()?;
+                        Song::tagged(tags)
+                    },
+                    move |song| Message::LastFm(Action::Tags(generation, song)),
+                ));
+            }
+        }
+        service.send_due(playing)
+    }
+}
