@@ -22,12 +22,12 @@ jobs:
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # The emulator's own GPU can crash it while it draws, so more than one is
-    # tried.
+    # The emulator's graphics can fail with what draws through Vulkan, so more
+    # than one version of the system is tried.
     strategy:
       fail-fast: false
       matrix:
-        gpu: [lavapipe, swiftshader_indirect, swangle_indirect]
+        api: [34, 33]
     steps:
       - uses: actions/checkout@v4
 
@@ -67,17 +67,17 @@ jobs:
       - name: Start the app on an Android TV
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 36
+          api-level: ${{ matrix.api }}
           target: android-tv
           arch: x86_64
           profile: tv_1080p
-          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu ${{ matrix.gpu }}
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swangle_indirect
           script: ./scripts/android-emulator-check.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-tv-${{ matrix.gpu }}
+          name: android-tv-${{ matrix.api }}
           path: |
             target/android-check/
             dist/apple-music-rust-android-tv.apk
