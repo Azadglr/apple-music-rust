@@ -10,14 +10,19 @@ RAW_ARCH="${3:-${ARCH:-$(uname -m)}}"
 APPIMAGETOOL="${APPIMAGETOOL:-}"
 
 APPIMAGETOOL_VERSION="1.9.1"
+# The start of every AppImage. Left to itself appimagetool takes the newest one,
+# unchecked, so a dated release is named here.
+RUNTIME_VERSION="20251108"
 case "$RAW_ARCH" in
   x86_64|amd64|x64)
     ARCH="x86_64"
     APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
+    RUNTIME_SHA256="2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
     ;;
   aarch64|arm64)
     ARCH="aarch64"
     APPIMAGETOOL_SHA256="f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"
+    RUNTIME_SHA256="00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
     ;;
   *)
     echo "unsupported architecture: $RAW_ARCH (expected x86_64 or aarch64)" >&2
@@ -75,6 +80,13 @@ else
   chmod 755 "$APPIMAGETOOL_BIN"
 fi
 
-ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL_BIN" --no-appstream "$APPDIR" "$OUT"
+RUNTIME="$WORK/runtime"
+curl -fsSL \
+  "https://github.com/AppImage/type2-runtime/releases/download/${RUNTIME_VERSION}/runtime-${ARCH}" \
+  -o "$RUNTIME"
+printf '%s  %s\n' "$RUNTIME_SHA256" "$RUNTIME" | sha256sum -c -
+
+ARCH="$ARCH" APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL_BIN" --no-appstream \
+  --runtime-file "$RUNTIME" "$APPDIR" "$OUT"
 chmod 755 "$OUT"
 ls -l "$OUT"
