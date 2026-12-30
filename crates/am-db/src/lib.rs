@@ -467,20 +467,28 @@ impl Db {
     ) -> Result<PlaySummary, DbError> {
         // Window totals include songs beyond the top few. Keep one row to
         // read those totals even when only the counts were requested.
-        let rows = sqlx::query(
+        let mut query = sqlx::QueryBuilder::new(
             "SELECT entity_id, COUNT(*) AS n, SUM(COUNT(*)) OVER () AS total,
                     COUNT(*) OVER () AS items
-             FROM plays WHERE entity_kind = ?1
-               AND (?3 IS NULL OR (played_at >= datetime(?3, 'utc')
-                               AND played_at < datetime(?4, 'utc')))
-             GROUP BY entity_id ORDER BY n DESC, MAX(played_at) DESC, entity_id LIMIT ?2",
-        )
-        .bind(entity_kind)
-        .bind(i64::from(limit.max(1)))
-        .bind(dates.as_ref().map(|range| range.start))
-        .bind(dates.map(|range| range.end))
-        .fetch_all(&self.pool)
-        .await?;
+             FROM plays WHERE entity_kind = ",
+        );
+        query.push_bind(entity_kind);
+        // Keep the date range indexable. A nullable OR here scans all history
+        // even for the current month.
+        if let Some(range) = dates {
+            query
+                .push(" AND played_at >= datetime(")
+                .push_bind(range.start)
+                .push(", 'utc') AND played_at < datetime(")
+                .push_bind(range.end)
+                .push(", 'utc')");
+        }
+        let rows = query
+            .push(" GROUP BY entity_id ORDER BY n DESC, MAX(played_at) DESC, entity_id LIMIT ")
+            .push_bind(i64::from(limit.max(1)))
+            .build()
+            .fetch_all(&self.pool)
+            .await?;
         let Some(first) = rows.first() else {
             return Ok(PlaySummary::default());
         };
