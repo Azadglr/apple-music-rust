@@ -4562,6 +4562,30 @@ ru Позиция
 pt Posição
 ko 재생 위치
 
+Show Remaining Time
+it Mostra il tempo rimanente
+zh-Hans 显示剩余时间
+zh-Hant 顯示剩餘時間
+ja 残り時間を表示
+es Mostrar el tiempo restante
+fr Afficher le temps restant
+de Verbleibende Zeit anzeigen
+ru Показать оставшееся время
+pt Mostrar tempo restante
+ko 남은 시간 보기
+
+Show Total Duration
+it Mostra la durata totale
+zh-Hans 显示总时长
+zh-Hant 顯示總長度
+ja 合計時間を表示
+es Mostrar la duración total
+fr Afficher la durée totale
+de Gesamtdauer anzeigen
+ru Показать общую длительность
+pt Mostrar duração total
+ko 전체 재생 시간 보기
+
 My Playlists
 it Le mie playlist
 zh-Hans 我的歌单
