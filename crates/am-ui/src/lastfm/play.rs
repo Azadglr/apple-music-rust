@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 use am_core::Track;
 use serde::{Deserialize, Serialize};
 
+use super::metadata::Timing;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Song {
     pub(super) artist: String,
@@ -55,9 +57,13 @@ impl Song {
         .then_some(self)
     }
 
-    pub(super) fn threshold(&self) -> Option<u64> {
+    pub(super) fn threshold(&self, timing: Timing) -> Option<u64> {
         let duration = self.duration_ms?;
-        (duration > 30_000).then(|| duration.div_ceil(2).min(240_000))
+        (duration > 30_000).then(|| match timing {
+            Timing::Standard => duration.div_ceil(2).min(240_000),
+            Timing::ThreeQuarters => duration - duration / 4,
+            Timing::NearEnd => duration - duration / 10,
+        })
     }
 }
 
@@ -71,6 +77,10 @@ pub(super) struct Scrobble {
 #[derive(Default)]
 pub(super) struct Play {
     pub(super) song: Option<Song>,
+    pub(super) excluded: bool,
+    pub(super) love_checked: bool,
+    pub(super) rating_read: Option<(u64, tokio::sync::oneshot::Sender<()>)>,
+    pub(super) timing: Timing,
     pub(super) announced: bool,
     pub(super) submitted: bool,
     pub(super) accepted: bool,
@@ -133,13 +143,19 @@ impl Play {
     }
 
     pub(super) fn may_skip(&self) -> bool {
-        !self.skipped && !self.submitted && self.song.as_ref().and_then(Song::threshold).is_some()
+        !self.excluded
+            && !self.skipped
+            && !self.submitted
+            && self
+                .song
+                .as_ref()
+                .is_some_and(|s| s.threshold(self.timing).is_some())
     }
 
     pub(super) fn scrobble(&mut self, station: bool) -> Option<Scrobble> {
         let song = self.song.as_ref()?;
         let start = self.start?;
-        if !self.may_skip() || self.listened < Duration::from_millis(song.threshold()?) {
+        if !self.may_skip() || self.listened < Duration::from_millis(song.threshold(self.timing)?) {
             return None;
         }
         self.submitted = true;

@@ -6074,6 +6074,270 @@ ru Шаг громкости
 pt Passo do volume
 ko 음량 단계
 
+Allow Artist
+it Consenti artista
+zh-Hans 允许此艺人
+zh-Hant 允許此藝人
+ja アーティストを許可
+es Permitir artista
+fr Autoriser l’artiste
+de Künstler zulassen
+ru Разрешить исполнителя
+pt Permitir artista
+ko 아티스트 허용
+
+Allow Song
+it Consenti brano
+zh-Hans 允许此歌曲
+zh-Hant 允許此歌曲
+ja 曲を許可
+es Permitir canción
+fr Autoriser le morceau
+de Titel zulassen
+ru Разрешить трек
+pt Permitir música
+ko 노래 허용
+
+Clean Up Titles
+it Semplifica i titoli
+zh-Hans 简化标题
+zh-Hant 簡化標題
+ja タイトルを整理
+es Simplificar títulos
+fr Simplifier les titres
+de Titel bereinigen
+ru Упрощать названия
+pt Simplificar títulos
+ko 제목 정리
+
+Couldn’t update Last.fm. Try again later.
+it Impossibile aggiornare Last.fm. Riprova più tardi.
+zh-Hans 无法更新 Last.fm，请稍后再试。
+zh-Hant 無法更新 Last.fm，請稍後再試。
+ja Last.fmを更新できませんでした。後でもう一度お試しください。
+es No se pudo actualizar Last.fm. Inténtalo más tarde.
+fr Impossible de mettre à jour Last.fm. Réessayez plus tard.
+de Last.fm konnte nicht aktualisiert werden. Versuche es später erneut.
+ru Не удалось обновить Last.fm. Повторите попытку позже.
+pt Não foi possível atualizar o Last.fm. Tente novamente mais tarde.
+ko Last.fm을 업데이트할 수 없습니다. 나중에 다시 시도하세요.
+
+Exclude
+it Escludi
+zh-Hans 排除
+zh-Hant 排除
+ja 除外
+es Excluir
+fr Exclure
+de Ausschließen
+ru Исключить
+pt Excluir
+ko 제외
+
+Exclude Artist
+it Escludi artista
+zh-Hans 排除此艺人
+zh-Hant 排除此藝人
+ja アーティストを除外
+es Excluir artista
+fr Exclure l’artiste
+de Künstler ausschließen
+ru Исключить исполнителя
+pt Excluir artista
+ko 아티스트 제외
+
+Exclude Song
+it Escludi brano
+zh-Hans 排除此歌曲
+zh-Hant 排除此歌曲
+ja 曲を除外
+es Excluir canción
+fr Exclure le morceau
+de Titel ausschließen
+ru Исключить трек
+pt Excluir música
+ko 노래 제외
+
+Exclude from Last.fm
+it Escludi da Last.fm
+zh-Hans 不分享到 Last.fm
+zh-Hant 不分享到 Last.fm
+ja Last.fmから除外
+es Excluir de Last.fm
+fr Exclure de Last.fm
+de Von Last.fm ausschließen
+ru Исключить из Last.fm
+pt Excluir do Last.fm
+ko Last.fm 공유에서 제외
+
+Exclusions
+it Esclusioni
+zh-Hans 排除项
+zh-Hant 排除項目
+ja 除外リスト
+es Exclusiones
+fr Exclusions
+de Ausnahmen
+ru Исключения
+pt Exclusões
+ko 제외 목록
+
+Hide future plays and remove matching pending scrobbles.
+it Nascondi gli ascolti futuri e rimuovi gli scrobble in attesa corrispondenti.
+zh-Hans 隐藏今后的播放，并移除相应的待提交播放记录。
+zh-Hant 隱藏今後的播放，並移除相應的待提交播放紀錄。
+ja 今後の再生を非公開にし、該当する送信待ちのスクロブルを削除します。
+es Oculta las reproducciones futuras y elimina los scrobbles pendientes que coincidan.
+fr Masquez les prochaines écoutes et supprimez les scrobbles correspondants en attente.
+de Künftige Wiedergaben ausblenden und passende ausstehende Scrobbles entfernen.
+ru Скрыть будущие прослушивания и удалить соответствующие скробблы из очереди.
+pt Oculte as próximas reproduções e remova os scrobbles pendentes correspondentes.
+ko 앞으로의 재생을 숨기고 해당하는 전송 대기 중인 스크로블을 삭제합니다.
+
+Love
+it Mi piace
+zh-Hans 喜欢
+zh-Hant 喜愛
+ja ラブ
+es Me encanta
+fr J’aime
+de Lieben
+ru Нравится
+pt Curtir
+ko 좋아요
+
+Unlove
+it Rimuovi
+zh-Hans 取消喜欢
+zh-Hant 取消喜愛
+ja ラブを解除
+es Ya no me gusta
+fr Ne plus aimer
+de Entfernen
+ru Убрать отметку
+pt Descurtir
+ko 좋아요 취소
+
+Loved on Last.fm
+it Aggiunto ai preferiti di Last.fm
+zh-Hans 已在 Last.fm 标记为喜欢
+zh-Hant 已在 Last.fm 標示為喜愛
+ja Last.fmでラブに追加しました
+es Añadida a tus favoritas de Last.fm
+fr Ajouté à vos coups de cœur sur Last.fm
+de Als Lieblingstitel auf Last.fm markiert
+ru Добавлено в любимые треки на Last.fm
+pt Adicionada às favoritas do Last.fm
+ko Last.fm에서 좋아요를 표시했습니다
+
+Removed from Last.fm loved tracks
+it Rimosso dai preferiti di Last.fm
+zh-Hans 已从 Last.fm 喜欢的歌曲中移除
+zh-Hant 已從 Last.fm 喜愛的歌曲中移除
+ja Last.fmのラブから削除しました
+es Eliminada de tus favoritas de Last.fm
+fr Retiré de vos coups de cœur sur Last.fm
+de Aus den Lieblingstiteln auf Last.fm entfernt
+ru Удалено из любимых треков на Last.fm
+pt Removida das favoritas do Last.fm
+ko Last.fm에서 좋아요를 취소했습니다
+
+Resume sharing in Integrations to use Last.fm.
+it Per usare Last.fm, riprendi la condivisione in Integrazioni.
+zh-Hans 要使用 Last.fm，请在“集成”中恢复分享。
+zh-Hant 若要使用 Last.fm，請在「整合」中恢復分享。
+ja Last.fmを使用するには、「連携」で共有を再開してください。
+es Reanuda el uso compartido en Integraciones para usar Last.fm.
+fr Réactivez le partage dans Intégrations pour utiliser Last.fm.
+de Aktiviere die Freigabe unter „Integrationen“ wieder, um Last.fm zu nutzen.
+ru Чтобы использовать Last.fm, возобновите передачу данных в разделе «Интеграции».
+pt Para usar o Last.fm, retome o compartilhamento em Integrações.
+ko Last.fm을 사용하려면 통합에서 공유를 재개하세요.
+
+Scrobble Timing
+it Quando inviare gli scrobble
+zh-Hans 提交播放记录的时机
+zh-Hant 提交播放紀錄的時機
+ja スクロブルのタイミング
+es Momento del scrobble
+fr Quand scrobbler
+de Scrobble-Zeitpunkt
+ru Когда скробблить
+pt Quando enviar scrobbles
+ko 스크로블 시점
+
+Scrobbles from this device · {0}
+it Scrobble da questo dispositivo · {0}
+zh-Hans 此设备的播放记录 · {0}
+zh-Hant 此裝置的播放紀錄 · {0}
+ja このデバイスのスクロブル · {0}
+es Scrobbles de este dispositivo · {0}
+fr Scrobbles de cet appareil · {0}
+de Scrobbles von diesem Gerät · {0}
+ru Скробблы с этого устройства · {0}
+pt Scrobbles deste dispositivo · {0}
+ko 이 기기의 스크로블 · {0}
+
+Sharing
+it Condivisione
+zh-Hans 分享
+zh-Hant 分享
+ja 共有
+es Uso compartido
+fr Partage
+de Freigabe
+ru Передача данных
+pt Compartilhamento
+ko 공유
+
+Love Favourites
+it Aggiungi i preferiti a Last.fm
+zh-Hans 同步喜爱的歌曲
+zh-Hant 同步喜愛的歌曲
+ja お気に入りをラブに追加
+es Favoritas en Last.fm
+fr Favoris sur Last.fm
+de Favoriten auf Last.fm
+ru Избранное в Last.fm
+pt Favoritas no Last.fm
+ko 즐겨찾기에 좋아요 표시
+
+Wait for this much of the song. Songs must be longer than 30 seconds.
+it Attendi questa percentuale del brano. Il brano deve durare più di 30 secondi.
+zh-Hans 收听达到此比例后提交。歌曲时长须超过 30 秒。
+zh-Hant 收聽達到此比例後提交。歌曲長度須超過 30 秒。
+ja 曲をこの割合まで聴くと送信します。30秒を超える曲が対象です。
+es Espera hasta escuchar este porcentaje. La canción debe durar más de 30 segundos.
+fr Attendez d’avoir écouté cette part du morceau. Sa durée doit dépasser 30 secondes.
+de Warte, bis dieser Anteil des Titels gespielt wurde. Der Titel muss länger als 30 Sekunden sein.
+ru Дождаться прослушивания этой доли трека. Трек должен длиться более 30 секунд.
+pt Aguarde até ouvir esta porcentagem. A música precisa ter mais de 30 segundos.
+ko 이 비율만큼 들은 후 전송합니다. 30초가 넘는 노래만 해당합니다.
+
+Omit remaster, edition and featured artist tags on Last.fm only.
+it Ometti le indicazioni di rimasterizzazione, edizione e collaborazioni solo su Last.fm.
+zh-Hans 仅在 Last.fm 上省略重制版、版本和客串艺人标记。
+zh-Hant 僅在 Last.fm 上省略重製版、版本和客串藝人標記。
+ja Last.fmでのみ、リマスター、エディション、客演の表記を省きます。
+es Omite las etiquetas de remasterización, edición y artistas invitados solo en Last.fm.
+fr Omettez les mentions de remastérisation, d’édition et d’artistes invités sur Last.fm uniquement.
+de Angaben zu Remaster, Edition und Gastauftritten nur auf Last.fm weglassen.
+ru Только в Last.fm скрывать пометки о ремастеринге, издании и приглашённых исполнителях.
+pt Omita informações de remasterização, edição e participações especiais apenas no Last.fm.
+ko Last.fm에서만 리마스터, 에디션, 피처링 표시를 생략합니다.
+
+Love songs on Last.fm when you favourite them or play a favourite. Removing a favourite won’t unlove it.
+it Quando aggiungi un brano ai preferiti o ascolti un preferito, aggiungilo anche su Last.fm. Se lo rimuovi qui, rimane su Last.fm.
+zh-Hans 添加或播放喜爱的歌曲时，也在 Last.fm 将其标为喜欢。从收藏中移除歌曲不会取消 Last.fm 的喜欢标记。
+zh-Hant 加入或播放喜愛的歌曲時，也在 Last.fm 將其標為喜愛。從收藏中移除歌曲不會取消 Last.fm 的喜愛標記。
+ja お気に入りへの追加時や再生時に、Last.fmでもラブに追加します。お気に入りから削除してもラブは解除されません。
+es Marca una canción como favorita en Last.fm al añadirla a tus favoritas o reproducirla como tal. Si la eliminas de aquí, se mantiene en Last.fm.
+fr Quand vous ajoutez ou écoutez un favori, ajoutez-le aussi à vos coups de cœur sur Last.fm. Le retirer ici ne le supprime pas de Last.fm.
+de Favoriten beim Hinzufügen oder Abspielen auch auf Last.fm als Lieblingstitel markieren. Beim Entfernen bleibt die Markierung auf Last.fm erhalten.
+ru При добавлении в избранное или воспроизведении избранного отмечать трек как любимый в Last.fm. Удаление из избранного не снимает отметку в Last.fm.
+pt Ao adicionar ou ouvir uma favorita, marque-a como favorita também no Last.fm. Remover daqui não remove do Last.fm.
+ko 즐겨찾기에 추가하거나 즐겨찾는 노래를 재생하면 Last.fm에 좋아요를 표시합니다. 즐겨찾기에서 삭제해도 좋아요는 유지됩니다.
+
 Connect to Last.fm
 it Connetti a Last.fm
 zh-Hans 连接 Last.fm

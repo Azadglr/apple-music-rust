@@ -3,10 +3,10 @@
 
 use rust_glass::prelude::*;
 
-use super::settings::{button, group, row, switch};
+use super::settings::{button, choice, group, row, switch};
 use super::{Confirm, GlassApp};
 use crate::lang::{fill, tr};
-use crate::lastfm::{link, Action, Keys, LastFm, Profile};
+use crate::lastfm::{link, Action, Exclusion, Keys, LastFm, Profile, Timing};
 use crate::{App, Message};
 
 fn buttons(ui: &mut Ui, title: &str, text: &str, labels: [&str; 2]) -> Option<usize> {
@@ -31,6 +31,13 @@ fn buttons(ui: &mut Ui, title: &str, text: &str, labels: [&str; 2]) -> Option<us
 }
 
 impl GlassApp {
+    fn lastfm_love_switch(&mut self, ui: &mut Ui, enabled: bool) {
+        let text = tr("Love songs on Last.fm when you favourite them or play a favourite. Removing a favourite won’t unlove it.");
+        if switch(ui, tr("Love Favourites"), text, enabled) {
+            self.send(Message::LastFm(Action::SyncFavourites));
+        }
+    }
+
     pub(super) fn lastfm_settings(&mut self, ui: &mut Ui, app: &App) {
         let service = &app.lastfm;
         let notice = service.notice();
@@ -46,6 +53,16 @@ impl GlassApp {
                     Some(0) => self.send(Message::LastFm(Action::Retry)),
                     Some(_) => self.confirm = Some(Confirm::LastFm(Action::Disconnect)),
                     None => {}
+                }
+            } else if service.sharing_paused {
+                self.lastfm_form = None;
+                let text = tr("Resume sharing in Integrations to use Last.fm.");
+                if let Some(profile) = &service.profile {
+                    if button(ui, &profile.name, text, tr("Disconnect")) {
+                        self.confirm = Some(Confirm::LastFm(Action::Disconnect));
+                    }
+                } else {
+                    row(ui, tr("Connect to Last.fm"), text, 0.0, |_, _| {});
                 }
             } else if service.authorizing() {
                 self.lastfm_form = None;
@@ -72,6 +89,9 @@ impl GlassApp {
                 && !service.profile.as_ref().is_some_and(Profile::connected)
             {
                 self.lastfm_setup(ui, notice);
+                if service.profile.is_none() {
+                    self.lastfm_love_switch(ui, service.love_on_connect);
+                }
             } else if let Some(profile) = &service.profile {
                 self.lastfm_form = None;
                 self.lastfm_account(ui, service, profile, notice);
@@ -90,8 +110,20 @@ impl GlassApp {
                         self.lastfm_form = Some(Keys::default());
                     }
                 }
+                self.lastfm_love_switch(ui, service.love_on_connect);
             }
         });
+        let Some(profile) = service.profile.as_ref().filter(|p| p.connected()) else {
+            return;
+        };
+        if service.sharing() {
+            group(ui, tr("Sharing"), |ui| {
+                self.lastfm_sharing(ui, app, profile)
+            });
+        }
+        if !service.storage_failed() && !profile.exclusions.is_empty() {
+            self.lastfm_exclusions(ui, profile);
+        }
     }
 
     fn lastfm_setup(&mut self, ui: &mut Ui, notice: Option<&str>) {
@@ -152,9 +184,10 @@ impl GlassApp {
         } else {
             profile.name.clone()
         };
+        let count = fill("Scrobbles from this device · {0}", &[&profile.accepted]);
         let text = notice.unwrap_or_else(|| {
             if connected {
-                ""
+                &count
             } else {
                 tr("Reconnect to Last.fm to continue.")
             }
@@ -185,16 +218,60 @@ impl GlassApp {
                 self.confirm = Some(Confirm::LastFm(Action::ClearPending));
             }
         }
-        if !connected || profile.private {
-            return;
+    }
+
+    fn lastfm_sharing(&mut self, ui: &mut Ui, app: &App, profile: &Profile) {
+        let service = &app.lastfm;
+        if let Some(song) = app.now_playing().and_then(|t| service.action_song(t, true)) {
+            if !profile.excludes(&song) {
+                let (title, artist) = song.display();
+                if let Some(index) = buttons(ui, title, artist, [tr("Love"), tr("Unlove")]) {
+                    self.send(Message::LastFm(
+                        service.love_action(song.clone(), index == 0),
+                    ));
+                }
+                if let Some(index) = buttons(
+                    ui,
+                    tr("Exclude from Last.fm"),
+                    tr("Hide future plays and remove matching pending scrobbles."),
+                    [tr("Song"), tr("Artist")],
+                ) {
+                    self.lastfm_exclude(profile, Exclusion::new(&song, index == 1));
+                }
+            }
         }
         let progress = service.progress();
-        let text = progress.as_deref().unwrap_or_else(|| tr("Songs over 30 seconds count after half the song or four minutes, whichever comes first."));
-        if switch(ui, tr("Scrobble Songs"), text, profile.history) {
+        if switch(
+            ui,
+            tr("Scrobble Songs"),
+            progress.as_deref().unwrap_or_default(),
+            profile.history,
+        ) {
             if profile.waiting() == 0 {
                 self.send(Message::LastFm(Action::History));
             } else {
                 self.confirm = Some(Confirm::LastFm(Action::History));
+            }
+        }
+        if profile.history {
+            let options = [Timing::Standard, Timing::ThreeQuarters, Timing::NearEnd];
+            let current = options
+                .iter()
+                .position(|&v| v == profile.timing)
+                .unwrap_or(0);
+            let text = if current == 0 {
+                tr("Songs over 30 seconds count after half the song or four minutes, whichever comes first.")
+            } else {
+                tr("Wait for this much of the song. Songs must be longer than 30 seconds.")
+            };
+            if let Some(index) = choice(
+                ui,
+                tr("Scrobble Timing"),
+                text,
+                current,
+                &[tr("Auto"), "75%", "90%"],
+            ) {
+                self.send(Message::LastFm(Action::Timing(options[index])));
             }
         }
         let text = tr("Show the current song on your Last.fm profile.");
@@ -207,6 +284,140 @@ impl GlassApp {
                 self.confirm = Some(Confirm::LastFm(Action::Local));
             } else {
                 self.send(Message::LastFm(Action::Local));
+            }
+        }
+        let text = tr("Omit remaster, edition and featured artist tags on Last.fm only.");
+        if switch(ui, tr("Clean Up Titles"), text, profile.cleanup) {
+            self.send(Message::LastFm(Action::Cleanup));
+        }
+        self.lastfm_love_switch(ui, profile.sync_favourites);
+    }
+
+    fn lastfm_exclude(&mut self, profile: &Profile, rule: Exclusion) {
+        let confirm = profile.affects_pending(&rule);
+        let action = Action::Exclude(rule);
+        if confirm {
+            self.confirm = Some(Confirm::LastFm(action));
+        } else {
+            self.send(Message::LastFm(action));
+        }
+    }
+
+    fn lastfm_exclusions(&mut self, ui: &mut Ui, profile: &Profile) {
+        group(ui, tr("Exclusions"), |ui| {
+            const PAGE: usize = 8;
+            let pages = profile.exclusions.len().div_ceil(PAGE);
+            let id = ui.make_id("lastfm-exclusion-page");
+            let page = ui.ctx.get::<usize>(id).min(pages - 1);
+            for rule in profile.exclusions.iter().rev().skip(page * PAGE).take(PAGE) {
+                let (name, kind) = match &rule.title {
+                    Some(title) => (format!("{title} — {}", rule.artist), tr("Song")),
+                    None => (rule.artist.clone(), tr("Artist")),
+                };
+                if button(ui, &name, kind, tr("Remove")) {
+                    self.send(Message::LastFm(Action::RemoveExclusion(rule.clone())));
+                }
+            }
+            if pages > 1 {
+                if let Some(dir) = buttons(
+                    ui,
+                    &format!("{} / {pages}", page + 1),
+                    "",
+                    [tr("Previous"), tr("Next")],
+                ) {
+                    ui.ctx
+                        .set(id, (page + if dir == 0 { pages - 1 } else { 1 }) % pages);
+                    ui.ctx.request_repaint();
+                }
+            }
+        });
+    }
+
+    pub(super) fn lastfm_menu(
+        &mut self,
+        ui: &mut Ui,
+        menu: Id,
+        face: Id,
+        track: &am_core::Track,
+        app: &App,
+    ) {
+        super::collections::back_item(ui, face);
+        let service = &app.lastfm;
+        let Some(profile) = service
+            .profile
+            .as_ref()
+            .filter(|p| p.connected() && !service.sharing_paused)
+        else {
+            return;
+        };
+        let current = app.now_playing().is_some_and(|t| t.id == track.id);
+        let close = |ui: &mut Ui| ui.ctx.set_popup(menu, false);
+        if let Some(song) = service.action_song(track, current) {
+            if let Some(url) = service.song_link(track) {
+                if ui
+                    .add(MenuItem::new(tr("Open on Last.fm")).icon(Icon::Link))
+                    .clicked()
+                {
+                    self.send(Message::OpenLink(url));
+                    close(ui);
+                }
+            }
+            if current && !profile.excludes(&song) {
+                for (label, love) in [(tr("Love"), true), (tr("Unlove"), false)] {
+                    if ui
+                        .add(MenuItem::new(label).icon(if love {
+                            Icon::Heart
+                        } else {
+                            Icon::Minus
+                        }))
+                        .clicked()
+                    {
+                        self.send(Message::LastFm(service.love_action(song.clone(), love)));
+                        close(ui);
+                    }
+                }
+                if let Some(action) = service.skip_action() {
+                    if ui
+                        .add(MenuItem::new(tr("Skip This Scrobble")).icon(Icon::Forward))
+                        .clicked()
+                    {
+                        self.send(Message::LastFm(action));
+                        close(ui);
+                    }
+                }
+            }
+            for (artist, label, undo) in [
+                (false, tr("Exclude Song"), tr("Allow Song")),
+                (true, tr("Exclude Artist"), tr("Allow Artist")),
+            ] {
+                let found = profile
+                    .exclusions
+                    .iter()
+                    .find(|r| r.title.is_none() == artist && r.matches(&song));
+                let item = if found.is_some() {
+                    MenuItem::new(undo).icon(Icon::Plus)
+                } else {
+                    MenuItem::new(label).icon(if artist { Icon::User } else { Icon::Music })
+                };
+                if ui.add(item).clicked() {
+                    if let Some(rule) = found {
+                        self.send(Message::LastFm(Action::RemoveExclusion(rule.clone())));
+                    } else {
+                        self.lastfm_exclude(profile, Exclusion::new(&song, artist));
+                    }
+                    close(ui);
+                }
+            }
+        }
+        if current {
+            let (label, icon) = if profile.private {
+                (tr("Resume Last.fm"), Icon::Play)
+            } else {
+                (tr("Pause Last.fm"), Icon::Pause)
+            };
+            if ui.add(MenuItem::new(label).icon(icon)).clicked() {
+                self.send(Message::LastFm(Action::Privacy));
+                close(ui);
             }
         }
     }

@@ -70,6 +70,7 @@ pub(super) enum Request {
     Session(String),
     NowPlaying(Song),
     Scrobble(Vec<Scrobble>),
+    Rate(u64, Song, bool),
 }
 
 #[derive(Clone)]
@@ -78,6 +79,7 @@ pub enum Reply {
     Session { name: String, key: String },
     NowPlaying,
     Scrobbled { ignored: usize },
+    Rated,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +136,16 @@ impl Request {
                 form.insert("sk".into(), session.into());
                 add_song(&mut form, song, "");
                 "track.updateNowPlaying"
+            }
+            Self::Rate(_, song, love) => {
+                form.insert("sk".into(), session.into());
+                form.insert("artist".into(), song.artist.clone());
+                form.insert("track".into(), song.title.clone());
+                if *love {
+                    "track.love"
+                } else {
+                    "track.unlove"
+                }
             }
             Self::Scrobble(plays) => {
                 form.insert("sk".into(), session.into());
@@ -227,6 +239,16 @@ impl Request {
                 Ok(Reply::NowPlaying)
             }
             Self::NowPlaying(_) => Err(Error::Rejected),
+            // The write has no payload. Last.fm returns an empty JSON object
+            // or an explicit success status, never a replacement song.
+            Self::Rate(..)
+                if body.as_object().is_some_and(|map| map.is_empty())
+                    || body["lfm"]["status"] == "ok"
+                    || body["lfm"]["@attr"]["status"] == "ok" =>
+            {
+                Ok(Reply::Rated)
+            }
+            Self::Rate(..) => Err(Error::Rejected),
             Self::Scrobble(plays) => {
                 let counts = &body["scrobbles"]["@attr"];
                 // An incomplete response is not an acknowledgement. Preserve

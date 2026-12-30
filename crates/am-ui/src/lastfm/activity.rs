@@ -11,6 +11,9 @@ impl LastFm {
         };
         profile.private = !profile.private;
         self.flight = None;
+        self.ratings.clear();
+        self.pending_favourites.clear();
+        self.feedback = None;
         self.reset_sharing();
         self.save();
     }
@@ -33,7 +36,7 @@ impl LastFm {
     /// playback tracker belongs in the countdown.
     pub(crate) fn progress(&self) -> Option<String> {
         let profile = self.profile.as_ref()?;
-        if !profile.connected() || profile.private || !profile.history || self.storage_failed() {
+        if !self.sharing() || !profile.history || self.play.excluded {
             return None;
         }
         if self.play.accepted {
@@ -45,7 +48,7 @@ impl LastFm {
         if self.play.submitted || self.play.start.is_none() {
             return None;
         }
-        let threshold = self.play.song.as_ref()?.threshold()?;
+        let threshold = self.play.song.as_ref()?.threshold(profile.timing)?;
         let left = Duration::from_millis(threshold).saturating_sub(self.play.listened);
         let seconds = left.as_millis().div_ceil(1000) as u64;
         let time = am_platform::format_duration(Some(seconds * 1000));
@@ -56,7 +59,7 @@ impl LastFm {
         let Some(profile) = &self.profile else {
             return String::new();
         };
-        if profile.private || !profile.connected() || profile.limited() {
+        if !self.sharing() || profile.limited() {
             return String::new();
         }
         if matches!(

@@ -3,7 +3,10 @@
 
 mod activity;
 mod api;
+mod favourites;
+mod metadata;
 mod play;
+mod sharing;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -18,9 +21,12 @@ use tokio::sync::oneshot;
 
 use crate::{App, Message, Task};
 use api::{Error, Reply, Request};
+use favourites::PendingFavourite;
 use play::{Play, Scrobble, Song};
+use sharing::Rating;
 
 pub(crate) use api::{link, Keys};
+pub(crate) use metadata::{Exclusion, Timing};
 
 const CAPACITY: usize = 500;
 const MONTHLY_LIMIT: u32 = 50_000;
@@ -35,6 +41,16 @@ pub(crate) struct Profile {
     pub(crate) local: bool,
     #[serde(default)]
     pub(crate) private: bool,
+    #[serde(default)]
+    pub(crate) cleanup: bool,
+    #[serde(default)]
+    pub(crate) sync_favourites: bool,
+    #[serde(default)]
+    pub(crate) timing: Timing,
+    #[serde(default)]
+    pub(crate) exclusions: Vec<Exclusion>,
+    #[serde(default)]
+    pub(crate) accepted: u64,
     queue: VecDeque<Scrobble>,
     month: u32,
     calls: u32,
@@ -51,6 +67,11 @@ impl Profile {
             now_playing: true,
             local: false,
             private: false,
+            cleanup: false,
+            sync_favourites: false,
+            timing: Timing::default(),
+            exclusions: Vec::new(),
+            accepted: 0,
             queue: VecDeque::new(),
             month: month(),
             calls: 2,
@@ -94,6 +115,15 @@ pub enum Action {
     NowPlaying,
     Local,
     Privacy,
+    SharingPaused(bool),
+    Cleanup,
+    SyncFavourites,
+    Timing(Timing),
+    Exclude(Exclusion),
+    RemoveExclusion(Exclusion),
+    Love(u64, Song, bool),
+    FavouriteDone(u64, Option<Song>),
+    PlayedFavourite(u64, bool),
     ClearPending,
     OpenApproval,
     Skip(u64),
@@ -120,6 +150,7 @@ enum Kind {
     Authentication,
     NowPlaying,
     Scrobble(usize),
+    Rating(u64),
 }
 
 struct Flight {
@@ -151,6 +182,11 @@ pub(crate) struct LastFm {
     ready: bool,
     expected: Option<String>,
     read_tags: bool,
+    pub(crate) sharing_paused: bool,
+    pub(crate) love_on_connect: bool,
+    pending_favourites: VecDeque<PendingFavourite>,
+    ratings: VecDeque<Rating>,
+    feedback: Option<&'static str>,
     #[cfg(test)]
     endpoint: Option<String>,
 }
@@ -174,6 +210,11 @@ impl LastFm {
             ready: false,
             expected: None,
             read_tags: false,
+            sharing_paused: false,
+            love_on_connect: true,
+            pending_favourites: VecDeque::new(),
+            ratings: VecDeque::new(),
+            feedback: None,
             #[cfg(test)]
             endpoint: None,
         }
@@ -188,6 +229,11 @@ impl LastFm {
             self.storage = store::save(&self.path, profile)
                 .err()
                 .map(|_| StorageFailure::Save);
+            // If an opt-out cannot be saved, an older on-disk profile
+            // must not silently resume sharing after a restart.
+            if self.storage.is_some() {
+                store::require_reconnect(&self.path);
+            }
         }
     }
 
@@ -219,6 +265,10 @@ impl LastFm {
     }
 
     fn disconnect(&mut self) {
+        self.ratings.clear();
+        self.pending_favourites.clear();
+        self.love_on_connect = true;
+        self.feedback = None;
         self.flight = None;
         self.failures = 0;
         self.auth = None;
@@ -251,6 +301,7 @@ impl LastFm {
             "preview".into(),
         ));
         self.play.song = Song::catalogue(track);
+        self.profile.as_mut().unwrap().sync_favourites = self.love_on_connect;
     }
 
     pub(crate) fn notice(&self) -> Option<&'static str> {
@@ -320,6 +371,7 @@ impl LastFm {
         self.play.submitted = before.submitted;
         self.play.skipped = before.skipped;
         self.play.accepted = before.accepted;
+        self.play.love_checked = before.love_checked;
     }
 
     pub(crate) fn prepared(&mut self) {
@@ -333,15 +385,20 @@ impl LastFm {
 
     pub(crate) fn skip_action(&self) -> Option<Action> {
         let profile = self.profile.as_ref()?;
-        (profile.connected() && !profile.private && profile.history && self.play.may_skip())
+        (self.sharing() && profile.history && self.play.may_skip())
             .then_some(Action::Skip(self.generation))
     }
 
     pub(crate) fn song_link(&self, track: &am_core::Track) -> Option<String> {
-        if !self.profile.as_ref()?.connected() {
+        if !self.sharing() {
             return None;
         }
+        let profile = self.profile.as_ref()?;
         let song = Song::catalogue(track)?;
+        if profile.excludes(&song) {
+            return None;
+        }
+        let song = song.outbound(profile.cleanup);
         Some(link(&["music", &song.artist, "_", &song.title]))
     }
 
@@ -358,9 +415,14 @@ impl LastFm {
         let Some(track) = current else { return };
         let local = am_catalog::is_local(track.id.as_str());
         if !self.ready
+            || self.sharing_paused
             || profile.private
+            || self.play.excluded
             || self.storage.is_some()
-            || !(profile.history || profile.now_playing)
+            || !(profile.history
+                || profile.now_playing
+                || profile.sync_favourites
+                || local && profile.local)
             || (local && !profile.local)
             || am_applemusic::radio::is_radio(track.id.as_str())
         {
@@ -373,11 +435,17 @@ impl LastFm {
         );
         if !local && self.play.start.is_some() && self.play.song.is_none() {
             self.play.song = Song::catalogue(track);
+            self.play.excluded = self.play.song.as_ref().is_some_and(|s| profile.excludes(s));
+            if self.play.excluded {
+                self.play.reset_history();
+                return;
+            }
         }
         if let Some(song) = &mut self.play.song {
             song.duration_ms = duration.filter(|&ms| ms > 0).or(song.duration_ms);
         }
         if profile.history {
+            self.play.timing = profile.timing;
             if let Some(heard) = self.play.scrobble(station) {
                 if profile.queue.len() == CAPACITY {
                     // Keep the in-flight head intact. The oldest unsent play
@@ -395,6 +463,12 @@ impl LastFm {
     }
 
     fn request(&mut self, request: Request) -> Task<Message> {
+        if self.sharing_paused
+            || self.flight.is_some()
+            || (!matches!(request, Request::Token | Request::Session(_)) && !self.sharing())
+        {
+            return Task::none();
+        }
         let (keys, session, kind) = match &request {
             Request::Token | Request::Session(_) => {
                 let Some(auth) = &self.auth else {
@@ -413,6 +487,7 @@ impl LastFm {
                 profile.calls += 1;
                 let kind = match &request {
                     Request::Scrobble(batch) => Kind::Scrobble(batch.len()),
+                    Request::Rate(id, ..) => Kind::Rating(*id),
                     _ => Kind::NowPlaying,
                 };
                 let keys = profile.keys.clone();
@@ -456,20 +531,38 @@ impl LastFm {
     /// sent oldest first in batches of at most 50, including after a restart.
     fn send_due(&mut self, playing: bool) -> Option<Task<Message>> {
         let profile = self.profile.as_ref()?;
-        if !profile.connected()
-            || profile.private
-            || self.storage_failed()
+        if !self.sharing()
             || self.flight.is_some()
+            || (self.ratings.is_empty()
+                && profile.queue.is_empty()
+                && (!playing
+                    || self.play.announced
+                    || !profile.now_playing
+                    || self.play.start.is_none()))
             || self.next > Instant::now()
             || profile.retry_at > Utc::now().timestamp()
             || profile.limited()
         {
             return None;
         }
-        if playing && profile.now_playing && !self.play.announced && self.play.start.is_some() {
+        if let Some(rating) = self.ratings.front() {
+            return Some(self.request(Request::Rate(
+                rating.id,
+                rating.song.clone().outbound(profile.cleanup),
+                rating.love,
+            )));
+        }
+        if playing
+            && profile.now_playing
+            && !self.play.excluded
+            && !self.play.announced
+            && self.play.start.is_some()
+        {
             if let Some(song) = &self.play.song {
                 self.play.announced = true;
-                return Some(self.request(Request::NowPlaying(song.clone())));
+                return Some(
+                    self.request(Request::NowPlaying(song.clone().outbound(profile.cleanup))),
+                );
             }
         }
         if profile.history && !profile.queue.is_empty() {
@@ -482,6 +575,10 @@ impl LastFm {
                 .take(api::BATCH)
                 .take_while(|item| item.song.local == local)
                 .cloned()
+                .map(|mut item| {
+                    item.song = item.song.outbound(profile.cleanup);
+                    item
+                })
                 .collect();
             return Some(self.request(Request::Scrobble(batch)));
         }
@@ -528,7 +625,9 @@ impl LastFm {
                         profile.retry_at = 0;
                         profile.calls = profile.calls.saturating_add(2);
                     } else {
-                        self.profile = Some(Profile::new(keys, name, key));
+                        let mut profile = Profile::new(keys, name, key);
+                        profile.sync_favourites = self.love_on_connect;
+                        self.profile = Some(profile);
                     }
                     self.save();
                 }
@@ -536,6 +635,9 @@ impl LastFm {
                 _ => self.auth = None,
             }
             return;
+        }
+        if let Kind::Rating(id) = flight.kind {
+            self.rating_answer(id, matches!(result, Ok(Reply::Rated)));
         }
         let Some(profile) = &mut self.profile else {
             return;
@@ -550,6 +652,8 @@ impl LastFm {
             }
             Err(Error::Session | Error::Pro | Error::Keys) => {
                 profile.session.clear();
+                self.ratings.clear();
+                self.pending_favourites.clear();
                 self.forget_play();
             }
             reply => {
@@ -558,6 +662,11 @@ impl LastFm {
                 // Filtered tracks and permanent failures don't block the next
                 // batch and must never be retried as though they were offline.
                 if let Kind::Scrobble(count) = flight.kind {
+                    if let Ok(Reply::Scrobbled { ignored }) = reply {
+                        profile.accepted = profile
+                            .accepted
+                            .saturating_add(count.saturating_sub(ignored) as u64);
+                    }
                     if matches!(reply, Ok(Reply::Scrobbled { ignored: 0 }))
                         && profile
                             .queue
@@ -578,6 +687,18 @@ impl LastFm {
     }
 
     pub(crate) fn update(&mut self, action: Action) -> Task<Message> {
+        if self.sharing_paused
+            && !matches!(
+                action,
+                Action::SharingPaused(_)
+                    | Action::Cancel
+                    | Action::Disconnect
+                    | Action::Retry
+                    | Action::RemoveExclusion(_)
+            )
+        {
+            return Task::none();
+        }
         match action {
             Action::Connect(keys) => {
                 if self.storage_failed()
@@ -605,6 +726,16 @@ impl LastFm {
                 self.error = None;
             }
             Action::Privacy => self.toggle_privacy(),
+            Action::SharingPaused(paused) => self.set_sharing_paused(paused),
+            Action::Cleanup | Action::Timing(_) | Action::SyncFavourites => self.settings(action),
+            Action::Exclude(rule) => self.exclude(rule),
+            Action::RemoveExclusion(rule) => self.remove_exclusion(&rule),
+            Action::Love(generation, song, love) if generation == self.generation => {
+                self.explicit_rating();
+                self.queue_rating(song, love, false);
+            }
+            Action::FavouriteDone(id, song) => self.favourite_done(id, song),
+            Action::PlayedFavourite(id, favourite) => self.played_favourite(id, favourite),
             Action::ClearPending => self.clear_pending(),
             Action::OpenApproval => self.open_approval(),
             Action::Disconnect => self.disconnect(),
@@ -612,8 +743,16 @@ impl LastFm {
             Action::Answer(id, result) => {
                 self.answer(id, result, |url| am_platform::open_url(url).is_ok())
             }
-            Action::Tags(generation, song) if generation == self.generation => {
-                self.play.song = song
+            Action::Tags(generation, song)
+                if generation == self.generation && self.sharing() && self.read_tags =>
+            {
+                self.play.excluded = song
+                    .as_ref()
+                    .is_some_and(|s| self.profile.as_ref().is_some_and(|p| p.excludes(s)));
+                self.play.song = song;
+                if self.play.excluded {
+                    self.play.reset_history();
+                }
             }
             Action::Skip(generation) if generation == self.generation => self.play.skipped = true,
             Action::History | Action::Local | Action::NowPlaying => {
@@ -633,6 +772,9 @@ impl LastFm {
                         let local = self.read_tags;
                         let sending_local = profile.queue.front().is_some_and(|s| s.song.local);
                         profile.queue.retain(|p| !p.song.local);
+                        self.pending_favourites
+                            .retain(|p| !am_catalog::is_local(p.track.as_str()));
+                        self.cancel_ratings(|r| r.song.local);
                         if local {
                             self.reset_sharing();
                         }
@@ -663,9 +805,8 @@ impl App {
         let Some(profile) = self.lastfm.profile.as_ref() else {
             return;
         };
-        if !profile.connected()
-            || profile.private
-            || !(profile.history || profile.now_playing)
+        if !self.lastfm.sharing()
+            || !(profile.history || profile.now_playing || profile.local || profile.sync_favourites)
             || self.transport != am_audio::Transport::Playing
             || self.library_link.blocked()
             || self.video.open.is_some()
@@ -692,10 +833,10 @@ impl App {
     /// No connection means no metadata lookup, disk writes or HTTP traffic.
     pub(crate) fn follow_lastfm(&mut self) -> Option<Task<Message>> {
         let service = &mut self.lastfm;
-        let profile = service
-            .profile
-            .as_ref()
-            .filter(|p| p.connected() && !p.private)?;
+        if !service.sharing() {
+            return None;
+        }
+        let profile = service.profile.as_ref()?;
         let playing = self.transport == am_audio::Transport::Playing
             && self.video.open.is_none()
             && !self.library_link.blocked();
@@ -714,18 +855,23 @@ impl App {
                 let generation = service.generation;
                 let catalog = self.services.catalog.clone_refs();
                 return Some(Task::perform(
-                    async move {
-                        let path = catalog.local_path(row).await.ok()?;
-                        let tags = tokio::task::spawn_blocking(move || am_meta::read_tags(&path))
-                            .await
-                            .ok()?
-                            .ok()?;
-                        Song::tagged(tags)
-                    },
+                    favourites::local_tags(catalog, row),
                     move |song| Message::LastFm(Action::Tags(generation, song)),
                 ));
             }
         }
-        service.send_due(playing)
+        if playing
+            && profile.sync_favourites
+            && !service.play.love_checked
+            && !service.play.excluded
+            && service.play.start.is_some()
+            && service.play.song.is_some()
+            && service.play.listened >= Duration::from_secs(2)
+        {
+            if let Some(task) = self.check_played_favourite() {
+                return Some(task);
+            }
+        }
+        self.lastfm.send_due(playing)
     }
 }

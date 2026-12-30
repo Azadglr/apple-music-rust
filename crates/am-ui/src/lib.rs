@@ -3684,7 +3684,13 @@ impl App {
                 return Task::batch([screen_task, task]);
             }
             Message::Update(message) => return self.update_updater(message),
-            Message::LastFm(action) => return self.lastfm.update(action),
+            Message::LastFm(action) => {
+                let task = self.lastfm.update(action);
+                if let Some(text) = self.lastfm.take_feedback() {
+                    self.notify(Icon::Heart, text);
+                }
+                return task;
+            }
             Message::DataMove(message) => return self.update_data_move(message),
             Message::Tick => {
                 self.follow_system_theme();

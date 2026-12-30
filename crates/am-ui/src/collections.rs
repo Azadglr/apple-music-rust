@@ -489,8 +489,10 @@ impl App {
                     removed = gone;
                     *account = kept;
                 }
-                return Task::perform(
-                    async move {
+                return self.follow_favourite(
+                    track,
+                    favourite,
+                    move |track| async move {
                         // Catalog and library songs use Apple's kind-aware
                         // rating endpoint as well as the local metadata cache.
                         // Files that exist only on this computer stay local.

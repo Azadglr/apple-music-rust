@@ -812,3 +812,525 @@ fn local_opt_out_cancels_only_the_local_batch() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].start, 2);
 }
+
+#[test]
+fn old_profiles_have_safe_defaults_and_retain_pending_plays() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    service
+        .profile
+        .as_mut()
+        .unwrap()
+        .queue
+        .push_back(queued(17));
+    let mut old = serde_json::to_value(service.profile.unwrap()).unwrap();
+    for key in [
+        "cleanup",
+        "timing",
+        "exclusions",
+        "sync_favourites",
+        "accepted",
+    ] {
+        old.as_object_mut().unwrap().remove(key);
+    }
+    let profile: Profile = serde_json::from_value(old).unwrap();
+    assert!(profile.connected() && profile.exclusions.is_empty());
+    assert!(!profile.cleanup && !profile.sync_favourites);
+    assert!(profile.timing == Timing::Standard);
+    assert_eq!(profile.queue.front().unwrap().start, 17);
+    assert_eq!(profile.accepted, 0);
+}
+
+#[test]
+fn delayed_thresholds_only_raise_the_minimum_and_round_up() {
+    for (duration, min, later, end) in [
+        (30_001, 15_001, 22_501, 27_001),
+        (240_000, 120_000, 180_000, 216_000),
+        (600_000, 240_000, 450_000, 540_000),
+    ] {
+        for (timing, expected) in [
+            (Timing::Standard, min),
+            (Timing::ThreeQuarters, later),
+            (Timing::NearEnd, end),
+        ] {
+            let mut current = play(Some(duration));
+            current.start = Some(1);
+            current.timing = timing;
+            current.listened = Duration::from_millis(expected - 1);
+            assert!(current.scrobble(false).is_none());
+            current.listened += Duration::from_millis(1);
+            assert!(current.scrobble(false).is_some());
+            assert!(current.scrobble(false).is_none());
+            assert!(play(Some(30_000)).song.unwrap().threshold(timing).is_none());
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    service.play = play(Some(60_000));
+    service.play.start = Some(1);
+    drop(service.update(Action::Timing(Timing::NearEnd)));
+    assert!(service.progress().unwrap().contains("0:54"));
+    assert!(LastFm::load(temp.path()).profile.unwrap().timing == Timing::NearEnd);
+}
+
+#[test]
+fn global_pause_gates_actions_cancels_stale_callbacks_and_preserves_personal_pause() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    let song = queued(1).song;
+    service.profile.as_mut().unwrap().queue.push_back(queued(1));
+    drop(service.update(Action::SyncFavourites));
+    let _request = service.send_due(false).unwrap();
+    let id = service.sequence;
+    let old = service.love_action(song.clone(), true);
+    let bytes = std::fs::read(&service.path).unwrap();
+    service.set_sharing_paused(true);
+    assert!(service.flight.is_none());
+    for action in [
+        Action::History,
+        Action::Privacy,
+        Action::ClearPending,
+        Action::Connect(keys()),
+        Action::OpenApproval,
+        Action::Love(service.generation, song, true),
+        Action::Answer(id, Ok(Reply::Scrobbled { ignored: 0 })),
+    ] {
+        drop(service.update(action));
+    }
+    assert!(service.favourite_ticket(&track(None), true, true).is_none());
+    assert!(service.song_link(&track(None)).is_none());
+    assert!(service.send_due(true).is_none());
+    assert!(service.ratings.is_empty());
+    assert_eq!(std::fs::read(&service.path).unwrap(), bytes);
+    let mut restored = LastFm::load(temp.path());
+    restored.set_sharing_paused(true);
+    assert!(restored.send_due(true).is_none());
+    assert_eq!(restored.profile.as_ref().unwrap().waiting(), 1);
+    restored.set_sharing_paused(false);
+    assert!(restored.send_due(false).is_some());
+    service.set_sharing_paused(false);
+    drop(service.update(old));
+    assert!(service.ratings.is_empty());
+    drop(service.update(Action::Privacy));
+    service.set_sharing_paused(true);
+    service.set_sharing_paused(false);
+    assert!(!service.sharing());
+    assert!(service.profile.as_ref().unwrap().private);
+    assert_eq!(service.profile.as_ref().unwrap().waiting(), 1);
+}
+
+#[test]
+fn global_pause_before_authorisation_cannot_open_a_browser_or_start_a_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = LastFm::load(temp.path());
+    service.set_sharing_paused(true);
+    drop(service.update(Action::Connect(keys())));
+    assert!(service.flight.is_none() && !service.authorizing());
+    service.set_sharing_paused(false);
+    drop(service.update(Action::Connect(keys())));
+    let id = service.sequence;
+    service.set_sharing_paused(true);
+    service.answer(id, Ok(Reply::Token("late".into())), |_| panic!("browser"));
+    assert!(!service.authorizing() && service.flight.is_none());
+    assert!(!service.path.exists());
+}
+
+#[tokio::test]
+async fn cleanup_affects_only_outbound_metadata_and_counts_only_confirmed_plays() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    let mut item = queued(99);
+    item.song.artist = "Mira feat. Name".into();
+    item.song.title = "Pulse (2022 Remaster)".into();
+    item.song.album = "Lines [Deluxe Edition]".into();
+    service
+        .profile
+        .as_mut()
+        .unwrap()
+        .queue
+        .extend([item.clone(), item.clone()]);
+    service.play.song = Some(item.song.clone());
+    service.play.start = Some(99);
+    drop(service.update(Action::Cleanup));
+    let (live, _) = exchange(
+        &mut service,
+        |s| s.send_due(true).unwrap(),
+        "200 OK",
+        r#"{"nowplaying":{}}"#,
+    )
+    .await;
+    assert!(
+        live.contains("track=Pulse&")
+            && live.contains("artist=Mira&")
+            && live.contains("album=Lines&")
+    );
+    assert!(!live.contains("Remaster"));
+    assert_eq!(service.play.song.as_ref().unwrap().title, item.song.title);
+    let stored = LastFm::load(temp.path()).profile.unwrap();
+    assert_eq!(stored.queue[0].song.album, item.song.album);
+    assert!(stored.cleanup);
+    let (batch, _) = exchange(
+        &mut service,
+        |s| s.send_due(false).unwrap(),
+        "200 OK",
+        r#"{"scrobbles":{"@attr":{"accepted":"1","ignored":"1"}}}"#,
+    )
+    .await;
+    assert!(batch.contains("track%5B0%5D=Pulse&") && !batch.contains("Deluxe"));
+    assert_eq!(LastFm::load(temp.path()).profile.unwrap().accepted, 1);
+    assert_eq!(service.error, Some(Error::Rejected));
+}
+
+#[test]
+fn excluding_and_allowing_songs_cancels_only_affected_sends_without_backfill() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    let first = queued(1);
+    let mut other = queued(2);
+    other.song.title = "Separate Song".into();
+    let mut different = queued(3);
+    different.song.artist = "Different Artist".into();
+    let mut variant = queued(4);
+    variant.song.artist = "á & b".into();
+    variant.song.title = "same song (2024 Remaster)".into();
+    let song_rule = Exclusion::new(&first.song, false);
+    let artist_rule = Exclusion::new(&first.song, true);
+    service.play.song = Some(first.song.clone());
+    service.play.start = Some(1);
+    service.play.listened = Duration::from_secs(24);
+    service
+        .profile
+        .as_mut()
+        .unwrap()
+        .queue
+        .extend([first, other, different, variant]);
+    let _sending = service.send_due(false).unwrap();
+    let id = service.sequence;
+    drop(service.update(Action::Exclude(song_rule.clone())));
+    assert!(service.flight.is_none());
+    service.answer(id, Ok(Reply::Scrobbled { ignored: 0 }), |_| false);
+    let stored = LastFm::load(temp.path()).profile.unwrap();
+    assert_eq!(
+        stored.queue.iter().map(|p| p.start).collect::<Vec<_>>(),
+        [2, 3]
+    );
+    assert!(service.play.excluded && service.skip_action().is_none());
+    assert!(service.song_link(&track(None)).is_none());
+    assert!(service.progress().is_none());
+    drop(service.update(Action::Exclude(artist_rule.clone())));
+    drop(service.update(Action::RemoveExclusion(song_rule.clone())));
+    drop(service.update(Action::RemoveExclusion(song_rule)));
+    assert!(service.play.excluded);
+    let stored = LastFm::load(temp.path()).profile.unwrap();
+    assert_eq!(stored.exclusions.len(), 1);
+    assert_eq!(stored.waiting(), 1);
+    assert_eq!(stored.queue[0].start, 3);
+    drop(service.update(Action::RemoveExclusion(artist_rule)));
+    assert!(!service.play.excluded);
+    assert!(service.play.listened.is_zero() && service.play.start.is_none());
+    assert!(LastFm::load(temp.path())
+        .profile
+        .unwrap()
+        .exclusions
+        .is_empty());
+}
+
+#[test]
+fn excluded_catalogue_and_local_tags_never_announce_or_qualify() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    let mut song = queued(1).song;
+    drop(service.update(Action::Exclude(Exclusion::new(&song, true))));
+    drop(service.update(Action::Local));
+    drop(service.update(Action::SyncFavourites));
+    assert!(service.favourite_ticket(&track(None), true, true).is_none());
+    for local in [false, true] {
+        service.new_song();
+        service.prepared();
+        let mut t = track(Some(40_000));
+        if local {
+            t.id = am_core::Id::new("local:77");
+            song.local = true;
+            service.read_tags = true;
+            drop(service.update(Action::Tags(service.generation, Some(song.clone()))));
+        }
+        service
+            .play
+            .observe(0, Instant::now() - Duration::from_secs(25), 1);
+        service.position(Some(&t), 25_000, None, false);
+        drop(service.update(service.love_action(song.clone(), true)));
+        assert!(service.play.excluded);
+        assert!(service.ratings.is_empty() && service.send_due(true).is_none());
+        assert_eq!(service.profile.as_ref().unwrap().waiting(), 0);
+    }
+}
+
+#[tokio::test]
+async fn independent_love_and_unlove_use_minimal_signed_posts_and_no_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    drop(service.update(Action::History));
+    drop(service.update(Action::NowPlaying));
+    drop(service.update(Action::Cleanup));
+    let mut source = track(Some(120_000));
+    source.title = "Sparks (feat. Mira)".into();
+    for (love, method, response) in [
+        (true, "track.love", "{}"),
+        (false, "track.unlove", r#"{"lfm":{"status":"ok"}}"#),
+    ] {
+        let song = service.action_song(&source, true).unwrap();
+        let action = service.love_action(song, love);
+        assert_eq!(format!("{action:?}"), "Last.fm");
+        drop(service.update(action));
+        let (body, browser) = exchange(
+            &mut service,
+            |s| s.send_due(false).unwrap(),
+            "200 OK",
+            response,
+        )
+        .await;
+        assert!(browser.is_none());
+        for field in [
+            &format!("method={method}"),
+            "track=Sparks",
+            "artist=%C3%81+%26+B",
+            "sk=session",
+            "api_sig=",
+        ] {
+            assert!(body.contains(field));
+        }
+        for absent in [
+            "timestamp",
+            "album",
+            "duration",
+            "trackNumber",
+            "Mira",
+            "1234",
+        ] {
+            assert!(!body.contains(absent));
+        }
+        assert!(service.ratings.is_empty());
+        assert!(service.take_feedback().is_some() && service.error.is_none());
+        let profile = service.profile.as_ref().unwrap();
+        assert!(!profile.history && !profile.now_playing && !profile.sync_favourites);
+        assert!(profile.queue.is_empty() && profile.accepted == 0);
+        assert_eq!(source.title, "Sparks (feat. Mira)");
+    }
+    drop(service.update(service.love_action(queued(1).song, true)));
+    exchange(
+        &mut service,
+        |s| s.send_due(false).unwrap(),
+        "200 OK",
+        r#"{"error":6}"#,
+    )
+    .await;
+    assert_eq!(service.error, Some(Error::Rejected));
+    assert!(service.ratings.is_empty());
+    assert!(LastFm::load(temp.path()).send_due(false).is_none());
+}
+
+#[tokio::test]
+async fn apple_sync_needs_opt_in_an_eligible_user_change_and_confirmed_success() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+    app.lastfm = connected(temp.path());
+    let t = track(None);
+    assert!(app.lastfm.favourite_ticket(&t, true, false).is_none());
+    drop(app.lastfm.update(Action::SyncFavourites));
+    assert!(app.lastfm.send_due(true).is_none());
+    for id in ["", "local:1", "ra.12", "i.", "file", "file:///c:/test"] {
+        let mut bad = t.clone();
+        bad.id = am_core::Id::new(id);
+        assert!(app.lastfm.favourite_ticket(&bad, true, false).is_none());
+    }
+    for (success, favourite) in [(false, true), (true, true), (true, false)] {
+        let task = app.follow_favourite(
+            Box::new(t.clone()),
+            favourite,
+            move |_| async move {
+                if success {
+                    Ok(())
+                } else {
+                    Err(())
+                }
+            },
+            |_| Message::DismissStatus,
+        );
+        assert!(app.lastfm.send_due(false).is_none(), "premature rating");
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        task.spawn(tx);
+        assert!(matches!(rx.recv().await, Some(Message::DismissStatus)));
+        if favourite {
+            let Some(Message::LastFm(action)) = rx.recv().await else {
+                panic!("no acknowledgement")
+            };
+            drop(app.lastfm.update(action));
+        } else {
+            assert!(
+                rx.recv().await.is_none(),
+                "removing a favourite never sends Unlove"
+            );
+        }
+        if success && favourite {
+            let (body, _) = exchange(
+                &mut app.lastfm,
+                |s| s.send_due(false).unwrap(),
+                "200 OK",
+                "{}",
+            )
+            .await;
+            assert!(body.contains("method=track.love"));
+        } else {
+            assert!(app.lastfm.send_due(false).is_none());
+        }
+        assert!(app.lastfm.ratings.is_empty());
+    }
+    let service = &mut app.lastfm;
+    let mut library = t;
+    library.id = am_core::Id::new("i.Abc123");
+    let old = service.favourite_ticket(&library, true, false).unwrap();
+    assert!(service.favourite_ticket(&library, false, false).is_none());
+    drop(service.update(Action::FavouriteDone(old, Song::catalogue(&library))));
+    assert!(service.ratings.is_empty());
+    let new = service.favourite_ticket(&library, true, false).unwrap();
+    drop(service.update(Action::SyncFavourites));
+    drop(service.update(Action::SyncFavourites));
+    drop(service.update(Action::FavouriteDone(new, Song::catalogue(&library))));
+    assert!(service.ratings.is_empty());
+    let ticket = service.favourite_ticket(&library, true, false).unwrap();
+    service.set_sharing_paused(true);
+    service.set_sharing_paused(false);
+    drop(service.update(Action::FavouriteDone(ticket, Song::catalogue(&library))));
+    assert!(service.ratings.is_empty());
+    assert!(LastFm::load(temp.path()).send_due(false).is_none());
+    app.services.engine.shutdown();
+}
+
+#[tokio::test]
+async fn playing_a_favourite_loves_it_once_per_real_play_without_scanning_library() {
+    use am_audio::Transport;
+    let temp = tempfile::tempdir().unwrap();
+    let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+    app.trust_library();
+    app.lastfm = connected(temp.path());
+    for action in [Action::History, Action::NowPlaying, Action::SyncFavourites] {
+        drop(app.lastfm.update(action));
+    }
+    let song = track(Some(70_000));
+    app.now = Some(song.clone());
+    app.transport = Transport::Playing;
+    for account in [true, false] {
+        app.account_favourites = account.then(|| vec![song.clone()]);
+        app.local_favourites = if account { vec![] } else { vec![song.clone()] };
+        app.rebuild_favourites();
+        app.lastfm.new_song();
+        app.lastfm.prepared();
+        app.lastfm.next = Instant::now();
+        assert!(app.follow_lastfm().is_none(), "idle favourite");
+        app.lastfm
+            .play
+            .observe(0, Instant::now() - Duration::from_secs(1), 1);
+        app.lastfm_position(800, None);
+        assert!(app.follow_lastfm().is_none(), "rapid skip");
+        app.lastfm.play.interrupt();
+        app.lastfm
+            .play
+            .observe(800, Instant::now() - Duration::from_secs(2), 1);
+        app.lastfm_position(2_200, None);
+        app.lastfm.endpoint = Some("http://127.0.0.1:0".into());
+        let _request = app.follow_lastfm().expect("one Love after progress");
+        assert_eq!(app.lastfm.ratings.len(), 1);
+        assert!(app.lastfm.ratings.front().unwrap().love);
+        let id = app.lastfm.sequence;
+        app.lastfm.answer(id, Ok(Reply::Rated), |_| false);
+        app.lastfm.next = Instant::now();
+        for _ in 0..500 {
+            assert!(app.follow_lastfm().is_none());
+        }
+        app.lastfm.set_sharing_paused(true);
+        app.lastfm.set_sharing_paused(false);
+        assert!(app.lastfm.play.love_checked);
+        assert_eq!(app.lastfm.sequence, id);
+    }
+    assert!(app.lastfm.ratings.is_empty());
+    assert_eq!(app.lastfm.profile.as_ref().unwrap().accepted, 0);
+    app.services.engine.shutdown();
+}
+
+#[test]
+fn a_late_apple_read_cannot_override_a_manual_unlove_or_a_different_deck() {
+    use serde_json::json;
+    let data = json!({"data":[{"id":"14","attributes":{"value":1}},{"id":"15","attributes":{"value":-1}}]});
+    assert!(favourites::positive_rating(&data, "14"));
+    assert!(!favourites::positive_rating(&data, "15"));
+    assert!(!favourites::positive_rating(&data, "16"));
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = connected(temp.path());
+    drop(service.update(Action::SyncFavourites));
+    service.play = play(Some(60_000));
+    service.play.rating_read = Some((7, oneshot::channel().0));
+    drop(service.update(service.love_action(queued(1).song, false)));
+    drop(service.update(Action::PlayedFavourite(7, true)));
+    assert_eq!(service.ratings.len(), 1);
+    assert!(!service.ratings[0].love);
+    service.play.rating_read = Some((8, oneshot::channel().0));
+    service.new_song();
+    drop(service.update(Action::PlayedFavourite(8, true)));
+    assert_eq!(service.ratings.len(), 1);
+}
+
+#[tokio::test]
+async fn new_connections_offer_love_before_approval_and_remember_the_choice() {
+    for enabled in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut service = LastFm::load(temp.path());
+        assert!(service.love_on_connect);
+        if !enabled {
+            drop(service.update(Action::SyncFavourites));
+        }
+        assert!(service.flight.is_none() && !service.path.exists());
+        exchange(
+            &mut service,
+            |s| s.update(Action::Connect(keys())),
+            "200 OK",
+            r#"{"token":"one"}"#,
+        )
+        .await;
+        exchange(
+            &mut service,
+            |s| s.update(Action::Finish),
+            "200 OK",
+            r#"{"session":{"name":"Test","key":"session"}}"#,
+        )
+        .await;
+        assert_eq!(
+            LastFm::load(temp.path()).profile.unwrap().sync_favourites,
+            enabled
+        );
+        assert!(service.send_due(false).is_none());
+    }
+}
+
+#[test]
+fn local_opt_out_exclusion_and_privacy_cancel_pending_ratings() {
+    for cancel in [
+        Action::Privacy,
+        Action::Local,
+        Action::Exclude(Exclusion::new(&queued(1).song, false)),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut service = connected(temp.path());
+        let mut song = queued(1).song;
+        song.local = true;
+        drop(service.update(service.love_action(song.clone(), true)));
+        assert!(service.ratings.is_empty());
+        drop(service.update(Action::Local));
+        drop(service.update(service.love_action(song, true)));
+        let _request = service.send_due(false).unwrap();
+        let id = service.sequence;
+        drop(service.update(cancel));
+        assert!(service.ratings.is_empty() && service.flight.is_none());
+        service.answer(id, Ok(Reply::Rated), |_| false);
+        assert!(service.take_feedback().is_none());
+    }
+}

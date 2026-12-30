@@ -198,9 +198,9 @@ impl GlassApp {
 
     /// The Liquid Glass menu opened with the secondary button on a track.
     ///
-    /// It has four faces: the actions, the choice of a playlist (with the
+    /// Its faces show the actions, the choice of a playlist (with the
     /// place the song takes in it), the choice of where it joins the queue,
-    /// and the choice of one of its artists.
+    /// the choice of one of its artists, and Last.fm when connected.
     pub(super) fn track_menu(
         &mut self,
         ui: &mut Ui,
@@ -229,6 +229,7 @@ impl GlassApp {
                 1 => self.playlist_choices(ui, menu, face_id, position, track, app),
                 2 => self.queue_choices(ui, menu, face_id, track),
                 3 => self.author_choices(ui, menu, face_id, track, app),
+                4 => self.lastfm_menu(ui, menu, face_id, track, app),
                 _ => ScrollArea::new()
                     .id("track-menu")
                     .max_height(limit.min(MAIN_MENU_HEIGHT))
@@ -438,36 +439,16 @@ impl GlassApp {
                 close(ui);
             }
         }
-        if let Some(url) = app.lastfm.song_link(track) {
-            if ui
-                .add(MenuItem::new(tr("Open on Last.fm")).icon(Icon::Link))
+        if !app.lastfm.sharing_paused
+            && !app.lastfm.storage_failed()
+            && app.lastfm.profile.as_ref().is_some_and(|p| p.connected())
+            && (current || app.lastfm.action_song(track, false).is_some())
+            && ui
+                .add(MenuItem::new("Last.fm").icon(Icon::Music).shortcut(">"))
                 .clicked()
-            {
-                self.send(Message::OpenLink(url));
-                close(ui);
-            }
-        }
-        if current {
-            if let Some(profile) = app.lastfm.profile.as_ref().filter(|p| p.connected()) {
-                let (label, icon) = if profile.private {
-                    (tr("Resume Last.fm"), Icon::Play)
-                } else {
-                    (tr("Pause Last.fm"), Icon::Pause)
-                };
-                if ui.add(MenuItem::new(label).icon(icon)).clicked() {
-                    self.send(Message::LastFm(crate::lastfm::Action::Privacy));
-                    close(ui);
-                }
-            }
-            if let Some(action) = app.lastfm.skip_action() {
-                if ui
-                    .add(MenuItem::new(tr("Skip This Scrobble")).icon(Icon::Minus))
-                    .clicked()
-                {
-                    self.send(Message::LastFm(action));
-                    close(ui);
-                }
-            }
+        {
+            ui.ctx.set(face_id, 4u8);
+            ui.ctx.request_repaint();
         }
         if catalog_song
             && ui
