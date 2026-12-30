@@ -18,7 +18,7 @@ of the song, a studio equalizer, DJ-style transitions and sped up / slowed + rev
 ![11 languages](https://img.shields.io/badge/Languages-11-8A2BE2)
 ![Status: alpha](https://img.shields.io/badge/Status-alpha-orange)
 
-[Lossless](#lossless-on-windows-and-linux) · [See it](#see-it) · [Always in sync](#always-in-sync-with-apples-apps) · [Why](#why-this-exists) · [Is it safe?](#is-it-safe) · [Install it](#install-it)
+[Lossless](#lossless-on-windows-and-linux) · [Bit-perfect](#bit-perfect-output) · [See it](#see-it) · [Always in sync](#always-in-sync-with-apples-apps) · [Why](#why-this-exists) · [Is it safe?](#is-it-safe) · [Install it](#install-it)
 
 <img src="docs/media/19-colors.webp" alt="The whole window changes colour with each song" width="100%"/>
 
@@ -47,6 +47,32 @@ on both systems: pick it once and every song that has it plays that way.
 - **No guessing.** Click the badge in the player bar and read the codec, bits and frequency really playing, not the ones promised.
 - **Never a silent song.** If a song doesn't exist in the format you chose, the best one available plays, and the badge says so.
 - **Your DAC gets its due.** Above 48 kHz you need headphones or a DAC that support it.
+
+### Bit-perfect output
+
+With **Bit-perfect** on, the app takes the sound card for itself, sets it to the rate of each song and hands it the
+decoded samples unchanged, with no system mixer in between. It works on Windows (WASAPI exclusive mode), Linux
+(the ALSA `hw:` device) and macOS (hog mode).
+
+**How to turn it on**
+
+1. Open **Settings** and go to **Audio Output**.
+2. Choose your DAC or sound card, or leave **System Default**.
+3. Switch **Bit-perfect** on.
+4. Keep the volume of the app at **100%** and set the loudness on your DAC or amplifier. Start with it low.
+5. For the original samples, choose **Lossless** or **Hi-Res Lossless** as the song format.
+
+While a song plays, the line under the switch says **Intact** or **Not intact**, and why.
+
+**While it is on**
+
+- The equalizer, effects, even volume and transitions are skipped.
+- Other apps are silent while music plays. The device is given back when you pause.
+- If the device can't be taken, the song plays through the system mixer and the app tells you why. On Windows, check
+  that the device's properties, under *Advanced*, allow applications to take exclusive control.
+
+It has been checked sample by sample on virtual devices on all three systems, at 44.1, 96 and 192 kHz in 16 and
+24 bit, but not yet on a physical sound card. On macOS, songs with 32-bit samples are not exact.
 
 ### Dolby Atmos, on headphones
 
