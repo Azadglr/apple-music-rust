@@ -1,0 +1,30 @@
+name: tvos-check
+
+# Temporary: which parts of the app compile for Apple TV.
+on:
+  push:
+    branches: [claude/project-thread-8x9xnx]
+
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          targets: aarch64-apple-tvos
+      - uses: Swatinem/rust-cache@v2
+      - name: Check every crate for tvOS
+        run: |
+          xcrun --sdk appletvos --show-sdk-path
+          failed=0
+          for p in am-core am-config am-fps am-analysis am-automix am-meta am-db am-output am-audio am-auth am-applemusic am-cloudsync am-local am-catalog am-platform rust-glass am-ui am-app; do
+            if cargo check --locked -p "$p" --target aarch64-apple-tvos > "$p.log" 2>&1; then
+              echo "RESULT $p ok"
+            else
+              echo "RESULT $p FAILED"; failed=1
+              grep -E -A12 '^error' "$p.log" | head -60
+            fi
+          done
+          exit $failed
