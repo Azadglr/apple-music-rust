@@ -15,7 +15,7 @@ if [ "$CONFIGURATION" = Debug ]; then profile=dev; folder=debug; fi
 
 # Xcode's own variables point the compiler at the tvOS SDK, which breaks the
 # parts of the build that run on the Mac: cargo gets a clean environment.
-cargo_env=(env -i "HOME=$HOME" "PATH=$HOME/.cargo/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+cargo_env=(env -i "HOME=$HOME" "PATH=$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   "DEVELOPER_DIR=$DEVELOPER_DIR" "TVOS_DEPLOYMENT_TARGET=$TVOS_DEPLOYMENT_TARGET")
 "${cargo_env[@]}" rustup target add "$target"
 "${cargo_env[@]}" cargo build --locked --profile "$profile" -p am-app --target "$target"
