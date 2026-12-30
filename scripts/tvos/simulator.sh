@@ -32,8 +32,8 @@ sample "$pid" 2 -file "$PWD/target/tvos/sample.txt" >/dev/null || true
 echo DIAG-SAMPLE; sed -n '/^Call graph:/,/^Total number/p' target/tvos/sample.txt | head -150 | cut -c1-220
 data=$(xcrun simctl get_app_container "$device" dev.apple-music-rust.tv data)
 echo DIAG-FILES; (cd "$data" && find . -type f | head -40)
-echo DIAG-LOGS; cat "$data"/Library/Caches/AppleMusicRust/data/logs/* 2>/dev/null | tail -80 | cut -c1-300
-echo DIAG-OUT; tail -80 target/tvos/out.log target/tvos/err.log | cut -c1-300
+echo DIAG-LOGS; cat "$data"/Library/Caches/AppleMusicRust/data/logs/* 2>/dev/null | tail -80 | cut -c1-300 | grep -v "processing non\|ControlFlow" | head -60
+echo DIAG-OUT; tail -80 target/tvos/out.log target/tvos/err.log | cut -c1-300 | grep -v "processing non\|ControlFlow" | head -60
 echo DIAG-END
 # Fails here when the app has already closed by itself.
 xcrun simctl terminate "$device" dev.apple-music-rust.tv

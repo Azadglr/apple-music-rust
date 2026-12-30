@@ -1008,7 +1008,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_commands(el);
-        if self.error.is_some() {
+        if let Some(e) = &self.error {
+            // iOS and tvOS ignore the exit below: say what went wrong.
+            if cfg!(target_os = "tvos") {
+                eprintln!("cannot show the app: {e}");
+            }
             el.exit();
             return;
         }
