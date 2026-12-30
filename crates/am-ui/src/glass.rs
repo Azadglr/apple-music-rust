@@ -3009,6 +3009,13 @@ pub(crate) mod preview_tests {
         render(&mut app, 1207, 1300, "search-results-light");
         app.app.lock().search_state.filter = Filter::Only(SectionKind::Songs);
         render(&mut app, 1207, 787, "search-filtered");
+        {
+            let mut state = app.app.lock();
+            state.refresh_search_library();
+            state.search_state.filter = Filter::Local;
+        }
+        render(&mut app, 1207, 787, "search-library");
+        render(&mut app, 430, 900, "search-library-compact");
         app.app.lock().search_state.searching = true;
         render(&mut app, 1207, 787, "search-waiting");
     }

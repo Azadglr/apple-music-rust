@@ -905,9 +905,11 @@ struct SyncScope {
 impl SyncScope {
     fn of(screen: &Screen) -> Self {
         let (songs, albums, favourites) = match screen {
-            Screen::Home | Screen::Songs | Screen::LocalSongs | Screen::Artists => {
-                (true, false, false)
-            }
+            Screen::Home
+            | Screen::Songs
+            | Screen::LocalSongs
+            | Screen::Artists
+            | Screen::Search => (true, false, false),
             Screen::Albums | Screen::RecentlyAdded => (false, true, false),
             Screen::Library => (true, true, false),
             Screen::Favourites => (false, false, true),
@@ -1734,6 +1736,10 @@ impl App {
                 Task::done(Message::LoadListening),
             ]),
             Screen::NewPlaylist => Task::done(Message::LoadCollections),
+            Screen::Search if !self.account_songs_read => Task::batch([
+                Task::done(Message::Search(search::SearchMsg::LoadCategories)),
+                Task::done(Message::SyncAccount),
+            ]),
             Screen::Search => Task::done(Message::Search(search::SearchMsg::LoadCategories)),
             _ => Task::none(),
         }
@@ -1749,7 +1755,7 @@ impl App {
             // and Search are the only ones that need an additional request.
             Screen::Browse => self.load_browse(),
             Screen::Radio => self.load_radio(),
-            Screen::Search => Task::done(Message::Search(search::SearchMsg::LoadCategories)),
+            Screen::Search => self.load_screen(&Screen::Search),
             Screen::Downloaded | Screen::DownloadedGroup(_) => Task::done(Message::LoadDownloads),
             _ => Task::none(),
         }
@@ -1832,6 +1838,7 @@ impl App {
             merge_library_tracks(&self.library.local_tracks, &self.library.account_tracks);
         self.shared_songs = shared_songs(&self.library.local_tracks, &self.library.account_tracks);
         self.library.artists = artists_of(&self.library.tracks);
+        self.refresh_search_library();
     }
 
     /// Rebuilds the visible albums after either source changes.
@@ -2803,14 +2810,28 @@ impl App {
                             .filter_map(|playlist| playlist.artwork.clone()),
                     );
                     self.results = Some(results);
+                    // At startup the catalogue may have read the local files
+                    // before the first library snapshot reaches this window.
+                    if !self.library.tracks.is_empty() {
+                        self.refresh_search_library();
+                    }
                     return Task::batch([
                         self.probe_qualities(ids),
                         self.prefetch_artworks(artworks),
                     ]);
                 }
                 Err(e) => {
-                    // The suggestions come back, to try again from.
-                    self.search_state.submitted.clear();
+                    // A catalogue outage need not hide the songs already here.
+                    let local =
+                        playlist_view::matching(&self.library.tracks, &self.search_state.submitted);
+                    if local.is_empty() {
+                        self.search_state.submitted.clear();
+                    } else {
+                        self.results = Some(SearchResults {
+                            local,
+                            ..Default::default()
+                        });
+                    }
                     self.error = Some(e);
                 }
             },
@@ -5407,6 +5428,73 @@ mod account_sync_tests {
             album,
             added: Some(added.into()),
         }
+    }
+
+    #[tokio::test]
+    async fn search_follows_the_merged_library_even_when_sync_finishes_late() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.screen = Screen::Search;
+        assert!(SyncScope::of(&app.screen).songs);
+        let term = "album ete";
+        drop(app.submit_search(term));
+        drop(app.dispatch(Message::SearchDone(
+            term.into(),
+            Ok(SearchResults::default()),
+        )));
+        let matches = |app: &App| app.results.as_ref().unwrap().local.clone();
+        assert!(matches(&app).is_empty());
+
+        let cloud = track("i.cloud", "Été", 100_000);
+        let other = track("i.other", "Winter", 100_000);
+        let mut read = snapshot();
+        read.library = Some(Ok(vec![other, cloud.clone()]));
+        drop(app.apply_account_sync(read));
+        assert_eq!(matches(&app), [cloud]);
+
+        let local = track("local:1", "Été", 100_000);
+        let library = LibrarySnapshot {
+            local_tracks: vec![local.clone()],
+            ..Default::default()
+        };
+        drop(app.dispatch(Message::LibraryLoaded(Box::new(library))));
+        assert_eq!(matches(&app), [local]);
+        app.search_state.filter = search::Filter::Local;
+        app.forget_account_library();
+        drop(app.dispatch(Message::LibraryLoaded(Box::default())));
+        assert!(matches(&app).is_empty());
+        assert_eq!(app.search_state.filter, search::Filter::All);
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn library_search_survives_catalogue_errors_and_ignores_old_answers() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let song = track("i.cloud", "Sunset", 100_000);
+        app.library.tracks = vec![song.clone()];
+        let term = "artist sunset";
+        drop(app.submit_search(term));
+        drop(app.dispatch(Message::SearchDone(
+            "old".into(),
+            Ok(SearchResults::default()),
+        )));
+        assert!(app.results.is_none());
+        drop(app.dispatch(Message::SearchDone(term.into(), Err("offline".into()))));
+        assert_eq!(app.error.as_deref(), Some("offline"));
+        assert_eq!(
+            app.results.as_ref().unwrap().local,
+            std::slice::from_ref(&song)
+        );
+
+        drop(app.submit_search(term));
+        drop(app.dispatch(Message::SearchDone(
+            term.into(),
+            Ok(SearchResults::default()),
+        )));
+        assert_eq!(app.results.as_ref().unwrap().local, [song]);
+        drop(app.submit_search("missing"));
+        drop(app.dispatch(Message::SearchDone("missing".into(), Err("offline".into()))));
+        assert!(app.results.is_none() && app.search_state.submitted.is_empty());
+        app.services.engine.shutdown();
     }
 
     #[tokio::test]
