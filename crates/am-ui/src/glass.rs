@@ -194,6 +194,32 @@ fn should_wake_renderer(is_tick: bool, is_account_sync: bool, changed: bool) -> 
     changed || (!is_tick && !is_account_sync)
 }
 
+/// What changed, inside the question about a new version. The notes are written
+/// in English, whatever the language of the app.
+fn draw_release_notes(ui: &mut Ui, notes: &[crate::update::Note]) {
+    use crate::update::Line;
+    ui.align = Align::Start;
+    let text = ui.surface.text_color();
+    let soft = ui.surface.secondary_color();
+    let style = TextStyle::new(ui.ctx.theme.body_size);
+    let bold = TextStyle::new(ui.ctx.theme.body_size).weight(Weight::Semibold);
+    ui.styled_text(tr("What’s New"), bold, text);
+    for note in notes {
+        // With one release the text above already says which.
+        if notes.len() > 1 {
+            ui.space(6.0);
+            ui.styled_text(&fill("Version {0}", &[&note.version]), bold, soft);
+        }
+        for line in &note.lines {
+            match line {
+                Line::Heading(line) => ui.styled_text(line, bold, text),
+                Line::Item(line) => ui.styled_text(&format!("•  {line}"), style, text),
+                Line::Text(line) => ui.styled_text(line, style, text),
+            };
+        }
+    }
+}
+
 fn dispatch_message(
     app: &SharedApp,
     input: &UnboundedSender<Message>,
@@ -1395,7 +1421,13 @@ impl GlassApp {
                 // in every language.
                 let mut choice = None;
                 let id = Id::new(("update", release.version.as_str()));
-                modal(ctx, id, &mut open, 300.0, |ui| {
+                let notes = &release.notes;
+                let screen = ctx.screen;
+                let width: f32 = if notes.is_empty() { 300.0 } else { 400.0 };
+                let width = width.min(screen.width() - 24.0);
+                // What is left of the window after the title and the buttons.
+                let room = (screen.height() - 300.0).clamp(80.0, 280.0);
+                modal(ctx, id, &mut open, width, |ui| {
                     ui.align = Align::Center;
                     ui.subheading(tr("Update Available"));
                     let soft = ui.surface.secondary_color();
@@ -1405,6 +1437,12 @@ impl GlassApp {
                         &[&release.version, &env!("CARGO_PKG_VERSION")],
                     );
                     ui.styled_text(&text, style, soft);
+                    if !notes.is_empty() {
+                        ui.space(8.0);
+                        ScrollArea::new()
+                            .max_height(room)
+                            .show(ui, |ui| draw_release_notes(ui, notes));
+                    }
                     ui.space(8.0);
                     let width = ui.available_width();
                     let install = Button::new(action).kind(ButtonKind::Prominent).width(width);

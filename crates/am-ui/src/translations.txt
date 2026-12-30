@@ -8808,3 +8808,27 @@ de Derzeit nicht bitgenau: Der Grund steht in den Einstellungen unter Audioausga
 ru Пока не bit-perfect: причина в настройках, раздел аудиовыхода.
 pt Por agora não é bit-perfect: o motivo está em Definições, Saída de áudio.
 ko 지금은 비트 퍼펙트가 아닙니다. 이유는 설정의 오디오 출력에 있습니다.
+
+What’s New
+it Novità
+zh-Hans 新功能
+zh-Hant 新功能
+ja 新機能
+es Novedades
+fr Nouveautés
+de Neuigkeiten
+ru Что нового
+pt Novidades
+ko 새로운 기능
+
+Version {0}
+it Versione {0}
+zh-Hans 版本 {0}
+zh-Hant 版本 {0}
+ja バージョン {0}
+es Versión {0}
+fr Version {0}
+de Version {0}
+ru Версия {0}
+pt Versão {0}
+ko 버전 {0}
