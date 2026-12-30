@@ -84,7 +84,8 @@ impl GlassApp {
         if text != form.description {
             self.send(Message::NewPlaylist(Change::Description(text)));
         }
-        if app.services.apple.read().is_some() {
+        let connected = app.services.apple.read().is_some();
+        if connected {
             form::columns(ui, "new-place", &[1.0, 1.0], |ui, column| {
                 let only_here = column == 1;
                 let (icon, title, text) = if only_here {
@@ -101,9 +102,20 @@ impl GlassApp {
                 }
             });
         }
+        let shared = connected && !form.only_here;
+        let count = form
+            .songs
+            .iter()
+            .filter(|s| !shared || app.can_travel(s.id.as_str()))
+            .count();
+        if count < form.songs.len() {
+            ui.secondary(tr(
+                "Choose Only on This PC to include local songs that haven’t been uploaded.",
+            ));
+        }
         let ready = !name.trim().is_empty();
         ui.add_enabled(ready, |ui| {
-            let label = match form.songs.len() {
+            let label = match count {
                 0 => tr("Create Playlist").to_string(),
                 1 => tr("Create with 1 Song").to_string(),
                 many => fill("Create with {0} Songs", &[&many]),
@@ -131,8 +143,14 @@ impl GlassApp {
             ui.secondary(tr("No songs found in your music."));
         }
         ui.spacing = 0.0;
+        let selected: std::collections::HashSet<_> = app
+            .new_playlist
+            .songs
+            .iter()
+            .map(|song| song.id.as_str())
+            .collect();
         for track in choices {
-            let chosen = app.new_playlist.has(&track.id.0);
+            let chosen = selected.contains(track.id.as_str());
             let response = self.song_line(ui, track, |ui, area| {
                 let center = vec2(area.max.x - 14.0, area.center().y);
                 let disc = Rect::from_center_size(center, vec2(28.0, 28.0));

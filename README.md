@@ -182,7 +182,7 @@ From the first start to the last page, in order.
 </tr>
 <tr>
 <td width="50%"><img src="docs/media/13-immersive.webp" alt="Immersive player"/><br/><b>Immersive player.</b> The cover fills the window, the words arrive as they are sung and the edges glow.</td>
-<td width="50%"><img src="docs/media/15-queue.webp" alt="Queue and sleep timer"/><br/><b>Queue.</b> Drag to reorder, let similar songs go on when it ends, or set a sleep timer.</td>
+<td width="50%"><img src="docs/media/15-queue.webp" alt="Queue and sleep timer"/><br/><b>Queue.</b> Drag to reorder, let similar songs go on when it ends, or set a sleep timer. Use the list with a plus to make a playlist from the current song and the songs you queued.</td>
 </tr>
 </table>
 

@@ -68,8 +68,11 @@ impl NewPlaylist {
         }
     }
 
-    pub(crate) fn has(&self, id: &str) -> bool {
-        self.songs.iter().any(|song| song.id.0 == id)
+    pub(crate) fn started(&self) -> bool {
+        !self.name.is_empty()
+            || !self.description.is_empty()
+            || !self.cover.is_empty()
+            || !self.songs.is_empty()
     }
 }
 
@@ -172,6 +175,31 @@ impl App {
     /// Whether a playlist of the account can hold this song.
     pub(crate) fn can_travel(&self, id: &str) -> bool {
         !am_catalog::is_local(id) || self.is_shared(id)
+    }
+
+    pub(crate) fn queue_to_playlist(&mut self) -> Task<Message> {
+        // Match the editor's one selection per song. Keep any work already
+        // in the form, including a chosen cover and custom order.
+        let mut seen: std::collections::HashSet<_> = self
+            .new_playlist
+            .songs
+            .iter()
+            .map(|song| song.id.as_str())
+            .collect();
+        let mut queue = self.queue_songs().peekable();
+        if queue.peek().is_none() {
+            return Task::none();
+        }
+        let added: Vec<_> = queue
+            .filter(|song| seen.insert(song.id.as_str()))
+            .cloned()
+            .collect();
+        if added.iter().any(|song| !self.can_travel(song.id.as_str())) {
+            self.new_playlist.only_here = true;
+        }
+        self.new_playlist.songs.extend(added);
+        self.new_playlist.search.clear();
+        self.navigate(Screen::NewPlaylist)
     }
 
     /// Songs to start a playlist with: the ones that match the search, or what
@@ -770,6 +798,70 @@ mod tests {
             }
         );
         assert!(radio_activity_container(None).is_none());
+    }
+
+    #[tokio::test]
+    async fn queue_opens_a_draft_without_writing_or_changing_playback() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.screen = Screen::Queue;
+        app.queue = ["past", "now", "next", "now", "local:4"]
+            .map(track)
+            .to_vec();
+        app.queue_index = 1;
+        app.now = Some(track("now"));
+        app.mark_similar(vec![track("suggestion")]);
+        let queue = app.queue.clone();
+        assert_eq!(queue.last().unwrap().id.as_str(), "suggestion");
+        drop(app.dispatch(Message::QueueToPlaylist));
+        assert_eq!(app.screen, Screen::NewPlaylist);
+        assert!(app.new_playlist.only_here);
+        assert_eq!(
+            app.new_playlist.songs,
+            ["now", "next", "local:4"].map(track)
+        );
+        assert_eq!(app.queue, queue);
+        assert_eq!(app.queue_index, 1);
+        assert_eq!(app.now, Some(track("now")));
+        assert!(app.db().playlists().await.unwrap().is_empty());
+
+        // The ordinary editor is still in charge of the final selection.
+        app.new_playlist.name = "Mix".into();
+        app.new_playlist
+            .change(NewPlaylistMessage::Toggle(Box::new(track("next"))));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.dispatch(Message::CreatePlaylist).spawn(tx);
+        assert!(matches!(
+            rx.recv().await,
+            Some(Message::PlaylistCreated(Ok(_)))
+        ));
+        let saved = app.db().playlists().await.unwrap();
+        assert_eq!(
+            saved[0].items,
+            [(KIND.into(), "now".into()), (KIND.into(), "local:4".into())]
+        );
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn adding_the_queue_keeps_an_unfinished_playlist() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.screen = Screen::Queue;
+        app.now = Some(track("ra.live"));
+        drop(app.dispatch(Message::QueueToPlaylist));
+        assert_eq!(app.screen, Screen::Queue);
+        app.new_playlist.name = "Draft".into();
+        app.new_playlist.cover = "chosen".into();
+        app.new_playlist.search = "old query".into();
+        app.new_playlist.songs = vec![track("first"), track("now")];
+        app.queue = ["now", "second"].map(track).to_vec();
+        app.now = Some(track("now"));
+        drop(app.dispatch(Message::QueueToPlaylist));
+        let draft = &app.new_playlist;
+        assert_eq!(draft.name, "Draft");
+        assert_eq!(draft.cover, "chosen");
+        assert!(draft.search.is_empty() && !draft.only_here);
+        assert_eq!(draft.songs, ["first", "now", "second"].map(track));
+        app.services.engine.shutdown();
     }
 
     #[tokio::test]

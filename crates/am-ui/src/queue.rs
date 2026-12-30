@@ -131,6 +131,23 @@ impl App {
             .unwrap_or(upcoming.len())
     }
 
+    /// Current song and the chosen part of Up Next, in the order shown.
+    /// A live stream and the automatic suggestions aren't playlist entries.
+    pub(crate) fn queue_songs(&self) -> impl Iterator<Item = &Track> {
+        let current = self
+            .now
+            .as_ref()
+            .or_else(|| self.queue.get(self.queue_index));
+        let chosen = self
+            .upcoming()
+            .iter()
+            .take_while(|song| !self.is_similar(song.id.as_str()));
+        current
+            .into_iter()
+            .chain(chosen)
+            .filter(|t| playable(t) && !am_applemusic::radio::is_radio(t.id.as_str()))
+    }
+
     /// Moves an upcoming song. It joins the part of the queue it lands in.
     pub(crate) fn move_upcoming(&mut self, from: usize, to: usize) {
         let first = self.queue_index + 1;

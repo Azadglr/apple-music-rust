@@ -609,6 +609,8 @@ pub enum Message {
     QueueRemove(String),
     /// Takes every song to come out of the queue.
     QueueClear,
+    /// Opens a playlist draft without changing the active queue.
+    QueueToPlaylist,
     TrackReady {
         track: Box<Track>,
         source: SourceSlot,
@@ -3344,6 +3346,7 @@ impl App {
                     self.notify(Icon::Check, status);
                 }
             }
+            Message::QueueToPlaylist => return self.queue_to_playlist(),
             Message::QueueClear => {
                 if self.clear_upcoming() {
                     let status = tr("Queue cleared").to_string();
