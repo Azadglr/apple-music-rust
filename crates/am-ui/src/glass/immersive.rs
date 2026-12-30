@@ -204,6 +204,17 @@ pub(super) fn options_id() -> Id {
     Id::new("immersive-options")
 }
 
+/// Keep 16:9 and narrower layouts unchanged. Beyond 2:1 the extra width
+/// belongs mostly to the backdrop, not to the text or playback controls.
+fn wide_amount(area: Rect) -> f32 {
+    ((area.width() / area.height().max(1.0) - 2.0) / (32.0 / 9.0 - 2.0)).clamp(0.0, 1.0)
+}
+
+pub(super) fn controls_width(area: Rect) -> f32 {
+    let content = area.width().min(area.height() * 2.25);
+    (area.width() - 32.0).min((content * 0.46).max(900.0))
+}
+
 fn round_area(centre: Vec2) -> Rect {
     Rect::from_center_size(centre, vec2(32.0, 32.0))
 }
@@ -289,7 +300,7 @@ impl GlassApp {
         }
 
         let bar_height = 72.0;
-        let bar_width = (area.width() - 32.0).min((area.width() * 0.46).max(900.0));
+        let bar_width = controls_width(area);
         let bar = rect(
             area.center().x - bar_width * 0.5,
             area.max.y - bar_height - 34.0,
@@ -529,7 +540,6 @@ impl GlassApp {
     /// Sizes are those of the picture it was modelled on, times `unit`. Without
     /// `deep` the column faces the window.
     fn immersive_queue(&mut self, ui: &mut Ui, app: &App, stage: Rect, shown: f32, deep: bool) {
-        const FIRST: f32 = 96.0;
         const ROW: f32 = 38.7;
         const ART: f32 = 29.8;
         const WIDTH: f32 = 248.0;
@@ -544,33 +554,42 @@ impl GlassApp {
             .clamp(0.0, 1.0);
         // The perspective moves the card to the right of the rows: flat, its
         // cover is above theirs.
-        let card = rect(-12.5 * (1.0 - turn), 36.5, 266.0, 52.7);
+        let wide = wide_amount(ui.ctx.screen);
+        let gap = 7.0 * wide;
+        let first = 96.0 + gap;
+        let card = rect(-12.5 * (1.0 - turn), 36.5 + gap, 266.0, 52.7);
         // A fifth of the window, as long as a few rows still fit. Flat, the
         // same letters take more room.
         let unit = (stage.width() * 0.2 / 165.0)
             .max(1.4)
-            .min(stage.height() / (FIRST + 4.0 * ROW))
+            .min(stage.height() / (first + (4.0 + 3.0 * wide) * ROW))
             .min(3.4)
             * (0.74 + 0.26 * turn);
-        let room = ((stage.height() / unit - FIRST + 6.0) / ROW)
+        let room = ((stage.height() / unit - first + 6.0) / ROW)
             .floor()
             .clamp(0.0, MOST as f32);
-        let left = stage.min.x + (stage.width() * 0.05).max(44.0) - 40.0 * (1.0 - shown);
-        let height = (FIRST + room * ROW - 6.0) * unit;
+        let inset = (stage.width() * 0.05)
+            .max(44.0)
+            .max(stage.width() * 0.5 - ui.ctx.screen.height() * 1.4);
+        let left = stage.min.x + inset - 40.0 * (1.0 - shown);
+        let height = (first + room * ROW - 6.0) * unit;
         let top = stage.min.y + (stage.height() - height).max(0.0) * 0.5;
         let place = |area: Rect| Rect {
             min: vec2(left, top) + area.min * unit,
             max: vec2(left, top) + area.max * unit,
         };
         let axis = vec2(left, top + height * 0.52);
+        // Ease the perspective on very wide windows. Project the hit targets
+        // with exactly the same tilt as the covers and labels.
+        let perspective = turn * (1.0 - 0.72 * wide);
         let column = Tilt {
             axis,
-            depth: 0.0008 / unit * turn,
-            squeeze: 1.0 - 0.31 * turn,
+            depth: 0.0008 / unit * perspective,
+            squeeze: 1.0 - 0.31 * perspective,
         };
         // Nearer to the eye, so it narrows less.
         let front = Tilt {
-            depth: 0.0006 / unit * turn,
+            depth: 0.0006 / unit * perspective,
             ..column
         };
         let ink = readable_ink(song_pair().0);
@@ -591,7 +610,7 @@ impl GlassApp {
 
         // The wheel moves the list a row at a time.
         let last = waiting.len().saturating_sub(rows);
-        let list = place(rect(0.0, FIRST, WIDTH, ROW * rows as f32));
+        let list = place(rect(0.0, first, WIDTH, ROW * rows as f32));
         let wheel_id = ui.make_id("immersive-queue-wheel");
         let wheel = ui
             .scroll_wheel(wheel_id, column.bounds(list), false, true)
@@ -611,7 +630,7 @@ impl GlassApp {
             let Some(track) = app.queue.get(index) else {
                 break;
             };
-            let y = FIRST + row as f32 * ROW;
+            let y = first + row as f32 * ROW;
             let area = place(rect(-5.0, y - 4.0, WIDTH, ROW - 1.0));
             let id = ui.make_id(("queue-row", row));
             let response = ui.interact(id, column.bounds(area), Sense::Click);
@@ -658,7 +677,7 @@ impl GlassApp {
         if rows > 0 {
             // A hair line shows how much of the queue is in sight.
             let from = card.max.y;
-            let length = FIRST + ROW * rows as f32 - 6.0 - from;
+            let length = first + ROW * rows as f32 - 6.0 - from;
             let line = place(rect(WIDTH, from, 1.0, length));
             let mut painter = tilted(ui, column);
             painter.fill(line, Corner::Capsule, Color::white(0.13 * shown));
@@ -981,12 +1000,16 @@ impl GlassApp {
         // A jump far away in the queue does not flick through all of it.
         let middle = middle.clamp(current as f32 - 3.0, current as f32 + 3.0);
         let first = (middle.round() as usize).saturating_sub(3);
-        let mut visible: Vec<_> = tracks.iter().enumerate().skip(first).take(7).collect();
-        visible.sort_by(|a, b| {
+        // The same seven covers fit on the stack at any screen width.
+        let mut indices: [usize; 7] = std::array::from_fn(|i| first + i);
+        let count = tracks.len().saturating_sub(first).min(indices.len());
+        let visible = &mut indices[..count];
+        visible.sort_unstable_by(|&a, &b| {
             let far = |index: usize| (index as f32 - middle).abs();
-            far(b.0).total_cmp(&far(a.0))
+            far(b).total_cmp(&far(a)).then(a.cmp(&b))
         });
-        for (index, track) in visible {
+        for &index in visible.iter() {
+            let track = &tracks[index];
             let offset = index as f32 - middle;
             let far = offset.abs();
             let alpha = shown * (3.6 - far).clamp(0.0, 1.0);
@@ -1397,6 +1420,24 @@ mod tests {
         assert!(!silence(&lines, 23.6));
         assert!(silence(&lines, 40.0));
         assert!(silence(&[], 1.0));
+    }
+
+    #[test]
+    fn extra_width_does_not_keep_stretching_the_controls() {
+        for (width, height) in [(390.0, 844.0), (1440.0, 900.0), (2560.0, 1440.0)] {
+            let area = rect(0.0, 0.0, width, height);
+            assert_eq!(wide_amount(area), 0.0);
+            assert_eq!(
+                controls_width(area),
+                (width - 32.0).min((width * 0.46).max(900.0))
+            );
+        }
+        let wide = rect(0.0, 0.0, 3360.0, 1440.0);
+        let double = rect(0.0, 0.0, 5120.0, 1440.0);
+        assert!(wide_amount(wide) > 0.0 && wide_amount(wide) < 1.0);
+        assert!((wide_amount(double) - 1.0).abs() < 0.001);
+        assert_eq!(controls_width(wide), controls_width(double));
+        assert!(controls_width(double) < 1500.0);
     }
 
     #[test]

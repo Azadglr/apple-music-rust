@@ -3506,6 +3506,9 @@ pub(crate) mod preview_tests {
             ("compact", 68_000, (430, 860), true, true),
             ("monitor", 68_000, (2560, 1440), true, true),
             ("monitor-covers", 82_000, (2560, 1440), true, false),
+            ("wide-covers", 82_000, (3360, 1440), true, false),
+            ("ultrawide-covers", 82_000, (5120, 1440), true, false),
+            ("ultrawide-words", 68_000, (5120, 1440), true, true),
             ("long", 5_000, (1440, 900), false, true),
             ("long-compact", 5_000, (430, 860), false, true),
             ("flat", 68_000, (1440, 900), false, true),
@@ -3516,6 +3519,12 @@ pub(crate) mod preview_tests {
         ] {
             if std::env::var("AM_MOMENT").is_ok_and(|only| !name.contains(&only)) {
                 continue;
+            }
+            {
+                // Exercise three covers on both sides on wide displays.
+                let mut state = app.app.lock();
+                state.queue_index = if name.contains("wide-") { 5 } else { 1 };
+                state.now = state.queue.get(state.queue_index).cloned();
             }
             services.config.lock().ui.immersive = am_config::ImmersiveConfig {
                 queue_depth: name != "flat",
@@ -3658,7 +3667,7 @@ pub(crate) mod preview_tests {
             }
             // The arrow over the bar closes it, and the page comes back.
             let (wide, tall) = (width as f32 / zoom, height as f32 / zoom);
-            let bar = (wide - 32.0).min((wide * 0.46).max(900.0));
+            let bar = immersive::controls_width(headless.ctx.screen);
             let arrow = vec2((wide + bar) * 0.5 - 20.0, tall - 72.0 - 34.0 - 26.0);
             for event in [
                 Event::PointerMoved(arrow),
