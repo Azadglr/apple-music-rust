@@ -8,7 +8,7 @@ use crate::lang::{fill, tr};
 use std::collections::HashMap;
 
 use am_core::{Artwork, Track};
-use am_db::Db;
+use am_db::{track_metadata_key, Db};
 use rust_glass::icon::Icon;
 
 use crate::{playlist_cover, App, Message, Screen, Task};
@@ -96,13 +96,9 @@ pub fn local_playlist_row(id: &str) -> Option<i64> {
     id.strip_prefix(PLAYLIST_PREFIX)?.parse().ok()
 }
 
-fn metadata_key(id: &str) -> String {
-    format!("track_meta:{id}")
-}
-
 pub(crate) async fn remember(db: &Db, track: &Track) -> Result<(), String> {
     let json = serde_json::to_string(track).map_err(|e| e.to_string())?;
-    db.set_kv(&metadata_key(&track.id.0), &json)
+    db.set_kv(&track_metadata_key(&track.id.0), &json)
         .await
         .map_err(|e| e.to_string())
 }
@@ -112,17 +108,7 @@ pub(crate) async fn resolve(
     db: &Db,
     ids: impl IntoIterator<Item = String>,
 ) -> Result<Vec<Track>, String> {
-    let mut tracks = Vec::new();
-    for id in ids {
-        let stored = db
-            .get_kv(&metadata_key(&id))
-            .await
-            .map_err(|e| e.to_string())?;
-        if let Some(track) = stored.and_then(|json| serde_json::from_str(&json).ok()) {
-            tracks.push(track);
-        }
-    }
-    Ok(tracks)
+    db.cached_tracks(ids).await.map_err(|e| e.to_string())
 }
 
 pub(crate) async fn load(db: Db) -> Result<Box<Collections>, String> {
@@ -136,13 +122,18 @@ pub(crate) async fn load(db: Db) -> Result<Box<Collections>, String> {
             covers.insert(playlist.id, cover);
             continue;
         }
-        let ids: Vec<String> = playlist.items.iter().map(|item| item.1.clone()).collect();
-        if let Some(cover) = resolve(&db, ids)
-            .await?
-            .into_iter()
-            .find_map(|track| track.artwork)
-        {
-            covers.insert(playlist.id, cover);
+        // History refreshes on every play. Stop at the first cover instead
+        // of decoding every song on every saved playlist.
+        for batch in playlist.items.chunks(32) {
+            let ids: Vec<_> = batch.iter().map(|item| item.1.clone()).collect();
+            if let Some(cover) = resolve(&db, ids)
+                .await?
+                .into_iter()
+                .find_map(|track| track.artwork)
+            {
+                covers.insert(playlist.id, cover);
+                break;
+            }
         }
     }
     Ok(Box::new(Collections {
@@ -584,18 +575,9 @@ impl App {
                         let error = |e: am_db::DbError| e.to_string();
                         let description = (!description.is_empty()).then_some(description.as_str());
                         let row = db
-                            .create_playlist(&name, description)
+                            .create_playlist_with_tracks(&name, description, &cover, &songs)
                             .await
                             .map_err(error)?;
-                        // Written even when empty: the row may have belonged
-                        // to a deleted playlist that had one.
-                        playlist_cover::store(&db, row, &cover).await?;
-                        for song in &songs {
-                            remember(&db, song).await?;
-                            db.append_playlist_item(row, KIND, &song.id.0)
-                                .await
-                                .map_err(error)?;
-                        }
                         if !share {
                             return Ok(CreatedPlaylist {
                                 row,
@@ -884,5 +866,37 @@ mod tests {
             Some(row)
         );
         assert_eq!(local_playlist_row("pl.abc"), None);
+    }
+
+    #[tokio::test]
+    async fn a_saved_queue_keeps_order_and_covers_across_batches() {
+        let db = Db::open_memory().await.unwrap();
+        let mut songs: Vec<_> = (0..513).map(|i| track(&i.to_string())).collect();
+        songs[33].artwork = Some(Artwork {
+            url_template: "preview://first".into(),
+            width: None,
+            height: None,
+        });
+        songs[256].artwork = Some(Artwork {
+            url_template: "preview://later".into(),
+            width: None,
+            height: None,
+        });
+        let row = db
+            .create_playlist_with_tracks("Mix", Some("Draft"), "", &songs)
+            .await
+            .unwrap();
+        let loaded = load(db.clone()).await.unwrap();
+        assert_eq!(loaded.covers.get(&row), songs[33].artwork.as_ref());
+        let mut ids: Vec<_> = loaded.playlists[0]
+            .items
+            .iter()
+            .map(|(_, id)| id.clone())
+            .collect();
+        assert_eq!(ids.len(), songs.len());
+        db.set_kv(&track_metadata_key("broken"), "{").await.unwrap();
+        ids.extend(["missing".into(), "broken".into(), "1".into()]);
+        songs.push(track("1"));
+        assert_eq!(resolve(&db, ids).await.unwrap(), songs);
     }
 }
