@@ -118,7 +118,7 @@ jobs:
 
       # A driver that sends the untouched samples over the network, here to this machine.
       # Its signature has no time and its certificate ended in 2023, so the clock goes back
-      # while it is installed.
+      # while it is installed, and stays there: the host of the machine corrects it.
       - name: Add a virtual cable on Windows
         if: runner.os == 'Windows'
         timeout-minutes: 5
@@ -139,15 +139,18 @@ jobs:
           New-ItemProperty $options -Name UnicastIPv4 -Value 127.0.0.1 -PropertyType String
           New-ItemProperty $options -Name UnicastPort -Value 4010 -PropertyType DWord
           Start-Service audiosrv
-          Stop-Service w32time -ErrorAction SilentlyContinue
+          Stop-Service w32time, vmictimesync -Force -ErrorAction SilentlyContinue
           $now = Get-Date
           $watch = [Diagnostics.Stopwatch]::StartNew()
           try {
-            Set-Date "2023-01-10"
+            Set-Date "2023-01-10" | Out-Null
             $inf = (Resolve-Path "$driver/Scream.inf").Path
             $devcon = Start-Process scream/Install/helpers/devcon-x64.exe -PassThru -NoNewWindow `
               -ArgumentList "install", "`"$inf`"", "*Scream"
-            if (-not $devcon.WaitForExit(90000)) { $devcon.Kill(); Write-Host "devcon did not end" }
+            while (-not $devcon.WaitForExit(50) -and $watch.Elapsed.TotalSeconds -lt 90) {
+              if ((Get-Date).Year -ne 2023) { Set-Date "2023-01-10" | Out-Null; Write-Host "clock put back" }
+            }
+            if (-not $devcon.HasExited) { $devcon.Kill(); Write-Host "devcon did not end" }
             Start-Sleep 5
           } finally {
             Set-Date ($now + $watch.Elapsed)
