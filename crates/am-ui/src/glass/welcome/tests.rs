@@ -352,7 +352,10 @@ async fn render_welcome_previews() {
         stage.save(&format!("{name}-5-languages"));
 
         // Straight to Italian, which is below the fold in a small window.
-        stage.app.welcome.language = 9;
+        stage.app.welcome.language = LANGUAGES
+            .iter()
+            .position(|language| language.tag == "it")
+            .unwrap();
         stage.app.welcome.step = Step::Theme;
         stage.wait(0.8);
         stage.save(&format!("{name}-theme-light"));

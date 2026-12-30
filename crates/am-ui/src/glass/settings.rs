@@ -559,11 +559,7 @@ impl GlassApp {
     fn language_setting(&mut self, ui: &mut Ui, config: &am_config::Config) {
         const WIDTH: f32 = 190.0;
         let names: Vec<&str> = LANGUAGES.iter().map(|language| language.name).collect();
-        let tag = config
-            .ui
-            .language
-            .as_deref()
-            .unwrap_or(crate::lang::DEFAULT);
+        let tag = crate::lang::selected(config.ui.language.as_deref());
         let on = LANGUAGES.iter().position(|language| language.tag == tag);
         let mut selected = on.unwrap_or(0);
         let text = tr("It applies to the app and, where Apple Music offers it, to its titles too.");
