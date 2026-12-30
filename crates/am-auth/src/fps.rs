@@ -218,16 +218,21 @@ pub async fn fetch_content_key(
     let (reply, materials) = offline_then_online(attempt).await?;
     let rejection = reply_status(&reply);
     if rejection != 0 {
-        return Err(AuthError::Unexpected(
-            200,
-            format!(
-                "FPS refused the SPC: status={rejection} errorCode={}",
-                reply
-                    .get("errorCode")
-                    .map(|value| value.to_string())
-                    .unwrap_or_else(|| "-".into())
-            ),
-        ));
+        let code = reply.get("errorCode").map(|value| value.to_string());
+        let code = code.as_deref().unwrap_or("-");
+        tracing::warn!(
+            adam_id,
+            key_uri,
+            rejection,
+            code,
+            "the store refused the key"
+        );
+        let message = format!("status={rejection} errorCode={code}");
+        return Err(if rejection == NO_OFFLINE_SLOT {
+            AuthError::KeyRefused(message)
+        } else {
+            AuthError::Unexpected(200, format!("FPS refused the SPC: {message}"))
+        });
     }
     let ckc = reply
         .get("ckc")
