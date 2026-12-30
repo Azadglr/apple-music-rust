@@ -60,6 +60,32 @@ fn now_seconds() -> u64 {
         .unwrap_or(0)
 }
 
+/// The key service's answer to an account that has no offline slot left.
+const NO_OFFLINE_SLOT: i64 = -1004;
+
+fn reply_status(reply: &serde_json::Value) -> i64 {
+    reply
+        .get("status")
+        .and_then(|value| value.as_i64())
+        .unwrap_or(0)
+}
+
+/// Asks for the key with an offline lease and, if the account has no slot for one,
+/// asks again for a plain online key, which is all that playback needs.
+async fn offline_then_online<T, F>(
+    mut attempt: impl FnMut(bool) -> F,
+) -> Result<(serde_json::Value, T), AuthError>
+where
+    F: std::future::Future<Output = Result<(serde_json::Value, T), AuthError>>,
+{
+    let first = attempt(true).await?;
+    if reply_status(&first.0) != NO_OFFLINE_SLOT {
+        return Ok(first);
+    }
+    tracing::info!("no offline slot for this account, asking for an online key");
+    attempt(false).await
+}
+
 /// Acquires and unwraps the content key for `key_uri`.
 pub async fn fetch_content_key(
     http: &reqwest::Client,
@@ -111,10 +137,6 @@ pub async fn fetch_content_key(
         )
     };
 
-    let mut rng = am_fps::rng::OsRng;
-    let materials = am_fps::generator::build_spc(cert_der, key_uri, &Default::default(), &mut rng)
-        .map_err(fps_error)?;
-    let spc = base64::engine::general_purpose::STANDARD.encode(&materials.spc);
     // The FPS body carries the device's store GUID (the store profile one), the
     // same identifier the reference client sends for this endpoint.
     let fps_guid = store_state
@@ -122,68 +144,79 @@ pub async fn fetch_content_key(
         .as_deref()
         .filter(|value| !value.is_empty())
         .unwrap_or(&session.guid);
-    let payload = json!({
-        "guid": fps_guid,
-        "offline": "true",
-        "adamId": adam_id,
-        "spc": spc,
-        "keyUri": key_uri,
-    });
-    let body = serde_json::to_vec(&payload)
-        .map_err(|error| AuthError::Unexpected(200, format!("FPS payload: {error}")))?;
-    let signature = match &sap_session {
-        Some(session) => Some(session.sign(&body)?),
-        None => None,
-    };
+    let attempt = |offline: bool| {
+        let (agent, sap_session) = (&agent, &sap_session);
+        async move {
+            let mut rng = am_fps::rng::OsRng;
+            let materials =
+                am_fps::generator::build_spc(cert_der, key_uri, &Default::default(), &mut rng)
+                    .map_err(fps_error)?;
+            let spc = base64::engine::general_purpose::STANDARD.encode(&materials.spc);
+            let mut payload = json!({
+                "guid": fps_guid,
+                "adamId": adam_id,
+                "spc": spc,
+                "keyUri": key_uri,
+            });
+            if offline {
+                payload["offline"] = "true".into();
+            }
+            let body = serde_json::to_vec(&payload)
+                .map_err(|error| AuthError::Unexpected(200, format!("FPS payload: {error}")))?;
+            let signature = match sap_session {
+                Some(session) => Some(session.sign(&body)?),
+                None => None,
+            };
 
-    let mut request = http
-        .post(FPS_URL)
-        .header("Content-Type", "application/json")
-        .header("Accept-Language", "en-US")
-        .header("X-Apple-Store-Front", &session.storefront)
-        .header("X-Dsid", &session.dsid)
-        .header("X-Token", &session.password_token)
-        .header("User-Agent", agent)
-        .header("X-Apple-AMD", adi::otp_header(store_state, now)?)
-        .header("X-Apple-AMD-M", adi::machine_header(store_state));
-    if let Some(state) = windows_state {
-        request = request
-            .header("X-Apple-I-MD", adi::otp_header(state, now)?)
-            .header("X-Apple-I-MD-M", adi::machine_header(state))
-            .header("X-Apple-Tz", "28800")
-            .header("Cache-Control", "no-cache");
-        if let Some(rinfo) = state
-            .routing_info
-            .as_deref()
-            .filter(|value| !value.is_empty())
-        {
-            request = request.header("X-Apple-I-MD-RINFO", rinfo);
+            let mut request = http
+                .post(FPS_URL)
+                .header("Content-Type", "application/json")
+                .header("Accept-Language", "en-US")
+                .header("X-Apple-Store-Front", &session.storefront)
+                .header("X-Dsid", &session.dsid)
+                .header("X-Token", &session.password_token)
+                .header("User-Agent", agent.as_str())
+                .header("X-Apple-AMD", adi::otp_header(store_state, now)?)
+                .header("X-Apple-AMD-M", adi::machine_header(store_state));
+            if let Some(state) = windows_state {
+                request = request
+                    .header("X-Apple-I-MD", adi::otp_header(state, now)?)
+                    .header("X-Apple-I-MD-M", adi::machine_header(state))
+                    .header("X-Apple-Tz", "28800")
+                    .header("Cache-Control", "no-cache");
+                if let Some(rinfo) = state
+                    .routing_info
+                    .as_deref()
+                    .filter(|value| !value.is_empty())
+                {
+                    request = request.header("X-Apple-I-MD-RINFO", rinfo);
+                }
+            }
+            if let Some(signature) = signature {
+                request = request.header(
+                    "X-Apple-ActionSignature",
+                    base64::engine::general_purpose::STANDARD.encode(&signature),
+                );
+            }
+            if let Some(cookie) = session.cookie.as_deref().filter(|value| !value.is_empty()) {
+                request = request.header("Cookie", cookie);
+            }
+            let response = request.body(body).send().await?;
+            let status = response.status().as_u16();
+            let text = response.text().await?;
+            if status != 200 {
+                return Err(AuthError::Unexpected(
+                    status,
+                    format!("FPS: {}", text.chars().take(200).collect::<String>()),
+                ));
+            }
+            let reply: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|error| AuthError::Unexpected(200, format!("FPS JSON: {error}")))?;
+            Ok((reply, materials))
         }
-    }
-    if let Some(signature) = signature {
-        request = request.header(
-            "X-Apple-ActionSignature",
-            base64::engine::general_purpose::STANDARD.encode(&signature),
-        );
-    }
-    if let Some(cookie) = session.cookie.as_deref().filter(|value| !value.is_empty()) {
-        request = request.header("Cookie", cookie);
-    }
-    let response = request.body(body).send().await?;
-    let status = response.status().as_u16();
-    let text = response.text().await?;
-    if status != 200 {
-        return Err(AuthError::Unexpected(
-            status,
-            format!("FPS: {}", text.chars().take(200).collect::<String>()),
-        ));
-    }
-    let reply: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|error| AuthError::Unexpected(200, format!("FPS JSON: {error}")))?;
-    let rejection = reply
-        .get("status")
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0);
+    };
+    let (reply, materials) = offline_then_online(attempt).await?;
+    let rejection = reply_status(&reply);
     if rejection != 0 {
         return Err(AuthError::Unexpected(
             200,
@@ -219,4 +252,42 @@ pub async fn fetch_content_key(
 
 fn fps_error(error: am_fps::FpsError) -> AuthError {
     AuthError::Unexpected(200, format!("FairPlay: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs the request against a key service that answers `statuses` in turn.
+    async fn ask(statuses: &[i64]) -> (Vec<bool>, i64) {
+        let mut asked = Vec::new();
+        let (reply, ()) = offline_then_online(|offline| {
+            let status = statuses[asked.len()];
+            asked.push(offline);
+            async move { Ok((json!({ "status": status }), ())) }
+        })
+        .await
+        .expect("reply");
+        (asked, reply_status(&reply))
+    }
+
+    #[tokio::test]
+    async fn an_account_without_offline_slots_is_asked_again_for_an_online_key() {
+        assert_eq!(ask(&[-1004, 0]).await, (vec![true, false], 0));
+    }
+
+    #[tokio::test]
+    async fn an_accepted_request_is_sent_once() {
+        assert_eq!(ask(&[0]).await, (vec![true], 0));
+    }
+
+    #[tokio::test]
+    async fn another_refusal_is_not_retried() {
+        assert_eq!(ask(&[-1002]).await, (vec![true], -1002));
+    }
+
+    #[tokio::test]
+    async fn a_second_refusal_is_final() {
+        assert_eq!(ask(&[-1004, -1004]).await, (vec![true, false], -1004));
+    }
 }
