@@ -223,10 +223,13 @@ impl Live {
 
     pub fn favourites(&'static self) -> Vec<Track> {
         let library = self.library();
-        self.ask(async move { self.catalog.apple_favourites_from_library(&library).await })
-            .ok()
-            .filter(|songs| !songs.is_empty())
-            .unwrap_or_else(|| songs()[2..].to_vec())
+        self.ask(async move {
+            let read = self.catalog.apple_favourites(Some(&library)).await;
+            read.map(|read| read.tracks)
+        })
+        .ok()
+        .filter(|songs| !songs.is_empty())
+        .unwrap_or_else(|| songs()[2..].to_vec())
     }
 
     pub fn library(&'static self) -> Vec<Track> {

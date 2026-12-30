@@ -54,6 +54,7 @@ mod track_edits;
 mod track_menu;
 mod track_sync;
 mod transition;
+mod update;
 mod video;
 mod widgets;
 
@@ -64,6 +65,7 @@ pub(crate) use playlist_cover::CoverMessage;
 pub use settings::{Listening, Storage};
 
 pub use task::Task;
+pub use update::{clean_up as clean_up_update, take_restart, UpdateMessage};
 
 use crate::lang::{fill, tr};
 use std::collections::{HashMap, HashSet};
@@ -370,6 +372,7 @@ pub enum Repeat {
 pub enum Message {
     Navigate(Screen),
 
+    Update(UpdateMessage),
     Editor(local_editor::EditorMessage),
     /// Confirmed in the dialog: removes the local song and its cloud twin.
     RemoveTrackFromLibrary(Box<Track>),
@@ -668,6 +671,14 @@ pub enum Message {
     LoadDevices,
     DevicesLoaded(Result<Vec<DeviceInfo>, String>),
     SelectDevice(Option<String>),
+    ToggleBitPerfect,
+    /// The outputs of the mode just chosen, with the key and the name of the one in use.
+    OutputsChanged {
+        mode: am_output::OpenMode,
+        key: Option<String>,
+        name: Option<String>,
+        result: Result<Vec<DeviceInfo>, String>,
+    },
     LoadLyrics(String),
     LyricsLoaded {
         id: String,
@@ -730,6 +741,8 @@ pub enum Message {
     LoginSubmit,
     LoginStarted(Result<am_auth::Outcome, String>),
     LoginCodeSubmit,
+    /// Asks for the verification code by SMS.
+    LoginSendSms,
     /// Goes back from the verification code to the email and password.
     LoginCancelled,
     /// Language asked to the Apple Music catalog.
@@ -858,8 +871,8 @@ pub struct AccountSyncSnapshot {
     /// Requested only on library screens, so a background playlist refresh
     /// does not download the whole cloud library.
     pub library: Option<Result<Vec<Track>, String>>,
-    /// Positive Apple ratings, requested only on the favourites screen.
-    pub favourites: Option<Result<Vec<Track>, String>>,
+    /// Apple's favourite songs, requested only on the favourites screen.
+    pub favourites: Option<Result<am_catalog::AppleFavourites, String>>,
     pub open_playlist: Option<AccountPlaylistSnapshot>,
     /// Incremented by a local edit after this request started. A stale open
     /// playlist snapshot must not undo that edit.
@@ -1254,6 +1267,7 @@ pub struct App {
     pub(crate) listening: Option<Listening>,
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: String,
+    updater: update::Updater,
 }
 
 impl App {
@@ -1491,6 +1505,7 @@ impl App {
             new_playlist: NewPlaylist::default(),
             storage: None,
             listening: None,
+            updater: Default::default(),
             saved_config: format!("{config:?}"),
         };
         let saved = app.load_song_sound();
@@ -2002,8 +2017,8 @@ impl App {
         if let Some(Ok(tracks)) = &mut snapshot.library {
             self.freshen(tracks);
         }
-        if let Some(Ok(tracks)) = &mut snapshot.favourites {
-            self.freshen(tracks);
+        if let Some(Ok(favourites)) = &mut snapshot.favourites {
+            self.freshen(&mut favourites.tracks);
         }
         if let Some(open) = &mut snapshot.open_playlist {
             if let Ok((_, tracks, _)) = &mut open.result {
@@ -2083,7 +2098,16 @@ impl App {
         let mut favourites_changed = false;
         if let Some(result) = snapshot.favourites {
             match result {
-                Ok(tracks) => {
+                Ok(read) => {
+                    let mut tracks = read.tracks;
+                    // A partial answer adds songs but takes none away.
+                    if !read.complete {
+                        for known in self.account_favourites.iter().flatten() {
+                            if !tracks.iter().any(|track| track.id == known.id) {
+                                tracks.push(known.clone());
+                            }
+                        }
+                    }
                     favourites_changed = self.account_favourites.as_ref() != Some(&tracks);
                     if favourites_changed {
                         self.account_favourites = Some(tracks);
@@ -2096,7 +2120,7 @@ impl App {
                     }
                 }
                 Err(error) => {
-                    tracing::warn!(%error, "Apple ratings sync failed; keeping the previous favourites");
+                    tracing::warn!(%error, "Apple favourites sync failed; keeping the previous ones");
                 }
             }
         }
@@ -3343,7 +3367,7 @@ impl App {
                 config.ui.follow_system_theme = appearance == Appearance::System;
             }
             Message::LoadDevices => {
-                let mode = am_output::OpenMode::Shared;
+                let mode = self.open_mode();
                 return Task::perform(
                     async move { am_output::enumerate_for(mode).map_err(|e| e.to_string()) },
                     Message::DevicesLoaded,
@@ -3359,8 +3383,7 @@ impl App {
                     config.audio.device = key;
                     config.audio.device.clone()
                 };
-                let mode = am_output::OpenMode::Shared;
-                self.services.engine.reconfigure(mode, device);
+                self.services.engine.reconfigure(self.open_mode(), device);
             }
             Message::LoadLyrics(id) => {
                 if am_applemusic::radio::is_radio(&id) {
@@ -3447,10 +3470,15 @@ impl App {
                 self.transport = pending.transport.into();
                 return Task::batch([screen_task, task]);
             }
+            Message::Update(message) => return self.update_updater(message),
             Message::Tick => {
                 self.follow_system_theme();
                 self.save_config_if_changed();
                 self.save_session_state_if_changed();
+                if self.update_due() {
+                    let check = UpdateMessage::Check { asked: false };
+                    return Task::batch([self.update_updater(check), Task::done(Message::Tick)]);
+                }
                 let events: Vec<Event> = {
                     let receiver = self.services.events.lock();
                     let mut drained = Vec::new();
@@ -3508,6 +3536,8 @@ impl App {
                 error,
             } => self.format_opened(&id, format, &source, error),
             message @ (Message::SetFormat(_)
+            | Message::ToggleBitPerfect
+            | Message::OutputsChanged { .. }
             | Message::SetTransition(_)
             | Message::SetFade(_)
             | Message::SetMixLength(_)
@@ -3905,6 +3935,29 @@ impl App {
                     }
                 }
             }
+            Message::LoginSendSms => {
+                let Some(pending) = self.pending_2fa.clone() else {
+                    return Task::none();
+                };
+                let email = self.login_email.trim().to_string();
+                let password = self.login_password.clone();
+                self.account_busy = true;
+                self.error = None;
+                let data_dir = self.services.paths.data_dir.clone();
+                let storefront = self.services.storefront.lock().clone();
+                let language = self.config().apple_music.language;
+                return Task::perform(
+                    async move {
+                        login_client(email, password, data_dir, storefront, language)
+                            .await?
+                            .send_sms(pending)
+                            .await
+                            .map(am_auth::Outcome::TwoFactor)
+                            .map_err(|e| e.to_string())
+                    },
+                    Message::LoginStarted,
+                );
+            }
             Message::LoginCancelled => {
                 self.pending_2fa = None;
                 self.login_code.clear();
@@ -4079,6 +4132,7 @@ impl App {
                 self.path = path;
                 self.path.source = Some(quality);
             }
+            Event::PathChanged(path) => self.path = path,
             Event::Stats {
                 quality,
                 sink_format,
@@ -4141,7 +4195,7 @@ impl App {
                     },
                 }
             }
-            Event::Warning(text) => self.status = Some(text),
+            Event::Warning(text) => self.status = Some(lang::known(text)),
             Event::Error(text) => self.error = Some(text),
             Event::TrackFailed(reason) => return self.skip_failed(&reason),
             Event::OutputFailed(reason) => {
@@ -4605,14 +4659,13 @@ async fn sync_account(
         None
     };
     let favourites = if include_favourites {
-        Some(match &library {
-            Some(Ok(tracks)) => catalog
-                .apple_favourites_from_library(tracks)
+        let tracks = library.as_ref().and_then(|library| library.as_deref().ok());
+        Some(
+            catalog
+                .apple_favourites(tracks)
                 .await
                 .map_err(|e| e.to_string()),
-            Some(Err(error)) => Err(error.clone()),
-            None => unreachable!("the favourites request also includes the library"),
-        })
+        )
     } else {
         None
     };

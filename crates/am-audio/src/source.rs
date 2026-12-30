@@ -189,7 +189,10 @@ impl FileTrackSource {
 
         let codec = codec_from_symphonia(codec_params.codec)
             .ok_or_else(|| EngineError::UnsupportedFormat(label.clone()))?;
-        let source_hint = source_hint.filter(|h| h.codec == codec);
+        let cookie = (codec == Codec::Alac)
+            .then(|| codec_params.extra_data.as_deref().and_then(alac_cookie))
+            .flatten();
+        let source_hint = cookie.or(source_hint.filter(|h| h.codec == codec));
         let sample_kind = match sample_kind_from(&codec_params) {
             Some(kind) => kind,
             None => match source_hint.map(|h| h.sample_kind) {
@@ -202,7 +205,10 @@ impl FileTrackSource {
                 },
             },
         };
-        let sample_rate = resolve_sample_rate(codec_params.sample_rate, source_hint);
+        let sample_rate = match cookie {
+            Some(cookie) => cookie.sample_rate,
+            None => resolve_sample_rate(codec_params.sample_rate, source_hint),
+        };
         // Apple's Hi-Res ALAC init segments use a placeholder 1 in the sample-entry
         // rate (the real rate lives in the ALAC cookie/mdhd). Keep the decoder and the
         // measured quality on the same, usable rate.
@@ -242,6 +248,28 @@ impl FileTrackSource {
             loudness,
         })
     }
+}
+
+/// What the header of the ALAC codec itself says, which is what the decoder follows.
+/// The container has no room for rates over 65535 Hz: some write 1 there, others 44100.
+fn alac_cookie(cookie: &[u8]) -> Option<SourceHint> {
+    let sample_rate = u32::from_be_bytes(cookie.get(20..24)?.try_into().ok()?);
+    Some(SourceHint {
+        codec: Codec::Alac,
+        sample_kind: match cookie[5] {
+            16 => SampleKind::S16,
+            20 | 24 => SampleKind::S24,
+            32 => SampleKind::S32,
+            _ => return None,
+        },
+        sample_rate: Some(sample_rate).filter(|rate| (8_000..=768_000).contains(rate))?,
+        channels: match cookie[9] {
+            0 => return None,
+            1 => ChannelLayout::Mono,
+            2 => ChannelLayout::Stereo,
+            count => ChannelLayout::Multi(count),
+        },
+    })
 }
 
 /// Chooses the sample rate to report and give the decoder.
@@ -448,6 +476,16 @@ fn write_samples(buf: &AudioBufferRef, kind: SampleKind, out: &mut Vec<u8>) {
             }
         }};
     }
+    if let (B::S32(src), SampleKind::S32) = (buf, kind) {
+        // A float has no room for all of them.
+        let channels = src.spec().channels.count();
+        for frame in 0..src.frames() {
+            for channel in 0..channels {
+                out.extend_from_slice(&src.chan(channel)[frame].to_le_bytes());
+            }
+        }
+        return;
+    }
     planar!(U8, u8, |v: u8| (f32::from(v) - 128.0) / 128.0);
     planar!(S8, i8, |v: i8| f32::from(v) / 128.0);
     planar!(S16, i16, |v: i16| f32::from(v) / 32_768.0);
@@ -523,6 +561,32 @@ mod tests {
         let mut buffer = vec![0u8; 4096];
         let read = TrackSource::read(&mut source, &mut buffer).expect("decoded samples");
         assert!(read > 0, "an mp3 stream hands out samples");
+    }
+
+    /// The file was made from these very samples: noise, quiet at first so that the
+    /// codec packs it.
+    #[test]
+    fn a_lossless_song_gives_back_the_samples_it_was_made_from() {
+        let mut seed = 11u32;
+        let mut made = Vec::new();
+        for sample in 0..12_000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let value = seed as i32 >> if sample < 6_000 { 17 } else { 8 };
+            made.extend_from_slice(&value.to_le_bytes()[..3]);
+        }
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/assets/noise-24.m4a");
+        let mut source = FileTrackSource::open(&path).expect("open");
+        let quality = TrackSource::quality(&source);
+        assert_eq!(quality.sample_kind, SampleKind::S24);
+        assert_eq!(quality.sample_rate, 96_000);
+        let (mut read, mut buffer) = (Vec::new(), vec![0u8; 4096]);
+        loop {
+            match TrackSource::read(&mut source, &mut buffer).expect("read") {
+                0 => break,
+                count => read.extend_from_slice(&buffer[..count]),
+            }
+        }
+        assert!(read == made, "{} bytes of {}", read.len(), made.len());
     }
 
     /// However small the reads, nothing is lost, and a seek lands on the frame

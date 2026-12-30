@@ -886,10 +886,33 @@ impl AppleClient {
         Ok(serde_json::json!({ "data": data }))
     }
 
-    /// Favourites listing.
-    pub async fn favourites(&self) -> Result<serde_json::Value> {
-        self.request(Method::GET, "/v1/me/favorites", &[], true, None)
-            .await
+    /// Id of the account's "Favourite Songs" playlist, `None` when there is
+    /// none. Apple names it in the account's language, so it is recognised by
+    /// its `favorited` tag, which is sent only when asked for on every page.
+    pub async fn favourite_songs_playlist(&self) -> Result<Option<String>> {
+        let query = [
+            ("limit", "100".to_string()),
+            ("extend[library-playlists]", "tags".to_string()),
+        ];
+        let mut path = "/v1/me/library/playlists".to_string();
+        let mut seen = HashSet::new();
+        while seen.insert(path.clone()) {
+            let list: crate::model::ResourceList<PlaylistResource> =
+                self.request(Method::GET, &path, &query, true, None).await?;
+            let tagged = list.data.into_iter().find(|playlist| {
+                playlist
+                    .attributes
+                    .tags
+                    .iter()
+                    .any(|tag| tag == "favorited")
+            });
+            if let Some(playlist) = tagged {
+                return Ok(Some(playlist.id));
+            }
+            let Some(next) = list.next else { break };
+            path = next;
+        }
+        Ok(None)
     }
 
     // -- lyrics ----------------------------------------------------------

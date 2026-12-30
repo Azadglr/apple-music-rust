@@ -31,6 +31,7 @@ parking_lot.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 # The rasterizer rust-glass draws its icons with, for the sidebar logo.
@@ -52,6 +53,8 @@ re_mp4 = "0.4"
 [target.'cfg(target_os = "linux")'.dependencies]
 # The window of the desktop to choose a file.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+# MPRIS, the media controls of the desktop.
+zbus = "5"
 
 [target.'cfg(windows)'.dependencies]
 # Shows Apple's own player, the only one allowed to play the videos.

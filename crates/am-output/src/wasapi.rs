@@ -3,26 +3,28 @@
 //! This is the only path on Windows that can be bit-perfect, so the rules here are
 //! stricter than in `shared.rs`:
 //!
-//! * the device is opened with `AUDCLNT_STREAMFLAGS_EVENTCALLBACK` and a private
-//!   event, never polled;
-//! * `Initialize` receives the *source* format, so a mismatch is reported instead
-//!   of silently converted — the caller decides;
-//! * `IAudioRenderClient::GetBuffer` hands out a raw device buffer that the packer
-//!   fills; nothing is copied twice.
+//! * the device is asked for the rate of the song and for a layout with room for
+//!   every bit of it (see [`Wire`]); if it takes none, that is an error the caller
+//!   hears about, never a conversion;
+//! * the stream is event-driven: Windows allocates two buffers of one period and
+//!   wants a whole one filled at each event;
+//! * everything of COM lives and dies on the thread of the stream.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use am_core::SampleKind;
-use windows::core::{Interface, Result as WinResult, GUID};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+use windows::core::{w, GUID, HRESULT};
+use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Media::Audio::{
     eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDevice, IMMDeviceEnumerator,
-    ISimpleAudioVolume, MMDeviceEnumerator, AUDCLNT_SHAREMODE_EXCLUSIVE,
-    AUDCLNT_STREAMFLAGS_EVENTCALLBACK, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0,
-    WAVE_FORMAT_PCM,
+    MMDeviceEnumerator, AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED, AUDCLNT_E_DEVICE_IN_USE,
+    AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED, AUDCLNT_E_UNSUPPORTED_FORMAT,
+    AUDCLNT_SHAREMODE_EXCLUSIVE, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, WAVEFORMATEX,
+    WAVEFORMATEXTENSIBLE, WAVEFORMATEXTENSIBLE_0, WAVE_FORMAT_PCM,
 };
 
 /// `WAVE_FORMAT_PCM` narrowed to the `u16` width used by `WAVEFORMATEX`.
@@ -30,10 +32,13 @@ const WAVE_FORMAT_PCM_16: u16 = WAVE_FORMAT_PCM as u16;
 use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
 use windows::Win32::System::Com::STGM_READ;
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
-    COINIT_MULTITHREADED,
+    CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx, CoUninitialize, CLSCTX_ALL,
+    COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
 };
-use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
+use windows::Win32::System::Threading::{
+    AvRevertMmThreadCharacteristics, AvSetMmThreadCharacteristicsW, CreateEventW,
+    WaitForSingleObject,
+};
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 
@@ -47,6 +52,7 @@ macro_rules! com_ready {
     };
 }
 
+use super::wire::{Feed, Status, Wire};
 use super::{
     AudioSink, DeviceFormat, DeviceInfo, OpenMode, OpenRequest, OutputError, Packer, SinkCaps,
 };
@@ -61,125 +67,61 @@ const SUBTYPE_PCM: GUID = GUID::from_u128(0x0000_0001_0000_0010_8000_00aa_0038_9
 /// `KSDATAFORMAT_SUBTYPE_IEEE_FLOAT`.
 const SUBTYPE_IEEE_FLOAT: GUID = GUID::from_u128(0x0000_0003_0000_0010_8000_00aa_0038_9b71);
 
-/// Builds the `WAVEFORMATEXTENSIBLE` matching `format`.
-///
-/// 24-bit is carried in a 32-bit container with `wValidBitsPerSample = 24`, which
-/// is the documented way to pass 24-bit audio to WASAPI.
-pub fn wave_format(format: &DeviceFormat) -> WinResult<WAVEFORMATEXTENSIBLE> {
-    let (container_bits, valid_bits, tag, sub_format) = match format.sample_kind {
-        SampleKind::U8 => (8u16, 8u16, WAVE_FORMAT_PCM, SUBTYPE_PCM),
-        SampleKind::S16 => (16, 16, WAVE_FORMAT_PCM, SUBTYPE_PCM),
-        SampleKind::S24 => (32, 24, u32::from(WAVE_FORMAT_EXTENSIBLE), SUBTYPE_PCM),
-        SampleKind::S32 => (32, 32, u32::from(WAVE_FORMAT_EXTENSIBLE), SUBTYPE_PCM),
-        SampleKind::F32 => (
-            32,
-            32,
-            u32::from(WAVE_FORMAT_IEEE_FLOAT),
-            SUBTYPE_IEEE_FLOAT,
-        ),
-        SampleKind::F64 => (
-            64,
-            64,
-            u32::from(WAVE_FORMAT_IEEE_FLOAT),
-            SUBTYPE_IEEE_FLOAT,
-        ),
-    };
-    let block_align = u16::from(format.channels) * (container_bits / 8);
-    Ok(WAVEFORMATEXTENSIBLE {
+fn failed(error: windows::core::Error) -> OutputError {
+    OutputError::Backend {
+        backend: "wasapi",
+        message: error.to_string(),
+    }
+}
+
+/// Describes a layout to Windows, always in the extensible form: it is the only one
+/// that tells how many bits of a container are real.
+pub fn wave_format(wire: Wire, rate: u32, channels: u16) -> WAVEFORMATEXTENSIBLE {
+    let block = channels * wire.bytes as u16;
+    // The bits of a float are all real.
+    let valid = if wire.float { 32 } else { wire.bits as u16 };
+    WAVEFORMATEXTENSIBLE {
         Format: WAVEFORMATEX {
-            wFormatTag: tag as u16,
-            nChannels: u16::from(format.channels),
-            nSamplesPerSec: format.sample_rate,
-            nAvgBytesPerSec: format.sample_rate * u32::from(block_align),
-            nBlockAlign: block_align,
-            wBitsPerSample: container_bits,
+            wFormatTag: WAVE_FORMAT_EXTENSIBLE,
+            nChannels: channels,
+            nSamplesPerSec: rate,
+            nAvgBytesPerSec: rate * u32::from(block),
+            nBlockAlign: block,
+            wBitsPerSample: wire.bytes as u16 * 8,
             cbSize: 22,
         },
         Samples: WAVEFORMATEXTENSIBLE_0 {
-            wValidBitsPerSample: valid_bits,
+            wValidBitsPerSample: valid,
         },
-        dwChannelMask: channel_mask(format.channels),
-        SubFormat: sub_format,
-    })
-}
-
-/// 24 bit packed into three byte samples, for endpoints that reject the 32 bit container.
-fn packed_24(format: &DeviceFormat) -> WAVEFORMATEXTENSIBLE {
-    let block_align = u16::from(format.channels) * 3;
-    WAVEFORMATEXTENSIBLE {
-        Format: WAVEFORMATEX {
-            wFormatTag: WAVE_FORMAT_PCM_16,
-            nChannels: u16::from(format.channels),
-            nSamplesPerSec: format.sample_rate,
-            nAvgBytesPerSec: format.sample_rate * u32::from(block_align),
-            nBlockAlign: block_align,
-            wBitsPerSample: 24,
-            cbSize: 0,
+        dwChannelMask: channel_mask(channels as u8),
+        SubFormat: if wire.float {
+            SUBTYPE_IEEE_FLOAT
+        } else {
+            SUBTYPE_PCM
         },
-        Samples: WAVEFORMATEXTENSIBLE_0 {
-            wValidBitsPerSample: 24,
-        },
-        dwChannelMask: channel_mask(format.channels),
-        SubFormat: SUBTYPE_PCM,
     }
 }
 
-/// The endpoint mix format as a `DeviceFormat`, for the exclusive fallback.
-fn mix_device_format(client: &IAudioClient) -> Option<DeviceFormat> {
-    let mix = unsafe { client.GetMixFormat() }.ok()?;
-    let m = unsafe { &*mix };
-    let tag = m.wFormatTag;
-    let bits = m.wBitsPerSample;
-    let kind = if tag == WAVE_FORMAT_IEEE_FLOAT {
-        match bits {
-            64 => SampleKind::F64,
-            _ => SampleKind::F32,
-        }
-    } else {
-        match bits {
-            8 => SampleKind::U8,
-            16 => SampleKind::S16,
-            24 => SampleKind::S24,
-            32 => SampleKind::S32,
-            _ => SampleKind::S32,
-        }
-    };
-    Some(DeviceFormat::new(kind, m.nSamplesPerSec, m.nChannels as u8))
+/// The plain form of a layout, for the old drivers that know no other.
+fn plain(mut format: WAVEFORMATEXTENSIBLE) -> WAVEFORMATEXTENSIBLE {
+    format.Format.wFormatTag = WAVE_FORMAT_PCM_16;
+    format.Format.cbSize = 0;
+    format
 }
-/// Tries every period shape against one format, including the alignment recovery.
-fn try_initialize(
-    client: &IAudioClient,
-    wfx: &WAVEFORMATEX,
-    combos: &[(i64, i64)],
-    sample_rate: u32,
-    attempts: &mut Vec<String>,
-) -> bool {
-    for &(duration, periodicity) in combos {
-        let init = |duration: i64| unsafe {
-            client.Initialize(
-                AUDCLNT_SHAREMODE_EXCLUSIVE,
-                AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
-                duration,
-                periodicity,
-                wfx,
-                None,
-            )
-        };
-        match init(duration) {
-            Ok(()) => return true,
-            Err(e) => {
-                attempts.push(format!("dur={duration} per={periodicity}: {e}"));
-                if let Ok(size) = unsafe { client.GetBufferSize() } {
-                    let aligned = (i64::from(size) * 10_000_000) / i64::from(sample_rate.max(1));
-                    if init(aligned).is_ok() {
-                        return true;
-                    }
-                }
-            }
+
+/// The layouts to try for a sample, the closest to it first.
+fn layouts(kind: SampleKind) -> &'static [Wire] {
+    const ALL: [Wire; 4] = [Wire::S16, Wire::S24_HIGH, Wire::S24_PACKED, Wire::S32];
+    match kind {
+        SampleKind::U8 | SampleKind::S16 => &ALL,
+        SampleKind::S24 => &ALL[1..],
+        SampleKind::S32 => &ALL[3..],
+        SampleKind::F32 | SampleKind::F64 => {
+            &[Wire::F32, Wire::S32, Wire::S24_HIGH, Wire::S24_PACKED]
         }
     }
-    false
 }
+
 /// Standard speaker masks for 1 and 2 channels, `0` otherwise (WASAPI figures the
 /// default ordering out itself for multichannel).
 fn channel_mask(channels: u8) -> u32 {
@@ -196,243 +138,291 @@ fn channel_mask(channels: u8) -> u32 {
     }
 }
 
-/// Activates the default or named render endpoint and opens it exclusively.
-pub fn open(
-    request: &OpenRequest,
-    packer: Box<dyn Packer>,
-) -> Result<Box<dyn AudioSink>, OutputError> {
-    // SAFETY: process-wide COM init; the render thread re-initialises for itself.
-    com_ready!();
+fn activate(device: &IMMDevice) -> Result<IAudioClient, OutputError> {
+    // SAFETY: the device is alive and COM runs on this thread.
+    unsafe { device.Activate(CLSCTX_ALL, None) }.map_err(failed)
+}
 
-    let device = activate_device(request.device.as_deref())?;
-    let client: IAudioClient =
-        unsafe { device.Activate(CLSCTX_ALL, None) }.map_err(|e| OutputError::Backend {
-            backend: "wasapi",
-            message: format!("{e}"),
-        })?;
-
-    let format = request.format;
-    let wfx = wave_format(&format).map_err(|e| OutputError::Backend {
-        backend: "wasapi",
-        message: format!("{e}"),
-    })?;
-
-    // Reject early when the endpoint does not support our format.
-    {
-        let mut closest: *mut WAVEFORMATEX = std::ptr::null_mut();
-        let hr = unsafe {
-            client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &wfx.Format, Some(&mut closest))
-        };
-        if hr.is_err() {
-            return Err(OutputError::FormatRejected(format));
-        }
+/// What Windows said to a request for the device.
+fn refusal(code: HRESULT, format: DeviceFormat) -> OutputError {
+    match code {
+        AUDCLNT_E_DEVICE_IN_USE => OutputError::DeviceBusy,
+        AUDCLNT_E_UNSUPPORTED_FORMAT => OutputError::FormatRejected(format),
+        AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED => OutputError::ExclusiveForbidden,
+        _ => failed(code.into()),
     }
+}
 
-    // Buffer duration in 100 ns units; keep the period equal to the buffer so the
-    // engine fills one complete buffer per wake-up.
-    let period_100ns =
-        (u64::from(request.buffer_frames) * 10_000_000) / u64::from(format.sample_rate.max(1));
-
-    // Exclusive streams only accept a device period, and the buffer must be a whole
-    // multiple of it. Try the requested duration first, then the device period.
-    let mut default_period: i64 = 0;
-    let mut min_period: i64 = 0;
-    let _ = unsafe { client.GetDevicePeriod(Some(&mut default_period), Some(&mut min_period)) };
-    let _ = default_period;
-
-    let event =
-        unsafe { CreateEventW(None, false, false, None) }.map_err(|e| OutputError::Backend {
-            backend: "wasapi",
-            message: format!("{e}"),
-        })?;
-
-    // Endpoints differ in which period they accept, so try the documented shapes in a
-    // deterministic order and stop at the first that initialises.
-    let mut combos: Vec<(i64, i64)> = Vec::new();
-    for candidate_period in [min_period, default_period] {
-        if candidate_period > 0 {
-            for multiple in [1i64, 2, 4, 8, 16] {
-                combos.push((candidate_period.saturating_mul(multiple), candidate_period));
-            }
-            combos.push((candidate_period, 0));
-        }
-    }
-    combos.push((period_100ns as i64, 0));
-
-    // Some DACs only take 24 bit packed, not in a 32 bit container.
-    let mut candidates = vec![wfx];
-    if format.sample_kind == SampleKind::S24 {
-        candidates.push(packed_24(&format));
-    }
-
-    let mut attempts: Vec<String> = Vec::new();
-    let mut initialised = false;
-    let mut accepted: Option<DeviceFormat> = None;
-    let mut accepted_wfx: Option<WAVEFORMATEXTENSIBLE> = None;
-    for candidate in &candidates {
-        if try_initialize(
-            &client,
-            &candidate.Format,
-            &combos,
-            format.sample_rate,
-            &mut attempts,
-        ) {
-            initialised = true;
-            accepted = Some(format);
-            accepted_wfx = Some(*candidate);
-            break;
-        }
-    }
-    // Some endpoints only accept their own mix format in exclusive mode.
-    if !initialised {
-        let mix = mix_device_format(&client);
-        if let Some(fallback) = mix.filter(|f| *f != format) {
-            if let Ok(wfx) = wave_format(&fallback) {
-                // Some drivers only enter exclusive mode for a format they have just been
-                // asked about, so probe before initialising.
-                let mut closest: *mut WAVEFORMATEX = std::ptr::null_mut();
-                let _ = unsafe {
-                    client.IsFormatSupported(
-                        AUDCLNT_SHAREMODE_EXCLUSIVE,
-                        &wfx.Format,
-                        Some(&mut closest),
-                    )
+/// A layout the device takes, with its description.
+fn settle(
+    client: &IAudioClient,
+    format: DeviceFormat,
+) -> Result<(Wire, WAVEFORMATEXTENSIBLE), OutputError> {
+    let own = u16::from(format.channels);
+    // Few devices take a single channel: it goes to two.
+    let counts = if own == 1 { &[1, 2][..] } else { &[own][..] };
+    let mut answer = OutputError::FormatRejected(format);
+    for channels in counts {
+        for wire in layouts(format.sample_kind) {
+            let whole = wave_format(*wire, format.sample_rate, *channels);
+            let old = *wire == Wire::S16 || *wire == Wire::S24_PACKED;
+            for wave in [Some(whole), old.then(|| plain(whole))]
+                .into_iter()
+                .flatten()
+            {
+                // SAFETY: the description outlives the call, and in exclusive mode
+                // there is no closest match to give back.
+                let code = unsafe {
+                    client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &wave.Format, None)
                 };
-                if try_initialize(
-                    &client,
-                    &wfx.Format,
-                    &combos,
-                    fallback.sample_rate,
-                    &mut attempts,
-                ) {
-                    initialised = true;
-                    accepted = Some(fallback);
-                    accepted_wfx = Some(wfx);
+                // `S_FALSE` would mean "something near it".
+                if code == windows::Win32::Foundation::S_OK {
+                    return Ok((*wire, wave));
+                }
+                if code == AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED || code == AUDCLNT_E_DEVICE_IN_USE {
+                    answer = refusal(code, format);
                 }
             }
         }
     }
-    let format = accepted.unwrap_or(format);
-    let wfx = accepted_wfx.unwrap_or(wfx);
+    Err(answer)
+}
 
-    // Some USB DACs reject the event-driven stream outright. Fall back to a stream without
-    // event callbacks and poll it from the render thread.
-    let event_driven = initialised;
-    if !initialised {
-        let buffer = {
-            let mut default_period: i64 = 0;
-            let _ = unsafe { client.GetDevicePeriod(Some(&mut default_period), None) };
-            default_period.max(10_000).saturating_mul(4)
+/// Takes the device. Its client is ready to start, event-driven when it says so.
+fn take(
+    device: &IMMDevice,
+    format: DeviceFormat,
+) -> Result<(IAudioClient, Wire, WAVEFORMATEXTENSIBLE, bool), OutputError> {
+    let mut client = activate(device)?;
+    let (wire, wave) = settle(&client, format)?;
+    let (mut usual, mut least) = (0i64, 0i64);
+    // SAFETY: both outlive the call.
+    unsafe { client.GetDevicePeriod(Some(&mut usual), Some(&mut least)) }.map_err(failed)?;
+    let mut last = AUDCLNT_E_UNSUPPORTED_FORMAT;
+    let mut periods = vec![usual, least];
+    let mut aligned = false;
+    while let Some(period) = (!periods.is_empty()).then(|| periods.remove(0)) {
+        // SAFETY: the description outlives the call. With events, the period and the
+        // length of the buffer have to be the same.
+        let done = unsafe {
+            client.Initialize(
+                AUDCLNT_SHAREMODE_EXCLUSIVE,
+                AUDCLNT_STREAMFLAGS_EVENTCALLBACK,
+                period,
+                period,
+                &wave.Format,
+                None,
+            )
         };
-        let poll_init = unsafe {
-            client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, buffer, 0, &wfx.Format, None)
+        let Err(error) = done else {
+            return Ok((client, wire, wave, true));
         };
-        match poll_init {
-            Ok(()) => {
-                attempts.push("polling".into());
-                initialised = true;
+        last = error.code();
+        if last == AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED && !aligned {
+            // The client now tells the length the device can do.
+            // SAFETY: a plain query.
+            if let Ok(frames) = unsafe { client.GetBufferSize() } {
+                aligned = true;
+                let rate = f64::from(format.sample_rate.max(1));
+                periods.insert(0, (10_000_000.0 / rate * f64::from(frames) + 0.5) as i64);
             }
-            Err(e) => attempts.push(format!("polling: {e}")),
+        } else if last == AUDCLNT_E_DEVICE_IN_USE || last == AUDCLNT_E_EXCLUSIVE_MODE_NOT_ALLOWED {
+            return Err(refusal(last, format));
+        }
+        // One that failed can't be used again.
+        client = activate(device)?;
+    }
+    // Some USB DACs have no events: their buffer is looked at every now and then.
+    let length = usual.max(least).max(10_000) * 8;
+    // SAFETY: as above.
+    let done = unsafe {
+        client.Initialize(
+            AUDCLNT_SHAREMODE_EXCLUSIVE,
+            0,
+            length,
+            usual,
+            &wave.Format,
+            None,
+        )
+    };
+    match done {
+        Ok(()) => Ok((client, wire, wave, false)),
+        Err(error) => {
+            tracing::warn!(%error, before = %last.message(), "exclusive mode refused");
+            Err(refusal(error.code(), format))
         }
     }
+}
 
-    if !initialised {
-        unsafe {
-            let _ = CloseHandle(event);
-        }
-        return Err(OutputError::Backend {
-            backend: "wasapi",
-            message: attempts.join(" | "),
-        });
-    }
+/// What the thread tells once the device is ours.
+struct Opened {
+    wire: Wire,
+    channels: u8,
+    buffer_frames: u32,
+    status: Arc<Status>,
+}
 
-    let render: IAudioRenderClient =
-        unsafe { client.GetService() }.map_err(|e| OutputError::Backend {
-            backend: "wasapi",
-            message: format!("{e}"),
-        })?;
-    let volume: Option<ISimpleAudioVolume> = unsafe { client.GetService() }.ok();
-
-    let buffer_frames = unsafe { client.GetBufferSize() }.map_err(|e| OutputError::Backend {
-        backend: "wasapi",
-        message: format!("{e}"),
-    })?;
-    if event_driven {
-        unsafe {
-            client
-                .SetEventHandle(event)
-                .map_err(|e| OutputError::Backend {
-                    backend: "wasapi",
-                    message: format!("{e}"),
-                })?;
-        }
-    }
-
-    let gain = request.volume.clone();
-    let request_source_kind = request.samples;
-    let state = Arc::new(SinkState::default());
-    let worker_state = state.clone();
-    let mut packer = packer;
-    let stop = state.stop.clone();
-
-    // COM interfaces contain raw pointers and are not `Send`, so the render thread
-    // takes ownership through `as_raw`; the references held here are forgotten.
-    // Raw pointers are not `Send`, so they travel across the thread boundary as
-    // `usize` addresses; both interfaces stay alive because the owner forgets them.
-    let client_ptr = client.as_raw() as usize;
-    let render_ptr = render.as_raw() as usize;
-    let event_raw = event.0 as usize;
-
+/// Opens the default or named render endpoint exclusively.
+pub fn open(
+    request: &OpenRequest,
+    packer: Box<dyn Packer>,
+) -> Result<Box<dyn AudioSink>, OutputError> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let asked = request.clone();
     let handle = std::thread::Builder::new()
         .name("wasapi-render".into())
         .spawn(move || {
-            let client = unsafe { IAudioClient::from_raw(client_ptr as *mut core::ffi::c_void) };
-            let render =
-                unsafe { IAudioRenderClient::from_raw(render_ptr as *mut core::ffi::c_void) };
-            let event = HANDLE(event_raw as *mut core::ffi::c_void);
-            let source_kind = request_source_kind;
-            render_loop(
-                &client,
-                &render,
-                if event_driven { Some(event) } else { None },
-                buffer_frames,
-                &format,
-                source_kind,
-                gain,
-                worker_state,
-                &mut packer,
-                stop,
-            );
-            unsafe {
-                CoUninitialize();
+            com_ready!();
+            if let Err(error) = run(&asked, packer, &tell) {
+                // Heard only if the device was never opened.
+                let _ = tell.send(Err(error));
             }
+            // SAFETY: paired with the start above; nothing of COM is left here.
+            unsafe { CoUninitialize() };
         })
         .map_err(|e| OutputError::Backend {
             backend: "wasapi",
-            message: format!("{e}"),
+            message: e.to_string(),
         })?;
-
-    unsafe {
-        client.Start().map_err(|e| OutputError::Backend {
-            backend: "wasapi",
-            message: format!("{e}"),
-        })?;
-    }
-
-    // The render thread now owns both interfaces; dropping them here would close them
-    // underneath it, so the references are intentionally leaked.
-    std::mem::forget(client);
-    std::mem::forget(render);
-
+    let opened = told.recv().map_err(|_| OutputError::StreamEnded)??;
     Ok(Box::new(WasapiSink {
-        source_format: request.format,
-        format,
-        buffer_frames,
-        event,
-        state,
-        volume,
+        format: DeviceFormat::new(
+            opened.wire.kind(),
+            request.format.sample_rate,
+            opened.channels,
+        ),
+        exact: opened.wire.holds(request.samples),
+        buffer_frames: opened.buffer_frames,
+        status: opened.status,
         handle: Some(handle),
     }))
+}
+
+/// An event that is closed at the end.
+struct Event(HANDLE);
+
+impl Drop for Event {
+    fn drop(&mut self) {
+        // SAFETY: created by `run` and closed only here.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// The life of a stream, from taking the device to giving it back.
+fn run(
+    request: &OpenRequest,
+    packer: Box<dyn Packer>,
+    tell: &Sender<Result<Opened, OutputError>>,
+) -> Result<(), OutputError> {
+    let device = activate_device(request.device.as_deref())?;
+    // SAFETY: no name and no attributes.
+    let event = Event(unsafe { CreateEventW(None, false, false, None) }.map_err(failed)?);
+    let (client, wire, wave, by_event) = take(&device, request.format)?;
+    if by_event {
+        // SAFETY: the event outlives the client, declared after it.
+        unsafe { client.SetEventHandle(event.0) }.map_err(failed)?;
+    }
+    // SAFETY: plain queries on an initialised client.
+    let render: IAudioRenderClient = unsafe { client.GetService() }.map_err(failed)?;
+    let buffer = unsafe { client.GetBufferSize() }.map_err(failed)?;
+
+    let channels = wave.Format.nChannels;
+    let source = DeviceFormat {
+        sample_kind: request.samples,
+        ..request.format
+    };
+    let mut feed = Feed::new(
+        packer,
+        source,
+        wire,
+        usize::from(channels),
+        request.volume.clone(),
+        buffer as usize,
+    );
+    let status = feed.status.clone();
+    let frame = usize::from(channels) * wire.bytes;
+    let mut fill = |frames: u32| -> windows::core::Result<()> {
+        // SAFETY: Windows lends a buffer of exactly these frames until it is given back.
+        unsafe {
+            let data = render.GetBuffer(frames)?;
+            feed.pour(std::slice::from_raw_parts_mut(
+                data,
+                frames as usize * frame,
+            ));
+            render.ReleaseBuffer(frames, 0)
+        }
+    };
+    // The first buffer has to be there before the start. It is silence.
+    fill(buffer).map_err(failed)?;
+    // SAFETY: everything the stream needs is in place.
+    unsafe { client.Start() }.map_err(failed)?;
+    let _ = tell.send(Ok(Opened {
+        wire,
+        channels: channels as u8,
+        buffer_frames: buffer,
+        status: status.clone(),
+    }));
+
+    let mut task = 0;
+    // SAFETY: the name is a constant; the handle is given back below.
+    let urgent = unsafe { AvSetMmThreadCharacteristicsW(w!("Pro Audio"), &mut task) };
+    if urgent.is_err() {
+        super::priority::first();
+    }
+    let period =
+        Duration::from_secs_f64(f64::from(buffer) / f64::from(request.format.sample_rate.max(1)));
+    let mut late = 0;
+    let end = loop {
+        if status.stop.load(Ordering::Acquire) {
+            break Ok(());
+        }
+        let step = if by_event {
+            // SAFETY: the event is alive.
+            if unsafe { WaitForSingleObject(event.0, 200) }.0 == 0 {
+                late = 0;
+                // Each event frees one whole buffer.
+                fill(buffer)
+            } else {
+                late += 1;
+                // A device that was unplugged says so when asked, not with an event.
+                // SAFETY: a plain query.
+                let there = unsafe { client.GetCurrentPadding() }.map(|_| ());
+                if late > 10 {
+                    status.fail("the device stopped asking for sound");
+                    break Ok(());
+                }
+                there
+            }
+        } else {
+            std::thread::sleep(period / 4);
+            // SAFETY: a plain query.
+            unsafe { client.GetCurrentPadding() }.and_then(|full| {
+                let free = buffer.saturating_sub(full);
+                if free > 0 {
+                    fill(free)
+                } else {
+                    Ok(())
+                }
+            })
+        };
+        if let Err(error) = step {
+            tracing::error!(%error, "wasapi stream ended");
+            status.fail(&error);
+            break Ok(());
+        }
+    };
+    if status.short.load(Ordering::Relaxed) && status.error().is_none() {
+        // The end of a song may still be in the two buffers.
+        std::thread::sleep(period * 2);
+    }
+    // SAFETY: the stream is running; the handle comes from the call above.
+    unsafe {
+        let _ = client.Stop();
+        if let Ok(urgent) = urgent {
+            let _ = AvRevertMmThreadCharacteristics(urgent);
+        }
+    }
+    end
 }
 
 /// Pulls the requested endpoint.
@@ -476,6 +466,17 @@ fn activate_device(wanted: Option<&str>) -> Result<IMMDevice, OutputError> {
     }
 }
 
+/// Keeps COM running for as long as the program, whichever threads come and go.
+pub(crate) fn keep_com_running() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: it takes no pointers; the cookie is never given back on purpose.
+        if let Err(error) = unsafe { CoIncrementMTAUsage() } {
+            tracing::warn!(%error, "COM can't be kept running");
+        }
+    });
+}
+
 /// Marks COM as initialised on this thread, whatever mode it ended up in.
 #[allow(unused_unsafe)]
 pub fn init_com_sta() {
@@ -515,124 +516,13 @@ fn friendly_name(device: &IMMDevice) -> Option<String> {
     }
 }
 
-#[derive(Default)]
-struct SinkState {
-    written: AtomicU64,
-    underruns: AtomicU64,
-    running: AtomicBool,
-    stop: Arc<AtomicBool>,
-    error: Mutex<Option<String>>,
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_loop(
-    client: &IAudioClient,
-    render: &IAudioRenderClient,
-    event: Option<HANDLE>,
-    buffer_frames: u32,
-    format: &DeviceFormat,
-    source_kind: SampleKind,
-    volume: Arc<std::sync::atomic::AtomicU32>,
-    state: Arc<SinkState>,
-    packer: &mut Box<dyn Packer>,
-    _stop: Arc<AtomicBool>,
-) {
-    let frame_bytes = format.frame_bytes();
-    let source_bytes = source_kind.bytes();
-    let channels = usize::from(format.channels);
-    let mut scratch: Vec<u8> = Vec::new();
-    // Polling fallback: wake twice per buffer instead of waiting on the event.
-    let poll_delay = Duration::from_secs_f64(
-        f64::from(buffer_frames) / f64::from(format.sample_rate.max(1)) / 2.0,
-    );
-    loop {
-        if state.stop.load(Ordering::Acquire) {
-            break;
-        }
-        match event {
-            Some(handle) => {
-                let wait = unsafe { WaitForSingleObject(handle, INFINITE) };
-                if wait != WAIT_OBJECT_0 && wait.0 != 0 {
-                    continue;
-                }
-            }
-            None => std::thread::sleep(poll_delay),
-        }
-        let padding = match unsafe { client.GetCurrentPadding() } {
-            Ok(p) => p,
-            Err(e) => {
-                *state.error.lock().unwrap_or_else(|p| p.into_inner()) =
-                    Some(format!("padding: {e}"));
-                break;
-            }
-        };
-        let available = buffer_frames.saturating_sub(padding);
-        if available == 0 {
-            continue;
-        }
-        let data = match unsafe { render.GetBuffer(available) } {
-            Ok(p) => p,
-            Err(e) => {
-                *state.error.lock().unwrap_or_else(|p| p.into_inner()) =
-                    Some(format!("buffer: {e}"));
-                break;
-            }
-        };
-        scratch.clear();
-        scratch.resize(available as usize * source_bytes * channels, 0);
-        let got = packer.fill(&mut scratch, available as usize);
-        if got < available as usize {
-            state
-                .underruns
-                .fetch_add(u64::from(available) - got as u64, Ordering::Relaxed);
-        }
-        if got > 0 && !data.is_null() {
-            let gain = f32::from_bits(volume.load(Ordering::Relaxed));
-            let target = unsafe { std::slice::from_raw_parts_mut(data, got * frame_bytes) };
-            if source_kind == format.sample_kind && (gain - 1.0).abs() < f32::EPSILON {
-                target.copy_from_slice(&scratch[..got * frame_bytes]);
-            } else {
-                // Different sample type or digital volume: convert on the way out.
-                for sample in 0..got * channels {
-                    let at = sample * source_bytes;
-                    let value =
-                        super::fmt::to_f32(&scratch[at..at + source_bytes], source_kind) * gain;
-                    let (encoded, len) = super::fmt::encode_f32(value, format.sample_kind);
-                    let to = sample * format.sample_kind.bytes();
-                    target[to..to + len].copy_from_slice(&encoded[..len]);
-                }
-            }
-        }
-        // The frames we asked for must all be released, so pad the tail with silence.
-        if got < available as usize && !data.is_null() {
-            let silence = (available as usize - got) * frame_bytes;
-            unsafe {
-                std::ptr::write_bytes(data.add(got * frame_bytes), 0, silence);
-            }
-        }
-        if let Err(e) = unsafe { render.ReleaseBuffer(available, 0) } {
-            *state.error.lock().unwrap_or_else(|p| p.into_inner()) = Some(format!("release: {e}"));
-            break;
-        }
-        state.written.fetch_add(got as u64, Ordering::Relaxed);
-    }
-}
-
 pub struct WasapiSink {
-    source_format: DeviceFormat,
     format: DeviceFormat,
+    exact: bool,
     buffer_frames: u32,
-    event: HANDLE,
-    state: Arc<SinkState>,
-    #[allow(dead_code)]
-    volume: Option<ISimpleAudioVolume>,
+    status: Arc<Status>,
     handle: Option<JoinHandle<()>>,
 }
-
-// SAFETY: the contained COM interface pointers are apartment-neutral here (they are
-// created and released under an explicit MTA the thread joins), and the sink is moved
-// between threads by the engine.
-unsafe impl Send for WasapiSink {}
 
 impl AudioSink for WasapiSink {
     fn format(&self) -> DeviceFormat {
@@ -641,7 +531,7 @@ impl AudioSink for WasapiSink {
 
     fn caps(&self) -> SinkCaps {
         SinkCaps {
-            format_matches_source: self.format == self.source_format,
+            format_matches_source: self.exact,
             path_untouched: true,
             exclusive: true,
             open_mode: OpenMode::Exclusive,
@@ -653,26 +543,25 @@ impl AudioSink for WasapiSink {
     }
 
     fn is_running(&self) -> bool {
-        self.state.running.load(Ordering::Relaxed)
+        self.status.running.load(Ordering::Relaxed)
     }
 
     fn start(&mut self) -> Result<(), OutputError> {
-        self.state.running.store(true, Ordering::Relaxed);
+        self.status.running.store(true, Ordering::Release);
         Ok(())
     }
 
     fn stop(&mut self) -> Result<(), OutputError> {
-        self.state.running.store(false, Ordering::Relaxed);
-        self.state.stop.store(true, Ordering::Release);
+        self.status.running.store(false, Ordering::Release);
         Ok(())
     }
 
     fn frames_written(&self) -> u64 {
-        self.state.written.load(Ordering::Relaxed)
+        self.status.written.load(Ordering::Relaxed)
     }
 
     fn underruns(&self) -> u64 {
-        self.state.underruns.load(Ordering::Relaxed)
+        self.status.underruns.load(Ordering::Relaxed)
     }
 
     fn describe(&self) -> String {
@@ -683,21 +572,15 @@ impl AudioSink for WasapiSink {
     }
 
     fn last_error(&self) -> Option<String> {
-        self.state.error.lock().ok().and_then(|e| e.clone())
+        self.status.error()
     }
 }
 
 impl Drop for WasapiSink {
     fn drop(&mut self) {
-        self.state.stop.store(true, Ordering::Release);
-        unsafe {
-            let _ = SetEvent(self.event);
-        }
+        self.status.stop.store(true, Ordering::Release);
         if let Some(h) = self.handle.take() {
             let _ = h.join();
-        }
-        unsafe {
-            let _ = CloseHandle(self.event);
         }
     }
 }
@@ -783,42 +666,44 @@ fn supported_formats(device: &IMMDevice) -> Result<Vec<DeviceFormat>, OutputErro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use am_core::SampleKind;
 
     #[test]
-    fn twenty_four_bit_uses_a_valid_extensible_format() {
-        let format = DeviceFormat::new(SampleKind::S24, 48_000, 2);
-        let wfx = wave_format(&format).expect("format");
+    fn twenty_four_bits_are_at_the_top_of_thirty_two() {
+        let wave = wave_format(Wire::S24_HIGH, 48_000, 2);
         // `WAVEFORMATEX` is packed, so each field has to be copied out before comparing.
-        let tag = wfx.Format.wFormatTag;
-        let channels = wfx.Format.nChannels;
-        let rate = wfx.Format.nSamplesPerSec;
-        let bits = wfx.Format.wBitsPerSample;
-        let align = wfx.Format.nBlockAlign;
-        let bytes_per_second = wfx.Format.nAvgBytesPerSec;
-        let extra = wfx.Format.cbSize;
-        let mask = wfx.dwChannelMask;
-        let sub = wfx.SubFormat;
-        assert_eq!(tag, WAVE_FORMAT_EXTENSIBLE);
-        assert_eq!(channels, 2);
-        assert_eq!(rate, 48_000);
-        assert_eq!(bits, 32);
-        assert_eq!(align, 8);
-        assert_eq!(bytes_per_second, 48_000 * 8);
-        assert_eq!(extra, 22);
-        assert_eq!(unsafe { wfx.Samples.wValidBitsPerSample }, 24);
-        assert_eq!(mask, 3);
-        assert_eq!(sub, SUBTYPE_PCM);
+        let format = wave.Format;
+        assert_eq!({ format.wFormatTag }, WAVE_FORMAT_EXTENSIBLE);
+        assert_eq!({ format.nChannels }, 2);
+        assert_eq!({ format.nSamplesPerSec }, 48_000);
+        assert_eq!({ format.wBitsPerSample }, 32);
+        assert_eq!({ format.nBlockAlign }, 8);
+        assert_eq!({ format.nAvgBytesPerSec }, 48_000 * 8);
+        assert_eq!({ format.cbSize }, 22);
+        // SAFETY: every field of the union is a `u16`.
+        assert_eq!(unsafe { wave.Samples.wValidBitsPerSample }, 24);
+        assert_eq!({ wave.dwChannelMask }, 3);
+        assert_eq!({ wave.SubFormat }, SUBTYPE_PCM);
         assert_eq!(std::mem::size_of::<WAVEFORMATEXTENSIBLE>(), 40);
     }
 
     #[test]
+    fn a_layout_has_room_for_every_bit() {
+        for kind in [
+            SampleKind::U8,
+            SampleKind::S16,
+            SampleKind::S24,
+            SampleKind::S32,
+        ] {
+            assert!(layouts(kind).iter().all(|wire| wire.holds(kind)));
+        }
+    }
+
+    #[test]
     fn floats_use_the_ieee_subtype() {
-        let wfx = wave_format(&DeviceFormat::new(SampleKind::F32, 96_000, 2)).expect("format");
-        let tag = wfx.Format.wFormatTag;
-        let sub = wfx.SubFormat;
-        assert_eq!(tag, WAVE_FORMAT_IEEE_FLOAT);
-        assert_eq!(sub, SUBTYPE_IEEE_FLOAT);
+        let wave = wave_format(Wire::F32, 96_000, 2);
+        assert_eq!({ wave.SubFormat }, SUBTYPE_IEEE_FLOAT);
+        // SAFETY: every field of the union is a `u16`.
+        assert_eq!(unsafe { wave.Samples.wValidBitsPerSample }, 32);
     }
 
     #[test]

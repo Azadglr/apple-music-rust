@@ -1369,6 +1369,76 @@ impl GlassApp {
         choice.is_none() && open
     }
 
+    /// Asks whether to install a new version now or later, and shows how far
+    /// the download is. Returns true while the modal is open.
+    fn draw_update(&mut self, ctx: &mut Context, app: &App) -> bool {
+        use crate::update::Status;
+        use crate::UpdateMessage;
+        // The window has to close so that the new program can start.
+        if app.updater.status == Status::Ready {
+            ctx.close_window();
+            return false;
+        }
+        // Not over the first start or a video.
+        if !app.updater.asking || self.welcome.shown || self.video.on_screen() {
+            return false;
+        }
+        let mut open = true;
+        match &app.updater.status {
+            Status::Available(release) => {
+                let action = if release.installs_itself() {
+                    tr("Install Now")
+                } else {
+                    tr("Download")
+                };
+                // One button under the other: side by side, "later" doesn't fit
+                // in every language.
+                let mut choice = None;
+                let id = Id::new(("update", release.version.as_str()));
+                modal(ctx, id, &mut open, 300.0, |ui| {
+                    ui.align = Align::Center;
+                    ui.subheading(tr("Update Available"));
+                    let soft = ui.surface.secondary_color();
+                    let style = TextStyle::new(ui.ctx.theme.body_size).align(TextAlign::Center);
+                    let text = fill(
+                        "Version {0} is ready. You are using version {1}.",
+                        &[&release.version, &env!("CARGO_PKG_VERSION")],
+                    );
+                    ui.styled_text(&text, style, soft);
+                    ui.space(8.0);
+                    let width = ui.available_width();
+                    let install = Button::new(action).kind(ButtonKind::Prominent).width(width);
+                    if ui.add(install).clicked() {
+                        choice = Some(UpdateMessage::Install);
+                    }
+                    let later = Button::new(tr("Remind Me Later")).width(width);
+                    if ui.add(later).clicked() {
+                        choice = Some(UpdateMessage::Later);
+                    }
+                });
+                // Escape is "later" too.
+                if let Some(choice) = choice.or((!open).then_some(UpdateMessage::Later)) {
+                    self.send(Message::Update(choice));
+                }
+            }
+            Status::Downloading(release, percent) => {
+                let choice = alert(
+                    ctx,
+                    Id::new(("update-download", release.version.as_str())),
+                    &mut open,
+                    &fill("Downloading the update… {0}%", &[percent]),
+                    tr("The app restarts by itself when the download is finished."),
+                    &[tr("Cancel")],
+                );
+                if choice.is_some() || !open {
+                    self.send(Message::Update(UpdateMessage::Cancel));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Draws the confirmation before a playlist delete edit is sent.
     /// Returns true while the modal is open, so global shortcuts stay inactive.
     fn draw_playlist_deletion_confirmation(&mut self, ctx: &mut Context) -> bool {
@@ -1765,10 +1835,15 @@ impl AppTrait for GlassApp {
             self.draw_confirmation(ctx) | self.draw_playlist_deletion_confirmation(ctx);
         let confirming_track_delete = self.draw_track_deletion_confirmation(ctx);
         let showing_properties = self.draw_properties(ctx);
+        let showing_update = self.draw_update(ctx, &shared.lock());
         if pasted && !confirming_playlist_delete && !confirming_track_delete {
             self.paste_cover(&shared.lock(), words);
         }
-        if !confirming_playlist_delete && !confirming_track_delete && !showing_properties {
+        if !confirming_playlist_delete
+            && !confirming_track_delete
+            && !showing_properties
+            && !showing_update
+        {
             self.handle_keyboard(ctx);
         }
     }
@@ -1810,6 +1885,9 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         initial_task,
         Task::done(Message::LoadPlaylists),
         Task::done(Message::LoadCollections),
+        Task::done(Message::Update(crate::UpdateMessage::Check {
+            asked: false,
+        })),
         link.map_or_else(Task::none, |link| Task::done(Message::OutsideLink(link))),
     ]);
     crate::links::listen(input.clone());
@@ -1843,6 +1921,8 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
         title: "Apple Music".into(),
         size: window_size,
         decorations: !cfg!(any(target_os = "windows", target_os = "linux")),
+        // On the Mac the title bar is the system's own, in the system's colours.
+        title_bar_follows_theme: !cfg!(target_os = "macos"),
         shrink_to_fit,
         min_size: Some(min_size),
         icon: crate::app_icon::load(),
@@ -2078,6 +2158,32 @@ pub(crate) mod preview_tests {
 
         assert!(!should_wake_renderer(true, false, false));
         assert!(should_wake_renderer(false, false, false));
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_partial_read_of_the_favourites_takes_none_away() {
+        let services = services().await;
+        let (mut app, _) = App::new(services.clone());
+        let mut read = |rows: &[usize], complete| {
+            let tracks = rows.iter().map(|&row| track(row)).collect();
+            let _ = app.dispatch(Message::AccountSyncLoaded {
+                generation: 0,
+                result: Ok(crate::AccountSyncSnapshot {
+                    playlists: Vec::new(),
+                    pins: Ok(Vec::new()),
+                    song_pins: None,
+                    library: None,
+                    favourites: Some(Ok(am_catalog::AppleFavourites { tracks, complete })),
+                    open_playlist: None,
+                    open_playlist_edit_generation: 0,
+                }),
+            });
+            app.favourites.len()
+        };
+        assert_eq!(read(&[1, 2], true), 2);
+        assert_eq!(read(&[3], false), 3);
+        assert_eq!(read(&[3], true), 1);
         services.engine.shutdown();
     }
 
@@ -2672,6 +2778,61 @@ pub(crate) mod preview_tests {
             state.queue.truncate(1);
         }
         render(&mut app, 1207, 787, "queue-last");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU"]
+    async fn search_cards_ask_for_full_size_pictures() {
+        use am_applemusic::search::{Item, Kind};
+        let item = |kind: Kind| Item {
+            kind,
+            id: "card".into(),
+            title: "Card".into(),
+            subtitle: String::new(),
+            // A picture of its own, apart from those of the player.
+            artwork: Some(am_core::Artwork {
+                url_template: "preview://card/{w}/{h}".into(),
+                width: None,
+                height: None,
+            }),
+            url: None,
+            explicit: false,
+            track: None,
+        };
+        let mut app = preview_app(services().await);
+        {
+            let mut state = app.app.lock();
+            state.screen = Screen::Search;
+            state.search_state.categories = vec![item(Kind::Category)];
+        }
+        for open in [false, true] {
+            if open {
+                // The playlists of a category are cards too.
+                app.app.lock().search_state.category =
+                    Some((item(Kind::Category), Some(vec![item(Kind::Playlist)])));
+            }
+            app.covers = Default::default();
+            app.artwork_requested.get_mut().clear();
+            let (input, mut messages) = tokio::sync::mpsc::unbounded_channel();
+            app.input = input;
+            let mut headless = Headless::new(1207, 787, 1.0).expect("GPU headless renderer");
+            app.setup(&mut headless.ctx);
+            headless.step(&mut app, 1.0 / 60.0, &[]);
+            let sent: Vec<_> = std::iter::from_fn(|| messages.try_recv().ok()).collect();
+            let card = |a: &am_core::Artwork| a.url_template.starts_with("preview://card");
+            assert!(
+                sent.iter()
+                    .any(|m| matches!(m, Message::LoadArtwork(a) if card(a))),
+                "no full picture asked for, category open: {open}"
+            );
+            assert!(
+                !sent.iter().any(|m| matches!(
+                    m,
+                    Message::PrefetchArtworks(list) if list.iter().any(card)
+                )),
+                "a thumbnail asked for, category open: {open}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -3735,6 +3896,31 @@ pub(crate) mod preview_tests {
             ];
         }
         render(&mut app, 1280, 2000, "settings");
+        {
+            let mut state = app.app.lock();
+            state.services.config.lock().audio.output_mode = am_config::OutputMode::Exclusive;
+            state.transport = am_audio::Transport::Playing;
+            let quality = am_core::SourceQuality::new(
+                am_core::Codec::Alac,
+                am_core::SampleKind::S24,
+                96_000,
+                am_core::ChannelLayout::Stereo,
+            );
+            state.path.source = Some(quality);
+            state.path.caps = Some(am_output::SinkCaps {
+                format_matches_source: true,
+                path_untouched: true,
+                exclusive: true,
+                open_mode: am_output::OpenMode::Exclusive,
+            });
+        }
+        render(&mut app, 1280, 2700, "settings-bit-perfect");
+        {
+            let mut state = app.app.lock();
+            state.services.config.lock().audio.output_mode = am_config::OutputMode::Shared;
+            state.path = am_audio::PathReport::empty();
+            state.transport = am_audio::Transport::Idle;
+        }
         {
             // Another font, picked from what this computer has.
             let mut text = rust_glass::text::TextEngine::new();
