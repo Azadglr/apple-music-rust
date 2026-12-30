@@ -473,6 +473,11 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        // Android keeps its fonts where fontdb does not look, and without any
+        // font no text can be laid out.
+        if cfg!(target_os = "android") {
+            db.load_fonts_dir("/system/fonts");
+        }
         // The fonts the user installed only for themselves.
         if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
             let theirs: Vec<fontdb::ID> = db
@@ -502,6 +507,7 @@ impl TextEngine {
                 "Segoe UI Variable",
                 "Segoe UI",
                 "Cantarell",
+                "Roboto",
                 "Noto Sans",
                 "DejaVu Sans",
                 "Arial",
@@ -510,7 +516,7 @@ impl TextEngine {
         .unwrap_or_else(|| "sans-serif".into());
         let mono = pick(
             &db,
-            &["SF Mono", "Cascadia Mono", "Consolas", "JetBrains Mono", "Menlo", "DejaVu Sans Mono"],
+            &["SF Mono", "Cascadia Mono", "Consolas", "JetBrains Mono", "Menlo", "DejaVu Sans Mono", "Droid Sans Mono"],
         )
         .unwrap_or_else(|| "monospace".into());
         Self::with_fonts(db, sans, mono)

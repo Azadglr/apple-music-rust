@@ -16,6 +16,8 @@ use winit::window::Theme as WinitTheme;
 use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::color::Color;
+#[cfg(any(target_os = "android", target_os = "tvos"))]
+use crate::no_clipboard as arboard;
 use crate::context::{Context, Cursor, HostCommand, Waker};
 use crate::geometry::{Rect, Vec2, vec2};
 pub use crate::gpu::{FrameStats, Quality};
@@ -338,6 +340,17 @@ struct Host<A: App> {
     min_applied: Option<Vec2>,
 }
 
+#[cfg(target_os = "android")]
+static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> =
+    std::sync::OnceLock::new();
+
+/// Hands over the activity Android started. Call it from `android_main`, before
+/// [`run`].
+#[cfg(target_os = "android")]
+pub fn set_android_app(app: winit::platform::android::activity::AndroidApp) {
+    let _ = ANDROID_APP.set(app);
+}
+
 /// Opens a window and runs `app` until the window closes.
 ///
 /// # Errors
@@ -345,7 +358,14 @@ struct Host<A: App> {
 /// Returns an error when the window or the GPU cannot be set up.
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     let start = Instant::now();
-    let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
+    let mut builder = EventLoop::<HostEvent>::with_user_event();
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::EventLoopBuilderExtAndroid as _;
+        let android = ANDROID_APP.get().ok_or("set_android_app was not called")?;
+        builder.with_android_app(android.clone());
+    }
+    let el = builder.build().map_err(|e| e.to_string())?;
     let mut host = Host {
         app,
         ctx: Context::new(),
@@ -467,8 +487,14 @@ impl<A: App> Host<A> {
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
         let original_size = window.inner_size();
-        let target_size = fit_on_screen(&window, o.shrink_to_fit, o.size);
-        self.initial_window_size = Some((original_size, target_size));
+        // A TV gives the window the whole screen and no other size, so there is
+        // none to wait for.
+        self.initial_window_size = if cfg!(any(target_os = "android", target_os = "tvos")) {
+            None
+        } else {
+            let target_size = fit_on_screen(&window, o.shrink_to_fit, o.size);
+            Some((original_size, target_size))
+        };
         self.show_pending = o.visible;
         let graphics = Some(Graphics::new(&window, o)?);
         let cursor = Cursor::Default;
@@ -827,6 +853,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.live.is_some() {
+            // Android gave the window a new surface.
+            #[cfg(target_os = "android")]
+            if self.restore_graphics() {
+                self.redraw = true;
+            }
             return;
         }
         match self.create(el) {
@@ -847,6 +878,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.error = Some(e);
                 el.exit();
             }
+        }
+    }
+
+    // Android takes the surface away while another app is in front.
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        if let Some(live) = &mut self.live {
+            live.graphics = None;
         }
     }
 

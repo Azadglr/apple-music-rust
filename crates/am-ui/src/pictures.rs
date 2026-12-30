@@ -1,5 +1,7 @@
 //! Covers chosen by the user, made ready to be shown and sent to Apple.
 
+#[cfg(any(target_os = "android", target_os = "tvos"))]
+use crate::no_clipboard as arboard;
 use crate::lang::{fill, tr};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};

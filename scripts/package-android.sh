@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Builds the Android TV package: dist/apple-music-rust-android-tv.apk
+#
+# Needs ANDROID_HOME (platform 35, build-tools 35.0.0), ANDROID_NDK_HOME, a JDK
+# and `rustup target add aarch64-linux-android armv7-linux-androideabi`.
+# ANDROID_KEYSTORE (with ANDROID_KEYSTORE_PASSWORD) signs with a key of your own;
+# without it a throwaway test key is made.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+tools="$ANDROID_HOME/build-tools/35.0.0"
+platform="$ANDROID_HOME/platforms/android-35/android.jar"
+llvm="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+IFS=. read -r major minor patch <<<"${version%%-*}"
+out=target/android-package
+rm -rf "$out" && mkdir -p "$out" dist
+
+# Older TV boxes and the Chromecast run 32-bit programs.
+for pair in aarch64-linux-android:arm64-v8a:aarch64-linux-android26 \
+    armv7-linux-androideabi:armeabi-v7a:armv7a-linux-androideabi26; do
+    IFS=: read -r target abi clang <<<"$pair"
+    env="${target//-/_}"
+    export "CC_$env=$llvm/$clang-clang" "CXX_$env=$llvm/$clang-clang++" "AR_$env=$llvm/llvm-ar"
+    export "CARGO_TARGET_${env^^}_LINKER=$llvm/$clang-clang"
+    cargo build --release --locked -p am-android --target "$target"
+    mkdir -p "$out/lib/$abi"
+    cp "target/$target/release/libapple_music_tv.so" "$out/lib/$abi/"
+    # The C++ runtime, when a dependency asks for it.
+    if "$llvm/llvm-readelf" -d "$out/lib/$abi/libapple_music_tv.so" | grep -q libc++_shared; then
+        cp "$llvm/../sysroot/usr/lib/${target/armv7/arm}/libc++_shared.so" "$out/lib/$abi/"
+    fi
+done
+
+"$tools/aapt2" compile --dir crates/am-android/res -o "$out/res.zip"
+"$tools/aapt2" link -o "$out/unsigned.apk" -I "$platform" \
+    --manifest crates/am-android/AndroidManifest.xml \
+    --min-sdk-version 26 --target-sdk-version 35 \
+    --version-code $((major * 10000 + minor * 100 + patch)) --version-name "$version" \
+    "$out/res.zip"
+(cd "$out" && zip -q -r unsigned.apk lib)
+"$tools/zipalign" -p -f 4 "$out/unsigned.apk" "$out/aligned.apk"
+
+keystore="${ANDROID_KEYSTORE:-}"
+password="${ANDROID_KEYSTORE_PASSWORD:-android}"
+if [ -z "$keystore" ]; then
+    keystore="$out/test.keystore"
+    keytool -genkeypair -keystore "$keystore" -storepass "$password" -keypass "$password" \
+        -alias key -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Test" >/dev/null 2>&1
+fi
+"$tools/apksigner" sign --ks "$keystore" --ks-pass "pass:$password" \
+    --out dist/apple-music-rust-android-tv.apk "$out/aligned.apk"
+"$tools/apksigner" verify dist/apple-music-rust-android-tv.apk
+ls -lh dist/apple-music-rust-android-tv.apk

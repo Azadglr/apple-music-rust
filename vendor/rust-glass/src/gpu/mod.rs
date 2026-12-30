@@ -68,8 +68,17 @@ impl Gpu {
     pub fn instance() -> wgpu::Instance {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::PRIMARY;
+        // Older TV boxes have no usable Vulkan, only OpenGL ES.
+        if cfg!(target_os = "android") {
+            desc.backends |= wgpu::Backends::GL;
+        }
         if cfg!(not(debug_assertions)) {
             desc.flags = wgpu::InstanceFlags::empty();
+        }
+        // The Android emulator's Vulkan driver crashes on the names given to
+        // objects, so none are given.
+        if cfg!(target_os = "android") {
+            desc.flags = wgpu::InstanceFlags::DISCARD_HAL_LABELS;
         }
         wgpu::Instance::new(desc.with_env())
     }

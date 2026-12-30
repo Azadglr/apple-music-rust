@@ -3,6 +3,8 @@
 //! Mac: they are tags of the account's library), and the timer that stops the
 //! music.
 
+#[cfg(any(target_os = "android", target_os = "tvos"))]
+use crate::no_clipboard as arboard;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
