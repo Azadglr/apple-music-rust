@@ -99,10 +99,17 @@ impl Gpu {
         }))
         .map_err(|e| format!("no graphics adapter: {e}"))?;
         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        // OpenGL ES offers less than the default limits ask for, so take what
+        // there is.
+        let required_limits = if adapter.get_info().backend == wgpu::Backend::Gl {
+            adapter.limits()
+        } else {
+            wgpu::Limits::default().using_resolution(adapter.limits())
+        };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rust-glass"),
             required_features: features,
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            required_limits,
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))
