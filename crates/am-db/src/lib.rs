@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use am_core::{Codec, SampleKind, SourceQuality};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Row, SqlitePool};
@@ -90,6 +90,14 @@ pub struct Play {
     pub played_at: DateTime<Utc>,
     pub ms_played: u64,
     pub completed: bool,
+}
+
+/// Counts for the whole period, alongside just its most played items.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PlaySummary {
+    pub plays: i64,
+    pub unique: usize,
+    pub top: Vec<(String, i64)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -409,18 +417,45 @@ impl Db {
         entity_kind: &str,
         limit: u32,
     ) -> Result<Vec<(String, i64)>, DbError> {
+        Ok(self.play_summary(entity_kind, None, limit).await?.top)
+    }
+
+    /// Local calendar dates, from the first midnight up to (but excluding)
+    /// the last. History is stored in UTC, so convert each boundary separately.
+    pub async fn play_summary(
+        &self,
+        entity_kind: &str,
+        dates: Option<std::ops::Range<NaiveDate>>,
+        limit: u32,
+    ) -> Result<PlaySummary, DbError> {
+        // Window totals include songs beyond the top few. Keep one row to
+        // read those totals even when only the counts were requested.
         let rows = sqlx::query(
-            "SELECT entity_id, COUNT(*) AS n FROM plays WHERE entity_kind = ?1
-             GROUP BY entity_id ORDER BY n DESC, MAX(played_at) DESC LIMIT ?2",
+            "SELECT entity_id, COUNT(*) AS n, SUM(COUNT(*)) OVER () AS total,
+                    COUNT(*) OVER () AS items
+             FROM plays WHERE entity_kind = ?1
+               AND (?3 IS NULL OR (played_at >= datetime(?3, 'utc')
+                               AND played_at < datetime(?4, 'utc')))
+             GROUP BY entity_id ORDER BY n DESC, MAX(played_at) DESC, entity_id LIMIT ?2",
         )
         .bind(entity_kind)
-        .bind(i64::from(limit))
+        .bind(i64::from(limit.max(1)))
+        .bind(dates.as_ref().map(|range| range.start))
+        .bind(dates.map(|range| range.end))
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| (r.get("entity_id"), r.get("n")))
-            .collect())
+        let Some(first) = rows.first() else {
+            return Ok(PlaySummary::default());
+        };
+        Ok(PlaySummary {
+            plays: first.get("total"),
+            unique: first.get::<i64, _>("items") as usize,
+            top: rows
+                .iter()
+                .take(limit as usize)
+                .map(|r| (r.get("entity_id"), r.get("n")))
+                .collect(),
+        })
     }
 
     /// Cover image path of every track that has one, by file path.
@@ -1018,6 +1053,37 @@ mod tests {
             .expect("play");
         let recent = db.recent_ids("apple", 10).await.expect("recent");
         assert_eq!(recent.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn play_summary_counts_the_whole_local_period_before_limiting() {
+        let db = Db::open_memory().await.expect("db");
+        sqlx::query(
+            "INSERT INTO plays (entity_kind, entity_id, played_at) VALUES
+             ('track', 'old', datetime('2024-01-31 23:59:59', 'utc')),
+             ('track', 'a',   datetime('2024-02-01 00:00:00', 'utc')),
+             ('track', 'b',   datetime('2024-02-10 12:00:00', 'utc')),
+             ('track', 'c',   datetime('2024-02-11 12:00:00', 'utc')),
+             ('other', 'b',   datetime('2024-02-12 12:00:00', 'utc')),
+             ('track', 'a',   datetime('2024-02-29 23:59:59', 'utc')),
+             ('track', 'new', datetime('2024-03-01 00:00:00', 'utc'))",
+        )
+        .execute(&db.pool)
+        .await
+        .expect("plays");
+        let start = NaiveDate::from_ymd_opt(2024, 2, 1).unwrap();
+        let end = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
+        let february = db.play_summary("track", Some(start..end), 2).await.unwrap();
+        assert_eq!((february.plays, february.unique), (4, 3));
+        assert_eq!(february.top, [("a".into(), 2), ("c".into(), 1)]);
+        let all = db.play_summary("track", None, 0).await.unwrap();
+        assert_eq!((all.plays, all.unique), (6, 5));
+        assert!(all.top.is_empty());
+        db.clear_history().await.unwrap();
+        assert_eq!(
+            db.play_summary("track", None, 5).await.unwrap(),
+            PlaySummary::default()
+        );
     }
 
     #[tokio::test]
