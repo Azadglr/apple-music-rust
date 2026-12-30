@@ -301,7 +301,8 @@ pub fn track_row(
         crate::glyphs::EXPLICIT.draw(ui, at, 11.0, secondary);
     }
     if row.downloaded {
-        let at = vec2(left + layout.size.x + explicit_badge + 6.0, top + 10.0);
+        // `icon` takes the center, the mark above its top left corner.
+        let at = vec2(left + layout.size.x + explicit_badge + 11.5, top + 15.5);
         ui.painter().icon(at, 11.0, Icon::Download, secondary);
     }
 

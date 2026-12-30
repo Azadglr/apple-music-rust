@@ -562,14 +562,23 @@ fn playlist_head<'a>(app: &'a App, id: &'a str, tracks: &'a [am_core::Track]) ->
     let written = summary(app).into_iter().map(|text| (None, text));
     Head {
         id,
+        title: &app.detail_title,
         motion: catalog.then(|| format!("playlists/{id}")),
         subtitle: curator.unwrap_or(tr("Playlist")),
         artist: None,
-        facts: written.chain(format_facts(app)).collect(),
+        facts: written
+            .chain(format_facts(
+                app,
+                app.detail_album.as_ref(),
+                &app.detail_tracks,
+            ))
+            .collect(),
         tracks,
         addable: (catalog && !owned && app.connected()).then_some("playlists"),
         // A playlist of this computer has nothing to download as a whole.
-        downloadable: local_playlist_row(id).is_none(),
+        download: local_playlist_row(id)
+            .is_none()
+            .then(|| (id.to_string(), tr("Download"))),
     }
 }
 

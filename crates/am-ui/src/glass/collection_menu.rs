@@ -3,9 +3,9 @@
 use crate::lang::tr;
 use rust_glass::prelude::*;
 
-use super::album::album_artist_track;
+use super::album::{album_artist_track, song_by};
 use super::collections::back_item;
-use super::{GlassApp, PlaylistDeletion};
+use super::{Confirm, GlassApp, PlaylistDeletion};
 use crate::collection_menu::{CollectionMessage, ALBUM_DOWNLOAD};
 use crate::collections::local_playlist_row;
 use crate::playlist_edit::PlaylistEdit;
@@ -66,9 +66,21 @@ impl GlassApp {
         app: &App,
         tracks: &[am_core::Track],
     ) {
+        // A downloaded page also offers to delete what it lists.
+        let mut downloaded = None;
         let (id, album) = match &app.screen {
             Screen::Album(id) => (id.as_str(), true),
             Screen::Playlist(id) => (id.as_str(), false),
+            Screen::DownloadedGroup(id) => {
+                let Some((group, songs)) = app.downloaded_group(id) else {
+                    return;
+                };
+                downloaded = Some((group, songs.len() < group.songs.len()));
+                match id.strip_prefix(ALBUM_DOWNLOAD) {
+                    Some(album) => (album, true),
+                    None => (id.as_str(), false),
+                }
+            }
             _ => return,
         };
         let close = |ui: &mut Ui| ui.ctx.set_popup(menu, false);
@@ -120,7 +132,9 @@ impl GlassApp {
                 close(ui);
             }
         });
-        let downloadable = if album {
+        let downloadable = if downloaded.is_some() {
+            false
+        } else if album {
             catalog
         } else {
             local_playlist_row(id).is_none()
@@ -143,7 +157,7 @@ impl GlassApp {
                 }
             });
         }
-        if owned {
+        if owned && downloaded.is_none() {
             let pinned = app.pinned_playlists.iter().any(|(pin, _)| pin == id);
             let label = if pinned {
                 tr("Unpin")
@@ -158,7 +172,14 @@ impl GlassApp {
                 close(ui);
             }
         }
-        if let Some(track) = album.then(|| album_artist_track(app)).flatten() {
+        let by_artist = match downloaded {
+            Some((group, _)) => group
+                .album
+                .as_ref()
+                .and_then(|album| song_by(tracks, &album.artist)),
+            None => album_artist_track(app),
+        };
+        if let Some(track) = by_artist.filter(|_| album) {
             if item(ui, tr("Show Artist"), Icon::User) {
                 self.open_track_artist(track);
                 close(ui);
@@ -182,6 +203,25 @@ impl GlassApp {
                 close(ui);
             }
         });
+        if let Some((group, missing)) = downloaded {
+            let busy = app.playlist_download().is_some();
+            // Also a button of the page, which a narrow window leaves out.
+            if missing && !busy && item(ui, tr("Complete"), Icon::Download) {
+                self.send(Message::DownloadPlaylist(group.id.clone()));
+                close(ui);
+            }
+            if ui
+                .add(MenuItem::new(tr("Delete")).icon(Icon::Trash).destructive())
+                .clicked()
+            {
+                self.confirm = Some(Confirm::RemoveDownloads {
+                    id: group.id.clone(),
+                    title: group.title.clone(),
+                });
+                close(ui);
+            }
+            return;
+        }
         let local = !album && local_playlist_row(id).is_some();
         let editable = owned && app.playlists.iter().any(|p| p.id.0 == id && p.editable);
         if (local || editable) && item(ui, tr("Change cover…"), Icon::Camera) {
