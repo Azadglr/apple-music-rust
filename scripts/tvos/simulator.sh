@@ -26,5 +26,6 @@ sleep 15
 xcrun simctl io "$device" screenshot target/tvos/first.png
 sleep 30
 xcrun simctl io "$device" screenshot target/tvos/screen.png
+echo DIAG-OUT; grep -E "DIAG|cannot show|panicked" target/tvos/err.log | head -40; echo DIAG-END
 # Fails here when the app has already closed by itself.
 xcrun simctl terminate "$device" dev.apple-music-rust.tv

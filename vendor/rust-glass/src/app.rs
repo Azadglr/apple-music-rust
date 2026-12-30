@@ -441,11 +441,12 @@ impl<A: App> Host<A> {
         let o = &self.options;
         let attrs = Window::default_attributes()
             .with_title(&o.title)
-            .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
             .with_decorations(o.decorations)
             // Shown after the first frame, so there is no flash.
             // The TV's window is the whole screen: nothing to size or wait for.
             .with_visible(cfg!(target_os = "tvos"));
+        #[cfg(not(target_os = "tvos"))]
+        let attrs = attrs.with_inner_size(LogicalSize::new(o.size.0, o.size.1));
         let attrs = match o.min_size {
             Some((w, h)) => attrs.with_min_inner_size(LogicalSize::new(w, h)),
             None => attrs,
@@ -468,8 +469,8 @@ impl<A: App> Host<A> {
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
         let original_size = window.inner_size();
-        let target_size = fit_on_screen(&window, o.shrink_to_fit, o.size);
         if cfg!(not(target_os = "tvos")) {
+            let target_size = fit_on_screen(&window, o.shrink_to_fit, o.size);
             self.initial_window_size = Some((original_size, target_size));
             self.show_pending = o.visible;
         }
@@ -530,6 +531,14 @@ impl<A: App> Host<A> {
             g.config.width = width;
             g.config.height = height;
             g.surface.configure(&g.gpu.device, &g.config);
+        }
+        {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static N: AtomicU32 = AtomicU32::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            if n < 5 || n % 100 == 0 {
+                eprintln!("DIAG frame {n} at {:?} size {width}x{height}", self.start.elapsed());
+            }
         }
         let now = Instant::now();
         self.next_frame = self.options.max_fps.map(|fps| {
@@ -1052,6 +1061,20 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     el.set_control_flow(ControlFlow::WaitUntil(at));
                     return;
                 }
+            }
+            // On tvOS a redraw asked from here waits for the next thing to
+            // happen, so the frame is drawn at once.
+            if cfg!(target_os = "tvos") {
+                self.redraw = false;
+                self.frame();
+                let soon = Instant::now() + Duration::from_millis(16);
+                let next = if self.redraw {
+                    Some(self.next_frame.unwrap_or(soon).min(soon))
+                } else {
+                    self.wake_at
+                };
+                el.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+                return;
             }
             live.window.request_redraw();
             el.set_control_flow(ControlFlow::Wait);
