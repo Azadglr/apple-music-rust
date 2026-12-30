@@ -71,6 +71,9 @@ pub struct AudioConfig {
     pub minimum_tier: Option<String>,
     /// Resume playback of the queue on start.
     pub resume_last_queue: bool,
+    /// Let Previous restart the current song after three seconds.
+    #[serde(skip_serializing_if = "is_off")]
+    pub restart_on_previous: bool,
     /// Go on with similar songs when the queue ends.
     pub autoplay: bool,
     /// How one song gives way to the next. Like its length, written only when
@@ -176,6 +179,7 @@ impl Default for AudioConfig {
             exclusive_fallback: true,
             minimum_tier: None,
             resume_last_queue: true,
+            restart_on_previous: false,
             autoplay: true,
             transition: Transition::None,
             fade_secs: FADE_SECS,
@@ -751,6 +755,18 @@ mod tests {
     fn unknown_keys_are_rejected_by_deny_unknown() {
         let err = toml::from_str::<Config>("[audio]\nbogus = 1\n");
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn restart_on_previous_is_only_saved_when_enabled() {
+        let mut cfg = toml::from_str::<Config>("[audio]").expect("older config");
+        assert!(!cfg.audio.restart_on_previous);
+        let default = toml::to_string(&cfg).expect("save defaults");
+        assert!(!default.contains("restart_on_previous"));
+        cfg.audio.restart_on_previous = true;
+        let saved = toml::to_string(&cfg).expect("save setting");
+        let loaded = toml::from_str::<Config>(&saved).expect("read setting");
+        assert!(loaded.audio.restart_on_previous);
     }
 
     #[test]

@@ -5954,6 +5954,30 @@ ru Когда очередь закончится, продолжатся пох
 pt Quando a fila termina, continua com músicas parecidas.
 ko 대기 목록이 끝나면 비슷한 노래로 이어집니다.
 
+Restart with Previous
+it Ricomincia con Precedente
+zh-Hans 按“上一首”重新播放
+zh-Hant 按「上一首」重新播放
+ja 「前の曲」で曲の先頭に戻る
+es Reiniciar con Anterior
+fr Recommencer avec Précédent
+de Mit „Zurück“ neu starten
+ru Начинать песню заново кнопкой «Назад»
+pt Recomeçar com Anterior
+ko 이전 버튼으로 처음부터 재생
+
+After 3 seconds, press Previous to restart the song. Press again to go back a song.
+it Dopo 3 secondi, premi Precedente per ricominciare il brano. Premi di nuovo per tornare al brano precedente.
+zh-Hans 播放 3 秒后，按“上一首”可从头播放当前歌曲。再按一次可返回上一首。
+zh-Hant 播放 3 秒後，按「上一首」可從頭播放目前的歌曲。再按一次可回到上一首。
+ja 再生開始から3秒後に「前の曲」を押すと、曲の先頭に戻ります。もう一度押すと前の曲に戻ります。
+es Pasados 3 segundos, pulsa Anterior para volver al inicio de la canción. Pulsa otra vez para ir a la canción anterior.
+fr Après 3 secondes, appuyez sur Précédent pour reprendre le morceau au début. Appuyez à nouveau pour revenir au morceau précédent.
+de Drücke nach 3 Sekunden auf „Zurück“, um den Titel von vorn zu hören. Drücke erneut, um zum vorherigen Titel zu wechseln.
+ru Через 3 секунды нажмите «Назад», чтобы начать песню заново. Нажмите ещё раз, чтобы вернуться к предыдущей песне.
+pt Após 3 segundos, pressione Anterior para recomeçar a música. Pressione de novo para voltar à música anterior.
+ko 재생 시작 후 3초가 지나면 이전 버튼을 눌러 곡을 처음부터 재생할 수 있습니다. 한 번 더 누르면 이전 곡으로 돌아갑니다.
+
 At startup you find the queue and the song from before.
 it All'avvio ritrovi la coda e la canzone di prima.
 zh-Hans 启动时恢复之前的队列和歌曲。
