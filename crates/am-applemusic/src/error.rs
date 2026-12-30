@@ -38,6 +38,9 @@ pub enum AppleError {
     FairPlay(String),
     #[error("key source: {0}")]
     KeySource(String),
+    /// The store will not give this account the key; the web player may.
+    #[error("key source: FPS refused the SPC: {0}")]
+    KeyRefused(String),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
     #[error("audio: {0}")]

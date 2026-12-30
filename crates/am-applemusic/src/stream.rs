@@ -567,7 +567,35 @@ pub(crate) async fn resolve_playlist(
     let mut adam_id = song_id.to_string();
     let mut plain_file_url = None;
     let prepared = match catalog {
-        Ok(master_url) => fetch::prepare_playlist(&http, &master_url, preferred, format).await?,
+        Ok(master_url) => {
+            let prepared = fetch::prepare_playlist(&http, &master_url, preferred, format).await?;
+            match prime_keys(keys, &adam_id, &prepared.media.keys).await {
+                Ok(primed) => {
+                    keys = primed;
+                    prepared
+                }
+                // The web player's licence does not go through that service.
+                Err(refused) => {
+                    tracing::warn!(song_id, %refused, "playing the web AAC instead");
+                    match webplay::catalog_asset(client, song_id).await {
+                        Ok(LibraryAsset::Protected {
+                            song_id,
+                            playlist_url,
+                            keys: web,
+                        }) => {
+                            adam_id = song_id;
+                            keys = Arc::new(web);
+                            fetch::prepare_media(&http, &playlist_url, LIBRARY_AAC).await?
+                        }
+                        Ok(LibraryAsset::File { .. }) => return Err(refused),
+                        Err(error) => {
+                            tracing::warn!(%error, "the web player has no copy either");
+                            return Err(refused);
+                        }
+                    }
+                }
+            }
+        }
         Err(error) => {
             let library_id = if song_id.starts_with("i.") {
                 song_id.to_string()
@@ -601,6 +629,56 @@ pub(crate) async fn resolve_playlist(
         plain_file_url,
         live: None,
     })
+}
+
+/// Keys that were already asked for, in front of the source that gave them.
+struct PrimedKeys {
+    ready: HashMap<String, ContentKey>,
+    source: Arc<dyn KeySource>,
+}
+
+#[async_trait::async_trait]
+impl KeySource for PrimedKeys {
+    async fn key(&self, adam_id: &str, uri: &str) -> Result<ContentKey> {
+        match self.ready.get(uri) {
+            Some(key) => Ok(key.clone()),
+            None => self.source.key(adam_id, uri).await,
+        }
+    }
+
+    fn describe(&self) -> String {
+        self.source.describe()
+    }
+}
+
+/// Asks for all of a song's keys, at once, before any of it plays. A song opens with
+/// a key every account gets, so a refusal of its own key would otherwise only show
+/// seconds into playback, too late to play it another way. Only that refusal is
+/// an error here: any other is met again by the segment that needs the key.
+async fn prime_keys(
+    source: Arc<dyn KeySource>,
+    adam_id: &str,
+    uris: &[String],
+) -> Result<Arc<dyn KeySource>> {
+    let wanted: std::collections::HashSet<&String> = uris.iter().collect();
+    let asked = &source;
+    let answers = futures_util::future::join_all(
+        wanted
+            .into_iter()
+            .map(|uri| async move { (uri, asked.key(adam_id, uri).await) }),
+    )
+    .await;
+    let mut ready = HashMap::new();
+    for (uri, answer) in answers {
+        match answer {
+            Ok(key) => {
+                ready.insert(uri.clone(), key);
+            }
+            Err(refused @ AppleError::KeyRefused(_)) => return Err(refused),
+            Err(_) => {}
+        }
+    }
+    Ok(Arc::new(PrimedKeys { ready, source }))
 }
 
 /// Opens a native FairPlay playback stream for `song_id`.
@@ -677,6 +755,55 @@ mod tests {
         fn describe(&self) -> String {
             "no keys".into()
         }
+    }
+
+    /// Answers every key but `refused`, counting the requests.
+    struct OneRefused {
+        refused: &'static str,
+        asked: AtomicU64,
+    }
+
+    #[async_trait::async_trait]
+    impl KeySource for OneRefused {
+        async fn key(&self, _adam_id: &str, uri: &str) -> Result<ContentKey> {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            if uri == self.refused {
+                return Err(AppleError::KeyRefused("status=-1004".into()));
+            }
+            Ok(ContentKey {
+                key: [1; 16],
+                iv: [2; 16],
+            })
+        }
+
+        fn describe(&self) -> String {
+            "one refused".into()
+        }
+    }
+
+    fn one_refused(refused: &'static str) -> Arc<OneRefused> {
+        Arc::new(OneRefused {
+            refused,
+            asked: AtomicU64::new(0),
+        })
+    }
+
+    #[tokio::test]
+    async fn a_refused_second_key_shows_before_playback() {
+        let uris = ["skd://preshare".to_string(), "skd://song".to_string()];
+        let answer = prime_keys(one_refused("skd://song"), "1", &uris).await;
+        assert!(matches!(answer, Err(AppleError::KeyRefused(_))));
+    }
+
+    #[tokio::test]
+    async fn primed_keys_are_not_asked_for_twice() {
+        let source = one_refused("skd://none");
+        let uris = ["skd://preshare".to_string(), "skd://song".to_string()];
+        let keys = prime_keys(source.clone(), "1", &uris).await.expect("keys");
+        for uri in &uris {
+            keys.key("1", uri).await.expect("key");
+        }
+        assert_eq!(source.asked.load(Ordering::Relaxed), 2);
     }
 
     fn test_plan(ram_cache: Arc<RamCachePolicy>, cache: Arc<SegmentCache>) -> Arc<StreamPlan> {
