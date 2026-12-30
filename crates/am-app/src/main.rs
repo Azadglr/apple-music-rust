@@ -15,6 +15,8 @@
 //! apple-music-rust --probe <song-id> [--seconds 2]
 //! ```
 
+mod crash;
+
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -93,14 +95,18 @@ fn tune_allocator() {}
 const TOKEN_SKEW: Duration = Duration::from_secs(600);
 
 fn main() -> Result<()> {
+    // Opened from a folder or a link: nobody would see an error otherwise.
+    let windowed = std::env::args().nth(1).is_none_or(|arg| arg == "--open");
+    crash::watch(Paths::resolve().ok().map(|paths| paths.log_dir), windowed);
     let result = run();
     #[cfg(windows)]
     if let Err(error) = &result {
-        // Opened from a folder or a link: nobody would see the error otherwise.
-        if std::env::args().nth(1).is_none_or(|arg| arg == "--open") {
+        if windowed {
             show_error(error);
         }
     }
+    #[cfg(not(windows))]
+    let _ = windowed;
     result
 }
 
