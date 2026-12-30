@@ -489,7 +489,7 @@ pub enum Message {
     /// The account's playlists and, alongside, the ids of the pinned ones
     /// in pin order, as saved on Apple's servers.
     /// `None` pins means that both pin readers failed; keep the old pins.
-    PlaylistsLoaded(Result<(Vec<am_core::Playlist>, Option<Pins>), String>),
+    PlaylistsLoaded(Result<(Vec<am_core::Playlist>, Option<Pins>, Option<Folders>), String>),
     SyncAccount,
     /// One step of the DAAP change listener has finished.
     DaapWatchStep {
@@ -869,6 +869,8 @@ pub struct AccountPlaylistSnapshot {
 #[derive(Debug, Clone)]
 pub struct AccountSyncSnapshot {
     pub playlists: Vec<am_core::Playlist>,
+    /// `None` if they could not be read: the ones on screen stay.
+    pub folders: Option<Folders>,
     /// `Err` means that both pin readers failed; it must not erase the pins
     /// already shown while the network is unavailable.
     pub pins: Result<Vec<(String, Option<String>)>, String>,
@@ -1005,6 +1007,7 @@ type Watched = (
 
 /// Ids of the pinned playlists in pin order, as Apple's servers save them.
 type Pins = Vec<(String, Option<String>)>;
+type Folders = Vec<am_core::PlaylistFolder>;
 
 impl std::fmt::Debug for WatchHandoff {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1143,6 +1146,8 @@ pub struct App {
     results: Option<SearchResults>,
     search_state: search::SearchState,
     playlists: Vec<am_core::Playlist>,
+    /// The folders the account keeps its playlists in.
+    playlist_folders: Folders,
     /// The account playlists pinned to the top, in pin order: each entry is
     /// the playlist id and the pin's positionUUID, used to move it.
     pinned_playlists: Vec<(String, Option<String>)>,
@@ -1427,6 +1432,7 @@ impl App {
             results: None,
             search_state: Default::default(),
             playlists: Vec::new(),
+            playlist_folders: Vec::new(),
             pinned_playlists: Vec::new(),
             pinned_songs: Default::default(),
             song_pin_pending: std::collections::HashSet::new(),
@@ -2187,6 +2193,9 @@ impl App {
         if playlists_changed {
             self.playlists = snapshot.playlists.clone();
         }
+        if let Some(folders) = snapshot.folders.take() {
+            self.playlist_folders = folders;
+        }
         if pins_changed && self.pin_pending.is_empty() {
             if let Ok(pins) = snapshot.pins {
                 self.pinned_playlists = pins;
@@ -2705,13 +2714,14 @@ impl App {
                                 }
                             }
                         };
-                        Ok((playlists, pins))
+                        let folders = load_playlist_folders(&catalog).await;
+                        Ok((playlists, pins, folders))
                     },
                     Message::PlaylistsLoaded,
                 );
             }
             Message::PlaylistsLoaded(result) => match result {
-                Ok((playlists, pins)) => {
+                Ok((playlists, pins, folders)) => {
                     tracing::info!(
                         count = playlists.len(),
                         pins = pins.as_ref().map_or(0, Vec::len),
@@ -2722,6 +2732,9 @@ impl App {
                         .filter_map(|playlist| playlist.artwork.clone())
                         .collect();
                     self.playlists = playlists;
+                    if let Some(folders) = folders {
+                        self.playlist_folders = folders;
+                    }
                     if let Some(pins) = pins {
                         if self.pin_pending.is_empty() {
                             self.pinned_playlists = pins;
@@ -3968,6 +3981,7 @@ impl App {
                 self.pin_pending.clear();
                 self.playlist_edit_pending = 0;
                 self.playlists.clear();
+                self.playlist_folders.clear();
                 self.profile = None;
                 self.pinned_playlists.clear();
                 self.forget_account_library();
@@ -4026,6 +4040,7 @@ impl App {
                 self.pin_pending.clear();
                 self.playlist_edit_pending = 0;
                 self.playlists.clear();
+                self.playlist_folders.clear();
                 self.profile = None;
                 self.pinned_playlists.clear();
                 self.forget_account_library();
@@ -4826,6 +4841,15 @@ fn f32_to_ms(value: f32) -> u64 {
     value.max(0.0).round() as u64
 }
 
+/// A failure only costs the folders: the playlists are all shown anyway.
+async fn load_playlist_folders(catalog: &Catalog) -> Option<Folders> {
+    catalog
+        .library_playlist_folders()
+        .await
+        .map_err(|error| tracing::warn!(%error, "playlist folders not loaded"))
+        .ok()
+}
+
 async fn sync_account(
     catalog: Catalog,
     data_dir: PathBuf,
@@ -4838,6 +4862,7 @@ async fn sync_account(
         .library_playlists(100)
         .await
         .map_err(|e| e.to_string())?;
+    let folders = load_playlist_folders(&catalog).await;
     let pins = if !include_pins {
         // An error leaves the pins as they are (see `apply_account_sync`).
         Err(String::new())
@@ -4908,6 +4933,7 @@ async fn sync_account(
     };
     Ok(AccountSyncSnapshot {
         playlists,
+        folders,
         pins,
         song_pins,
         library,
@@ -5342,6 +5368,7 @@ mod account_sync_tests {
 
     fn snapshot() -> AccountSyncSnapshot {
         AccountSyncSnapshot {
+            folders: None,
             playlists: Vec::new(),
             pins: Ok(Vec::new()),
             song_pins: None,

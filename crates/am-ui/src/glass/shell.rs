@@ -2,6 +2,7 @@
 
 use crate::lang::tr;
 use rust_glass::prelude::*;
+use std::collections::HashSet;
 
 use super::{logo, GlassApp, PlaylistDeletion};
 use crate::chrome::TITLE_BAR;
@@ -17,6 +18,10 @@ const ROW: f32 = 30.0;
 const HEADER: f32 = 34.0;
 const FOOTER: f32 = 80.0;
 const INSET: f32 = 10.0;
+/// How far each level of folders moves its rows to the right.
+const INDENT: f32 = 14.0;
+/// Deeper folders are drawn in line with this level, so names stay readable.
+const DEEPEST: usize = 4;
 
 enum Entry {
     Header(&'static str),
@@ -25,6 +30,15 @@ enum Entry {
         label: String,
         screen: Screen,
         artwork: Option<am_core::Artwork>,
+        /// How many folders it is inside.
+        depth: usize,
+    },
+    /// A playlist folder, which shows or hides what it has inside.
+    Folder {
+        id: String,
+        label: String,
+        open: bool,
+        depth: usize,
     },
 }
 
@@ -35,6 +49,7 @@ impl Entry {
             label: label.to_string(),
             screen,
             artwork: None,
+            depth: 0,
         }
     }
 
@@ -48,12 +63,12 @@ impl Entry {
     fn height(&self) -> f32 {
         match self {
             Self::Header(_) => HEADER,
-            Self::Item { .. } => ROW,
+            Self::Item { .. } | Self::Folder { .. } => ROW,
         }
     }
 }
 
-fn entries(app: &App) -> Vec<Entry> {
+fn entries(app: &App, open: &HashSet<String>) -> Vec<Entry> {
     let mut entries = vec![
         Entry::item(Icon::Home, tr("Home"), Screen::Home),
         Entry::item(Icon::Grid, tr("New"), Screen::Browse),
@@ -93,19 +108,75 @@ fn entries(app: &App) -> Vec<Entry> {
             .position(|(id, _)| *id == playlist.id.0)
             .unwrap_or(usize::MAX)
     });
-    entries.extend(account.into_iter().map(|playlist| {
+    let row = |playlist: &am_core::Playlist, depth: usize| {
         let pinned = app
             .pinned_playlists
             .iter()
             .any(|(id, _)| *id == playlist.id.0);
-        Entry::item(
+        let mut entry = Entry::item(
             if pinned { Icon::Pin } else { Icon::Music },
             &playlist.name,
             Screen::Playlist(playlist.id.0.clone()),
         )
-        .cover(playlist.artwork.clone())
-    }));
+        .cover(playlist.artwork.clone());
+        if let Entry::Item { depth: slot, .. } = &mut entry {
+            *slot = depth;
+        }
+        entry
+    };
+    // Pinned playlists stay at the top, also when they are in a folder.
+    let filed: HashSet<&str> = app
+        .playlist_folders
+        .iter()
+        .flat_map(|folder| folder.playlists.iter().map(String::as_str))
+        .collect();
+    let is_pinned = |id: &str| app.pinned_playlists.iter().any(|(pin, _)| pin == id);
+    entries.extend(
+        account
+            .iter()
+            .filter(|p| is_pinned(&p.id.0))
+            .map(|p| row(p, 0)),
+    );
+    push_folders(&mut entries, app, open, None, 0, &row);
+    entries.extend(
+        account
+            .iter()
+            .filter(|p| !is_pinned(&p.id.0) && !filed.contains(p.id.0.as_str()))
+            .map(|p| row(p, 0)),
+    );
     entries
+}
+
+/// The folders inside `parent`, each followed by its content when it is open.
+fn push_folders(
+    entries: &mut Vec<Entry>,
+    app: &App,
+    open: &HashSet<String>,
+    parent: Option<&str>,
+    depth: usize,
+    row: &dyn Fn(&am_core::Playlist, usize) -> Entry,
+) {
+    for folder in &app.playlist_folders {
+        if folder.parent.as_deref() != parent {
+            continue;
+        }
+        let is_open = open.contains(&folder.id);
+        entries.push(Entry::Folder {
+            id: folder.id.clone(),
+            label: folder.name.clone(),
+            open: is_open,
+            depth,
+        });
+        if !is_open {
+            continue;
+        }
+        push_folders(entries, app, open, Some(&folder.id), depth + 1, row);
+        for id in &folder.playlists {
+            if let Some(playlist) = app.playlists.iter().find(|p| p.id.0 == *id) {
+                entries.push(row(playlist, depth + 1));
+            }
+        }
+    }
 }
 
 impl GlassApp {
@@ -144,7 +215,7 @@ impl GlassApp {
             logo::draw(ui, vec2(18.0, top), logo_color);
         });
 
-        let entries = entries(app);
+        let entries = entries(app, &self.open_folders);
         let top = TITLE_BAR + logo::HEIGHT + 20.0;
         let list = rect(0.0, top, SIDEBAR_WIDTH, (height - top - FOOTER).max(ROW));
         region(ctx, "sidebar-list", list, |ui| {
@@ -187,7 +258,10 @@ impl GlassApp {
         let mut offset = 0.0;
         let mut target = None;
         for entry in entries {
-            if matches!(entry, Entry::Item { screen, .. } if *screen == app.screen) {
+            // A pinned playlist is also in its folder: the first row wins.
+            if target.is_none()
+                && matches!(entry, Entry::Item { screen, .. } if *screen == app.screen)
+            {
                 target = Some(offset);
             }
             offset += entry.height();
@@ -212,12 +286,62 @@ impl GlassApp {
                     Weight::Semibold,
                     secondary,
                 ),
+                Entry::Folder {
+                    id: folder,
+                    label: title,
+                    open,
+                    depth,
+                } => {
+                    let id = ui.make_id(("sidebar-folder", folder.as_str()));
+                    let response = ui.interact(id, row, Sense::Press);
+                    ui.ctx.focusable(response.id);
+                    ui.ctx.access_label(response.id, title.as_str());
+                    if response.hovered {
+                        ui.painter()
+                            .fill(row, Corner::Radius(8.0), selection.alpha(0.45));
+                    }
+                    let left = row.min.x + INDENT * (*depth).min(DEEPEST) as f32;
+                    ui.painter().icon(
+                        vec2(left + 18.0, row.center().y),
+                        16.0,
+                        Icon::Folder,
+                        secondary,
+                    );
+                    widgets::text(
+                        ui,
+                        vec2(left + 36.0, row.center().y - 9.0),
+                        &widgets::fitted(title, row.max.x - left - 62.0, 14.0),
+                        14.0,
+                        Weight::Regular,
+                        label,
+                    );
+                    let arrow = if *open {
+                        Icon::ChevronDown
+                    } else {
+                        Icon::ChevronRight
+                    };
+                    ui.painter().icon(
+                        vec2(row.max.x - 14.0, row.center().y),
+                        12.0,
+                        arrow,
+                        secondary,
+                    );
+                    ui.focus_ring(response.id, row, Corner::Radius(8.0));
+                    if response.clicked {
+                        if !self.open_folders.remove(folder) {
+                            self.open_folders.insert(folder.clone());
+                        }
+                        ui.ctx.request_repaint();
+                    }
+                }
                 Entry::Item {
                     icon,
                     label: title,
                     screen,
                     artwork,
+                    depth,
                 } => {
+                    let left = row.min.x + INDENT * (*depth).min(DEEPEST) as f32;
                     let id = ui.make_id(("sidebar-item", index));
                     let response = ui.interact(id, row, Sense::Press);
                     ui.ctx.focusable(response.id);
@@ -243,13 +367,13 @@ impl GlassApp {
                     if pin_pending {
                         widgets::draw_upload_badge(
                             ui,
-                            vec2(row.min.x + 18.0, row.center().y),
+                            vec2(left + 18.0, row.center().y),
                             widgets::UploadBadge::Uploading,
                         );
                     } else if let Some(image) = cover {
                         widgets::cover(
                             ui,
-                            rect(row.min.x + 7.0, row.center().y - 11.0, 22.0, 22.0),
+                            rect(left + 7.0, row.center().y - 11.0, 22.0, 22.0),
                             Some(image),
                             // The picture of a person is round.
                             if *screen == Screen::Account {
@@ -260,7 +384,7 @@ impl GlassApp {
                             app.dark,
                         );
                         if *icon == Icon::Pin {
-                            let pin = vec2(row.min.x + 27.0, row.center().y - 7.0);
+                            let pin = vec2(left + 27.0, row.center().y - 7.0);
                             ui.painter().fill(
                                 Rect::from_center_size(pin, Vec2::splat(14.0)),
                                 Corner::Capsule,
@@ -269,17 +393,13 @@ impl GlassApp {
                             ui.painter().icon(pin, 10.0, Icon::Pin, Color::WHITE);
                         }
                     } else {
-                        ui.painter().icon(
-                            vec2(row.min.x + 18.0, row.center().y),
-                            16.0,
-                            *icon,
-                            tint,
-                        );
+                        ui.painter()
+                            .icon(vec2(left + 18.0, row.center().y), 16.0, *icon, tint);
                     }
                     widgets::text(
                         ui,
-                        vec2(row.min.x + 36.0, row.center().y - 9.0),
-                        &widgets::fitted(title, row.width() - 44.0, 14.0),
+                        vec2(left + 36.0, row.center().y - 9.0),
+                        &widgets::fitted(title, row.max.x - left - 44.0, 14.0),
                         14.0,
                         if selected {
                             Weight::Semibold
