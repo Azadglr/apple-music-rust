@@ -20,7 +20,13 @@ impl GlassApp {
 
     pub(super) fn draw_favourites(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(ui, tr("Favourites"), None, app.dark);
-        self.track_page(ui, app, &app.favourites, tr("No Favourites"));
+        // The account's favourites have not arrived yet: not the same as none.
+        if app.favourites.is_empty() && app.account_favourites.is_none() && app.account_sync_running
+        {
+            widgets::empty_state(ui, tr("Favourites"), tr("Loading…"), app.dark);
+        } else {
+            self.track_page(ui, app, &app.favourites, tr("No Favourites"));
+        }
     }
 
     pub(super) fn draw_history(&mut self, ui: &mut Ui, app: &App) {

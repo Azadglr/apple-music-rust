@@ -2156,6 +2156,32 @@ pub(crate) mod preview_tests {
     }
 
     #[tokio::test]
+    async fn a_partial_read_of_the_favourites_takes_none_away() {
+        let services = services().await;
+        let (mut app, _) = App::new(services.clone());
+        let mut read = |rows: &[usize], complete| {
+            let tracks = rows.iter().map(|&row| track(row)).collect();
+            let _ = app.dispatch(Message::AccountSyncLoaded {
+                generation: 0,
+                result: Ok(crate::AccountSyncSnapshot {
+                    playlists: Vec::new(),
+                    pins: Ok(Vec::new()),
+                    song_pins: None,
+                    library: None,
+                    favourites: Some(Ok(am_catalog::AppleFavourites { tracks, complete })),
+                    open_playlist: None,
+                    open_playlist_edit_generation: 0,
+                }),
+            });
+            app.favourites.len()
+        };
+        assert_eq!(read(&[1, 2], true), 2);
+        assert_eq!(read(&[3], false), 3);
+        assert_eq!(read(&[3], true), 1);
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
     async fn local_audio_badge_waits_for_file_measurement() {
         let services = services().await;
         let (mut app, _) = App::new(services.clone());
