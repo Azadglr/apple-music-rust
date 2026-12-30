@@ -20,6 +20,7 @@ mod artwork_disk;
 mod chrome;
 mod collection_menu;
 mod collections;
+mod data_move;
 mod download_groups;
 mod downloads;
 mod fonts;
@@ -370,6 +371,7 @@ pub enum Message {
     Navigate(Screen),
 
     Update(UpdateMessage),
+    DataMove(data_move::DataMoveMessage),
     Editor(local_editor::EditorMessage),
     /// Confirmed in the dialog: removes the local song and its cloud twin.
     RemoveTrackFromLibrary(Box<Track>),
@@ -1338,6 +1340,8 @@ pub struct App {
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: String,
     updater: update::Updater,
+    /// Asked after the program was moved to another disk.
+    data_move: Option<data_move::Ask>,
 }
 
 impl App {
@@ -1581,6 +1585,7 @@ impl App {
             storage: None,
             listening: None,
             updater: Default::default(),
+            data_move: None,
             saved_config: format!("{config:?}"),
         };
         let saved = app.load_song_sound();
@@ -3664,6 +3669,7 @@ impl App {
                 return Task::batch([screen_task, task]);
             }
             Message::Update(message) => return self.update_updater(message),
+            Message::DataMove(message) => return self.update_data_move(message),
             Message::Tick => {
                 self.follow_system_theme();
                 self.save_config_if_changed();
