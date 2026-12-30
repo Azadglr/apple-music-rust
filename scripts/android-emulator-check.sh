@@ -42,6 +42,10 @@ press BACK 6 10-after-back
 
 adb logcat -d >"$out/logcat.txt"
 grep -E 'AppleMusicRust|Fatal signal|F DEBUG' "$out/logcat.txt" | tail -80 || true
+if grep -E 'AppleMusicRust.*(panicked|could not start)' "$out/logcat.txt" >/dev/null; then
+    echo "the app failed, see the log"
+    exit 1
+fi
 adb shell pidof "$package" || {
     echo "the app is no longer running"
     exit 1

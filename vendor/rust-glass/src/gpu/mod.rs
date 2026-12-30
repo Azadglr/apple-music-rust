@@ -68,9 +68,14 @@ impl Gpu {
     pub fn instance() -> wgpu::Instance {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::PRIMARY;
-        // Older TV boxes have no usable Vulkan, only OpenGL ES.
-        if cfg!(target_os = "android") {
-            desc.backends |= wgpu::Backends::GL;
+        // Older TV boxes have no usable Vulkan, only OpenGL ES. The two can't
+        // share an instance there: both would claim the window.
+        #[cfg(target_os = "android")]
+        {
+            let probe = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            if pollster::block_on(probe.enumerate_adapters(wgpu::Backends::VULKAN)).is_empty() {
+                desc.backends = wgpu::Backends::GL;
+            }
         }
         if cfg!(not(debug_assertions)) {
             desc.flags = wgpu::InstanceFlags::empty();
