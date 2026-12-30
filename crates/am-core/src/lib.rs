@@ -370,6 +370,17 @@ pub struct Playlist {
     pub editable: bool,
 }
 
+/// A folder of playlists of the account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaylistFolder {
+    pub id: String,
+    pub name: String,
+    /// The folder this one is in, `None` at the top.
+    pub parent: Option<String>,
+    /// The playlists directly inside, in Apple's order.
+    pub playlists: Vec<String>,
+}
+
 /// The sound format the catalog advertises for a track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AudioBadge {

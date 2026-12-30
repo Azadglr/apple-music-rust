@@ -395,6 +395,8 @@ struct GlassApp {
     /// Track whose artist and album ids were last asked for.
     links_requested: std::collections::HashMap<String, std::time::Instant>,
     playlist_view: crate::playlist_view::PlaylistView,
+    /// The playlist folders open in the sidebar.
+    open_folders: HashSet<String>,
     big_player: big_player::BigPlayer,
     card_motion: card_motion::CardMotion,
     /// Playlist page whose rows can be dragged into a new order, if any.
@@ -1954,6 +1956,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             text_editing: false,
             links_requested: Default::default(),
             playlist_view: Default::default(),
+            open_folders: Default::default(),
             big_player: Default::default(),
             card_motion: Default::default(),
             drag_reorder: None,
@@ -2131,6 +2134,7 @@ pub(crate) mod preview_tests {
         let services = services().await;
         let (mut app, _) = App::new(services.clone());
         let snapshot = |pins| crate::AccountSyncSnapshot {
+            folders: None,
             playlists: Vec::new(),
             pins: Ok(pins),
             song_pins: None,
@@ -2168,6 +2172,7 @@ pub(crate) mod preview_tests {
             let _ = app.dispatch(Message::AccountSyncLoaded {
                 generation: 0,
                 result: Ok(crate::AccountSyncSnapshot {
+                    folders: None,
                     playlists: Vec::new(),
                     pins: Ok(Vec::new()),
                     song_pins: None,
@@ -2285,6 +2290,7 @@ pub(crate) mod preview_tests {
             text_editing: false,
             links_requested: Default::default(),
             playlist_view: Default::default(),
+            open_folders: Default::default(),
             big_player: Default::default(),
             card_motion: Default::default(),
             drag_reorder: None,
@@ -3619,6 +3625,7 @@ pub(crate) mod preview_tests {
             text_editing: false,
             links_requested: Default::default(),
             playlist_view: Default::default(),
+            open_folders: Default::default(),
             big_player: Default::default(),
             card_motion: Default::default(),
             drag_reorder: None,

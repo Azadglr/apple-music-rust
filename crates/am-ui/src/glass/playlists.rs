@@ -3,6 +3,7 @@
 
 use crate::lang::{fill, tr};
 use rust_glass::prelude::*;
+use std::collections::HashSet;
 
 use super::album::{description, format_facts, line, Head, Page};
 use super::GlassApp;
@@ -35,8 +36,33 @@ impl GlassApp {
         if !app.playlists.is_empty() {
             ui.space(spacing::LG);
             widgets::section_title(ui, "Apple Music", app.dark);
-            let apple: Vec<_> = app.playlists.iter().map(Card::Apple).collect();
+            let filed: HashSet<&str> = app
+                .playlist_folders
+                .iter()
+                .flat_map(|folder| folder.playlists.iter().map(String::as_str))
+                .collect();
+            let apple: Vec<_> = app
+                .playlists
+                .iter()
+                .filter(|p| !filed.contains(p.id.0.as_str()))
+                .map(Card::Apple)
+                .collect();
             self.playlist_grid(ui, app, &apple, metrics);
+        }
+        // Then each folder, under its path.
+        for folder in &app.playlist_folders {
+            let cards: Vec<_> = folder
+                .playlists
+                .iter()
+                .filter_map(|id| app.playlists.iter().find(|p| p.id.0 == *id))
+                .map(Card::Apple)
+                .collect();
+            if cards.is_empty() {
+                continue;
+            }
+            ui.space(spacing::LG);
+            widgets::section_title(ui, &folder_path(&app.playlist_folders, folder), app.dark);
+            self.playlist_grid(ui, app, &cards, metrics);
         }
     }
 
@@ -603,6 +629,22 @@ fn new_playlist_card(ui: &mut Ui, dark: bool) -> Response {
     );
     ui.focus_ring(response.id, tile, Corner::Radius(rounded::COVER));
     response
+}
+
+/// The name of a folder, after the names of the folders it is in.
+fn folder_path(folders: &[am_core::PlaylistFolder], folder: &am_core::PlaylistFolder) -> String {
+    let mut names = vec![folder.name.as_str()];
+    let mut above = folder.parent.as_deref();
+    while let Some(parent) = above.and_then(|id| folders.iter().find(|f| f.id == id)) {
+        // The list is a tree, but a loop must not hang the window.
+        if names.len() > folders.len() {
+            break;
+        }
+        names.push(&parent.name);
+        above = parent.parent.as_deref();
+    }
+    names.reverse();
+    names.join(" / ")
 }
 
 #[cfg(test)]

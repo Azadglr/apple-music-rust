@@ -1552,6 +1552,16 @@ impl Catalog {
             .collect())
     }
 
+    /// The playlist folders of the account.
+    pub async fn library_playlist_folders(
+        &self,
+    ) -> Result<Vec<am_core::PlaylistFolder>, CatalogError> {
+        let Some(apple) = self.apple() else {
+            return Ok(Vec::new());
+        };
+        Ok(apple.library_playlist_folders().await?)
+    }
+
     async fn apple_library_song_resources(
         &self,
     ) -> Result<Vec<am_applemusic::SongResource>, CatalogError> {
