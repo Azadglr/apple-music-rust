@@ -68,6 +68,8 @@ adb shell am start -W -n "$package/.MainActivity"
 shot 8 09-back-in-the-app
 
 adb logcat -d >"$out/logcat.txt"
+# What the system did with the app: starts, deaths, configuration changes.
+grep -E 'ActivityManager|ActivityTaskManager|ANR ' "$out/logcat.txt" | grep -i applemusicrust | head -40 || true
 grep -E 'AppleMusicRust|Fatal signal|F DEBUG' "$out/logcat.txt" | tail -80 || true
 if grep -E 'AppleMusicRust.*(panicked|could not start)' "$out/logcat.txt" >/dev/null; then
     echo "the app failed, see the log"
