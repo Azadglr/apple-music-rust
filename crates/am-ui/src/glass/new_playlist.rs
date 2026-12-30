@@ -46,18 +46,11 @@ impl GlassApp {
     fn new_cover(&mut self, ui: &mut Ui, app: &App) {
         let area = ui.allocate(vec2(COVER, COVER));
         let chosen = crate::track_edits::chosen_artwork(&app.new_playlist.cover);
-        let mut covers: Vec<ImageId> = Vec::new();
-        if chosen.is_some() {
-            covers.extend(self.large_artwork(chosen.as_ref()));
+        let covers = if chosen.is_some() {
+            self.large_artwork(chosen.as_ref()).into_iter().collect()
         } else {
-            for song in &app.new_playlist.songs {
-                if let Some(image) = self.artwork(song.artwork.as_ref()) {
-                    if !covers.contains(&image) {
-                        covers.push(image);
-                    }
-                }
-            }
-        }
+            self.playlist_images(app)
+        };
         if form::cover_of(ui, area, &covers, app.dark) {
             self.send(Message::PlaylistCover(CoverMessage::Browse));
         }
@@ -67,6 +60,24 @@ impl GlassApp {
         if chosen.is_some() && form::link(ui, tr("Remove cover")) {
             self.send(Message::PlaylistCover(CoverMessage::Remove));
         }
+    }
+
+    fn playlist_images(&self, app: &App) -> Vec<ImageId> {
+        // Limit the requests before looking in the image cache. Otherwise an
+        // empty cache starts a download for every album in a saved queue.
+        let mut seen = std::collections::HashSet::new();
+        app.new_playlist
+            .songs
+            .iter()
+            .filter_map(|song| song.artwork.as_ref())
+            .filter(|art| {
+                seen.insert(crate::artwork_cache_key(
+                    &art.sized(crate::ARTWORK_THUMBNAIL_SIZE),
+                ))
+            })
+            .take(4)
+            .filter_map(|art| self.artwork(Some(art)))
+            .collect()
     }
 
     fn new_fields(&mut self, ui: &mut Ui, app: &App) {
@@ -103,11 +114,14 @@ impl GlassApp {
             });
         }
         let shared = connected && !form.only_here;
-        let count = form
-            .songs
-            .iter()
-            .filter(|s| !shared || app.can_travel(s.id.as_str()))
-            .count();
+        let count = if shared {
+            form.songs
+                .iter()
+                .filter(|s| app.can_travel(s.id.as_str()))
+                .count()
+        } else {
+            form.songs.len()
+        };
         if count < form.songs.len() {
             ui.secondary(tr(
                 "Choose Only on This PC to include local songs that haven’t been uploaded.",
@@ -169,5 +183,29 @@ impl GlassApp {
                 self.send(Message::NewPlaylist(toggle));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn preview_requests_only_four_distinct_artworks_even_for_a_large_queue() {
+        let services = crate::glass::preview_tests::services().await;
+        let ui = crate::glass::preview_tests::preview_app(services.clone());
+        let mut app = ui.app.lock();
+        let mut song = app.now.clone().unwrap();
+        song.artwork = None;
+        app.new_playlist.songs.push(song.clone());
+        for i in 0..1851 {
+            song.artwork = Some(am_core::Artwork {
+                url_template: format!("preview://album/{}", i / 2),
+                width: None,
+                height: None,
+            });
+            app.new_playlist.songs.push(song.clone());
+        }
+        assert!(ui.playlist_images(&app).is_empty());
+        assert_eq!(ui.artwork_requested.borrow().len(), 4);
+        services.engine.shutdown();
     }
 }
