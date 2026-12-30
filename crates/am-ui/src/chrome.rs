@@ -2,7 +2,8 @@
 //! with dragging and resizing left to the system through `WM_NCHITTEST`.
 //!
 //! The region is the shape of the window itself, so nothing inside the window
-//! has to imitate rounded corners. Outside Windows the system decorations stay.
+//! has to imitate rounded corners. Linux has no decorations; the Mac keeps its frame
+//! and draws the content under a hidden title bar.
 
 /// Height, in points, of the strip that drags the window.
 pub const TITLE_BAR: f32 = 40.0;
