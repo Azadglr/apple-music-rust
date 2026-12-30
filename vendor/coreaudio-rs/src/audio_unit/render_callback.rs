@@ -563,7 +563,10 @@ impl AudioUnit {
             let buffer_frame_size: u32 = self.get_property(id, Scope::Global, Element::Output)?;
             buffer_frame_size
         };
-        #[cfg(any(target_os = "ios", target_os = "tvos"))]
+        // tvOS has no microphone and no AudioSession C API: this is never used there.
+        #[cfg(target_os = "tvos")]
+        let mut buffer_frame_size: u32 = 4096;
+        #[cfg(target_os = "ios")]
         let mut buffer_frame_size: u32 = {
             let id = sys::kAudioSessionProperty_CurrentHardwareIOBufferDuration;
             let seconds: f32 = super::audio_session_get_property(id)?;
