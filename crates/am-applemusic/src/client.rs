@@ -779,6 +779,22 @@ impl AppleClient {
         .await
     }
 
+    /// Library albums, page by page.
+    pub async fn library_albums(
+        &self,
+        limit: u32,
+        offset: u32,
+    ) -> Result<crate::model::ResourceList<AlbumResource>> {
+        self.request(
+            Method::GET,
+            "/v1/me/library/albums",
+            &[("limit", limit.to_string()), ("offset", offset.to_string())],
+            true,
+            None,
+        )
+        .await
+    }
+
     /// Finds the library song (`i.*`) of a catalogue ID.
     ///
     /// Uses the mapping learnt from the library answers already read; if needed, reads
