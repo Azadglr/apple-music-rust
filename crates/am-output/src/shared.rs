@@ -388,6 +388,18 @@ pub struct CpalSink {
 // used and dropped on the engine thread.
 unsafe impl Send for CpalSink {}
 
+impl Drop for CpalSink {
+    /// Dropping a `cpal` stream does not always end it: on a Mac, one opened on a
+    /// device chosen by name keeps itself alive (`cpal` 0.15 holds a clone of it
+    /// for its disconnection listener) and goes on playing. It must be stopped.
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::Relaxed);
+        if let Err(error) = self.stream.pause() {
+            tracing::debug!(%error, "the output did not stop");
+        }
+    }
+}
+
 impl AudioSink for CpalSink {
     fn format(&self) -> DeviceFormat {
         self.device_format
