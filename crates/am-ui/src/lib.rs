@@ -20,6 +20,7 @@ mod artwork_disk;
 mod chrome;
 mod collection_menu;
 mod collections;
+mod data_move;
 mod download_groups;
 mod downloads;
 mod fonts;
@@ -370,6 +371,7 @@ pub enum Message {
     Navigate(Screen),
 
     Update(UpdateMessage),
+    DataMove(data_move::DataMoveMessage),
     Editor(local_editor::EditorMessage),
     /// Confirmed in the dialog: removes the local song and its cloud twin.
     RemoveTrackFromLibrary(Box<Track>),
@@ -500,6 +502,8 @@ pub enum Message {
     RetryLibraryLink,
     /// Give up on the saved credentials and ask for new ones.
     SignInAgain,
+    /// The `media-user-token` of a sign-in on the web: the temporary way in.
+    ConnectWeb(String),
     AccountSyncLoaded {
         generation: u64,
         result: Result<AccountSyncSnapshot, String>,
@@ -931,6 +935,15 @@ impl SyncScope {
     }
 }
 
+/// Width of the animated cover asked for behind the immersive player, which
+/// stretches it over the whole screen. Phones and televisions decode it without
+/// help, and theirs stays lighter.
+pub(crate) const BACKDROP_WIDTH: u32 = if cfg!(target_os = "android") {
+    720
+} else {
+    1080
+};
+
 /// Failed tracks skipped in a row before playback stops.
 const MAX_CONSECUTIVE_SKIPS: u32 = 3;
 const MAX_HISTORY: usize = 32;
@@ -1301,6 +1314,8 @@ pub struct App {
     notifications: Vec<Notification>,
     progress: Option<(u64, Option<u64>)>,
     cookie_input: String,
+    /// The account connected next is signed in on the web only.
+    web_connect: bool,
     login_email: String,
     login_password: String,
     login_code: String,
@@ -1340,11 +1355,20 @@ pub struct App {
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: String,
     updater: update::Updater,
+    /// Asked after the program was moved to another disk.
+    data_move: Option<data_move::Ask>,
 }
 
 impl App {
     pub fn new(services: Arc<Services>) -> (Self, Task<Message>) {
         let config = services.config.lock().clone();
+        // With web access there is no library service to wait for.
+        let web_only = services.session.load().is_some_and(|saved| saved.web_only);
+        let library_link = if web_only {
+            LibraryLink::Ready
+        } else {
+            LibraryLink::default()
+        };
         lang::set(config.ui.language.as_deref().unwrap_or(lang::DEFAULT));
         let session = session::load(&services.paths.data_dir);
         let (stations, station_error) = match stations::load(&services.paths.data_dir) {
@@ -1462,7 +1486,7 @@ impl App {
             daap_watch_healthy: false,
             daap_watch_retry_at: None,
             daap_watch_generation: 0,
-            library_link: LibraryLink::default(),
+            library_link,
             fonts_arrived: false,
             font_picked: None,
             pending_changed_playlists: None,
@@ -1557,6 +1581,7 @@ impl App {
             notifications: Vec::new(),
             progress: None,
             cookie_input: String::new(),
+            web_connect: false,
             login_email: String::new(),
             login_password: String::new(),
             login_code: String::new(),
@@ -1583,6 +1608,7 @@ impl App {
             storage: None,
             listening: None,
             updater: Default::default(),
+            data_move: None,
             saved_config: format!("{config:?}"),
         };
         let saved = app.load_song_sound();
@@ -1924,6 +1950,7 @@ impl App {
     /// Starts the next step of the library change listener, if it is idle.
     fn start_daap_watch(&mut self) -> Option<Task<Message>> {
         if self.daap_watch_running
+            || self.web_only()
             || self.services.apple.read().is_none()
             || self.library_link == LibraryLink::SignInNeeded
         {
@@ -1981,7 +2008,26 @@ impl App {
         self.daap_watch_running = false;
         self.daap_watch_healthy = false;
         self.daap_watch_retry_at = None;
-        self.library_link = LibraryLink::Checking;
+        self.library_link = self.unchecked_link();
+    }
+
+    /// Whether the account is signed in on the web only, without the library
+    /// service of Apple's apps.
+    pub(crate) fn web_only(&self) -> bool {
+        self.services
+            .session
+            .load()
+            .is_some_and(|saved| saved.web_only)
+    }
+
+    /// The state of the library before it is asked: with web access there is
+    /// no library service to wait for.
+    fn unchecked_link(&self) -> LibraryLink {
+        if self.web_only() {
+            LibraryLink::Ready
+        } else {
+            LibraryLink::Checking
+        }
     }
 
     fn start_account_sync(&mut self) -> Option<Task<Message>> {
@@ -2593,7 +2639,7 @@ impl App {
                 return Task::none();
             }
             Message::RetryLibraryLink => {
-                self.library_link = LibraryLink::Checking;
+                self.library_link = self.unchecked_link();
                 self.daap_watch_retry_at = None;
                 return self.start_daap_watch().unwrap_or_else(Task::none);
             }
@@ -2698,6 +2744,11 @@ impl App {
                     Ok(snapshot) => self.apply_account_sync(snapshot),
                     Err(error) => {
                         tracing::warn!(%error, "account sync failed");
+                        // With web access nothing else notices an expired sign-in.
+                        if web_sign_in_expired(&error) && self.web_only() {
+                            self.library_link = LibraryLink::SignInNeeded;
+                            self.silence_if_closed();
+                        }
                         self.account_sync_changed = self.note_library_failure(true);
                         Task::none()
                     }
@@ -3685,6 +3736,7 @@ impl App {
                 return Task::batch([screen_task, task]);
             }
             Message::Update(message) => return self.update_updater(message),
+            Message::DataMove(message) => return self.update_data_move(message),
             Message::Tick => {
                 self.follow_system_theme();
                 self.save_config_if_changed();
@@ -3825,7 +3877,14 @@ impl App {
                                 Err(error) => tracing::warn!(%error, %song, "no music video"),
                             }
                         }
-                        client.motion_video(&song).await
+                        // Behind the immersive player it fills the screen.
+                        if clip {
+                            client
+                                .cover_motion(&format!("songs/{song}"), BACKDROP_WIDTH)
+                                .await
+                        } else {
+                            client.motion_video(&song).await
+                        }
                     }
                 });
                 let cancel_slot = slot.clone();
@@ -3930,7 +3989,14 @@ impl App {
             Message::OpenAccount => {
                 return self.navigate(Screen::Account);
             }
+            Message::ConnectWeb(token) => {
+                self.cookie_input = token;
+                self.web_connect = true;
+                self.error = None;
+                return Task::done(Message::ConnectAccount);
+            }
             Message::ConnectAccount => {
+                let web_only = std::mem::take(&mut self.web_connect);
                 let cookie = self.cookie_input.trim().to_string();
                 if cookie.is_empty() {
                     self.account_busy = false;
@@ -3992,6 +4058,13 @@ impl App {
                         // The Windows session made at sign-in (MZFinance cookies) is the
                         // one that enable/cloud-info and uploads need.
                         session.store_windows = pending_store_windows.or(previous_windows);
+                        // A sign-in on the web may be of another account than the
+                        // sessions saved before.
+                        if web_only {
+                            session.web_only = true;
+                            session.store = None;
+                            session.store_windows = None;
+                        }
                         store.save(&session).map_err(|e| e.to_string())?;
 
                         Ok::<Box<ConnectedAccount>, String>(Box::new(ConnectedAccount {
@@ -5303,6 +5376,13 @@ impl App {
     }
 }
 
+/// Whether an account sync failed because Apple no longer accepts the token.
+fn web_sign_in_expired(error: &str) -> bool {
+    ["rejected by Apple: 401", "rejected by Apple: 403"]
+        .iter()
+        .any(|refusal| error.contains(refusal))
+}
+
 /// Builds the sign-in client the way the CLI does: device state, store device, store
 /// session fallback, and a developer token as the assertion for the music token.
 async fn login_client(
@@ -5495,6 +5575,36 @@ mod account_sync_tests {
         drop(app.dispatch(Message::SearchDone("missing".into(), Err("offline".into()))));
         assert!(app.results.is_none() && app.search_state.submitted.is_empty());
         app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn web_access_waits_for_no_library_service() {
+        let folder = tempfile::tempdir().expect("folder");
+        let store = am_applemusic::SessionStore::new(folder.path().join("session.json"));
+        let mut session = am_applemusic::Session::new("user", "developer");
+        session.web_only = true;
+        store.save(&session).expect("saved");
+        let mut services = crate::glass::preview_tests::services().await;
+        Arc::get_mut(&mut services).expect("one owner").session = store;
+        let (mut app, _) = App::new(services.clone());
+        *services.apple.write() = Some(Arc::new(
+            am_applemusic::AppleClient::new(Default::default()).expect("client"),
+        ));
+        assert_eq!(app.library_link, LibraryLink::Ready);
+        assert!(app.start_daap_watch().is_none());
+        drop(app.update(Message::RetryLibraryLink));
+        assert_eq!(app.library_link, LibraryLink::Ready);
+
+        // An expired token brings back the sign-in.
+        let generation = app.account_sync_generation;
+        let result = Err("apple music: request rejected by Apple: 401 ".to_string());
+        drop(app.update(Message::AccountSyncLoaded { generation, result }));
+        assert_eq!(app.library_link, LibraryLink::SignInNeeded);
+
+        drop(app.update(Message::DisconnectAccount));
+        assert!(!app.web_only());
+        assert_eq!(app.library_link, LibraryLink::Checking);
+        services.engine.shutdown();
     }
 
     #[tokio::test]

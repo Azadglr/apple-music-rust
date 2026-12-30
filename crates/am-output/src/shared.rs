@@ -388,6 +388,18 @@ pub struct CpalSink {
 // used and dropped on the engine thread.
 unsafe impl Send for CpalSink {}
 
+impl Drop for CpalSink {
+    /// Dropping a `cpal` stream does not always end it: on a Mac, one opened on a
+    /// device chosen by name keeps itself alive (`cpal` 0.15 holds a clone of it
+    /// for its disconnection listener) and goes on playing. It must be stopped.
+    fn drop(&mut self) {
+        self.running.store(false, Ordering::Relaxed);
+        if let Err(error) = self.stream.pause() {
+            tracing::debug!(%error, "the output did not stop");
+        }
+    }
+}
+
 impl AudioSink for CpalSink {
     fn format(&self) -> DeviceFormat {
         self.device_format
@@ -474,6 +486,34 @@ mod tests {
         sink.start().expect("start");
         wait();
         assert!(taken.load(Ordering::Relaxed) > before);
+    }
+
+    /// A new sink replaces the old one when the next song has another format.
+    /// The old one must not go on taking the song, or it plays twice as fast.
+    #[test]
+    #[ignore = "requires an audio device"]
+    fn a_dropped_stream_takes_nothing_more() {
+        let taken = Arc::new(AtomicU64::new(0));
+        let count = taken.clone();
+        let silence = move |out: &mut [u8], frames: usize| {
+            out.fill(0);
+            count.fetch_add(frames as u64, Ordering::Relaxed);
+            frames
+        };
+        let format = DeviceFormat::new(SampleKind::S16, 48_000, 2);
+        let mut request = OpenRequest::new(format, OpenMode::Shared, 1024);
+        // By name, as the engine asks for it: `cpal` handles that differently on a Mac.
+        let device = host().default_output_device().expect("audio device");
+        request.device = Some(device_key(&device).expect("name"));
+        let sink = open(&request, Box::new(silence)).expect("audio device");
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(400));
+        wait();
+        drop(sink);
+        wait();
+        let before = taken.load(Ordering::Relaxed);
+        wait();
+        assert!(before > 0, "the stream never asked for sound");
+        assert_eq!(taken.load(Ordering::Relaxed), before);
     }
 
     /// Some devices take less at a time than is asked of them.

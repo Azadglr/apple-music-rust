@@ -18,6 +18,7 @@ use crate::{App, LibraryLink, Message, Screen};
 mod appearance;
 mod ink;
 mod texts;
+pub(super) mod web;
 
 use appearance as look;
 pub(crate) use texts::LANGUAGES;
@@ -91,6 +92,13 @@ pub(super) struct Welcome {
     /// When a request was last sent. The app takes a moment to report it.
     sent_at: Option<f64>,
     attempted: bool,
+    /// The temporary way in, on the web, is shown in place of the sign-in.
+    web: bool,
+    /// Apple's page is open to sign in on.
+    browser: bool,
+    /// This computer can't show Apple's page: the token is pasted instead.
+    no_browser: bool,
+    token: String,
 }
 
 impl Welcome {
@@ -364,12 +372,16 @@ impl GlassApp {
             // Neither the password nor the focus outlive the screens.
             self.welcome.password.clear();
             self.welcome.code.clear();
+            self.welcome.token.clear();
             ctx.set_focus(None);
             if signed_in && account_page {
                 self.send(Message::Navigate(Screen::Home));
             }
         }
         self.welcome.wanted = wanted;
+        if !(wanted && self.welcome.web && self.welcome.browser) {
+            self.web_signin = None;
+        }
         let present = ctx.animate_bool(Id::new("welcome"), wanted, Tuning::new(0.6, 1.0));
         self.welcome.shown = present > 0.003;
         self.welcome.covers = wanted && present > 0.998;
@@ -458,7 +470,7 @@ impl GlassApp {
         let current = match self.welcome.step {
             Step::Greeting | Step::Language => 0,
             Step::Theme => 1,
-            Step::Account if asks_code => 3,
+            Step::Account if asks_code || self.welcome.web => 3,
             Step::Account => 2,
         };
         let position = ui.ctx.animate(
@@ -487,6 +499,7 @@ impl GlassApp {
                 1 => self.draw_theme(ui, app, place, active),
                 2 if self.welcome.asks_sign_in => self.draw_sign_in(ui, app, place, active),
                 2 => self.draw_unreachable(ui, app, place, active),
+                _ if self.welcome.web => self.draw_web(ui, app, place, active),
                 _ => self.draw_code(ui, app, place, active),
             });
         }
@@ -717,6 +730,7 @@ impl GlassApp {
         let busy = self.welcome_busy(ui.ctx, app);
         let mut retry = false;
         let mut sign_in = false;
+        let mut web = false;
         column(ui, area, "welcome-unreachable", COLUMN, |ui| {
             ui.space(((area.height() - 460.0) * 0.4).clamp(4.0, 160.0));
             account_badge(ui);
@@ -731,12 +745,17 @@ impl GlassApp {
             retry |= !busy && active && ui.ctx.input.take_key(Key::Enter);
             ui.space(8.0);
             sign_in = text_button(ui, texts.sign_in_again, 16.0);
+            ui.space(8.0);
+            web = text_button(ui, texts.web_offer, 15.0);
             ui.space(20.0);
         });
         if !active || busy {
             return;
         }
-        if sign_in {
+        if web {
+            self.send(Message::SignInAgain);
+            self.open_web();
+        } else if sign_in {
             self.send(Message::SignInAgain);
         } else if retry {
             self.welcome.sent_at = Some(ui.ctx.time);
@@ -750,6 +769,9 @@ impl GlassApp {
         let busy = self.welcome_busy(ui.ctx, app);
         let mut submit = false;
         let signed_in = app.services.apple.read().is_some();
+        // Offered to who has trouble getting in.
+        let trouble = signed_in || (self.welcome.attempted && app.error.is_some() && !busy);
+        let mut web = false;
         let subtitle = if signed_in {
             texts.expired
         } else {
@@ -800,6 +822,9 @@ impl GlassApp {
                 paragraph(ui, error, 14.0, Weight::Medium, colors::DANGER);
             }
             ui.space(10.0);
+            if trouble {
+                web = text_button(ui, texts.web_offer, 15.0);
+            }
             if text_button(ui, texts.help, 15.0) {
                 ui.ctx
                     .host_commands
@@ -821,7 +846,10 @@ impl GlassApp {
         if !active {
             return;
         }
-        if submit && !self.welcome.asks_password {
+        if web && !busy {
+            self.open_web();
+            ui.ctx.set_focus(None);
+        } else if submit && !self.welcome.asks_password {
             self.welcome.asks_password = true;
             self.welcome.focus_password = true;
             ui.ctx.request_repaint();
@@ -890,6 +918,7 @@ impl GlassApp {
         let before = self.welcome.code.len();
         let sms = app.pending_2fa.as_ref().and_then(|p| p.sms.as_ref());
         let mut by_sms = false;
+        let mut web = false;
         if active && !busy {
             let typed = std::mem::take(&mut ui.ctx.input.text);
             let code = &mut self.welcome.code;
@@ -958,13 +987,19 @@ impl GlassApp {
                 ui.space(10.0);
                 by_sms = text_button(ui, texts.sms_button, 15.0) && !busy;
             }
+            ui.space(6.0);
+            web = text_button(ui, texts.web_offer, 15.0) && !busy;
             ui.space(20.0);
         });
         let back = self.back_button(ui, area);
         if !active || busy {
             return;
         }
-        if submit {
+        if web {
+            self.welcome.code.clear();
+            self.send(Message::LoginCancelled);
+            self.open_web();
+        } else if submit {
             self.welcome.sent_at = Some(ui.ctx.time);
             self.welcome.verifying = true;
             self.send(Message::LoginCodeChanged(self.welcome.code.clone()));

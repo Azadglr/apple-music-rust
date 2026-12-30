@@ -494,6 +494,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "url",
  "windows 0.62.0",
  "windows-sys 0.61.2",
  "wry",

@@ -187,6 +187,10 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo test -p am-output --lib a_device_that_refuses -- --ignored --nocapture
 
+      - name: A stream that was replaced stops
+        if: runner.os == 'macOS'
+        run: cargo test -p am-output --lib a_dropped_stream -- --ignored --nocapture
+
       - name: Play and record in the virtual machine
         if: runner.os == 'Linux'
         run: |

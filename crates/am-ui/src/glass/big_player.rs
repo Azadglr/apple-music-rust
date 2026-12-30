@@ -47,9 +47,6 @@ enum Film {
     Clip,
 }
 
-/// Width of the animated cover behind the immersive player.
-const LARGE_COVER: u32 = 720;
-
 /// The animated cover of one song.
 #[derive(Default)]
 pub(super) struct Motion {
@@ -435,9 +432,11 @@ impl GlassApp {
                 let song = song.to_string();
                 self.send(match film {
                     Film::Cover => Message::LoadMotion(song, slot),
-                    Film::LargeCover => {
-                        Message::LoadCardMotion(format!("songs/{song}"), LARGE_COVER, slot)
-                    }
+                    Film::LargeCover => Message::LoadCardMotion(
+                        format!("songs/{song}"),
+                        crate::BACKDROP_WIDTH,
+                        slot,
+                    ),
                     Film::Clip => Message::LoadClip(song, slot),
                 });
             }
