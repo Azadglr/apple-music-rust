@@ -52,10 +52,10 @@ pub(crate) async fn library_id(client: &AppleClient, catalog_id: &str) -> Option
         for song in &page.data {
             song.playback_id();
         }
-        offset += page.data.len() as u32;
-        if page.data.len() < 100 {
+        let Some(next) = page.next_offset(offset, 100) else {
             break;
-        }
+        };
+        offset = next;
     }
     if let Some(id) = known(catalog_id) {
         return Some(id);
