@@ -40,6 +40,7 @@ pub mod download;
 pub mod error;
 pub mod fetch;
 pub mod fmp4;
+mod folders;
 pub mod home;
 pub mod key_source;
 pub mod link;

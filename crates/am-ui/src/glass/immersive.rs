@@ -6,6 +6,7 @@ use crate::lang::{fill, tr};
 use std::time::Duration;
 
 use am_applemusic::lyrics::{active_line, LyricLine};
+use am_config::ImmersiveConfig;
 use chrono::{Datelike, Timelike};
 use rust_glass::prelude::*;
 use rust_glass::Tilt;
@@ -33,7 +34,6 @@ const POP: f64 = 0.16;
 
 #[derive(Default)]
 pub(super) struct Immersive {
-    queue_hidden: bool,
     /// Put back in the window from full screen, until it is closed.
     pub(super) windowed: bool,
     /// Only the current song of the queue is shown.
@@ -199,9 +199,18 @@ fn fill_uv(area: Rect, picture: Vec2, zoom: f32, drift: Vec2) -> Rect {
     )
 }
 
+/// The menu with what the player shows.
+pub(super) fn options_id() -> Id {
+    Id::new("immersive-options")
+}
+
+fn round_area(centre: Vec2) -> Rect {
+    Rect::from_center_size(centre, vec2(32.0, 32.0))
+}
+
 /// A small round button on dark glass. Returns whether it was clicked.
 fn round_button(ui: &mut Ui, centre: Vec2, icon: Icon, name: &str) -> bool {
-    let area = Rect::from_center_size(centre, vec2(32.0, 32.0));
+    let area = round_area(centre);
     let response = ui.interact(ui.make_id(("immersive", name)), area, Sense::Click);
     ui.ctx.focusable(response.id);
     ui.ctx.access_label(response.id, name);
@@ -262,13 +271,22 @@ impl GlassApp {
         let ui = &mut ui;
         // Nothing below is to be clicked through it.
         ui.interact(ui.make_id("ground"), area, Sense::Click);
-        self.immersive_backdrop(ui, app, area);
-        self.edge_light(ui, area);
+        let parts = app.services.config.lock().ui.immersive;
+        self.immersive_backdrop(ui, app, area, parts);
+        if parts.edge_light {
+            self.edge_light(ui, area);
+        }
 
         let narrow = area.width() < 900.0;
-        let clock_height = (area.height() * 0.2).clamp(80.0, 300.0);
+        let clock_height = if parts.clock {
+            (area.height() * 0.2).clamp(80.0, 300.0)
+        } else {
+            0.0
+        };
         let clock_top = area.min.y + TITLE_BAR + 4.0;
-        draw_clock(ui, area.center().x, clock_top, clock_height);
+        if parts.clock {
+            draw_clock(ui, area.center().x, clock_top, clock_height);
+        }
 
         let bar_height = 72.0;
         let bar_width = (area.width() - 32.0).min((area.width() * 0.46).max(900.0));
@@ -285,10 +303,9 @@ impl GlassApp {
             area.width(),
             (bar.min.y - 48.0 - top).max(60.0),
         );
-        let queue_hidden = self.big_player.immersive.queue_hidden;
         let queue = ui.ctx.animate_bool(
             Id::new("immersive-queue"),
-            !queue_hidden && !narrow,
+            parts.queue && !narrow,
             Tuning::SMOOTH,
         );
         if queue > 0.01 {
@@ -296,7 +313,7 @@ impl GlassApp {
             // what is between them.
             let top = area.min.y + TITLE_BAR + 34.0;
             let side = rect(area.min.x, top, area.width(), bar.min.y - 20.0 - top);
-            self.immersive_queue(ui, app, side, queue.min(1.0));
+            self.immersive_queue(ui, app, side, queue.min(1.0), parts.queue_depth);
         }
 
         let position = self.lyrics_position(app);
@@ -307,14 +324,14 @@ impl GlassApp {
             ui.ctx
                 .request_repaint_after(Duration::from_secs_f64(left.max(0.01)));
         }
-        let covers = recent || silence(app.lyrics(), position);
+        let covers = parts.covers && (recent || silence(app.lyrics(), position));
         let covers_shown =
             ui.ctx
                 .animate_bool(Id::new("immersive-covers"), covers, Tuning::new(0.45, 1.0));
         if covers_shown > 0.01 {
             self.cover_flow(ui, app, stage, covers_shown.min(1.0), covers);
         }
-        if let Some((line, group, chunk)) = words.filter(|_| covers_shown < 0.6) {
+        if let Some((line, group, chunk)) = words.filter(|_| parts.lyrics && covers_shown < 0.6) {
             let alpha = 1.0 - covers_shown / 0.6;
             draw_words(ui, stage, (line, group), &chunk, position, alpha);
             if moving && playing {
@@ -340,13 +357,16 @@ impl GlassApp {
             self.send(Message::SetPlayerStyle(am_config::PlayerStyle::Classic));
         }
         if !narrow {
-            let name = if queue_hidden {
-                tr("Show Queue")
-            } else {
+            let name = if parts.queue {
                 tr("Hide Queue")
+            } else {
+                tr("Show Queue")
             };
             if round_button(ui, at - vec2(80.0, 0.0), Icon::Layers, name) {
-                self.big_player.immersive.queue_hidden = !queue_hidden;
+                self.send(Message::SetImmersive(ImmersiveConfig {
+                    queue: !parts.queue,
+                    ..parts
+                }));
             }
         }
         let name = if self.big_player.fullscreen {
@@ -358,12 +378,25 @@ impl GlassApp {
             self.big_player.immersive.windowed = self.big_player.fullscreen;
             ui.ctx.request_repaint();
         }
+        let options = at - vec2(if narrow { 80.0 } else { 120.0 }, 0.0);
+        if round_button(ui, options, Icon::Sliders, tr("Customize the Player")) {
+            ui.ctx.toggle_popup(options_id());
+        }
         self.immersive_bar(ctx, app, bar);
+        let width = 372.0_f32.min(area.width() - 32.0);
+        // As dark as the bar: the words are white, and the video may not be.
+        let mut glass = theme::regular(true);
+        glass.tint = glass.tint.map(|tint| song_tone::glass(tint, true));
+        let usual = std::mem::replace(&mut ctx.theme.thick, glass);
+        popup(ctx, options_id(), round_area(options), width, |ui| {
+            self.immersive_settings(ui, parts);
+        });
+        ctx.theme.thick = usual;
         song_tone::set_dark(dark);
         ctx.theme.dark = dark;
     }
 
-    fn immersive_backdrop(&mut self, ui: &mut Ui, app: &App, area: Rect) {
+    fn immersive_backdrop(&mut self, ui: &mut Ui, app: &App, area: Rect, parts: ImmersiveConfig) {
         let artwork = app.now.as_ref().and_then(|track| track.artwork.as_ref());
         let phase = self.big_player.immersive.phase;
         ui.painter()
@@ -408,16 +441,20 @@ impl GlassApp {
                 .image(area, Corner::Radius(0.0), image, uv, Color::white(over));
         }
         // Darker where the clock, the queue and the bar are read.
+        let queue = parts.queue && area.width() >= 900.0;
         let mut painter = ui.painter();
-        painter.gradient(
-            area,
-            Corner::Radius(0.0),
-            Color::black(0.38),
-            Color::black(0.12),
-            vec2(1.0, 0.0),
-        );
+        // The picture alone keeps its own light.
+        if parts.clock || queue || parts.covers || parts.lyrics {
+            painter.gradient(
+                area,
+                Corner::Radius(0.0),
+                Color::black(0.38),
+                Color::black(0.12),
+                vec2(1.0, 0.0),
+            );
+        }
         // The names in the queue have to be read on any video.
-        if area.width() >= 900.0 && !self.big_player.immersive.queue_hidden {
+        if queue {
             let side = rect(area.min.x, area.min.y, area.width() * 0.36, area.height());
             painter.gradient(
                 side,
@@ -489,9 +526,9 @@ impl GlassApp {
     /// turned towards the middle of the window, with the current song on a card
     /// that comes forward.
     ///
-    /// Sizes are those of the picture it was modelled on, times `unit`.
-    fn immersive_queue(&mut self, ui: &mut Ui, app: &App, stage: Rect, shown: f32) {
-        const CARD: Rect = rect(0.0, 36.5, 266.0, 52.7);
+    /// Sizes are those of the picture it was modelled on, times `unit`. Without
+    /// `deep` the column faces the window.
+    fn immersive_queue(&mut self, ui: &mut Ui, app: &App, stage: Rect, shown: f32, deep: bool) {
         const FIRST: f32 = 96.0;
         const ROW: f32 = 38.7;
         const ART: f32 = 29.8;
@@ -501,11 +538,20 @@ impl GlassApp {
         let Some(now) = app.now.as_ref() else {
             return;
         };
-        // A fifth of the window, as long as a few rows still fit.
+        let turn = ui
+            .ctx
+            .animate_bool(Id::new("immersive-queue-depth"), deep, Tuning::SMOOTH)
+            .clamp(0.0, 1.0);
+        // The perspective moves the card to the right of the rows: flat, its
+        // cover is above theirs.
+        let card = rect(-12.5 * (1.0 - turn), 36.5, 266.0, 52.7);
+        // A fifth of the window, as long as a few rows still fit. Flat, the
+        // same letters take more room.
         let unit = (stage.width() * 0.2 / 165.0)
             .max(1.4)
             .min(stage.height() / (FIRST + 4.0 * ROW))
-            .min(3.4);
+            .min(3.4)
+            * (0.74 + 0.26 * turn);
         let room = ((stage.height() / unit - FIRST + 6.0) / ROW)
             .floor()
             .clamp(0.0, MOST as f32);
@@ -519,12 +565,12 @@ impl GlassApp {
         let axis = vec2(left, top + height * 0.52);
         let column = Tilt {
             axis,
-            depth: 0.0008 / unit,
-            squeeze: 0.69,
+            depth: 0.0008 / unit * turn,
+            squeeze: 1.0 - 0.31 * turn,
         };
         // Nearer to the eye, so it narrows less.
         let front = Tilt {
-            depth: 0.0006 / unit,
+            depth: 0.0006 / unit * turn,
             ..column
         };
         let ink = readable_ink(song_pair().0);
@@ -611,7 +657,7 @@ impl GlassApp {
 
         if rows > 0 {
             // A hair line shows how much of the queue is in sight.
-            let from = CARD.max.y;
+            let from = card.max.y;
             let length = FIRST + ROW * rows as f32 - 6.0 - from;
             let line = place(rect(WIDTH, from, 1.0, length));
             let mut painter = tilted(ui, column);
@@ -624,7 +670,7 @@ impl GlassApp {
             }
         }
 
-        self.queue_card(ui, app, now, place(CARD), front, unit, ink, shown);
+        self.queue_card(ui, app, now, place(card), front, unit, ink, shown, turn);
     }
 
     /// Four covers, the name of the list and the repeat button.
@@ -766,7 +812,7 @@ impl GlassApp {
         }
     }
 
-    /// The current song on a thick slab of glass lit from below.
+    /// The current song on a slab of glass lit from below, `thick` from 0 to 1.
     #[allow(clippy::too_many_arguments)]
     fn queue_card(
         &mut self,
@@ -778,6 +824,7 @@ impl GlassApp {
         unit: f32,
         ink: Color,
         shown: f32,
+        thick: f32,
     ) {
         let id = ui.make_id("immersive-queue-card");
         let response = ui.interact(id, tilt.bounds(card), Sense::Click);
@@ -801,16 +848,16 @@ impl GlassApp {
         painter.gradient(
             side,
             corner,
-            Color::hex(0x8F857F).lerp(ink, 0.06).alpha(shown),
-            Color::hex(0xD9CDC6).lerp(ink, 0.12).alpha(shown),
+            Color::hex(0x8F857F).lerp(ink, 0.06).alpha(shown * thick),
+            Color::hex(0xD9CDC6).lerp(ink, 0.12).alpha(shown * thick),
             vec2(0.0, 1.0),
         );
         // The rim below catches the light.
         painter.gradient(
             card.translate(vec2(0.0, 1.3 * unit)),
             corner,
-            Color::hex(0xF3E4DA).alpha(shown),
-            Color::hex(0xBFA99C).alpha(shown),
+            Color::hex(0xF3E4DA).alpha(shown * thick),
+            Color::hex(0xBFA99C).alpha(shown * thick),
             vec2(1.0, 0.0),
         );
         let tone = song_tone::song(Color::gray(0.45));

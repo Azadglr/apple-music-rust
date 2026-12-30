@@ -5,7 +5,10 @@ use crate::lang::{fill, tr};
 use am_db::DownloadStatus;
 use rust_glass::prelude::*;
 
-use super::{Confirm, GlassApp, Metrics};
+use super::album::{album_facts, album_footer, description, format_facts, line, song_by, Head};
+use super::playlists::{plain_text, track_count};
+use super::{GlassApp, Metrics};
+use crate::collection_menu::ALBUM_DOWNLOAD;
 use crate::downloads::{format_bytes, playlist_progress_value};
 use crate::theme::spacing;
 use crate::widgets;
@@ -131,9 +134,15 @@ impl GlassApp {
         });
     }
 
-    /// A downloaded playlist or album: only the songs that are here.
-    pub(super) fn draw_downloaded_group(&mut self, ui: &mut Ui, app: &App, id: &str) {
-        const COVER: f32 = 200.0;
+    /// A downloaded playlist or album: only the songs that are here, on the
+    /// page any album or playlist opens with.
+    pub(super) fn draw_downloaded_group(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        metrics: Metrics,
+        id: &str,
+    ) {
         let Some((group, songs)) = app
             .downloaded_group(id)
             .filter(|(_, songs)| !songs.is_empty())
@@ -143,79 +152,61 @@ impl GlassApp {
             widgets::empty_state(ui, tr("Nothing to Play"), text, app.dark);
             return;
         };
-        if ui
-            .add(Button::new(tr("Downloaded")).icon(Icon::ChevronLeft))
-            .clicked()
-        {
-            self.send(if app.can_go_back() {
-                Message::Back
-            } else {
-                Message::Navigate(Screen::Downloaded)
-            });
-        }
-        ui.space(spacing::MD);
-        let beside = ui.available_width() >= 560.0;
-        let image = self.large_artwork(group.artwork.as_ref());
-        if beside {
-            ui.horizontal(|ui| {
-                let area = ui.allocate(vec2(COVER, COVER));
-                widgets::cover(ui, area, image, 14.0, app.dark);
-                ui.allocate(vec2(spacing::MD, COVER));
-                ui.vertical(ui.available_width(), |ui| {
-                    ui.space(34.0);
-                    self.group_head(ui, app, group, &songs);
-                });
-            });
+        // No song of this page can be dragged elsewhere in it.
+        self.drag_reorder = None;
+        let album = group.album.as_ref();
+        let catalog = group
+            .id
+            .strip_prefix(ALBUM_DOWNLOAD)
+            .filter(|id| id.bytes().all(|b| b.is_ascii_digit()));
+        let artist = group
+            .is_album()
+            .then(|| album.map_or_else(|| songs[0].artist.as_str(), |album| album.artist.as_str()));
+        let missing = group.songs.len() - songs.len();
+        let facts = if group.is_album() {
+            album_facts(app, album, &songs)
         } else {
-            let area = ui.allocate(vec2(COVER, COVER));
-            widgets::cover(ui, area, image, 14.0, app.dark);
-            ui.space(spacing::MD);
-            self.group_head(ui, app, group, &songs);
-        }
-        ui.space(spacing::XL);
-        self.draw_tracks(ui, &songs, usize::MAX, app);
-    }
+            let minutes = songs.iter().filter_map(|t| t.duration_ms).sum::<u64>() / 60_000;
+            let mut written = vec![(None, track_count(songs.len()))];
+            if minutes > 0 {
+                written.push((None, fill("{0} min", &[&minutes])));
+            }
+            written.extend(format_facts(app, None, &songs));
+            written
+        };
+        let head = Head {
+            id: catalog.unwrap_or(&group.id),
+            title: &group.title,
+            release: album.and_then(|album| album.release_date.as_deref()),
+            motion: catalog
+                .filter(|_| app.connected())
+                .map(|id| format!("albums/{id}")),
+            subtitle: artist.unwrap_or(tr("Playlist")),
+            artist: artist.and_then(|artist| song_by(&songs, artist)),
+            facts,
+            tracks: &songs,
+            addable: (catalog.is_some() && app.connected()).then_some("albums"),
+            download: (missing > 0).then(|| (group.id.clone(), tr("Complete"))),
+        };
+        let page = self.draw_head(ui, app, metrics, &head);
+        draw_playlist_progress(ui, app);
 
-    fn group_head(
-        &mut self,
-        ui: &mut Ui,
-        app: &App,
-        group: &crate::DownloadGroup,
-        songs: &[am_core::Track],
-    ) {
-        let mut text = summary(songs.len(), app.downloaded_size(songs));
-        if songs.len() < group.songs.len() {
-            let missing = group.songs.len() - songs.len();
-            text = fill("{0} · {1} not downloaded", &[&text, &missing]);
+        let about = album.and_then(|album| album.about.description.as_deref());
+        if let Some(text) = about.or(group.description.as_deref()) {
+            description(ui, page, &group.id, &plain_text(text));
         }
-        widgets::page_title(ui, &group.title, Some(&text), app.dark);
-        ui.horizontal(|ui| {
-            if ui
-                .add(Button::new(tr("Play")).icon(Icon::Play).prominent())
-                .clicked()
-            {
-                self.send(Message::PlayTracks {
-                    tracks: songs.to_vec(),
-                    start: 0,
-                });
-            }
-            if ui.button(tr("Shuffle")).clicked() {
-                self.send(Message::PlayShuffled(songs.to_vec()));
-            }
-            let busy = app.playlist_download().is_some();
-            if songs.len() < group.songs.len() && !busy && ui.button(tr("Complete")).clicked() {
-                self.send(Message::DownloadPlaylist(group.id.clone()));
-            }
-            if ui
-                .add(Button::new(tr("Delete")).icon(Icon::Trash))
-                .clicked()
-            {
-                self.confirm = Some(Confirm::RemoveDownloads {
-                    id: group.id.clone(),
-                    title: group.title.clone(),
-                });
-            }
-        });
+        let mut more = vec![format_bytes(app.downloaded_size(&songs))];
+        if missing > 0 {
+            more.push(fill("{0} not downloaded", &[&missing]));
+        }
+        if group.is_album() {
+            self.album_tracks(ui, app, page, &songs, artist);
+        } else {
+            line(ui, page, 0.0);
+            ui.space(spacing::SM);
+            self.draw_tracks(ui, &songs, usize::MAX, app);
+        }
+        album_footer(ui, page, album, &songs, &more);
     }
 }
 
@@ -238,7 +229,8 @@ fn draw_playlist_progress_inner(ui: &mut Ui, app: &App, global: bool) {
     };
     if !global {
         let visible = matches!(&app.screen, Screen::Downloaded)
-            || matches!(&app.screen, Screen::Playlist(id) if id == &state.playlist);
+            || matches!(&app.screen,
+                Screen::Playlist(id) | Screen::DownloadedGroup(id) if id == &state.playlist);
         if !visible {
             return;
         }

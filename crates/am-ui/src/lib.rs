@@ -401,6 +401,7 @@ pub enum Message {
     DownloadGroupsLoaded(Result<(Vec<DownloadGroup>, bool), String>),
     /// A playlist or an album is about to be downloaded.
     DownloadGroupFound(DownloadGroup),
+    DownloadGroupDetails(Option<(String, Option<am_core::Album>, Option<String>)>),
     OldDownloadsMatched(Vec<DownloadGroup>),
     RemoveDownloadGroup(String),
     DownloadGroupRemoved(Result<(), String>),
@@ -490,7 +491,7 @@ pub enum Message {
     /// The account's playlists and, alongside, the ids of the pinned ones
     /// in pin order, as saved on Apple's servers.
     /// `None` pins means that both pin readers failed; keep the old pins.
-    PlaylistsLoaded(Result<(Vec<am_core::Playlist>, Option<Pins>), String>),
+    PlaylistsLoaded(Result<LoadedPlaylists, String>),
     SyncAccount,
     /// One step of the DAAP change listener has finished.
     DaapWatchStep {
@@ -772,6 +773,7 @@ pub enum Message {
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     SetPlayerStyle(am_config::PlayerStyle),
+    SetImmersive(am_config::ImmersiveConfig),
     /// Jumps to a place of the queue, which stays as it is.
     PlayQueued(usize),
     CreatePlaylist,
@@ -869,6 +871,8 @@ pub struct AccountPlaylistSnapshot {
 #[derive(Debug, Clone)]
 pub struct AccountSyncSnapshot {
     pub playlists: Vec<am_core::Playlist>,
+    /// `None` if they could not be read: the ones on screen stay.
+    pub folders: Option<Folders>,
     /// `Err` means that both pin readers failed; it must not erase the pins
     /// already shown while the network is unavailable.
     pub pins: Result<Vec<(String, Option<String>)>, String>,
@@ -1005,6 +1009,9 @@ type Watched = (
 
 /// Ids of the pinned playlists in pin order, as Apple's servers save them.
 type Pins = Vec<(String, Option<String>)>;
+type Folders = Vec<am_core::PlaylistFolder>;
+/// The account playlists, with their pins and folders when those were read.
+type LoadedPlaylists = (Vec<am_core::Playlist>, Option<Pins>, Option<Folders>);
 
 impl std::fmt::Debug for WatchHandoff {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1143,6 +1150,8 @@ pub struct App {
     results: Option<SearchResults>,
     search_state: search::SearchState,
     playlists: Vec<am_core::Playlist>,
+    /// The folders the account keeps its playlists in.
+    playlist_folders: Folders,
     /// The account playlists pinned to the top, in pin order: each entry is
     /// the playlist id and the pin's positionUUID, used to move it.
     pinned_playlists: Vec<(String, Option<String>)>,
@@ -1427,6 +1436,7 @@ impl App {
             results: None,
             search_state: Default::default(),
             playlists: Vec::new(),
+            playlist_folders: Vec::new(),
             pinned_playlists: Vec::new(),
             pinned_songs: Default::default(),
             song_pin_pending: std::collections::HashSet::new(),
@@ -1705,7 +1715,11 @@ impl App {
                 Task::done(Message::SyncAccount),
             ]),
             Screen::History | Screen::Playlists => Task::done(Message::LoadCollections),
-            Screen::Downloaded | Screen::DownloadedGroup(_) => Task::done(Message::LoadDownloads),
+            Screen::Downloaded => Task::done(Message::LoadDownloads),
+            Screen::DownloadedGroup(id) => Task::batch([
+                Task::done(Message::LoadDownloads),
+                self.load_group_details(id),
+            ]),
             Screen::Stations => Task::done(Message::LoadNativeStations),
             Screen::Settings => Task::batch([
                 Task::done(Message::LoadDevices),
@@ -2183,6 +2197,9 @@ impl App {
         if playlists_changed {
             self.playlists = snapshot.playlists.clone();
         }
+        if let Some(folders) = snapshot.folders.take() {
+            self.playlist_folders = folders;
+        }
         if pins_changed && self.pin_pending.is_empty() {
             if let Ok(pins) = snapshot.pins {
                 self.pinned_playlists = pins;
@@ -2548,6 +2565,7 @@ impl App {
             | Message::RemoveDownload(_)
             | Message::DownloadGroupsLoaded(_)
             | Message::DownloadGroupFound(_)
+            | Message::DownloadGroupDetails(_)
             | Message::OldDownloadsMatched(_)
             | Message::RemoveDownloadGroup(_)
             | Message::DownloadGroupRemoved(_)
@@ -2700,13 +2718,14 @@ impl App {
                                 }
                             }
                         };
-                        Ok((playlists, pins))
+                        let folders = load_playlist_folders(&catalog).await;
+                        Ok((playlists, pins, folders))
                     },
                     Message::PlaylistsLoaded,
                 );
             }
             Message::PlaylistsLoaded(result) => match result {
-                Ok((playlists, pins)) => {
+                Ok((playlists, pins, folders)) => {
                     tracing::info!(
                         count = playlists.len(),
                         pins = pins.as_ref().map_or(0, Vec::len),
@@ -2717,6 +2736,9 @@ impl App {
                         .filter_map(|playlist| playlist.artwork.clone())
                         .collect();
                     self.playlists = playlists;
+                    if let Some(folders) = folders {
+                        self.playlist_folders = folders;
+                    }
                     if let Some(pins) = pins {
                         if self.pin_pending.is_empty() {
                             self.pinned_playlists = pins;
@@ -3217,6 +3239,9 @@ impl App {
                 }
             }
             Message::PlayTrack(track) => {
+                if track.info.unavailable {
+                    return Task::none();
+                }
                 self.skipped = 0;
                 let station_track = self.station_queue_track(track.as_ref()).filter(|_| {
                     matches!(&self.screen, Screen::Queue)
@@ -3514,6 +3539,7 @@ impl App {
             Message::SetPlayerStyle(style) => {
                 self.services.config.lock().ui.player_style = style;
             }
+            Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
             Message::SetScale(scale) => self.services.config.lock().ui.scale = scale,
             Message::SetAppearance(appearance) => {
                 self.dark = match appearance {
@@ -3959,6 +3985,7 @@ impl App {
                 self.pin_pending.clear();
                 self.playlist_edit_pending = 0;
                 self.playlists.clear();
+                self.playlist_folders.clear();
                 self.profile = None;
                 self.pinned_playlists.clear();
                 self.forget_account_library();
@@ -4017,6 +4044,7 @@ impl App {
                 self.pin_pending.clear();
                 self.playlist_edit_pending = 0;
                 self.playlists.clear();
+                self.playlist_folders.clear();
                 self.profile = None;
                 self.pinned_playlists.clear();
                 self.forget_account_library();
@@ -4817,6 +4845,15 @@ fn f32_to_ms(value: f32) -> u64 {
     value.max(0.0).round() as u64
 }
 
+/// A failure only costs the folders: the playlists are all shown anyway.
+async fn load_playlist_folders(catalog: &Catalog) -> Option<Folders> {
+    catalog
+        .library_playlist_folders()
+        .await
+        .map_err(|error| tracing::warn!(%error, "playlist folders not loaded"))
+        .ok()
+}
+
 async fn sync_account(
     catalog: Catalog,
     data_dir: PathBuf,
@@ -4829,6 +4866,7 @@ async fn sync_account(
         .library_playlists(100)
         .await
         .map_err(|e| e.to_string())?;
+    let folders = load_playlist_folders(&catalog).await;
     let pins = if !include_pins {
         // An error leaves the pins as they are (see `apply_account_sync`).
         Err(String::new())
@@ -4899,6 +4937,7 @@ async fn sync_account(
     };
     Ok(AccountSyncSnapshot {
         playlists,
+        folders,
         pins,
         song_pins,
         library,
@@ -5175,6 +5214,11 @@ impl App {
                 return page.portrait.as_ref();
             }
         }
+        if let Screen::DownloadedGroup(id) = &self.screen {
+            return self
+                .downloaded_group(id)
+                .and_then(|(group, _)| group.artwork.as_ref());
+        }
         self.detail_artwork
             .as_ref()
             .or_else(|| self.detail_tracks.iter().find_map(|t| t.artwork.as_ref()))
@@ -5328,6 +5372,7 @@ mod account_sync_tests {
 
     fn snapshot() -> AccountSyncSnapshot {
         AccountSyncSnapshot {
+            folders: None,
             playlists: Vec::new(),
             pins: Ok(Vec::new()),
             song_pins: None,
