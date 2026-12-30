@@ -221,6 +221,10 @@ From the first start to the last page, in order.
 
 ### Make it yours
 
+**Discord Rich Presence** is optional. [Set it up](docs/DEVELOPMENT.md#configuration)
+to show the song and artist on your profile, choose whether to share artwork,
+progress and a song link, and decide when to hide paused songs.
+
 <table>
 <tr>
 <td width="50%"><img src="docs/media/21-settings.webp" alt="Settings and languages"/><br/><b>Settings.</b> Theme, size of the app from 80% to 225%, font and emoji, song format, transitions, sound, output and language, all in one page.</td>

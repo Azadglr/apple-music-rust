@@ -137,7 +137,9 @@ pub(super) fn row<R>(
     let out = ui.in_rect(("row", title), place, |ui| {
         let before = std::mem::replace(&mut ui.ctx.theme.control_height, CONTROL);
         let size = std::mem::replace(&mut ui.ctx.theme.body_size, 13.5);
+        let first = ui.ctx.access_nodes().len();
         let out = f(ui, control);
+        ui.ctx.access_label_since(first, title);
         ui.ctx.theme.control_height = before;
         ui.ctx.theme.body_size = size;
         out
@@ -284,6 +286,7 @@ impl GlassApp {
             self.sound_settings(ui, &config, app.services.engine.held());
             self.output_settings(ui, app, &config);
             self.local_settings(ui, app);
+            self.discord_settings(ui, &config.discord, app.discord_status);
             self.storage_settings(ui, app);
             group(ui, tr("Info"), |ui| {
                 row(ui, tr("Version"), "", 130.0, |ui, width| {

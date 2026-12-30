@@ -142,6 +142,30 @@ logged. Unknown keys are rejected, so a typo doesn't go unnoticed. The schema is
 | `min_file_bytes` | `4096` | ignores smaller files |
 | `import_sample_kind` | `s16` | PCM format declared for imports |
 
+**`[discord]`**
+
+Rich Presence is off by default. In Settings → Discord, choose **Set Up Discord**,
+register an application in the [Developer Portal](https://discord.com/developers/applications)
+and enter only its public Application ID. A build may supply a default public ID
+through `AM_DISCORD_APPLICATION_ID` at compile time. No bot, token or client secret is used.
+The [desktop client](https://docs.discord.com/developers/topics/rpc) must be running
+and activity sharing must be allowed in Discord.
+
+| Key | Default | Purpose |
+|---|---|---|
+| `enabled` | `false` | Start local IPC only when enabled |
+| `application_id` | empty | Override the public application ID |
+| `display` | `song` | Show the app, song or artist on the status line |
+| `paused` | `hide` | Hide immediately, after 30 seconds (`brief`) or after 5 minutes (`extended`) |
+| `artwork` | `true` | Send the public cover URL and album title when available |
+| `progress` | `true` | Send timestamps while playing |
+| `link` | `true` | Offer an Apple Music button for public song IDs |
+
+Local files, stations broadcasting live audio, video and unplayed restored sessions
+are excluded. No music data is uploaded to a cover service. Only unsigned public
+Apple artwork URLs are eligible. Discord decides which parts each viewer sees.
+Run `cargo test -p am-ui --lib discord` for in-memory IPC and privacy tests.
+
 **`[ui]`**
 
 | Key | Default | Meaning |

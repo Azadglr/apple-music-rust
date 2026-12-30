@@ -2738,6 +2738,318 @@ ru Поделиться
 pt Compartilhar
 ko 공유
 
+Rich Presence
+it Rich Presence
+zh-Hans 丰富状态
+zh-Hant 豐富動態
+ja Rich Presence
+es Rich Presence
+fr Rich Presence
+de Rich Presence
+ru Расширенный статус
+pt Rich Presence
+ko Rich Presence
+
+Set Up Discord
+it Configura Discord
+zh-Hans 设置 Discord
+zh-Hant 設定 Discord
+ja Discord を設定
+es Configurar
+fr Configurer
+de Einrichten
+ru Настроить
+pt Configurar
+ko Discord 설정
+
+Discord Developer Portal
+it Portale sviluppatori Discord
+zh-Hans Discord 开发者门户
+zh-Hant Discord 開發者入口網站
+ja Discord 開発者ポータル
+es Portal de desarrolladores de Discord
+fr Portail développeur Discord
+de Discord-Entwicklerportal
+ru Портал разработчиков Discord
+pt Portal de desenvolvedores do Discord
+ko Discord 개발자 포털
+
+Application ID
+it ID applicazione
+zh-Hans 应用 ID
+zh-Hant 應用程式 ID
+ja アプリケーション ID
+es ID de aplicación
+fr Identifiant de l’application
+de Anwendungs-ID
+ru ID приложения
+pt ID do aplicativo
+ko 애플리케이션 ID
+
+Check the application ID.
+it Verifica l’ID dell’applicazione.
+zh-Hans 请检查应用 ID。
+zh-Hant 請檢查應用程式 ID。
+ja アプリケーション ID を確認してください。
+es Comprueba el ID de la aplicación.
+fr Vérifiez l’identifiant de l’application.
+de Prüfe die Anwendungs-ID.
+ru Проверьте ID приложения.
+pt Confira o ID do aplicativo.
+ko 애플리케이션 ID를 확인하세요.
+
+Create a Discord application and copy its public ID. No token or password is needed.
+it Crea un’applicazione Discord e copia il suo ID pubblico. Non servono token o password.
+zh-Hans 创建 Discord 应用并复制其公开 ID。无需令牌或密码。
+zh-Hant 建立 Discord 應用程式並複製其公開 ID。不需要權杖或密碼。
+ja Discord アプリを作成し、公開 ID をコピーします。トークンやパスワードは不要です。
+es Crea una aplicación de Discord y copia su ID público. No necesitas token ni contraseña.
+fr Créez une application Discord et copiez son identifiant public. Aucun jeton ni mot de passe requis.
+de Erstelle eine Discord-Anwendung und kopiere ihre öffentliche ID. Du brauchst weder Token noch Passwort.
+ru Создайте приложение Discord и скопируйте его публичный ID. Токен и пароль не нужны.
+pt Crie um aplicativo do Discord e copie o ID público. Não é preciso usar token ou senha.
+ko Discord 애플리케이션을 만들고 공개 ID를 복사하세요. 토큰이나 비밀번호는 필요하지 않습니다.
+
+Saving turns on Rich Presence. Local files and live radio stay private.
+it Il salvataggio attiva Rich Presence. I file locali e la radio in diretta restano privati.
+zh-Hans 保存后将启用丰富状态。本地文件和直播电台不会公开。
+zh-Hant 儲存後會啟用豐富動態。本機檔案和即時廣播不會公開。
+ja 保存すると Rich Presence がオンになります。ローカルファイルとライブ放送は共有されません。
+es Al guardar se activa Rich Presence. No se comparten los archivos locales ni la radio en directo.
+fr L’enregistrement active Rich Presence. Les fichiers locaux et la radio en direct restent privés.
+de Speichern aktiviert Rich Presence. Lokale Dateien und Live-Radio bleiben privat.
+ru При сохранении включится расширенный статус. Локальные файлы и прямой эфир останутся скрыты.
+pt Salvar ativa o Rich Presence. Arquivos locais e rádio ao vivo continuam privados.
+ko 저장하면 Rich Presence가 켜집니다. 로컬 파일과 실시간 라디오는 공유되지 않습니다.
+
+Show the song and artist on your Discord profile. Local files and live radio stay private.
+it Mostra brano e artista sul profilo Discord. I file locali e la radio in diretta restano privati.
+zh-Hans 在 Discord 个人资料中显示歌曲和艺人。本地文件和直播电台不会公开。
+zh-Hant 在 Discord 個人檔案顯示歌曲和藝人。本機檔案和即時廣播不會公開。
+ja 曲とアーティストを Discord のプロフィールに表示します。ローカルファイルとライブ放送は共有されません。
+es Muestra la canción y el artista en tu perfil de Discord. No se comparten los archivos locales ni la radio en directo.
+fr Affichez le morceau et l’artiste sur votre profil Discord. Les fichiers locaux et la radio en direct restent privés.
+de Zeige Titel und Interpret in deinem Discord-Profil. Lokale Dateien und Live-Radio bleiben privat.
+ru Показывать песню и исполнителя в профиле Discord. Локальные файлы и прямой эфир останутся скрыты.
+pt Mostre a música e o artista no seu perfil do Discord. Arquivos locais e rádio ao vivo continuam privados.
+ko Discord 프로필에 노래와 아티스트를 표시합니다. 로컬 파일과 실시간 라디오는 공유되지 않습니다.
+
+Waiting for the Discord desktop app…
+it Attendo l’app Discord per computer…
+zh-Hans 正在等待 Discord 桌面应用…
+zh-Hant 正在等候 Discord 桌面應用程式…
+ja Discord デスクトップアプリを待っています…
+es Esperando a Discord para escritorio…
+fr En attente de l’application Discord…
+de Warten auf die Discord-Desktop-App…
+ru Ожидание приложения Discord на компьютере…
+pt Aguardando o Discord para computador…
+ko Discord 데스크톱 앱 대기 중…
+
+Connected. Start a song to share it.
+it Connesso. Avvia un brano per condividerlo.
+zh-Hans 已连接。播放歌曲即可分享。
+zh-Hant 已連線。播放歌曲即可分享。
+ja 接続済み。曲を再生すると共有されます。
+es Conectado. Reproduce una canción para compartirla.
+fr Connexion établie. Lancez un morceau pour le partager.
+de Verbunden. Spiele einen Titel ab, um ihn zu teilen.
+ru Подключено. Включите песню, чтобы поделиться ею.
+pt Conectado. Toque uma música para compartilhar.
+ko 연결되었습니다. 노래를 재생하면 공유됩니다.
+
+Sharing your music on Discord.
+it Stai condividendo la musica su Discord.
+zh-Hans 正在 Discord 上分享音乐。
+zh-Hant 正在 Discord 上分享音樂。
+ja Discord で音楽を共有中です。
+es Compartiendo tu música en Discord.
+fr Votre musique est partagée sur Discord.
+de Deine Musik wird auf Discord geteilt.
+ru Музыка отображается в Discord.
+pt Compartilhando sua música no Discord.
+ko Discord에서 음악을 공유 중입니다.
+
+Discord declined the activity. Check the application ID.
+it Discord ha rifiutato l’attività. Verifica l’ID dell’applicazione.
+zh-Hans Discord 拒绝了活动请求。请检查应用 ID。
+zh-Hant Discord 拒絕了活動要求。請檢查應用程式 ID。
+ja Discord がアクティビティを拒否しました。アプリケーション ID を確認してください。
+es Discord rechazó la actividad. Comprueba el ID de la aplicación.
+fr Discord a refusé l’activité. Vérifiez l’identifiant de l’application.
+de Discord hat die Aktivität abgelehnt. Prüfe die Anwendungs-ID.
+ru Discord отклонил активность. Проверьте ID приложения.
+pt O Discord recusou a atividade. Confira o ID do aplicativo.
+ko Discord에서 활동을 거부했습니다. 애플리케이션 ID를 확인하세요.
+
+Status Line
+it Riga di stato
+zh-Hans 状态行
+zh-Hant 狀態列
+ja ステータス欄
+es Línea de estado
+fr Ligne de statut
+de Statuszeile
+ru Строка статуса
+pt Linha de status
+ko 상태 표시
+
+What appears beside your name in Discord.
+it Cosa compare accanto al tuo nome su Discord.
+zh-Hans 在 Discord 用户名旁显示的内容。
+zh-Hant 在 Discord 使用者名稱旁顯示的內容。
+ja Discord で名前の横に表示する内容です。
+es Lo que aparece junto a tu nombre en Discord.
+fr Ce qui s’affiche à côté de votre nom sur Discord.
+de Was neben deinem Namen in Discord erscheint.
+ru Что показывать рядом с вашим именем в Discord.
+pt O que aparece ao lado do seu nome no Discord.
+ko Discord에서 이름 옆에 표시할 내용입니다.
+
+App
+it App
+zh-Hans 应用
+zh-Hant App
+ja アプリ
+es App
+fr App
+de App
+ru Приложение
+pt App
+ko 앱
+
+When Paused
+it In pausa
+zh-Hans 暂停时
+zh-Hant 暫停時
+ja 一時停止中
+es En pausa
+fr En pause
+de Bei Pause
+ru На паузе
+pt Em pausa
+ko 일시 정지 시
+
+How long a paused song stays on your profile.
+it Quanto resta sul profilo il brano in pausa.
+zh-Hans 歌曲暂停后继续在个人资料上显示的时间。
+zh-Hant 歌曲暫停後繼續在個人檔案顯示的時間。
+ja 一時停止した曲をプロフィールに表示しておく時間です。
+es Tiempo que una canción en pausa permanece en tu perfil.
+fr Durée d’affichage d’un morceau en pause sur votre profil.
+de Wie lange ein pausierter Titel im Profil sichtbar bleibt.
+ru Как долго оставлять песню в профиле после паузы.
+pt Por quanto tempo a música pausada continua no seu perfil.
+ko 일시 정지한 노래를 프로필에 표시할 시간입니다.
+
+Hide
+it Nascondi
+zh-Hans 隐藏
+zh-Hant 隱藏
+ja 非表示
+es Ocultar
+fr Masquer
+de Ausblenden
+ru Скрыть
+pt Ocultar
+ko 숨기기
+
+{0} seconds
+it {0} secondi
+zh-Hans {0} 秒
+zh-Hant {0} 秒
+ja {0} 秒
+es {0} segundos
+fr {0} secondes
+de {0} Sekunden
+ru {0} секунд
+pt {0} segundos
+ko {0}초
+
+Paused
+it In pausa
+zh-Hans 已暂停
+zh-Hant 已暫停
+ja 一時停止
+es En pausa
+fr En pause
+de Pausiert
+ru На паузе
+pt Em pausa
+ko 일시 정지
+
+Album Cover
+it Copertina dell’album
+zh-Hans 专辑封面
+zh-Hant 專輯封面
+ja アルバムカバー
+es Portada del álbum
+fr Pochette de l’album
+de Albumcover
+ru Обложка альбома
+pt Capa do álbum
+ko 앨범 표지
+
+Share public album artwork and the album title.
+it Condividi la copertina pubblica e il titolo dell’album.
+zh-Hans 分享公开的专辑封面和专辑名称。
+zh-Hant 分享公開的專輯封面和名稱。
+ja 公開されているアルバムのカバーとタイトルを共有します。
+es Comparte la portada pública y el título del álbum.
+fr Partagez la pochette publique et le titre de l’album.
+de Teile das öffentliche Cover und den Namen des Albums.
+ru Показывать общедоступную обложку и название альбома.
+pt Compartilhe a capa pública e o título do álbum.
+ko 공개된 앨범 표지와 앨범 제목을 공유합니다.
+
+Playback Progress
+it Avanzamento
+zh-Hans 播放进度
+zh-Hant 播放進度
+ja 再生の進行状況
+es Progreso de reproducción
+fr Progression de la lecture
+de Wiedergabefortschritt
+ru Ход воспроизведения
+pt Progresso da reprodução
+ko 재생 진행 상황
+
+Show elapsed and remaining time.
+it Mostra il tempo trascorso e quello rimanente.
+zh-Hans 显示已播放和剩余时间。
+zh-Hant 顯示已播放和剩餘時間。
+ja 経過時間と残り時間を表示します。
+es Muestra el tiempo transcurrido y el restante.
+fr Affichez le temps écoulé et le temps restant.
+de Zeige verstrichene und verbleibende Zeit.
+ru Показывать прошедшее и оставшееся время.
+pt Mostre o tempo decorrido e o restante.
+ko 경과 시간과 남은 시간을 표시합니다.
+
+Listen on Apple Music
+it Ascolta su Apple Music
+zh-Hans 在 Apple Music 中聆听
+zh-Hant 在 Apple Music 聆聽
+ja Apple Music で聴く
+es Escuchar en Apple Music
+fr Écouter sur Apple Music
+de Auf Apple Music hören
+ru Слушать в Apple Music
+pt Ouvir no Apple Music
+ko Apple Music에서 듣기
+
+Add a button for songs with a public Apple Music link.
+it Aggiungi un pulsante per i brani con un link pubblico ad Apple Music.
+zh-Hans 为带有公开 Apple Music 链接的歌曲添加按钮。
+zh-Hant 為具有公開 Apple Music 連結的歌曲加入按鈕。
+ja 公開の Apple Music リンクがある曲にボタンを追加します。
+es Añade un botón a canciones con enlace público de Apple Music.
+fr Ajoutez un bouton pour les morceaux avec un lien Apple Music public.
+de Füge bei Titeln mit öffentlichem Apple Music-Link eine Taste hinzu.
+ru Добавлять кнопку для песен с общедоступной ссылкой Apple Music.
+pt Adicione um botão às músicas com link público do Apple Music.
+ko 공개 Apple Music 링크가 있는 노래에 버튼을 추가합니다.
+
 Info
 it Informazioni
 zh-Hans 简介
