@@ -568,9 +568,26 @@ impl Answer {
         tail[start..end].trim().parse().ok()
     }
 
-    #[allow(dead_code)]
     pub fn message(&self) -> Option<String> {
         self.string("em")
+    }
+
+    /// The error a non-zero `Status.ec` stands for.
+    fn refusal(&self, stage: &str) -> Option<AuthError> {
+        let code = self.code().filter(|code| *code != 0)?;
+        tracing::warn!(stage, code, message = ?self.message(), "GrandSlam refused");
+        Some(match code {
+            // The codes of a wrong password.
+            -20101 | -22406 => AuthError::BadCredentials,
+            NOT_NOW => AuthError::Busy(code),
+            _ => AuthError::Unexpected(
+                200,
+                format!(
+                    "{stage} refused: {} (ec={code})",
+                    self.message().unwrap_or_else(|| "no reason given".into())
+                ),
+            ),
+        })
     }
 
     #[allow(dead_code)]
@@ -671,8 +688,32 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
 }
 
-/// Runs init and complete for a password.
+/// Runs init and complete for a password, again from the start when Apple
+/// says not now.
 pub async fn sign_in(
+    http: &reqwest::Client,
+    email: &str,
+    password: &str,
+    state: &crate::adi::State,
+    now: u64,
+) -> Result<Complete, AuthError> {
+    let mut pauses = NOT_NOW_PAUSES.iter();
+    loop {
+        match exchange(http, email, password, state, now).await {
+            Err(AuthError::Busy(code)) => {
+                let Some(&pause) = pauses.next() else {
+                    return Err(AuthError::Busy(code));
+                };
+                tracing::warn!(pause, "GrandSlam cannot sign in right now; asking again");
+                tokio::time::sleep(std::time::Duration::from_secs(pause)).await;
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
+/// One `init` and `complete`.
+async fn exchange(
     http: &reqwest::Client,
     email: &str,
     password: &str,
@@ -735,42 +776,26 @@ pub async fn sign_in(
     let mut first = headers();
     anisette(&mut first, state, now);
     let init_text = init_body(email, &public, &cpd);
-    let mut pauses = NOT_NOW_PAUSES.iter();
-    let init = loop {
-        let (status, body) = send_with_retry(
-            http,
-            URL,
-            |client| {
-                client
-                    .post(URL)
-                    .headers(first.clone())
-                    .body(init_text.clone())
-            },
-            "init",
-        )
-        .await?;
-        if status != 200 {
-            return Err(frontend_refusal(status, "init", &body));
-        }
-        let init = Answer::with_response(&body, &first, status);
-        // A non-zero status is a verdict, not a challenge: hand it to the caller.
-        match init.code() {
-            None | Some(0) => break init,
-            Some(NOT_NOW) => {
-                let Some(&pause) = pauses.next() else {
-                    return Err(AuthError::Busy(NOT_NOW));
-                };
-                tracing::warn!(pause, "GrandSlam cannot sign in right now; asking again");
-                tokio::time::sleep(std::time::Duration::from_secs(pause)).await;
-            }
-            Some(code) => {
-                return Err(AuthError::Unexpected(
-                    200,
-                    format!("init refused: ec={code} {:?}", init.message()),
-                ))
-            }
-        }
-    };
+    let (status, body) = send_with_retry(
+        http,
+        URL,
+        |client| {
+            client
+                .post(URL)
+                .headers(first.clone())
+                .body(init_text.clone())
+        },
+        "init",
+    )
+    .await?;
+    if status != 200 {
+        return Err(frontend_refusal(status, "init", &body));
+    }
+    let init = Answer::with_response(&body, &first, status);
+    // A non-zero status is a verdict, not a challenge: hand it to the caller.
+    if let Some(error) = init.refusal("init") {
+        return Err(error);
+    }
     let iterations = init
         .integer("i")
         .ok_or_else(|| AuthError::Unexpected(200, "i".into()))?;
@@ -812,6 +837,12 @@ pub async fn sign_in(
     if status != 200 {
         return Err(frontend_refusal(status, "complete", &body));
     }
+    // Without the account session the answer says why, if it has a verdict.
+    if answer.bytes("spd").is_none() {
+        if let Some(error) = answer.refusal("complete") {
+            return Err(error);
+        }
+    }
     let session = session_from(&answer, &proof.session_key)?;
     Ok(Complete { answer, session })
 }
@@ -819,6 +850,27 @@ pub async fn sign_in(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_says_why() {
+        let answer = |code: i64| {
+            Answer::text(&format!(
+                "<key>Status</key><dict><key>ec</key><integer>{code}</integer>\
+<key>em</key><string>Locked.</string></dict>"
+            ))
+        };
+        assert!(answer(0).refusal("complete").is_none());
+        assert!(matches!(
+            answer(-22406).refusal("complete"),
+            Some(AuthError::BadCredentials)
+        ));
+        assert!(matches!(
+            answer(-90010).refusal("init"),
+            Some(AuthError::Busy(-90010))
+        ));
+        let other = answer(-1).refusal("complete").expect("refused");
+        assert!(other.to_string().contains("Locked. (ec=-1)"), "{other}");
+    }
 
     #[test]
     fn trusted_numbers_are_read_from_json_and_from_the_page() {

@@ -77,8 +77,9 @@ fn minimal(value: &BigUint) -> Vec<u8> {
 
 fn pad(value: &BigUint, bytes: usize) -> Vec<u8> {
     let raw = value.to_bytes_be();
-    let mut out = vec![0u8; bytes];
-    out[bytes - raw.len()..].copy_from_slice(&raw);
+    let mut out = vec![0u8; bytes.max(raw.len())];
+    let start = out.len() - raw.len();
+    out[start..].copy_from_slice(&raw);
     out
 }
 
@@ -173,7 +174,12 @@ impl Client {
         let mut padded_generator = vec![0u8; encoded_modulus.len()];
         *padded_generator.last_mut().expect("generator") = 2;
 
-        let scrambling = BigUint::from_bytes_be(&hash(&[&encoded_client, &encoded_server]));
+        // RFC 5054: both values are as long as the group here, unlike in the proof.
+        let length = encoded_modulus.len();
+        let scrambling = BigUint::from_bytes_be(&hash(&[
+            &pad(&self.a_public, length),
+            &pad(&server, length),
+        ]));
         if scrambling.bits() == 0 {
             return Err(AuthError::Unexpected(200, "u is zero".into()));
         }
@@ -287,6 +293,27 @@ mod tests {
         assert_eq!(
             text(&proof.server_proof_bytes()),
             "d8494482ec53f265dd7cc854a9c2768a21b3478bae89ffa740d367b5600da277"
+        );
+    }
+
+    /// A server value one byte shorter than the group, which happens now and then:
+    /// vector made with `pysrp` in RFC 5054 mode, as other GrandSlam clients use it.
+    #[test]
+    fn a_short_server_value_is_padded_before_scrambling() {
+        let salt = hex("00112233445566778899aabbccddeeff");
+        let secret: Vec<u8> = (0u8..=255).collect();
+        let client = Client::with_secret("ciao@gmail.com", "albero", &secret);
+        let proof = client
+            .proof(&salt, &[0x5b; 255], 1000, "s2k_fo", None)
+            .expect("proof");
+        let m1: String = proof
+            .client_proof_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            m1,
+            "b459d4e6abaa03495add328cb93e23e602a58f7048608aa4d897a91ef464a38e"
         );
     }
 }
