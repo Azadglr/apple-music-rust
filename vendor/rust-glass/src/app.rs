@@ -662,12 +662,14 @@ impl<A: App> Host<A> {
                     }
                 }
                 g.surface.configure(&g.gpu.device, &g.config);
+                g.renderer.flush();
                 self.redraw = true;
                 return;
             }
             // The window is covered, or the display takes no frames right
             // now. Look again soon instead of spinning.
             _ => {
+                g.renderer.flush();
                 self.wake_at = Some(now + Duration::from_millis(100));
                 return;
             }
@@ -714,7 +716,8 @@ impl<A: App> Host<A> {
             });
         }
         self.was_animating = self.ctx.wants_repaint();
-        self.redraw |= self.was_animating;
+        // A device that gave out during this frame is replaced on the next.
+        self.redraw |= self.was_animating || g.gpu.lost();
         self.wake_at =
             self.ctx.repaint_deadline().map(|at| self.start + Duration::from_secs_f64(at.max(0.0)));
         self.sync_window_theme();
@@ -777,6 +780,12 @@ impl<A: App> Host<A> {
                     if let Some(l) = &self.live {
                         let whole = winit::window::Fullscreen::Borderless(None);
                         l.window.set_fullscreen(on.then_some(whole));
+                    }
+                    self.redraw = true;
+                }
+                HostCommand::Decorations(on) => {
+                    if let Some(l) = &self.live {
+                        l.window.set_decorations(on);
                     }
                     self.redraw = true;
                 }

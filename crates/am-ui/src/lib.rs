@@ -773,6 +773,10 @@ pub enum Message {
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     SetPlayerStyle(am_config::PlayerStyle),
+    SetDesign(am_config::DesignStyle),
+    SetGlassClarity(am_config::GlassClarity),
+    SetWindowButtons(am_config::WindowButtons),
+    SetCorners(am_config::Corners),
     SetImmersive(am_config::ImmersiveConfig),
     /// Jumps to a place of the queue, which stays as it is.
     PlayQueued(usize),
@@ -3539,6 +3543,12 @@ impl App {
             Message::SetPlayerStyle(style) => {
                 self.services.config.lock().ui.player_style = style;
             }
+            Message::SetDesign(design) => self.services.config.lock().ui.design = design,
+            Message::SetGlassClarity(glass) => self.services.config.lock().ui.glass = glass,
+            Message::SetWindowButtons(buttons) => {
+                self.services.config.lock().ui.window_buttons = buttons;
+            }
+            Message::SetCorners(corners) => self.services.config.lock().ui.corners = corners,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
             Message::SetScale(scale) => self.services.config.lock().ui.scale = scale,
             Message::SetAppearance(appearance) => {

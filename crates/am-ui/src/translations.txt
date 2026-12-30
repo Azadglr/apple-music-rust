@@ -24,6 +24,7 @@ ko {0}을(를) 즐겨찾기에서 제거함
 
 Favourites not updated: {0}
 it Preferiti non aggiornati: {0}
+ru Избранное не обновлено: {0}
 
 Playlist
 it Playlist
@@ -51,6 +52,7 @@ ko 플레이리스트 ‘{0}’을(를) 클라우드와 동기화함
 
 Playlist saved here, but not synced with the cloud: {0}
 it Playlist locale salvata, ma sincronizzazione cloud non riuscita: {0}
+ru Плейлист сохранен здесь, но не синхронизирован с облаком: {0}
 
 Added to favourites: {0}
 it Aggiunto ai preferiti: {0}
@@ -102,6 +104,7 @@ ko 모든 기기에 플레이리스트 ‘{0}’ 생성됨
 
 Playlist created here, but not in the cloud: {0}
 it Playlist locale creata, ma sul cloud: {0}
+ru Плейлист создан здесь, но не в облаке: {0}
 
 Added to the playlist: {0}
 it Aggiunto alla playlist: {0}
@@ -153,6 +156,7 @@ ko 보관함에 추가함
 
 Not added to the library: {0}
 it Aggiunta alla libreria non riuscita: {0}
+ru Не добавлено в медиатеку: {0}
 
 Next in the queue: {0}
 it Prossimi nella coda: {0}
@@ -204,6 +208,7 @@ ko 다운로드 삭제됨
 
 Songs from this PC do not need to be downloaded.
 it I brani locali non richiedono un download Apple Music.
+ru Песни с этого ПК загружать не нужно.
 
 Wait for the current download to finish.
 it Attendi il completamento del download in corso.
@@ -277,30 +282,6 @@ ru Плейлист загружен
 pt Playlist baixada
 ko 플레이리스트 다운로드됨
 
-song
-it brano
-zh-Hans 首歌曲
-zh-Hant 首歌曲
-ja 曲
-es canción
-fr morceau
-de Titel
-ru песня
-pt música
-ko 곡
-
-songs
-it brani
-zh-Hans 首歌曲
-zh-Hant 首歌曲
-ja 曲
-es canciones
-fr morceaux
-de Titel
-ru песен
-pt músicas
-ko 곡
-
 A download cannot be deleted while it is running.
 it Non è possibile eliminare un download mentre è in corso.
 zh-Hans 无法删除正在进行的下载。
@@ -327,21 +308,27 @@ ko 다운로드 제거됨
 
 Wait for the playlist to load before downloading it.
 it Attendi il caricamento dei dettagli della playlist prima di scaricarla.
+ru Дождитесь открытия плейлиста, прежде чем загружать его.
 
 Endless stations cannot be downloaded.
 it Le stazioni generate e open-ended non possono essere scaricate come playlist finita.
+ru Бесконечные станции нельзя загрузить.
 
 Can’t read all the songs to download: {0}
 it Impossibile leggere tutti i brani da scaricare: {0}
+ru Не удалось получить все песни для загрузки: {0}
 
 The playlist contains “{0}”, a song from this PC: it cannot be downloaded from Apple Music.
 it La playlist contiene il brano locale «{0}»: non è un download Apple Music valido.
+ru В плейлисте есть «{0}», песня с этого ПК: ее нельзя загрузить из Apple Music.
 
 Download of “{0}” failed ({1}/{2}): {3}
 it Download di «{0}» fallito ({1}/{2}): {3}
+ru Не удалось загрузить «{0}» ({1}/{2}): {3}
 
 Playlists of this PC cannot be downloaded from Apple Music.
 it Le playlist locali db: non possono essere scaricate come playlist Apple Music.
+ru Плейлисты этого ПК нельзя загрузить из Apple Music.
 
 Untitled song
 it Brano senza titolo
@@ -435,7 +422,7 @@ ja ダウンロード済み
 es Descargadas
 fr Téléchargés
 de Geladen
-ru Загружено
+ru Загруженное
 pt Baixadas
 ko 다운로드됨
 
@@ -687,7 +674,7 @@ ja ここにあなたの音楽を
 es Aquí hay sitio para tu música
 fr Il y a de la place pour votre musique
 de Hier ist Platz für deine Musik
-ru Здесь есть место для Вашей музыки
+ru Здесь есть место для вашей музыки
 pt Aqui há espaço para sua música
 ko 음악을 담을 공간이 있어요
 
@@ -951,7 +938,7 @@ ja ラジオ生放送
 es Radio en directo
 fr Radio en direct
 de Live-Radio
-ru Радио в эфире
+ru Радио в прямом эфире
 pt Rádio ao vivo
 ko 라이브 라디오
 
@@ -969,6 +956,7 @@ ko 라디오
 
 Station not saved: {0}
 it Stazione non salvata: {0}
+ru Станция не сохранена: {0}
 
 Station “{0}” created
 it Stazione «{0}» creata
@@ -996,21 +984,27 @@ ko 스테이션 생성 중…
 
 Station not created: {0}
 it Stazione non creata: {0}
+ru Станция не создана: {0}
 
 Station created, but not saved on this PC: {0}
 it Stazione creata, ma non salvata localmente: {0}
+ru Станция создана, но не сохранена на этом ПК: {0}
 
 Station “{0}” created on the server
 it Stazione «{0}» creata sul server
+ru Станция «{0}» создана на сервере
 
 Station not found.
 it Stazione non trovata.
+ru Станция не найдена.
 
 This song cannot start a station.
 it Seed Apple non valido.
+ru По этой песне нельзя создать станцию.
 
 The station has no identifier.
 it ID DAAP della stazione mancante.
+ru У станции нет идентификатора.
 
 Deleting “{0}”…
 it Eliminazione di «{0}»…
@@ -1026,6 +1020,7 @@ ko ‘{0}’ 삭제 중…
 
 Station not deleted: {0}
 it Stazione non eliminata: {0}
+ru Станция не удалена: {0}
 
 Station deleted
 it Stazione eliminata
@@ -1041,12 +1036,15 @@ ko 스테이션 삭제됨
 
 Station deleted on the server, but not on this PC: {0}
 it Stazione eliminata sul server, ma non salvata localmente: {0}
+ru Станция удалена на сервере, но не на этом ПК: {0}
 
 Station deleted on the server
 it Stazione DAAP eliminata sul server
+ru Станция удалена на сервере
 
 The station has no cloud identifier.
 it ID cloud DAAP della stazione mancante.
+ru У станции нет облачного идентификатора.
 
 No similar songs found.
 it Nessun brano simile trovato.
@@ -1074,6 +1072,7 @@ ko 비슷한 노래 없음
 
 The station saved on this PC was not found.
 it Definizione della stazione locale non trovata.
+ru Станция, сохраненная на этом ПК, не найдена.
 
 Loading more songs…
 it Carico altri brani…
@@ -1089,12 +1088,15 @@ ko 노래 더 로드 중…
 
 The station’s cloud identifier is not a number
 it ID cloud DAAP non numerico nella stazione
+ru Облачный идентификатор станции не является числом
 
 The station’s position is not a number
 it offset DAAP non numerico nella stazione
+ru Позиция станции не является числом
 
 The station is not saved on this PC.
 it Definizione locale mancante.
+ru Станция не сохранена на этом ПК.
 
 There are no more songs.
 it La fonte non ha altri brani.
@@ -1122,15 +1124,19 @@ ko 재생할 노래가 없습니다.
 
 Stations not read: {0}
 it Stazioni non lette: {0}
+ru Не удалось прочитать станции: {0}
 
 Settings not saved: {0}
 it Impostazioni non salvate: {0}
+ru Настройки не сохранены: {0}
 
 Window state not saved: {0}
 it Stato UI non salvato: {0}
+ru Состояние окна не сохранено: {0}
 
 no answer in time
 it nessuna risposta in tempo
+ru ответ не получен вовремя
 
 Playlist removed by another device: {0}
 it Playlist rimossa da un altro dispositivo: {0}
@@ -1326,6 +1332,7 @@ ko 로그인 실패: {0}
 
 connected · storefront {0}
 it connesso · storefront {0}
+ru подключено · регион магазина {0}
 
 Account connected
 it Account connesso
@@ -1341,6 +1348,7 @@ ko 계정 연결됨
 
 signed out: no saved session
 it disconnesso: nessuna sessione salvata
+ru вход не выполнен: нет сохраненного сеанса
 
 Signed out
 it Sessione rimossa
@@ -1362,15 +1370,17 @@ ja メールアドレスとパスワードが必要です
 es se necesitan el correo y la contraseña
 fr l’e-mail et le mot de passe sont nécessaires
 de E-Mail und Passwort sind erforderlich
-ru нужны e-mail и пароль
+ru нужны эл. почта и пароль
 pt informe o e-mail e a senha
 ko 이메일과 암호가 필요합니다
 
 Signed in, but {0}
 it Accesso riuscito, ma {0}
+ru Вход выполнен, но {0}
 
 Apple asks for a device setup step ({0})
 it Apple chiede un passaggio di configurazione del dispositivo ({0})
+ru Apple требует настроить устройство ({0})
 
 enter the two-factor code
 it inserisci il codice a due fattori
@@ -1398,15 +1408,19 @@ ko 재생 중단됨: 연속으로 여러 노래를 재생할 수 없습니다. {
 
 Download no longer available for {0}
 it Download non più disponibile per {0}
+ru Загрузка больше недоступна: {0}
 
 Waiting for Apple Music to resume…
 it Ripristino in attesa di connessione Apple Music…
+ru Ожидание возобновления Apple Music…
 
 device preparation failed: {0}
 it preparazione dispositivo non riuscita: {0}
+ru не удалось подготовить устройство: {0}
 
 {0}: numbers only
 it {0}: scrivi solo un numero
+ru {0}: только цифры
 
 Choose an audio file
 it Scegli un file audio
@@ -1530,6 +1544,7 @@ ko 커버 선택
 
 Can’t read the picture: {0}
 it Non riesco a leggere l'immagine: {0}
+ru Не удалось прочитать изображение: {0}
 
 This picture cannot be opened: choose a JPEG, PNG or WebP
 it Questa immagine non si può aprire: scegline una JPEG, PNG o WebP
@@ -1545,6 +1560,7 @@ ko 이 이미지를 열 수 없습니다. JPEG, PNG, WebP를 선택하세요
 
 Can’t save the cover: {0}
 it Non riesco a salvare la copertina: {0}
+ru Не удалось сохранить обложку: {0}
 
 Removed from the playlist: {0}
 it Rimosso dalla playlist: {0}
@@ -1584,6 +1600,7 @@ ko 플레이리스트 순서 업데이트됨
 
 Playlist not found on this PC
 it Playlist locale non trovata
+ru Плейлист не найден на этом ПК
 
 Playlist deleted: {0}
 it Playlist eliminata: {0}
@@ -1599,6 +1616,7 @@ ko 플레이리스트 삭제됨: {0}
 
 Deleted on this PC, but not in the cloud: {0}
 it Eliminata in locale, ma sul cloud: {0}
+ru Удалено на этом ПК, но не в облаке: {0}
 
 Playlist pinned: {0}
 it Playlist pinnata: {0}
@@ -1626,6 +1644,7 @@ ko 고정 해제됨: {0}
 
 Order of the pins updated: {0} ({1})
 it Ordine dei pin aggiornato: {0} ({1})
+ru Порядок закрепленных обновлен: {0} ({1})
 
 Don’t Repeat
 it Non ripetere
@@ -1809,15 +1828,19 @@ ko 총 디스크 수
 
 {0}: numbers only, or leave the field empty
 it {0}: scrivi solo un numero oppure lascia vuoto il campo
+ru {0}: только цифры или пустое поле
 
 Start: use the m:ss format (or seconds)
 it Inizio: usa il formato m:ss (o i secondi)
+ru Начало: используйте формат м:сс (или секунды)
 
 End: use the m:ss format (or seconds)
 it Fine: usa il formato m:ss (o i secondi)
+ru Конец: используйте формат м:сс (или секунды)
 
 The end must come after the start
 it Fine deve essere successiva all'inizio
+ru Конец должен быть позже начала
 
 Song pinned
 it Brano pinnato
@@ -1845,6 +1868,7 @@ ko 고정 해제됨
 
 Song not pinned: {0}
 it Pin del brano non riuscito: {0}
+ru Песня не закреплена: {0}
 
 We’ll suggest fewer songs like “{0}”
 it Te ne suggeriremo meno come «{0}»
@@ -1860,6 +1884,7 @@ ko ‘{0}’ 같은 노래를 덜 추천합니다
 
 Suggest Less failed: {0}
 it Suggerisci meno non riuscito: {0}
+ru Не удалось выбрать «Предлагать реже»: {0}
 
 Electronic
 it Elettronica
@@ -1875,9 +1900,11 @@ ko 일렉트로닉
 
 {0}: enter a whole number between 0 and 65535
 it {0}: scrivi un numero intero tra 0 e 65535
+ru {0}: введите целое число от 0 до 65535
 
 {0}: use the m:ss format (or seconds)
 it {0}: usa il formato m:ss (o i secondi)
+ru {0}: используйте формат м:сс (или секунды)
 
 Start
 it Inizio
@@ -1905,21 +1932,27 @@ ko 끝
 
 the Apple server does not answer
 it il server Apple non risponde
+ru сервер Apple не отвечает
 
 Can’t read the cover: {0}
 it Copertina non leggibile: {0}
+ru Не удалось прочитать обложку: {0}
 
 Cover: choose a JPEG or PNG picture
 it Copertina: scegli un'immagine JPEG o PNG
+ru Обложка: выберите изображение JPEG или PNG
 
 Cover: the picture is larger than 10 MB
 it Copertina: l'immagine supera i 10 MB
+ru Обложка: изображение больше 10 МБ
 
 Title: it cannot be empty
 it Titolo: non può essere vuoto
+ru Название не может быть пустым
 
 Properties saved only on this computer: Apple library not reachable
 it Proprietà salvate solo su questo computer: libreria Apple non raggiungibile
+ru Свойства сохранены только на этом компьютере: медиатека Apple недоступна
 
 Changes saved on this computer
 it Modifiche salvate su questo computer
@@ -1959,9 +1992,11 @@ ko 가사를 이 컴퓨터에 저장함
 
 lyrics: {0}
 it testo: {0}
+ru текст песни: {0}
 
 cover: {0}
 it copertina: {0}
+ru обложка: {0}
 
 Properties synced with your Apple library
 it Proprietà sincronizzate con la tua libreria Apple
@@ -1977,9 +2012,11 @@ ko 속성을 Apple 보관함과 동기화함
 
 Properties not fully synced: {0}. The changes are saved on this computer: reopen the window and press Save to try again.
 it Proprietà non sincronizzate del tutto: {0}. Le modifiche sono salvate su questo computer: riapri la finestra e premi Salva per riprovare.
+ru Свойства синхронизированы не полностью: {0}. Изменения сохранены на этом компьютере: откройте окно снова и нажмите «Сохранить», чтобы повторить попытку.
 
 the song is not in the Apple Music catalogue
 it il brano non è nel catalogo Apple Music
+ru этой песни нет в каталоге Apple Music
 
 Volume
 it Volume
@@ -2493,7 +2530,7 @@ ja このPCでよく聴いた曲
 es Lo más escuchado en este PC
 fr Les plus écoutés sur ce PC
 de Auf diesem PC am meisten gehört
-ru Чаще всего на этом ПК
+ru Часто слушаете на этом ПК
 pt Mais tocadas neste PC
 ko 이 PC에서 많이 재생한 노래
 
@@ -2637,7 +2674,7 @@ ja その他のオプション
 es Más opciones
 fr Plus d’options
 de Mehr Optionen
-ru Другие параметры
+ru Еще
 pt Mais opções
 ko 추가 옵션
 
@@ -2733,7 +2770,7 @@ ja 次に再生
 es Reproducir a continuación
 fr Lire ensuite
 de Als Nächstes spielen
-ru Воспроизвести следующей
+ru Воспроизвести далее
 pt Reproduzir a seguir
 ko 다음에 재생
 
@@ -2817,7 +2854,7 @@ ja {0}について
 es Acerca de {0}
 fr À propos de {0}
 de Über {0}
-ru О {0}
+ru Об артисте: {0}
 pt Sobre {0}
 ko {0} 정보
 
@@ -3525,7 +3562,7 @@ ja ダウンロード済み
 es Descargas
 fr Téléchargements
 de Geladen
-ru Загружено
+ru Загруженное
 pt Baixados
 ko 다운로드됨
 
@@ -3837,7 +3874,7 @@ ja 作成したステーションはこのデバイスに保存されます。
 es Las emisoras que creas se guardan en este dispositivo.
 fr Les stations que vous créez sont enregistrées sur cet appareil.
 de Von dir erstellte Sender werden auf diesem Gerät gesichert.
-ru Созданные Вами станции хранятся на этом устройстве.
+ru Созданные вами станции хранятся на этом устройстве.
 pt As estações que você cria ficam salvas neste dispositivo.
 ko 만든 스테이션은 이 기기에 저장됩니다.
 
@@ -4149,7 +4186,7 @@ ja コンピュータの曲をライブラリに追加します。
 es De las canciones de tu ordenador a tu biblioteca.
 fr Des morceaux de votre ordinateur à votre bibliothèque.
 de Von deinem Computer in deine Mediathek.
-ru Из файлов на компьютере в Вашу медиатеку.
+ru Из файлов на компьютере в вашу медиатеку.
 pt Das músicas do computador para sua biblioteca.
 ko 컴퓨터의 노래를 보관함으로 가져옵니다.
 
@@ -4305,7 +4342,7 @@ ja このPCに残ります。Apple Musicにサインインすると、どこで�
 es Se queda en este PC. Con la sesión de Apple Music iniciada, puedes tenerla en todas partes.
 fr Il reste sur ce PC. Connecté à Apple Music, vous pouvez l’avoir partout.
 de Er bleibt auf diesem PC. Mit Apple Music-Anmeldung hast du ihn überall.
-ru Останется на этом ПК. Войдя в Apple Music, Вы сможете слушать ее везде.
+ru Останется на этом ПК. Войдя в Apple Music, вы сможете слушать ее везде.
 pt Fica neste PC. Com a sessão do Apple Music, você pode tê-la em todo lugar.
 ko 이 PC에 저장됩니다. Apple Music에 로그인하면 어디서나 들을 수 있습니다.
 
@@ -4353,7 +4390,7 @@ ja Appleのライブラリに入ります
 es Va a tu biblioteca de Apple
 fr Va dans votre bibliothèque Apple
 de Kommt in deine Apple-Mediathek
-ru Попадет в Вашу медиатеку Apple
+ru Попадет в вашу медиатеку Apple
 pt Vai para sua biblioteca Apple
 ko Apple 보관함에 추가됨
 
@@ -4461,7 +4498,7 @@ ja あなたの音楽に該当する曲はありません。
 es No se ha encontrado ninguna canción en tu música.
 fr Aucun morceau trouvé dans votre musique.
 de Keine Titel in deiner Musik gefunden.
-ru В Вашей музыке песен не найдено.
+ru В вашей музыке песен не найдено.
 pt Nenhuma música encontrada na sua biblioteca.
 ko 내 음악에서 노래를 찾을 수 없습니다.
 
@@ -4545,7 +4582,7 @@ ja 自分で作成
 es Creadas por ti
 fr Créées par vous
 de Von dir erstellt
-ru Созданные Вами
+ru Созданные вами
 pt Criadas por você
 ko 내가 만든 항목
 
@@ -4653,7 +4690,7 @@ ja {0}、{1}：逆にする
 es {0}, orden {1}: invertir
 fr {0}, ordre {1} : inverser
 de {0}, {1}: umkehren
-ru {0}, {1}: обратить
+ru {0}, {1}: изменить порядок
 pt {0}, ordem {1}: inverter
 ko {0}, {1}: 반대로
 
@@ -5025,7 +5062,7 @@ ja 変更はすべてのデバイスに反映されます。
 es Los cambios llegan a todos tus dispositivos.
 fr Les modifications arrivent sur tous vos appareils.
 de Änderungen erscheinen auf allen deinen Geräten.
-ru Изменения появятся на всех Ваших устройствах.
+ru Изменения появятся на всех ваших устройствах.
 pt As alterações chegam a todos os seus dispositivos.
 ko 변경 사항이 모든 기기에 적용됩니다.
 
@@ -5049,7 +5086,7 @@ ja 曲がライブラリにないため、変更はこのコンピュータに�
 es La canción no está en tu biblioteca: los cambios se quedan en este ordenador.
 fr Le morceau n’est pas dans votre bibliothèque : les modifications restent sur cet ordinateur.
 de Der Titel ist nicht in deiner Mediathek. Änderungen bleiben auf diesem Computer.
-ru Песни нет в Вашей медиатеке: изменения останутся на этом компьютере.
+ru Песни нет в вашей медиатеке: изменения останутся на этом компьютере.
 pt A música não está na sua biblioteca: as alterações ficam neste computador.
 ko 노래가 보관함에 없으므로 변경 사항은 이 컴퓨터에만 남습니다.
 
@@ -5409,7 +5446,7 @@ ja ライブラリ内
 es En tu biblioteca
 fr Dans votre bibliothèque
 de In deiner Mediathek
-ru В Вашей медиатеке
+ru В вашей медиатеке
 pt Na sua biblioteca
 ko 내 보관함
 
@@ -5781,7 +5818,7 @@ ja クラシック
 es Clásico
 fr Classique
 de Klassisch
-ru Простой
+ru Классический
 pt Clássico
 ko 클래식
 
@@ -6393,7 +6430,7 @@ ja 上に移動
 es Subir
 fr Monter
 de Nach oben
-ru Выше
+ru Переместить вверх
 pt Mover para cima
 ko 위로 이동
 
@@ -6405,7 +6442,7 @@ ja 下に移動
 es Bajar
 fr Descendre
 de Nach unten
-ru Ниже
+ru Переместить вниз
 pt Mover para baixo
 ko 아래로 이동
 
@@ -6669,7 +6706,7 @@ ja メールアドレスまたはパスワードが違います
 es correo o contraseña incorrectos
 fr e-mail ou mot de passe incorrect
 de E-Mail oder Passwort falsch
-ru неверный e-mail или пароль
+ru неверный адрес эл. почты или пароль
 pt e-mail ou senha incorretos
 ko 이메일 또는 암호가 잘못되었습니다
 
@@ -6717,7 +6754,7 @@ ja このリンクはApple Musicの項目につながっていません。
 es Este enlace no lleva a nada de Apple Music.
 fr Ce lien ne mène à rien sur Apple Music.
 de Dieser Link führt zu nichts auf Apple Music.
-ru Эта ссылка не ведёт ни к чему в Apple Music.
+ru Эта ссылка не ведет ни к чему в Apple Music.
 pt Este link não leva a nada do Apple Music.
 ko 이 링크는 Apple Music의 항목으로 연결되지 않습니다.
 
@@ -6897,7 +6934,7 @@ ja サインアウトできませんでした：このPCでは、保存された
 es No se ha podido cerrar sesión: este PC no permite que la app elimine la sesión guardada.
 fr Impossible de se déconnecter : ce PC n’autorise pas l’app à supprimer la session enregistrée.
 de Abmelden nicht möglich: Dieser PC erlaubt der App nicht, die gespeicherte Sitzung zu löschen.
-ru Не удалось выйти: этот компьютер не позволяет приложению удалить сохранённый сеанс.
+ru Не удалось выйти: этот компьютер не позволяет приложению удалить сохраненный сеанс.
 pt Não foi possível terminar sessão: este PC não permite que a app elimine a sessão guardada.
 ko 로그아웃할 수 없습니다. 이 PC에서 앱이 저장된 로그인 정보를 삭제하도록 허용하지 않습니다.
 
@@ -6993,7 +7030,7 @@ ja AutoMixが2曲の最適なポイントを見つけ、低音の入れ替え、
 es AutoMix encuentra los puntos justos de las dos canciones y las une como un DJ, con graves, filtros, bucles y reverberación, siguiendo el tempo y la tonalidad. Los álbumes en orden no cambian.
 fr AutoMix trouve les bons endroits des deux morceaux et les enchaîne comme un DJ, avec basses, filtres, boucles et réverbération, en suivant le tempo et la tonalité. Les albums lus dans l’ordre restent tels quels.
 de AutoMix findet die passenden Stellen beider Titel und verbindet sie wie ein DJ, mit Bass, Filtern, Loops und Hall, im richtigen Tempo und in der richtigen Tonart. Alben in Reihenfolge bleiben unverändert.
-ru AutoMix находит нужные места двух песен и сводит их, как диджей: бас, фильтры, лупы и реверберация, с учётом темпа и тональности. Альбомы по порядку остаются без изменений.
+ru AutoMix находит нужные места двух песен и сводит их, как диджей: бас, фильтры, лупы и реверберация, с учетом темпа и тональности. Альбомы по порядку остаются без изменений.
 pt O AutoMix encontra os pontos certos das duas músicas e une-as como um DJ, com graves, filtros, loops e reverberação, seguindo o andamento e o tom. Álbuns em ordem ficam como são.
 ko AutoMix가 두 곡의 알맞은 지점을 찾아 저음 전환, 필터, 루프, 리버브로 DJ처럼 이어 주고 템포와 조성도 맞춥니다. 순서대로 듣는 앨범은 그대로 둡니다.
 
@@ -7137,7 +7174,7 @@ ja クリップボードに画像がありません。コピーしてからも�
 es No hay ninguna imagen en el portapapeles: copia una e inténtalo de nuevo
 fr Il n’y a pas d’image dans le presse-papiers : copiez-en une et réessayez
 de In der Zwischenablage ist kein Bild: Kopiere eins und versuche es erneut
-ru В буфере обмена нет изображения: скопируйте его и попробуйте ещё раз
+ru В буфере обмена нет изображения: скопируйте его и попробуйте еще раз
 pt Não há imagem na área de transferência: copie uma e tente novamente
 ko 클립보드에 이미지가 없습니다. 이미지를 복사한 후 다시 시도하세요
 
@@ -7173,7 +7210,7 @@ ja {0}曲にその形式がない場合は、利用できる最良の形式で�
 es {0} Si una canción no lo tiene, suena en el mejor disponible. Se aplica al momento; las canciones ya descargadas conservan su formato.
 fr {0} Si un morceau ne l'a pas, il est lu dans le meilleur disponible. S'applique tout de suite ; les morceaux déjà téléchargés gardent leur format.
 de {0} Hat ein Titel es nicht, wird er im besten verfügbaren abgespielt. Gilt sofort; bereits geladene Titel behalten ihr Format.
-ru {0} Если у песни его нет, она звучит в лучшем из доступных. Действует сразу; уже загруженные песни остаются в своём формате.
+ru {0} Если у песни его нет, она звучит в лучшем из доступных. Действует сразу; уже загруженные песни остаются в своем формате.
 pt {0} Se uma música não o tiver, toca no melhor disponível. Vale imediatamente; as músicas já baixadas mantêm seu formato.
 ko {0} 노래에 이 형식이 없으면 사용 가능한 최상의 형식으로 재생됩니다. 바로 적용되며, 이미 다운로드한 노래는 기존 형식을 유지합니다.
 
@@ -7893,7 +7930,7 @@ ja フィルタを有効にする
 es Filtro activo
 fr Filtre actif
 de Filter aktiv
-ru Фильтр включён
+ru Фильтр включен
 pt Filtro ativo
 ko 필터 켜기
 
@@ -7917,7 +7954,7 @@ ja イコライザの前に全体を上げ下げします。
 es Sube o baja todo antes del ecualizador.
 fr Augmente ou baisse tout avant l'égaliseur.
 de Hebt oder senkt alles vor dem Equalizer.
-ru Повышает или понижает всё до эквалайзера.
+ru Повышает или понижает все до эквалайзера.
 pt Aumenta ou diminui tudo antes do equalizador.
 ko 이퀄라이저 앞에서 전체를 높이거나 낮춥니다.
 
@@ -7941,7 +7978,7 @@ ja イコライザが上げた分だけ全体を下げます。オフの場合�
 es Baja toda la música tanto como la sube el ecualizador. Desactivado, la música sigue fuerte y un limitador frena solo los picos excesivos.
 fr Baisse toute la musique d'autant que l'égaliseur l'augmente. Désactivé, la musique reste forte et un limiteur retient seulement les pics excessifs.
 de Senkt die ganze Musik so weit, wie der Equalizer sie anhebt. Aus bleibt die Musik laut und ein Limiter hält nur zu hohe Spitzen zurück.
-ru Понижает всю музыку настолько, насколько её поднимает эквалайзер. Если выключено, музыка остаётся громкой, а лимитер сдерживает только лишние пики.
+ru Понижает всю музыку настолько, насколько ее поднимает эквалайзер. Если выключено, музыка остается громкой, а лимитер сдерживает только лишние пики.
 pt Diminui toda a música tanto quanto o equalizador a aumenta. Desativado, a música continua alta e um limitador segura só os picos excessivos.
 ko 이퀄라이저가 높인 만큼 전체 음량을 낮춥니다. 끄면 음량은 그대로이고 리미터가 지나친 피크만 막습니다.
 
@@ -8121,7 +8158,7 @@ ja リバーブのみ
 es Solo reverb
 fr Réverb seule
 de Nur Hall
-ru Только реверб
+ru Только реверберация
 pt Só reverb
 ko 리버브만
 
@@ -8133,7 +8170,7 @@ ja Sped up
 es Sped up
 fr Sped up
 de Sped up
-ru Sped up
+ru Ускорение
 pt Sped up
 ko 스페드 업
 
@@ -8145,7 +8182,7 @@ ja Sped up + リバーブ
 es Sped up + reverb
 fr Sped up + réverb
 de Sped up + Hall
-ru Sped up + реверб
+ru Ускорение + реверб
 pt Sped up + reverb
 ko 스페드 업 + 리버브
 
@@ -8157,7 +8194,7 @@ ja Slowed
 es Slowed
 fr Slowed
 de Slowed
-ru Slowed
+ru Замедление
 pt Slowed
 ko 슬로우드
 
@@ -8169,7 +8206,7 @@ ja Slowed + リバーブ
 es Slowed + reverb
 fr Slowed + réverb
 de Slowed + Hall
-ru Slowed + реверб
+ru Замедление + реверб
 pt Slowed + reverb
 ko 슬로우드 + 리버브
 
@@ -8253,7 +8290,7 @@ ja シングルとEP
 es Sencillos y EP
 fr Singles et EP
 de Singles und EPs
-ru Синглы и мини-альбомы
+ru Синглы и EP
 pt Singles e EPs
 ko 싱글 및 EP
 
@@ -8625,7 +8662,7 @@ ja ダウンロードしたファイルが破損しています
 es el archivo descargado está dañado
 fr le fichier téléchargé est endommagé
 de die geladene Datei ist beschädigt
-ru загруженный файл повреждён
+ru загруженный файл поврежден
 pt o ficheiro descarregado está danificado
 ko 다운로드한 파일이 손상되었습니다
 
@@ -8637,7 +8674,7 @@ ja サウンドカードは曲本来のサンプルをそのままのレート�
 es La tarjeta de sonido recibe las muestras exactas de la canción, a su propia frecuencia. Se omiten el ecualizador, los efectos, el volumen uniforme y las transiciones; el volumen del sistema puede no contar y las demás apps callan mientras suena la música.
 fr La carte son reçoit les échantillons exacts du morceau, à sa propre fréquence. L’égaliseur, les effets, le volume uniforme et les transitions sont ignorés, le volume du système peut ne pas compter et les autres apps se taisent pendant la musique.
 de Die Soundkarte erhält die genauen Samples des Titels in seiner eigenen Abtastrate. Equalizer, Effekte, gleichmäßige Lautstärke und Übergänge entfallen, die Systemlautstärke wirkt eventuell nicht und andere Apps sind stumm, solange Musik läuft.
-ru Звуковая карта получает точные сэмплы песни на её собственной частоте. Эквалайзер, эффекты, ровная громкость и переходы пропускаются, системная громкость может не действовать, а другие приложения молчат, пока играет музыка.
+ru Звуковая карта получает точные сэмплы песни на ее собственной частоте. Эквалайзер, эффекты, ровная громкость и переходы пропускаются, системная громкость может не действовать, а другие приложения молчат, пока играет музыка.
 pt A placa de som recebe as amostras exatas da música, à sua própria frequência. O equalizador, os efeitos, o volume uniforme e as transições são ignorados, o volume do sistema pode não contar e as outras apps ficam mudas enquanto há música.
 ko 사운드 카드가 노래의 원본 샘플을 원래 샘플레이트로 받습니다. 이퀄라이저, 효과, 균일한 음량, 전환은 건너뛰고, 시스템 음량이 적용되지 않을 수 있으며, 음악이 재생되는 동안 다른 앱은 소리가 나지 않습니다.
 
@@ -8733,7 +8770,7 @@ ja このデバイスは曲のフォーマットに対応していないため�
 es Este dispositivo no admite el formato de la canción, así que el sistema la convierte.
 fr Cet appareil ne prend pas en charge le format du morceau, le système le convertit donc.
 de Dieses Gerät unterstützt das Format des Titels nicht, deshalb wandelt das System ihn um.
-ru Это устройство не поддерживает формат песни, поэтому её преобразует система.
+ru Это устройство не поддерживает формат песни, поэтому ее преобразует система.
 pt Este dispositivo não suporta o formato da música, por isso o sistema converte-a.
 ko 이 기기가 노래의 포맷을 지원하지 않아 시스템이 변환합니다.
 
@@ -9024,3 +9061,195 @@ de Sek.
 ru сек
 pt s
 ko 초
+
+Design
+it Design
+zh-Hans 设计
+zh-Hant 設計
+ja デザイン
+es Diseño
+fr Design
+de Design
+ru Дизайн
+pt Design
+ko 디자인
+
+Of the player bar, menus and buttons.
+it Della barra del player, dei menu e dei pulsanti.
+zh-Hans 用于播放栏、菜单和按钮。
+zh-Hant 用於播放列、選單和按鈕。
+ja プレーヤーバー、メニュー、ボタンの見た目です。
+es De la barra de reproducción, los menús y los botones.
+fr De la barre de lecture, des menus et des boutons.
+de Für die Wiedergabeleiste, Menüs und Tasten.
+ru Для панели плеера, меню и кнопок.
+pt Da barra do player, dos menus e dos botões.
+ko 재생 막대, 메뉴, 버튼의 모양입니다.
+
+Frosted
+it Vetro satinato
+zh-Hans 磨砂
+zh-Hant 霧面
+ja すりガラス
+es Esmerilado
+fr Verre dépoli
+de Milchglas
+ru Матовое стекло
+pt Fosco
+ko 반투명
+
+Solid
+it Opaco
+zh-Hans 实色
+zh-Hant 實色
+ja 不透明
+es Opaco
+fr Opaque
+de Deckend
+ru Сплошной
+pt Sólido
+ko 불투명
+
+Transparency
+it Trasparenza
+zh-Hans 透明度
+zh-Hant 透明度
+ja 透明度
+es Transparencia
+fr Transparence
+de Transparenz
+ru Прозрачность
+pt Transparência
+ko 투명도
+
+How much shows through the glass.
+it Quanto si vede attraverso il vetro.
+zh-Hans 透过玻璃能看到多少内容。
+zh-Hant 透過玻璃能看到多少內容。
+ja ガラス越しに透けて見える度合いです。
+es Cuánto se ve a través del cristal.
+fr Ce que le verre laisse voir.
+de Wie viel durch das Glas zu sehen ist.
+ru Насколько сквозь стекло видно то, что под ним.
+pt Quanto se vê através do vidro.
+ko 유리 너머가 비치는 정도입니다.
+
+Clear|glass
+it Trasparente
+zh-Hans 通透
+zh-Hant 通透
+ja クリア
+es Transparente
+fr Transparent
+de Klar
+ru Прозрачное
+pt Transparente
+ko 맑게
+
+Standard
+it Standard
+zh-Hans 标准
+zh-Hant 標準
+ja 標準
+es Estándar
+fr Standard
+de Standard
+ru Стандартное
+pt Padrão
+ko 표준
+
+Tinted
+it Colorato
+zh-Hans 着色
+zh-Hant 著色
+ja 色付き
+es Teñido
+fr Teinté
+de Getönt
+ru Тонированное
+pt Tingido
+ko 색조
+
+Window Buttons
+it Pulsanti della finestra
+zh-Hans 窗口按钮
+zh-Hant 視窗按鈕
+ja ウインドウのボタン
+es Botones de la ventana
+fr Boutons de la fenêtre
+de Fenstertasten
+ru Кнопки окна
+pt Botões da janela
+ko 윈도우 버튼
+
+System
+it Di sistema
+zh-Hans 系统
+zh-Hant 系統
+ja システム
+es Sistema
+fr Système
+de System
+ru Системные
+pt Sistema
+ko 시스템
+
+System uses the title bar and buttons of your computer.
+it «Di sistema» usa la barra del titolo e i pulsanti del computer.
+zh-Hans “系统”使用电脑自带的标题栏和按钮。
+zh-Hant 「系統」使用電腦內建的標題列和按鈕。
+ja 「システム」ではコンピュータ標準のタイトルバーとボタンを使います。
+es «Sistema» usa la barra de título y los botones de tu ordenador.
+fr « Système » utilise la barre de titre et les boutons de votre ordinateur.
+de „System“ verwendet die Titelleiste und die Tasten deines Computers.
+ru «Системные» — это заголовок окна и кнопки вашего компьютера.
+pt “Sistema” usa a barra de título e os botões do seu computador.
+ko ‘시스템’은 컴퓨터의 제목 표시줄과 버튼을 사용합니다.
+
+Window Corners
+it Angoli della finestra
+zh-Hans 窗口圆角
+zh-Hant 視窗圓角
+ja ウインドウの角
+es Esquinas de la ventana
+fr Coins de la fenêtre
+de Fensterecken
+ru Углы окна
+pt Cantos da janela
+ko 윈도우 모서리
+
+Round
+it Arrotondati
+zh-Hans 圆角
+zh-Hant 圓角
+ja 丸い
+es Redondeadas
+fr Arrondis
+de Rund
+ru Скругленные
+pt Arredondados
+ko 둥글게
+
+Soft
+it Smussati
+zh-Hans 微圆角
+zh-Hant 微圓角
+ja 少し丸い
+es Suaves
+fr Adoucis
+de Leicht gerundet
+ru Слегка скругленные
+pt Suaves
+ko 살짝 둥글게
+
+Square
+it Squadrati
+zh-Hans 直角
+zh-Hant 直角
+ja 角あり
+es Rectas
+fr Droits
+de Eckig
+ru Прямые
+pt Retos
+ko 각지게

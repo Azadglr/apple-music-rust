@@ -125,10 +125,16 @@ impl Gpu {
             log::warn!("the graphics device is gone ({reason:?}): {message}");
             flag.store(true, Ordering::Release);
         });
-        // Everything made with a lost device fails until it is replaced. Any
+        // Everything made with a lost device fails until it is replaced. A
+        // device out of memory is replaced too, which frees all it held. Any
         // other error is a mistake in the renderer.
         let flag = lost.clone();
         device.on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+            if matches!(e, wgpu::Error::OutOfMemory { .. }) {
+                log::warn!("the graphics device is out of memory: replacing it");
+                flag.store(true, Ordering::Release);
+                return;
+            }
             assert!(flag.load(Ordering::Acquire), "wgpu error: {e}");
             log::debug!("on a lost device: {e}");
         }));
@@ -1385,6 +1391,13 @@ impl Renderer {
         self.damage.valid = false;
     }
 
+    /// Sends what was uploaded when no frame is drawn. Until then the GPU
+    /// holds a copy of every upload, and every image removed since, so frames
+    /// that are skipped one after another would use up its memory.
+    pub fn flush(&self) {
+        self.queue.submit([]);
+    }
+
     pub fn remove_image(&mut self, id: ImageId) {
         if id.0 != 0 && self.images.remove(&id.0).is_some() {
             self.damage.valid = false;
@@ -2361,6 +2374,25 @@ mod tests {
         gpu.device.destroy();
         let _ = gpu.device.poll(wgpu::PollType::Poll);
         assert!(gpu.lost());
+    }
+
+    #[test]
+    fn frames_that_are_not_drawn_hold_no_memory() {
+        let Ok(gpu) = Gpu::new(Gpu::instance(), None, false) else { return };
+        // Only Vulkan and DirectX 12 say what they hold.
+        let held = || gpu.device.generate_allocator_report().map(|r| r.total_allocated_bytes);
+        let Some(before) = held() else { return };
+        let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
+        let pixels = vec![255; 256 * 256 * 4];
+        // An animated cover: each frame replaces the one before.
+        for frame in 1..=200 {
+            renderer.add_image(ImageId(frame + 1), 256, 256, &pixels);
+            renderer.remove_image(ImageId(frame));
+            renderer.flush();
+            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        }
+        let grown = held().unwrap().saturating_sub(before);
+        assert!(grown < 16 << 20, "{} MiB still held", grown >> 20);
     }
 
     #[test]
