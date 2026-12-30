@@ -554,7 +554,9 @@ mod tests {
         std::thread::sleep(Duration::from_millis(400));
         assert!(!player.is_finished(), "it goes on trying");
         player.stop();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        // The stop is seen between two attempts, and one attempt on a busy
+        // Windows machine can keep Media Foundation for several seconds.
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !player.is_finished() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
