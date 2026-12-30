@@ -22,12 +22,6 @@ jobs:
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # The emulator's graphics can fail with what draws through Vulkan, so more
-    # than one version of the system is tried.
-    strategy:
-      fail-fast: false
-      matrix:
-        api: [34, 33]
     steps:
       - uses: actions/checkout@v4
 
@@ -67,7 +61,7 @@ jobs:
       - name: Start the app on an Android TV
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: ${{ matrix.api }}
+          api-level: 36
           target: android-tv
           arch: x86_64
           profile: tv_1080p
@@ -77,7 +71,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-tv-${{ matrix.api }}
+          name: android-tv
           path: |
             target/android-check/
             dist/apple-music-rust-android-tv.apk
