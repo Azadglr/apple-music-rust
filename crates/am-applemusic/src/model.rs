@@ -135,6 +135,9 @@ pub struct AlbumAttributes {
     pub track_count: Option<u32>,
     #[serde(rename = "releaseDate")]
     pub release_date: Option<String>,
+    /// When it joined the library, for the albums of the account.
+    #[serde(rename = "dateAdded")]
+    pub date_added: Option<String>,
     pub artwork: Option<ArtworkUrl>,
     #[serde(default)]
     pub tracks: ResourceList<SongResource>,
@@ -227,6 +230,25 @@ pub struct ResourceList<T> {
     pub data: Vec<T>,
     pub next: Option<String>,
     pub href: Option<String>,
+}
+
+impl<T> ResourceList<T> {
+    /// Where the page after this one starts, `None` on the last one. Apple can
+    /// leave items out of a page, so a short page is the last one only when no
+    /// other is announced.
+    pub fn next_offset(&self, offset: u32, limit: u32) -> Option<u32> {
+        let Some(next) = &self.next else {
+            let count = self.data.len() as u32;
+            return (count >= limit).then(|| offset.saturating_add(count));
+        };
+        let (_, query) = next.split_once('?')?;
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix("offset="))?
+            .parse()
+            .ok()
+            .filter(|start| *start > offset)
+    }
 }
 
 impl<T> Default for ResourceList<T> {

@@ -692,7 +692,7 @@ impl GlassApp {
             Screen::Settings => self.draw_settings(ui, app),
             Screen::Diagnostics => self.draw_diagnostics(ui, app),
             Screen::Account => self.draw_account(ui, app),
-            Screen::RecentlyAdded => self.draw_recently_added(ui, app),
+            Screen::RecentlyAdded => self.draw_recently_added(ui, app, metrics),
             Screen::Favourites => self.draw_favourites(ui, app),
             Screen::History => self.draw_history(ui, app),
             Screen::Albums => self.draw_album_page(ui, app, metrics),
@@ -808,6 +808,7 @@ impl GlassApp {
             );
             if widgets::plain_icon(ui, Icon::Download).clicked() {
                 self.send(Message::RefreshLibrary);
+                self.send(Message::SyncAccount);
             }
         });
         ui.space(spacing::XL);
@@ -820,12 +821,19 @@ impl GlassApp {
             || (self.library_tab == 1 && app.library.tracks.is_empty())
             || (self.library_tab == 2 && app.playlists.is_empty())
         {
-            widgets::empty_state(
-                ui,
-                tr("There’s Room Here for Your Music"),
-                tr("Add a folder from Settings or connect Apple Music."),
-                app.dark,
-            );
+            let wait = match self.library_tab {
+                0 => app.library_wait(app.library.account_albums.is_some()),
+                1 => app.library_wait(app.account_songs_read),
+                _ => None,
+            };
+            let (title, text) = match wait {
+                Some(wait) => (wait, ""),
+                None => (
+                    tr("There’s Room Here for Your Music"),
+                    tr("Add a folder from Settings or connect Apple Music."),
+                ),
+            };
+            widgets::empty_state(ui, title, text, app.dark);
         }
     }
 
@@ -2133,6 +2141,7 @@ pub(crate) mod preview_tests {
             pins: Ok(pins),
             song_pins: None,
             library: None,
+            albums: None,
             favourites: None,
             open_playlist: None,
             open_playlist_edit_generation: 0,
@@ -2170,6 +2179,7 @@ pub(crate) mod preview_tests {
                     pins: Ok(Vec::new()),
                     song_pins: None,
                     library: None,
+                    albums: None,
                     favourites: Some(Ok(am_catalog::AppleFavourites { tracks, complete })),
                     open_playlist: None,
                     open_playlist_edit_generation: 0,
@@ -4150,6 +4160,51 @@ pub(crate) mod preview_tests {
             state.screen = Screen::LocalSongs;
         }
         render(&mut app, 1280, 800, "local-songs");
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn render_account_library_previews() {
+        let services = services().await;
+        let client = am_applemusic::AppleClient::new(am_applemusic::ClientConfig::default());
+        *services.apple.write() = Some(Arc::new(client.expect("client")));
+        let mut app = preview_app(services.clone());
+        {
+            let mut state = app.app.lock();
+            state.library = Default::default();
+            state.favourites.clear();
+            state.recently_added.clear();
+            state.screen = Screen::Albums;
+        }
+        render(&mut app, 1280, 800, "account-albums-loading");
+        app.app.lock().library_retry_at = Some(std::time::Instant::now());
+        render(&mut app, 1280, 800, "account-albums-failed");
+        {
+            let mut state = app.app.lock();
+            state.library.account_tracks = (0..5).map(track).collect();
+            let albums = (0..12).map(|n| am_catalog::LibraryAlbum {
+                album: am_core::Album {
+                    id: am_core::Id::new(format!("l.{n}")),
+                    title: format!("Album {n:02}"),
+                    artist: "Studio Aurora".into(),
+                    artwork: Some(artwork()),
+                    track_count: Some(10),
+                    release_date: None,
+                    best_quality: None,
+                    about: Default::default(),
+                },
+                added: Some(format!("2026-01-{:02}T00:00:00Z", n + 1)),
+            });
+            state.library.account_albums = Some(albums.collect());
+            state.rebuild_library_tracks();
+            state.rebuild_library_albums();
+        }
+        render(&mut app, 1280, 800, "account-albums");
+        app.app.lock().screen = Screen::Artists;
+        render(&mut app, 1280, 800, "account-artists");
+        app.app.lock().screen = Screen::RecentlyAdded;
+        render(&mut app, 1280, 800, "account-recently-added");
         services.engine.shutdown();
     }
 
