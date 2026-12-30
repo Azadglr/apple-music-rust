@@ -7,6 +7,16 @@ out=target/android-check
 package=dev.applemusicrust.tv
 mkdir -p "$out"
 
+# Small copies of the pictures also go in the log, for who can't get the artifact.
+show() {
+    command -v convert >/dev/null || return 0
+    for picture in "$out"/*.png; do
+        [ -s "$picture" ] || continue
+        echo "PICTURE $(basename "$picture" .png) $(convert "$picture" -resize 480x -quality 60 jpg:- | base64 -w0)"
+    done
+}
+trap show EXIT
+
 adb install dist/apple-music-rust-android-tv-emulator.apk
 adb logcat -c
 adb shell am start -W -n "$package/android.app.NativeActivity"

@@ -62,7 +62,7 @@ jobs:
           target: android-tv
           arch: x86_64
           profile: tv_1080p
-          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -feature -Vulkan
           script: ./scripts/android-emulator-check.sh
 
       - uses: actions/upload-artifact@v4
