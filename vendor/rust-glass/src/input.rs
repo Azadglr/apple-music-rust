@@ -243,6 +243,12 @@ impl Input {
         self.deferred_up
     }
 
+    /// Adds a press of `key` to this frame.
+    pub(crate) fn press(&mut self, key: Key) {
+        self.fresh.push(key);
+        self.keys.push((key, self.modifiers));
+    }
+
     /// Returns `true` if `key` was pressed this frame and no widget took it.
     pub fn key(&self, key: Key) -> bool {
         self.keys.iter().any(|x| x.0 == key)

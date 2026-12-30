@@ -265,6 +265,16 @@ impl Widget for TextEdit<'_> {
             e.cursor = self.text.len();
             e.anchor = e.cursor;
         }
+        // With a remote, OK on the field brings up the keyboard.
+        if ui.ctx.remote && r.focused {
+            if !ui.ctx.remote_keyboard_open() && !ui.ctx.keyboard_done && ui.ctx.input.take_key(Key::Enter)
+            {
+                ui.ctx.open_remote_keyboard();
+            }
+            if let Some(board) = &mut ui.ctx.keyboard {
+                board.for_field = true;
+            }
+        }
         // While an input method composes, keys belong to it.
         let preedit = if r.focused && !self.password { ui.ctx.input.preedit.clone() } else { None };
         if r.focused && preedit.is_none() {

@@ -899,6 +899,12 @@ impl GlassApp {
                 code.pop();
             }
         }
+        // A TV has no keys for the digits until its keyboard is up.
+        if active && !busy && ui.ctx.remote && self.welcome.code.len() < CODE_LENGTH {
+            if ui.ctx.input.take_key(Key::Enter) {
+                ui.ctx.open_remote_keyboard();
+            }
+        }
         let complete = self.welcome.code.len() == CODE_LENGTH;
         // The last digit sends the code by itself.
         let mut submit = complete && before < CODE_LENGTH;

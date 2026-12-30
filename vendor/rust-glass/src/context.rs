@@ -324,6 +324,9 @@ pub struct Context {
     /// The app is used with a remote control, as on a TV: an arrow key that no
     /// widget takes moves the focus to the nearest widget on that side.
     pub remote: bool,
+    pub(crate) keyboard: Option<crate::remote_keyboard::Keyboard>,
+    /// The keyboard of the remote was closed with its "OK" in this frame.
+    pub(crate) keyboard_done: bool,
     /// Where the widgets of this frame are, for [`Self::remote`].
     focus_rects: Vec<(Id, Rect)>,
     /// Widgets that take focus in this frame, with their layer.
@@ -448,6 +451,8 @@ impl Context {
             focus_by_key: false,
             remote: cfg!(any(target_os = "android", target_os = "tvos")),
             focus_rects: Vec::new(),
+            keyboard: None,
+            keyboard_done: false,
             focus_list: Vec::new(),
             input_layer: 0,
             focus_held: None,
@@ -508,6 +513,7 @@ impl Context {
         self.ime_area = None;
         self.reveal_rect = None;
         self.input.begin(events, time);
+        self.keyboard_input();
         if self.input.cancelled {
             // What was pressed or dragged goes back to where it was.
             self.active = None;
@@ -679,6 +685,7 @@ impl Context {
             _ => None,
         };
         crate::widgets::toast::show_toasts(self);
+        self.show_keyboard();
         if self.input.released || !self.input.down {
             self.active = None;
             if self.drag.take().is_some() {

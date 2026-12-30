@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "am-android"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "am-applemusic",
  "am-audio",
