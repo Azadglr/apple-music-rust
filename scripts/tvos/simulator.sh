@@ -1,17 +1,21 @@
 #!/bin/bash
 # Builds the app for the Apple TV simulator, opens it there and takes a picture
 # of the screen. Needs a Mac with Xcode and its tvOS simulator.
+# PROFILE=dev builds faster.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 target=aarch64-apple-tvos-sim
 rustup target add "$target"
-TVOS_DEPLOYMENT_TARGET=15.0 cargo build --release --locked -p am-app --target "$target"
+profile=${PROFILE:-release}
+TVOS_DEPLOYMENT_TARGET=15.0 cargo build --profile "$profile" --locked -p am-app --target "$target"
+folder=$profile
+[ "$profile" = dev ] && folder=debug
 
 app=target/tvos/AMRust.app
 rm -rf "$app"
 mkdir -p "$app"
-cp "target/$target/release/apple-music-rust" "$app/"
+cp "target/$target/$folder/apple-music-rust" "$app/"
 cp scripts/tvos/Info.plist "$app/"
 codesign --force --sign - "$app"
 

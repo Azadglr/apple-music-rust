@@ -45,8 +45,9 @@ arboard = { version = "3", default-features = false, features = ["image-data"] }
 [target.'cfg(target_os = "tvos")'.dependencies]
 no-clipboard = { path = "../../vendor/no-clipboard" }
 
-[target.'cfg(not(windows))'.dependencies]
+[target.'cfg(not(any(windows, target_os = "tvos")))'.dependencies]
 # The animated covers, which Windows plays with a decoder of its own.
+# openh264 doesn't build for tvOS: covers stand still there.
 openh264 = "0.9"
 re_mp4 = "0.4"
 

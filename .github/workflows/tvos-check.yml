@@ -14,6 +14,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.101.0
       - uses: Swatinem/rust-cache@v2
       - name: Build and open on the simulator
+        env:
+          PROFILE: dev
         run: |
           if ! xcrun simctl list runtimes | grep -q tvOS; then xcodebuild -downloadPlatform tvOS; fi
           scripts/tvos/simulator.sh
