@@ -19,6 +19,8 @@ trap show EXIT
 
 adb install dist/apple-music-rust-android-tv-emulator.apk
 adb logcat -c
+# Followed as it comes: the emulator itself can die and take the log with it.
+adb logcat -v time AppleMusicRust:V '*:F' &
 adb shell am start -W -n "$package/android.app.NativeActivity"
 
 shot() {

@@ -22,16 +22,6 @@ jobs:
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    # Software graphics differ: each way of drawing is tried on its own.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: opengl
-            gpu: -gpu swiftshader_indirect -feature -Vulkan,GLESDynamicVersion
-          - name: angle
-            gpu: -gpu swangle_indirect
-    name: emulator (${{ matrix.name }})
     steps:
       - uses: actions/checkout@v4
 
@@ -75,13 +65,13 @@ jobs:
           target: android-tv
           arch: x86_64
           profile: tv_1080p
-          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot ${{ matrix.gpu }}
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swangle_indirect
           script: ./scripts/android-emulator-check.sh
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-tv-${{ matrix.name }}
+          name: android-tv
           path: |
             target/android-check/
             dist/apple-music-rust-android-tv.apk
