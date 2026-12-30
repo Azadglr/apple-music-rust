@@ -152,6 +152,7 @@ declare_class!(
         // focus. They arrive as the keys of a keyboard.
         #[method(canBecomeFocused)]
         fn can_become_focused(&self) -> bool {
+            eprintln!("DIAG asked whether the view can be focused");
             cfg!(target_os = "tvos")
         }
 
@@ -574,6 +575,7 @@ impl WinitView {
                 // SAFETY: every member of the set is a `UIPress`, whose `type`
                 // is an integer.
                 let kind: isize = unsafe { msg_send![press, type] };
+                eprintln!("DIAG press {kind}");
                 let key = match kind {
                     0 => NamedKey::ArrowUp,
                     1 => NamedKey::ArrowDown,
