@@ -1548,6 +1548,10 @@ impl GlassApp {
             (rust_glass::input::Key::Char('-'), "-"),
         ];
         for (key, name) in shortcuts {
+            // With a remote the arrows move between the controls.
+            if ctx.remote && matches!(name, "left" | "right") {
+                continue;
+            }
             if ctx.input.take_key(key) {
                 self.send(Message::KeysPressed(vec![name.to_string()]));
             }

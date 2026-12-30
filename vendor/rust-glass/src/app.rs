@@ -775,7 +775,8 @@ impl<A: App> Host<A> {
         Some(match k {
             WKey::Named(n) => match n {
                 NamedKey::Enter => Key::Enter,
-                NamedKey::Escape => Key::Escape,
+                // The Back button of a remote.
+                NamedKey::Escape | NamedKey::BrowserBack | NamedKey::GoBack => Key::Escape,
                 NamedKey::Tab => Key::Tab,
                 NamedKey::Space => Key::Space,
                 NamedKey::Backspace => Key::Backspace,
