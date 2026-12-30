@@ -352,6 +352,15 @@ impl Widget for TextEdit<'_> {
                     _ => {}
                 }
             }
+            // With a remote, the arrows the caret used stay in the field.
+            if ui.ctx.remote {
+                ui.ctx.input.take_key(Key::Left);
+                ui.ctx.input.take_key(Key::Right);
+                if multi {
+                    ui.ctx.input.take_key(Key::Up);
+                    ui.ctx.input.take_key(Key::Down);
+                }
+            }
             if !typed.is_empty() {
                 // A single character continues a run of typing; a space ends
                 // the word, so the next one starts a new step.
