@@ -2823,8 +2823,16 @@ impl App {
                 let recents = self.submit_search(&term);
                 let catalog = self.services.catalog.clone_refs();
                 let asked = term.clone();
+                let read_local = self.library.tracks.is_empty();
                 let search = Task::perform(
-                    async move { catalog.search(&asked, 50).await.map_err(|e| e.to_string()) },
+                    async move {
+                        if read_local {
+                            catalog.search(&asked, 50).await
+                        } else {
+                            catalog.search_catalogue(&asked, 50).await
+                        }
+                        .map_err(|e| e.to_string())
+                    },
                     move |result| Message::SearchDone(term.clone(), result),
                 );
                 return Task::batch([recents, search]);
@@ -2836,6 +2844,7 @@ impl App {
                     let ids: Vec<String> = results
                         .tracks
                         .iter()
+                        .filter(|t| !am_catalog::is_local(t.id.as_str()))
                         .take(40)
                         .map(|t| t.id.0.clone())
                         .collect();
@@ -5538,6 +5547,22 @@ mod account_sync_tests {
             album,
             added: Some(added.into()),
         }
+    }
+
+    #[tokio::test]
+    async fn a_loaded_library_can_be_searched_without_rereading_local_files() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let song = track("local:1", "Sunset", 10_000);
+        app.library.tracks = vec![song.clone()];
+        app.search = "album sunset".into();
+        app.db().close().await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.dispatch(Message::SearchSubmitted).spawn(tx);
+        let reply = rx.recv().await.unwrap();
+        assert!(matches!(reply, Message::SearchDone(_, Ok(_))));
+        drop(app.dispatch(reply));
+        assert_eq!(app.results.as_ref().unwrap().local, [song]);
+        app.services.engine.shutdown();
     }
 
     #[tokio::test]

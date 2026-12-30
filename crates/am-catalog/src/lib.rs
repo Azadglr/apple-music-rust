@@ -623,12 +623,34 @@ impl Catalog {
             if track.title.to_lowercase().contains(&needle)
                 || track.artist.to_lowercase().contains(&needle)
             {
-                results.tracks.push(track);
+                results.local.push(track);
             }
         }
+        results
+            .tracks
+            .extend(results.local.iter().take(limit as usize).cloned());
+        self.complete_search(term, limit, results).await
+    }
 
-        results.local = results.tracks.clone();
+    /// Search when the caller already has the local library in memory.
+    pub async fn search_catalogue(
+        &self,
+        term: &str,
+        limit: u32,
+    ) -> Result<SearchResults, CatalogError> {
+        self.complete_search(term, limit, SearchResults::default())
+            .await
+    }
 
+    async fn complete_search(
+        &self,
+        term: &str,
+        limit: u32,
+        mut results: SearchResults,
+    ) -> Result<SearchResults, CatalogError> {
+        if term.trim().is_empty() {
+            return Ok(results);
+        }
         if let Some(apple) = self.apple() {
             results.sections = apple.search_page(term).await?;
             let mut seen = std::collections::HashSet::new();
@@ -2220,6 +2242,16 @@ mod tests {
         assert_eq!(results.tracks.len(), 2);
         let by_title = catalog.search("beta", 10).await.expect("search");
         assert_eq!(by_title.tracks.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn catalogue_only_search_leaves_local_matches_to_the_caller() {
+        let catalog = seeded().await;
+        let both = catalog.search("one", 1).await.unwrap();
+        assert_eq!(both.tracks.len(), 1);
+        assert_eq!(both.local.len(), 2);
+        let remote = catalog.search_catalogue("one", 1).await.unwrap();
+        assert!(remote.tracks.is_empty() && remote.local.is_empty());
     }
 
     #[tokio::test]
