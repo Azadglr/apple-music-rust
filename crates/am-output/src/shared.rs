@@ -5,7 +5,7 @@
 //! shared sink as "not bit-perfect" regardless of matching formats.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use am_core::SampleKind;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -62,25 +62,79 @@ fn rates(lowest: u32, highest: u32) -> Vec<u32> {
     rates
 }
 
-/// Builds a typed stream whose sample type is chosen by `T`.
-#[allow(clippy::too_many_arguments)]
-fn build_stream<T>(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    source_kind: SampleKind,
+/// The packer, kept by whoever opens the stream too: a device may refuse the first try.
+type SharedPacker = Arc<Mutex<Box<dyn Packer>>>;
+
+/// What the callbacks and the sink have in common.
+#[derive(Clone)]
+struct Feed {
     frames: Arc<AtomicU64>,
     underruns: Arc<AtomicU64>,
     running: Arc<AtomicBool>,
     volume: Arc<std::sync::atomic::AtomicU32>,
-    mut packer: Box<dyn Packer>,
-) -> Result<cpal::Stream, OutputError>
+    packer: SharedPacker,
+}
+
+/// One way to ask the device for a stream.
+type Attempt = (cpal::StreamConfig, DeviceFormat);
+
+/// What to ask for, best first: the format of the song, the one the device says it
+/// uses, and another one it declares. Each with our buffer and then with its own,
+/// which on a Mac is the only one some outputs take.
+fn attempts(formats: &[(u16, DeviceFormat)], frames: u32) -> Vec<Attempt> {
+    let sizes = [buffer_size(frames), cpal::BufferSize::Default];
+    let mut attempts: Vec<Attempt> = Vec::new();
+    for &(channels, format) in formats {
+        for buffer_size in sizes {
+            let config = cpal::StreamConfig {
+                channels,
+                sample_rate: cpal::SampleRate(format.sample_rate),
+                buffer_size,
+            };
+            if !attempts.contains(&(config.clone(), format)) {
+                attempts.push((config, format));
+            }
+        }
+    }
+    attempts
+}
+
+/// The first attempt that the device takes, or why it refused the last one.
+fn first_taken<S>(
+    attempts: Vec<Attempt>,
+    mut open: impl FnMut(&cpal::StreamConfig, DeviceFormat) -> Result<S, String>,
+) -> Result<(S, cpal::StreamConfig, DeviceFormat), String> {
+    let mut refusal = String::from("the device declares no format");
+    for (config, format) in attempts {
+        match open(&config, format) {
+            Ok(stream) => return Ok((stream, config, format)),
+            Err(error) => {
+                refusal = format!(
+                    "{error} ({} Hz, {} ch, buffer {:?})",
+                    format.sample_rate, config.channels, config.buffer_size
+                );
+                tracing::warn!(%refusal, "the output refused");
+            }
+        }
+    }
+    Err(refusal)
+}
+
+/// Builds a typed stream whose sample type is chosen by `T`.
+fn build_stream<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    source_kind: SampleKind,
+    feed: &Feed,
+) -> Result<cpal::Stream, String>
 where
     T: SizedSample + FromSample<f32>,
 {
-    let f_cb = frames.clone();
-    let u_cb = underruns.clone();
-    let r_cb = running.clone();
-    let v_cb = volume.clone();
+    let f_cb = feed.frames.clone();
+    let u_cb = feed.underruns.clone();
+    let r_cb = feed.running.clone();
+    let v_cb = feed.volume.clone();
+    let packer = feed.packer.clone();
     let sample_bytes = source_kind.bytes();
     let channels = usize::from(config.channels);
     let frame_bytes = sample_bytes * channels;
@@ -110,6 +164,8 @@ where
                 if scratch.len() < bytes {
                     scratch.resize(bytes, 0);
                 }
+                // Only this callback ever takes it, so it never waits.
+                let mut packer = packer.lock().unwrap_or_else(PoisonError::into_inner);
                 let got = packer.fill(&mut scratch[..bytes], frames);
                 if got < frames {
                     u_cb.fetch_add((frames - got) as u64, Ordering::Relaxed);
@@ -125,10 +181,7 @@ where
             err_cb,
             None,
         )
-        .map_err(|e| OutputError::Backend {
-            backend: "cpal",
-            message: e.to_string(),
-        })?;
+        .map_err(|e| e.to_string())?;
     Ok(stream)
 }
 
@@ -169,102 +222,69 @@ pub fn open(
     let source_kind = request.samples;
     let chosen_kind = container_kind(request.format.sample_kind);
 
-    let wanted = cpal::StreamConfig {
-        channels: u16::from(request.format.channels),
-        sample_rate: cpal::SampleRate(request.format.sample_rate),
-        buffer_size: buffer_size(request.buffer_frames),
-    };
-    let honoured = device
+    let channels = u16::from(request.format.channels);
+    let supported: Vec<_> = device
         .supported_output_configs()
-        .map(|mut cfgs| {
-            cfgs.any(|range| {
-                u32::from(range.channels()) == u32::from(request.format.channels)
-                    && range.min_sample_rate().0 <= request.format.sample_rate
-                    && range.max_sample_rate().0 >= request.format.sample_rate
-                    && format_kind(range.sample_format()) == chosen_kind
-            })
-        })
-        .unwrap_or(false);
+        .map(Iterator::collect)
+        .unwrap_or_default();
+    let honoured = supported.iter().any(|range| {
+        range.channels() == channels
+            && range.min_sample_rate().0 <= request.format.sample_rate
+            && range.max_sample_rate().0 >= request.format.sample_rate
+            && format_kind(range.sample_format()) == chosen_kind
+    });
+    let mut formats = Vec::new();
+    if honoured {
+        formats.push((channels, request.format));
+    }
+    let default = device.default_output_config();
+    if let Ok(default) = &default {
+        let format = DeviceFormat::new(
+            format_kind(default.sample_format()),
+            default.sample_rate().0,
+            default.channels() as u8,
+        );
+        formats.push((default.channels(), format));
+    }
+    // A Mac output whose own format `cpal` does not know still declares what it takes.
+    if let Some(range) = supported.first() {
+        let rate = request
+            .format
+            .sample_rate
+            .clamp(range.min_sample_rate().0, range.max_sample_rate().0);
+        let kind = format_kind(range.sample_format());
+        let format = DeviceFormat::new(kind, rate, range.channels() as u8);
+        formats.push((range.channels(), format));
+    }
 
-    let (config, device_format) = if honoured {
-        (wanted, request.format)
-    } else {
-        let default = device
-            .default_output_config()
-            .map_err(|e| OutputError::Backend {
-                backend: "cpal",
-                message: e.to_string(),
-            })?;
-        let cfg = default.config();
-        (
-            cpal::StreamConfig {
-                buffer_size: buffer_size(request.buffer_frames),
-                ..cfg
-            },
-            DeviceFormat::new(
-                format_kind(default.sample_format()),
-                default.sample_rate().0,
-                default.channels() as u8,
-            ),
-        )
+    let feed = Feed {
+        frames: Arc::new(AtomicU64::new(0)),
+        underruns: Arc::new(AtomicU64::new(0)),
+        running: Arc::new(AtomicBool::new(true)),
+        volume: request.volume.clone(),
+        packer: Arc::new(Mutex::new(packer)),
     };
 
-    let frames = Arc::new(AtomicU64::new(0));
-    let underruns = Arc::new(AtomicU64::new(0));
-    let running = Arc::new(AtomicBool::new(true));
-
-    let stream = match device_format.sample_kind {
-        SampleKind::U8 => build_stream::<u8>(
-            &device,
-            &config,
-            source_kind,
-            frames.clone(),
-            underruns.clone(),
-            running.clone(),
-            request.volume.clone(),
-            packer,
-        )?,
-        SampleKind::S16 => build_stream::<i16>(
-            &device,
-            &config,
-            source_kind,
-            frames.clone(),
-            underruns.clone(),
-            running.clone(),
-            request.volume.clone(),
-            packer,
-        )?,
-        SampleKind::S24 | SampleKind::S32 => build_stream::<i32>(
-            &device,
-            &config,
-            source_kind,
-            frames.clone(),
-            underruns.clone(),
-            running.clone(),
-            request.volume.clone(),
-            packer,
-        )?,
-        SampleKind::F32 => build_stream::<f32>(
-            &device,
-            &config,
-            source_kind,
-            frames.clone(),
-            underruns.clone(),
-            running.clone(),
-            request.volume.clone(),
-            packer,
-        )?,
-        SampleKind::F64 => build_stream::<f64>(
-            &device,
-            &config,
-            source_kind,
-            frames.clone(),
-            underruns.clone(),
-            running.clone(),
-            request.volume.clone(),
-            packer,
-        )?,
-    };
+    let attempts = attempts(&formats, request.buffer_frames);
+    let (stream, config, device_format) = first_taken(attempts, |config, format| {
+        let build = match format.sample_kind {
+            SampleKind::U8 => build_stream::<u8>,
+            SampleKind::S16 => build_stream::<i16>,
+            SampleKind::S24 | SampleKind::S32 => build_stream::<i32>,
+            SampleKind::F32 => build_stream::<f32>,
+            SampleKind::F64 => build_stream::<f64>,
+        };
+        build(&device, config, source_kind, &feed)
+    })
+    .map_err(|mut message| {
+        if let Err(error) = &default {
+            message = format!("{message}; {error}");
+        }
+        OutputError::Backend {
+            backend: "cpal",
+            message,
+        }
+    })?;
     stream.play().map_err(|e| OutputError::Backend {
         backend: "cpal",
         message: e.to_string(),
@@ -272,14 +292,18 @@ pub fn open(
 
     Ok(Box::new(CpalSink {
         device_format,
-        buffer_frames: match buffer_size(request.buffer_frames) {
+        buffer_frames: match config.buffer_size {
             cpal::BufferSize::Fixed(frames) => frames,
-            cpal::BufferSize::Default => device_format.sample_rate / 10,
+            // A tenth of a second on Linux, about a hundredth elsewhere.
+            cpal::BufferSize::Default if cfg!(target_os = "linux") => {
+                device_format.sample_rate / 10
+            }
+            cpal::BufferSize::Default => device_format.sample_rate / 100,
         },
         stream,
-        frames,
-        underruns,
-        running,
+        frames: feed.frames,
+        underruns: feed.underruns,
+        running: feed.running,
     }))
 }
 
@@ -452,6 +476,25 @@ mod tests {
         assert!(taken.load(Ordering::Relaxed) > before);
     }
 
+    /// Some devices take less at a time than is asked of them.
+    #[test]
+    #[ignore = "requires an audio device"]
+    fn a_device_that_refuses_the_buffer_still_plays() {
+        let taken = Arc::new(AtomicU64::new(0));
+        let count = taken.clone();
+        let silence = move |out: &mut [u8], frames: usize| {
+            out.fill(0);
+            count.fetch_add(frames as u64, Ordering::Relaxed);
+            frames
+        };
+        let format = DeviceFormat::new(SampleKind::S16, 44_100, 2);
+        // More than any device takes.
+        let request = OpenRequest::new(format, OpenMode::Shared, 1 << 24);
+        let _sink = open(&request, Box::new(silence)).expect("audio device");
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(taken.load(Ordering::Relaxed) > 0);
+    }
+
     /// Every core has several threads that never rest, as in a heavy game.
     #[test]
     #[ignore = "requires an audio device and keeps the processor busy"]
@@ -510,6 +553,29 @@ mod tests {
         assert_eq!(rates(1, 384_000).last(), Some(&384_000));
         assert_eq!(rates(48_000, 48_000), [48_000]);
         assert_eq!(rates(44_100, 96_000), [44_100, 48_000, 88_200, 96_000]);
+    }
+
+    #[test]
+    fn a_refused_buffer_leaves_the_device_its_own() {
+        let format = DeviceFormat::new(SampleKind::F32, 48_000, 2);
+        let (_, config, _) = first_taken(attempts(&[(2, format)], 2048), |config, _| match config
+            .buffer_size
+        {
+            cpal::BufferSize::Fixed(_) => Err("no".into()),
+            cpal::BufferSize::Default => Ok(()),
+        })
+        .expect("its own buffer");
+        assert_eq!(config.buffer_size, cpal::BufferSize::Default);
+    }
+
+    #[test]
+    fn a_refusal_says_what_was_asked() {
+        let format = DeviceFormat::new(SampleKind::F32, 48_000, 2);
+        let refused = first_taken(attempts(&[(2, format)], 2048), |_, _| {
+            Err::<(), _>("no".into())
+        });
+        let message = refused.expect_err("refused");
+        assert!(message.starts_with("no (48000 Hz, 2 ch"), "{message}");
     }
 
     #[test]

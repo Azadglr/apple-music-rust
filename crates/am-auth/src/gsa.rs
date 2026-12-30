@@ -237,6 +237,8 @@ pub async fn submit_sms_code(
 /// Apple's "this action cannot be completed at this time": it has passed on a
 /// later attempt, so it is worth asking again.
 const NOT_NOW: i64 = -90010;
+/// "Update iCloud for Windows to the latest version to sign in."
+const OLD_CLIENT: i64 = -27952;
 /// Pauses before asking again.
 const NOT_NOW_PAUSES: [u64; 2] = [4, 10];
 
@@ -580,6 +582,10 @@ impl Answer {
             // The codes of a wrong password.
             -20101 | -22406 => AuthError::BadCredentials,
             NOT_NOW => AuthError::Busy(code),
+            OLD_CLIENT => AuthError::OldClient(format!(
+                "{stage} refused: {} (ec={code})",
+                self.message().unwrap_or_else(|| "no reason given".into())
+            )),
             _ => AuthError::Unexpected(
                 200,
                 format!(
@@ -698,8 +704,19 @@ pub async fn sign_in(
     now: u64,
 ) -> Result<Complete, AuthError> {
     let mut pauses = NOT_NOW_PAUSES.iter();
+    let mut newer = false;
     loop {
-        match exchange(http, email, password, state, now).await {
+        match exchange(http, email, password, state, now, newer).await {
+            // Only a Windows profile has a second identity to present.
+            Err(AuthError::OldClient(_)) if !newer && state.secondary.len() == 208 => {
+                tracing::warn!("GrandSlam wants a newer client; asking again as one");
+                newer = true;
+            }
+            Err(AuthError::OldClient(reason)) if newer => {
+                return Err(AuthError::OldClient(format!(
+                    "{reason}, also as the newer client"
+                )))
+            }
             Err(AuthError::Busy(code)) => {
                 let Some(&pause) = pauses.next() else {
                     return Err(AuthError::Busy(code));
@@ -712,6 +729,22 @@ pub async fn sign_in(
     }
 }
 
+/// What a Windows profile presents itself as when Apple finds the usual client
+/// too old for the account: the identity of iTunes for Windows, as `anisette`
+/// servers report it.
+const NEWER_CLIENT_INFO: &str =
+    "<PC> <Windows;6.2(0,0);9200> <com.apple.AuthKit/1 (com.apple.iTunes/12.12.4.1)>";
+const NEWER_AGENT: &str = "akd/1.0 CFNetwork/808.1.4";
+
+fn present_as_newer(headers: &mut reqwest::header::HeaderMap) {
+    use reqwest::header::{HeaderValue, USER_AGENT};
+    headers.insert(
+        "X-MMe-Client-Info",
+        HeaderValue::from_static(NEWER_CLIENT_INFO),
+    );
+    headers.insert(USER_AGENT, HeaderValue::from_static(NEWER_AGENT));
+}
+
 /// One `init` and `complete`.
 async fn exchange(
     http: &reqwest::Client,
@@ -719,6 +752,7 @@ async fn exchange(
     password: &str,
     state: &crate::adi::State,
     now: u64,
+    newer: bool,
 ) -> Result<Complete, AuthError> {
     let client = srp::Client::new(email, password);
     let public = client.public_minimal();
@@ -729,6 +763,9 @@ async fn exchange(
     loop {
         let mut lookup_headers = headers();
         anisette(&mut lookup_headers, state, now);
+        if newer {
+            present_as_newer(&mut lookup_headers);
+        }
         let lookup = http.get(LOOKUP).headers(lookup_headers).send().await?;
         let lookup_status = lookup.status().as_u16();
         if lookup_status == 200 {
@@ -748,7 +785,7 @@ async fn exchange(
         return Err(frontend_refusal(lookup_status, "lookup", &body));
     }
 
-    let cpd = Cpd {
+    let mut cpd = Cpd {
         client_time: utc_stamp(now),
         md: crate::adi::otp_header(state, now).unwrap_or_default(),
         md_lu: state.local_user_hash.clone().filter(|v| !v.is_empty()),
@@ -775,6 +812,10 @@ async fn exchange(
 
     let mut first = headers();
     anisette(&mut first, state, now);
+    if newer {
+        cpd.client_info = NEWER_CLIENT_INFO.to_string();
+        present_as_newer(&mut first);
+    }
     let init_text = init_body(email, &public, &cpd);
     let (status, body) = send_with_retry(
         http,
@@ -812,6 +853,9 @@ async fn exchange(
     // The proof request needs the same anisette headers as the first one.
     let mut second = headers();
     anisette(&mut second, state, now);
+    if newer {
+        present_as_newer(&mut second);
+    }
     let complete_text = complete_body(email, &proof.client_proof_bytes(), &challenge, &cpd);
     let (status, body) = send_with_retry(
         http,
@@ -867,6 +911,10 @@ mod tests {
         assert!(matches!(
             answer(-90010).refusal("init"),
             Some(AuthError::Busy(-90010))
+        ));
+        assert!(matches!(
+            answer(-27952).refusal("complete"),
+            Some(AuthError::OldClient(_))
         ));
         let other = answer(-1).refusal("complete").expect("refused");
         assert!(other.to_string().contains("Locked. (ec=-1)"), "{other}");
