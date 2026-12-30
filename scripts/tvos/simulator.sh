@@ -37,11 +37,6 @@ if [ -n "${PRESS:-}" ]; then
     xcrun simctl io "$device" screenshot target/tvos/screen.png
   done
 fi
-if [ -n "${PRESS:-}" ]; then
-  screencapture -x target/tvos/mac.png || true
-  sips -Z 800 -s format jpeg -s formatOptions 50 target/tvos/mac.png --out target/tvos/mac.jpg >/dev/null || true
-  echo MAC-BEGIN; base64 -i target/tvos/mac.jpg | fold -w 200; echo MAC-END
-fi
 echo DIAG-OUT; grep -E "DIAG|cannot show|panicked" target/tvos/err.log | head -40 || true; echo DIAG-END
 # Fails here when the app has already closed by itself.
 xcrun simctl terminate "$device" dev.apple-music-rust.tv

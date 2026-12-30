@@ -152,7 +152,6 @@ declare_class!(
         // focus. They arrive as the keys of a keyboard.
         #[method(canBecomeFocused)]
         fn can_become_focused(&self) -> bool {
-            eprintln!("DIAG asked whether the view can be focused");
             cfg!(target_os = "tvos")
         }
 
@@ -575,17 +574,18 @@ impl WinitView {
                 // SAFETY: every member of the set is a `UIPress`, whose `type`
                 // is an integer.
                 let kind: isize = unsafe { msg_send![press, type] };
-                eprintln!("DIAG press {kind}");
+                // The remote gives 0 to 6; a keyboard, as the one of the Mac in
+                // the simulator, 2000 and the number of the key on USB.
                 let key = match kind {
-                    0 => NamedKey::ArrowUp,
-                    1 => NamedKey::ArrowDown,
-                    2 => NamedKey::ArrowLeft,
-                    3 => NamedKey::ArrowRight,
-                    4 => NamedKey::Enter,
+                    0 | 2082 => NamedKey::ArrowUp,
+                    1 | 2081 => NamedKey::ArrowDown,
+                    2 | 2080 => NamedKey::ArrowLeft,
+                    3 | 2079 => NamedKey::ArrowRight,
+                    4 | 2040 => NamedKey::Enter,
                     // Menu, or Back on newer remotes.
-                    5 => NamedKey::Escape,
+                    5 | 2041 => NamedKey::Escape,
                     // Play/Pause does what the space bar does.
-                    6 => NamedKey::Space,
+                    6 | 2044 => NamedKey::Space,
                     _ => return None,
                 };
                 Some(EventWrapper::StaticEvent(Event::WindowEvent {
