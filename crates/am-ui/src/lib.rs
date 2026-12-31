@@ -36,6 +36,7 @@ mod media_session;
 mod pictures;
 mod playlist_cover;
 mod playlist_edit;
+mod playlist_refresh;
 mod playlist_view;
 mod queue;
 mod search;
@@ -1246,6 +1247,8 @@ pub struct App {
     detail_owner: Option<String>,
     /// Changes when the list is replaced, so older page requests are dropped.
     detail_generation: u64,
+    /// Background pages never replace the visible playlist one block at a time.
+    playlist_refresh: Option<playlist_refresh::Refresh>,
     /// Invalidates an in-flight account snapshot after a local playlist edit.
     playlist_edit_generation: u64,
     /// Number of account playlist edits still waiting for their result.
@@ -1512,6 +1515,7 @@ impl App {
             detail_from_home: false,
             detail_owner: None,
             detail_generation: 0,
+            playlist_refresh: None,
             playlist_edit_generation: 0,
             playlist_edit_pending: 0,
             detail_playlist: None,
@@ -1820,6 +1824,7 @@ impl App {
     /// Drops the detail working set when its route is left. Returning to the
     /// route loads a fresh page instead of retaining hidden pagination.
     fn invalidate_detail(&mut self) {
+        self.playlist_refresh = None;
         self.detail_generation += 1;
         self.detail_owner = None;
         self.detail_tracks.clear();
@@ -1834,6 +1839,7 @@ impl App {
 
     /// Makes `owner` the playlist being loaded and drops older page requests.
     fn replace_detail(&mut self, owner: Option<String>) {
+        self.playlist_refresh = None;
         if owner.is_none() {
             self.detail_next = None;
             self.detail_from_home = false;
@@ -2167,16 +2173,16 @@ impl App {
     /// first page is compared with the prefix already displayed: a playlist
     /// with several pages is not reloaded on every five-second poll when its
     /// first page is unchanged.
-    fn open_playlist_changed(&self, open: &AccountPlaylistSnapshot) -> bool {
+    fn open_playlist_changed(&mut self, open: &AccountPlaylistSnapshot) -> bool {
         let Ok((playlist, tracks, next)) = &open.result else {
             return false;
         };
-        let Some(current) = self.detail_playlist.as_ref() else {
+        let Some(current) = self.detail_playlist.as_mut() else {
             return true;
         };
         // While the remaining pages are still downloading, the displayed list is
         // partial by design: do not restart the download.
-        if self.detail_loading {
+        if self.detail_loading || self.playlist_refresh.is_some() {
             return false;
         }
         // `detail_next` is deliberately not compared: once every page is loaded
@@ -2189,14 +2195,24 @@ impl App {
             (Some(local), Some(remote)) => local != remote,
             _ => false,
         };
-        current.id.0 != open.id
-            || current != playlist
+        if current.id.0 != open.id || current.id != playlist.id {
+            return true;
+        }
+        playlist_refresh::renew_cover(&mut current.artwork, &playlist.artwork);
+        playlist_refresh::renew_cover(&mut self.detail_artwork, &playlist.artwork);
+        current != playlist
             || total_differs
             || tracks.len() > shown
             || tracks
                 .iter()
-                .zip(self.detail_tracks.iter())
-                .any(|(remote, local)| remote != local)
+                .zip(self.detail_tracks.iter_mut())
+                .any(|(remote, local)| {
+                    if remote.id != local.id {
+                        return true;
+                    }
+                    playlist_refresh::renew_cover(&mut local.artwork, &remote.artwork);
+                    remote != local
+                })
     }
 
     /// Plans another try when a list of the library did not come. Tells whether
@@ -2221,7 +2237,8 @@ impl App {
                 self.freshen(tracks);
             }
         }
-        let playlists_changed = self.playlists != snapshot.playlists;
+        let playlists_changed =
+            playlist_refresh::playlists_changed(&mut self.playlists, &snapshot.playlists);
         let pins_changed = match &snapshot.pins {
             Ok(pins) => self.pinned_playlists != *pins,
             Err(_) => false,
@@ -2383,10 +2400,7 @@ impl App {
             } else if self.open_playlist_changed(&open)
                 || (open.result.is_err() && self.detail_playlist.is_none())
             {
-                tasks.push(Task::done(Message::PlaylistLoaded {
-                    id: open.id,
-                    result: open.result,
-                }));
+                tasks.push(self.refresh_playlist(open));
             }
         }
         Task::batch(tasks)
@@ -3277,7 +3291,10 @@ impl App {
                 }
                 let personal = id.starts_with("p.");
                 let catalog = self.services.catalog.clone_refs();
-                let total = self.detail_total;
+                let total = self
+                    .playlist_refresh
+                    .as_ref()
+                    .map_or(self.detail_total, |refresh| refresh.playlist.track_count);
                 return Task::perform(
                     async move {
                         catalog
@@ -3302,6 +3319,9 @@ impl App {
                     || !matches!(&self.screen, Screen::Playlist(current) if current == &id)
                 {
                     return Task::none();
+                }
+                if let Some(refresh) = self.playlist_refresh.take() {
+                    return self.continue_refresh(refresh, id, result);
                 }
                 match result {
                     Ok((mut tracks, next)) => {
@@ -5575,6 +5595,183 @@ mod account_sync_tests {
             open_playlist: None,
             open_playlist_edit_generation: 0,
         }
+    }
+
+    fn list(count: u32) -> am_core::Playlist {
+        am_core::Playlist {
+            id: Id::new("p.test"),
+            name: "Playlist".into(),
+            description: None,
+            artwork: None,
+            track_count: Some(count),
+            curator: None,
+            modified: None,
+            copyright: None,
+            editable: true,
+        }
+    }
+
+    async fn sync_first_page(app: &mut App, playlist: am_core::Playlist, tracks: Vec<Track>) {
+        let mut read = snapshot();
+        read.playlists.push(playlist.clone());
+        read.open_playlist_edit_generation = app.playlist_edit_generation;
+        read.open_playlist = Some(AccountPlaylistSnapshot {
+            id: playlist.id.0.clone(),
+            result: Ok((playlist, tracks, Some("page-2".into()))),
+        });
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.apply_account_sync(read).spawn(tx);
+        while let Some(msg) = rx.recv().await {
+            // Feed the first page through the real dispatcher. The test supplies
+            // further pages below instead of making network requests.
+            if matches!(msg, Message::PlaylistLoaded { .. }) {
+                drop(app.dispatch(msg));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn rotating_cover_signatures_do_not_download_a_long_playlist_again() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let id = "p.test".to_owned();
+        app.screen = Screen::Playlist(id.clone());
+        app.replace_detail(Some(id.clone()));
+        let art = |signature: &str| {
+            Some(Artwork {
+                url_template: format!(
+                    "https://store.blobstore.apple.com/cover?version=1&X-Amz-Signature={signature}"
+                ),
+                width: None,
+                height: None,
+            })
+        };
+        let mut playlist = list(1851);
+        playlist.artwork = art("first");
+        app.playlists.push(playlist.clone());
+        let mut tracks: Vec<_> = (0..1851)
+            .map(|i| track(&i.to_string(), "Song", 180_000))
+            .collect();
+        tracks[0].artwork = art("first");
+        drop(app.dispatch(Message::PlaylistLoaded {
+            id,
+            result: Ok((playlist.clone(), tracks, None)),
+        }));
+        let generation = app.detail_generation;
+        let mut first = app.detail_tracks[..100].to_vec();
+        playlist.artwork = art("second");
+        first[0].artwork = art("second");
+        sync_first_page(&mut app, playlist.clone(), first.clone()).await;
+        assert!(app.playlist_refresh.is_none());
+        assert_eq!(app.detail_generation, generation);
+        assert_eq!(app.detail_artwork, art("second"));
+        assert_eq!(app.detail_tracks[0].artwork, art("second"));
+        assert_eq!(app.playlists[0].artwork, art("second"));
+        assert!(!app.account_sync_changed);
+
+        first[0].artwork.as_mut().unwrap().url_template =
+            "https://store.blobstore.apple.com/cover?version=2&X-Amz-Signature=third".into();
+        sync_first_page(&mut app, playlist, first).await;
+        assert!(app.playlist_refresh.is_some());
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn interrupted_background_pages_cannot_overwrite_the_open_list() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let id = "p.test".to_string();
+        app.screen = Screen::Playlist(id.clone());
+        app.replace_detail(Some(id.clone()));
+        let old = vec![track("1", "Old", 1_000), track("2", "Keep", 1_000)];
+        drop(app.dispatch(Message::PlaylistLoaded {
+            id: id.clone(),
+            result: Ok((list(2), old.clone(), None)),
+        }));
+        // A cursor on its own is expected for an unchanged first page.
+        sync_first_page(&mut app, list(2), old[..1].to_vec()).await;
+        assert!(app.playlist_refresh.is_none());
+        for case in ["offline", "loop", "edit", "leave"] {
+            let changed = vec![track("3", "New", 1_000)];
+            sync_first_page(&mut app, list(2), changed.clone()).await;
+            let generation = app.detail_generation;
+            assert!(app.playlist_refresh.is_some());
+            sync_first_page(&mut app, list(2), changed.clone()).await;
+            assert_eq!(generation, app.detail_generation, "only one refresh");
+            let result = match case {
+                "offline" => Err("offline".into()),
+                "loop" => Ok((changed, Some("page-2".into()))),
+                "edit" => {
+                    app.playlist_edit_generation += 1;
+                    Ok((changed, None))
+                }
+                _ => {
+                    drop(app.navigate(Screen::Home));
+                    Ok((changed, None))
+                }
+            };
+            drop(app.dispatch(Message::PlaylistPageLoaded {
+                generation,
+                id: id.clone(),
+                result,
+            }));
+            assert!(app.playlist_refresh.is_none());
+            if case == "leave" {
+                assert!(app.detail_tracks.is_empty());
+            } else {
+                assert_eq!(app.detail_tracks, old);
+            }
+            assert!(app.error.is_none());
+        }
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn background_refresh_keeps_the_newest_songs_until_the_final_page() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let id = "p.test".to_string();
+        app.screen = Screen::Playlist(id.clone());
+        app.replace_detail(Some(id.clone()));
+        let songs: Vec<_> = (1..=1851)
+            .map(|i| track(&i.to_string(), "Song", 200_000))
+            .collect();
+        drop(app.dispatch(Message::PlaylistLoaded {
+            id: id.clone(),
+            result: Ok((list(1851), songs.clone(), None)),
+        }));
+        let sort = playlist_view::PlaylistSort {
+            descending: true,
+            ..Default::default()
+        };
+        app.set_playlist_sort(id.clone(), sort);
+        let first = |app: &App| {
+            playlist_view::sorted(&app.detail_tracks, app.playlist_sort(&id))[0]
+                .id
+                .0
+                .clone()
+        };
+        assert_eq!(first(&app), "1851");
+        let mut replacement = list(1851);
+        replacement.modified = Some("changed".into());
+        sync_first_page(&mut app, replacement.clone(), songs[..100].to_vec()).await;
+        assert_eq!(app.detail_tracks.len(), 1851);
+        assert_eq!(first(&app), "1851");
+        assert!(!app.detail_loading);
+        let generation = app.detail_generation;
+        let page = |tracks, next| Message::PlaylistPageLoaded {
+            generation,
+            id: id.clone(),
+            result: Ok((tracks, next)),
+        };
+        drop(app.dispatch(page(songs[100..1000].to_vec(), Some("page-3".into()))));
+        assert_eq!(first(&app), "1851");
+        assert!(!app.detail_loading);
+        let mut last = songs[1000..].to_vec();
+        last.last_mut().unwrap().id = Id::new("updated");
+        drop(app.dispatch(page(last, None)));
+        assert_eq!(app.detail_tracks.len(), 1851);
+        assert_eq!(first(&app), "updated");
+        assert_eq!(app.detail_playlist.as_ref(), Some(&replacement));
+        assert!(!app.detail_loading);
+        app.services.engine.shutdown();
     }
 
     fn album(id: &str, title: &str, added: &str) -> LibraryAlbum {
