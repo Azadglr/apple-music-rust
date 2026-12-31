@@ -90,10 +90,9 @@ windows = { version = "=0.62.0", default-features = false }
 
 [profile.release]
 opt-level = 3
-# "fat" made each release build take about half as long again. A single unit keeps the
-# program small and costs little time.
+# "fat" or a single unit make the program smaller, but releases much slower to build.
 lto = "thin"
-codegen-units = 1
+codegen-units = 16
 strip = true
 
 # Tests use this one too. Most of the time goes into compiling, not running.
