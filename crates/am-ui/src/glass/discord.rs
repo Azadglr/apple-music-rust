@@ -129,7 +129,7 @@ impl GlassApp {
             if switch(
                 ui,
                 tr("Listen on Apple Music"),
-                tr("Add a button for songs with a public Apple Music link."),
+                tr("Add a button for songs with a public Apple Music link. Discord shows it only to other people."),
                 config.link,
             ) {
                 changed.link = !config.link;

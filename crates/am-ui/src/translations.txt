@@ -3454,17 +3454,17 @@ ru Слушать в Apple Music
 pt Ouvir no Apple Music
 ko Apple Music에서 듣기
 
-Add a button for songs with a public Apple Music link.
-it Aggiungi un pulsante per i brani con un link pubblico ad Apple Music.
-zh-Hans 为带有公开 Apple Music 链接的歌曲添加按钮。
-zh-Hant 為具有公開 Apple Music 連結的歌曲加入按鈕。
-ja 公開の Apple Music リンクがある曲にボタンを追加します。
-es Añade un botón a canciones con enlace público de Apple Music.
-fr Ajoutez un bouton pour les morceaux avec un lien Apple Music public.
-de Füge bei Titeln mit öffentlichem Apple Music-Link eine Taste hinzu.
-ru Добавлять кнопку для песен с общедоступной ссылкой Apple Music.
-pt Adicione um botão às músicas com link público do Apple Music.
-ko 공개 Apple Music 링크가 있는 노래에 버튼을 추가합니다.
+Add a button for songs with a public Apple Music link. Discord shows it only to other people.
+it Aggiungi un pulsante per i brani con un link pubblico ad Apple Music. Discord lo mostra solo agli altri.
+zh-Hans 为带有公开 Apple Music 链接的歌曲添加按钮。Discord 仅向其他人显示此按钮。
+zh-Hant 為具有公開 Apple Music 連結的歌曲加入按鈕。Discord 只會向其他人顯示此按鈕。
+ja 公開の Apple Music リンクがある曲にボタンを追加します。Discord ではこのボタンは他のユーザーにのみ表示されます。
+es Añade un botón a canciones con enlace público de Apple Music. Discord solo lo muestra a otras personas.
+fr Ajoutez un bouton pour les morceaux avec un lien Apple Music public. Discord ne le montre qu’aux autres.
+de Füge bei Titeln mit öffentlichem Apple Music-Link eine Taste hinzu. Discord zeigt ihn nur anderen.
+ru Добавлять кнопку для песен с общедоступной ссылкой Apple Music. Discord показывает её только другим.
+pt Adicione um botão às músicas com link público do Apple Music. O Discord só o mostra a outras pessoas.
+ko 공개 Apple Music 링크가 있는 노래에 버튼을 추가합니다. Discord에서는 다른 사람에게만 버튼이 표시됩니다.
 
 Info
 it Informazioni
