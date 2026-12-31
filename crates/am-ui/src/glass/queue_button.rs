@@ -50,11 +50,11 @@ impl GlassApp {
         }
         ui.focus_ring(id, area.shrink(2.0), Corner::Capsule);
         row.secondary_clicked |= response.secondary_clicked;
+        if ui.ctx.shows_focus(id) {
+            // The first press activates the button. Don't pass key repeats to the player.
+            ui.ctx.input.take_key(rust_glass::input::Key::Space);
+        }
         if response.clicked() {
-            if response.focused {
-                // Space activates the button without also pausing the player.
-                ui.ctx.input.take_key(rust_glass::input::Key::Space);
-            }
             self.send(if mode == SongButton::Next {
                 Message::QueueAddFirst(track.clone())
             } else {
@@ -208,6 +208,11 @@ mod tests {
             ));
             host.ctx.move_focus_to(id);
             check(messages(&mut app, &mut host, &[Event::Key(Key::Space)]));
+            assert!(
+                messages(&mut app, &mut host, &[Event::KeyRepeat(Key::Space)]).is_empty(),
+                "holding Space must not toggle playback or keep adding songs"
+            );
+            check(messages(&mut app, &mut host, &[Event::Key(Key::Enter)]));
             let play = messages(
                 &mut app,
                 &mut host,
