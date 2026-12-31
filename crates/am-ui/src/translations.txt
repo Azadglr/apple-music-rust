@@ -9290,6 +9290,54 @@ ru Прямые
 pt Retos
 ko 각지게
 
+Web access (temporary)
+it Accesso web (temporaneo)
+zh-Hans 网页访问（临时）
+zh-Hant 網頁存取（暫時）
+ja Webアクセス（一時的）
+es Acceso web (temporal)
+fr Accès web (temporaire)
+de Webzugang (vorübergehend)
+ru Веб-доступ (временно)
+pt Acesso web (temporário)
+ko 웹 접속(임시)
+
+No lossless, live sync between devices or uploads.
+it Niente lossless, sincronizzazione in tempo reale o caricamenti.
+zh-Hans 没有无损、设备间实时同步和上传功能。
+zh-Hant 沒有無損、裝置間即時同步與上傳功能。
+ja ロスレス、リアルタイム同期、アップロードは使えません。
+es Sin audio sin pérdida, sincronización al momento ni subidas.
+fr Ni lossless, ni synchronisation en direct, ni envois.
+de Kein Lossless, keine Live-Synchronisierung, keine Uploads.
+ru Без lossless, мгновенной синхронизации и загрузки.
+pt Sem lossless, sincronização imediata ou envios.
+ko 무손실, 실시간 동기화, 업로드를 사용할 수 없습니다.
+
+Sign in with your Apple Account
+it Accedi con il tuo Apple Account
+zh-Hans 使用 Apple 账户登录
+zh-Hant 使用 Apple 帳號登入
+ja Apple Accountでサインイン
+es Inicia sesión con tu cuenta de Apple
+fr Connectez-vous avec votre compte Apple
+de Mit deinem Apple Account anmelden
+ru Войдите с учетной записью Apple
+pt Entre com sua Conta Apple
+ko Apple 계정으로 로그인
+
+Sign In
+it Accedi
+zh-Hans 登录
+zh-Hant 登入
+ja サインイン
+es Iniciar sesión
+fr Se connecter
+de Anmelden
+ru Войти
+pt Entrar
+ko 로그인
+
 The app is on another disk
 it L’app è su un altro disco
 zh-Hans 应用已移到另一个磁盘

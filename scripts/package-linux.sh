@@ -22,7 +22,8 @@ tree() {
   install -Dm755 "$PROGRAM" "$root/usr/bin/apple-music-rust"
   install -Dm644 crates/am-ui/assets/app-icon.png \
     "$root/usr/share/icons/hicolor/256x256/apps/apple-music-rust.png"
-  install -Dm644 -t "$root/usr/share/doc/apple-music-rust" LICENSE* crates/am-auth/LICENSE-hiro
+  install -Dm644 -t "$root/usr/share/doc/apple-music-rust" LICENSE* \
+    crates/am-auth/LICENSE-hiro crates/am-fps/LICENSE-kotone
   mkdir -p "$root/usr/share/applications"
   cat > "$root/usr/share/applications/apple-music-rust.desktop" <<DESKTOP
 [Desktop Entry]
