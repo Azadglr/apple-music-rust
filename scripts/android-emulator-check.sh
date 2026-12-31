@@ -43,7 +43,7 @@ tap() {
 }
 swipe_up() {
     read -r width height < <(adb shell wm size | sed -n 's/.*: \([0-9]*\)x\([0-9]*\).*/\1 \2/p' | tail -1)
-    adb shell input swipe $((width / 2)) $((height * 8 / 10)) $((width / 2)) $((height * 3 / 10)) 250
+    adb shell input swipe $((width / 2)) $((height * 8 / 10)) $((width / 2)) $((height * 3 / 10)) 900
     shot "$1" "$2"
 }
 # The emulator's own home screen can hang and put its question over the app.
