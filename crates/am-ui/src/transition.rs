@@ -282,7 +282,7 @@ impl App {
             self.preloader.clear();
             return;
         };
-        if self.loading.is_refused(Instant::now())
+        if !self.loading.may_look_ahead(Instant::now())
             || !matches!(self.transport, Transport::Playing | Transport::Paused)
         {
             return;

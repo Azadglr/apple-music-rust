@@ -158,6 +158,8 @@ pub struct PreloadStats {
     pub warm_entries: usize,
     pub total_bytes: usize,
     pub in_flight: usize,
+    /// Songs asked for in advance.
+    pub window: usize,
 }
 
 struct CachedAsset {
@@ -358,10 +360,12 @@ impl PreloadManager {
     }
 
     /// Cancels all in-flight preload tasks immediately without dropping fresh cache entries.
+    /// The window is forgotten, so that the next one is asked for even if it is the same.
     pub fn cancel_in_flight(&self) {
         let mut state = self.state.lock();
         state.generation.cancel();
         state.generation = CancellationToken::new();
+        state.active_window.clear();
     }
 
     /// Cancels all in-flight tasks and clears every cached plan and segment.
@@ -415,6 +419,7 @@ impl PreloadManager {
             warm_entries,
             total_bytes: state.total_bytes,
             in_flight: state.in_flight,
+            window: state.active_window.len(),
         }
     }
 

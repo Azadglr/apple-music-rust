@@ -4690,8 +4690,9 @@ impl App {
         }
         self.services.engine.silence();
         let load = self.load_song(track);
-        // Sync after `load_song` so a newly playing track can claim its Hot cache entry first.
-        self.sync_preloader();
+        // The songs after the one just left are not the next ones any more. What
+        // follows this one is asked for once it is here: see `sync_preloader`.
+        self.preloader.cancel_in_flight();
         Task::batch([shown, load])
     }
 
