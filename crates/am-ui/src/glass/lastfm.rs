@@ -64,6 +64,24 @@ impl GlassApp {
                 } else {
                     row(ui, tr("Connect to Last.fm"), text, 0.0, |_, _| {});
                 }
+            } else if let Some(seconds) = service.sign_in_wait() {
+                // Refresh only while this page and its countdown are visible.
+                ui.ctx
+                    .request_repaint_after(std::time::Duration::from_secs(1));
+                let time = am_platform::format_duration(Some(seconds * 1000));
+                let text = fill("Retry in {0}", &[&time]);
+                let title = tr("Connect to Last.fm");
+                if service.authorizing() {
+                    if button(ui, title, &text, tr("Cancel")) {
+                        self.send(Message::LastFm(Action::Cancel));
+                    }
+                } else if let Some(profile) = &service.profile {
+                    if button(ui, &profile.name, &text, tr("Disconnect")) {
+                        self.confirm = Some(Confirm::LastFm(Action::Disconnect));
+                    }
+                } else {
+                    row(ui, title, &text, 0.0, |_, _| {});
+                }
             } else if service.authorizing() {
                 self.lastfm_form = None;
                 let title = tr("Connect to Last.fm");

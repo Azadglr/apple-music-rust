@@ -308,8 +308,20 @@ impl LastFm {
         self.auth.as_ref().is_some_and(|auth| auth.web)
     }
 
+    /// A service-requested retry delay must not queue a browser launch minutes
+    /// after the listener pressed Connect. The normal one-second spacing is fine.
+    pub(crate) fn sign_in_wait(&self) -> Option<u64> {
+        if self.flight.is_some() || self.profile.as_ref().is_some_and(Profile::connected) {
+            return None;
+        }
+        let wait = self.next.saturating_duration_since(Instant::now());
+        (wait > Duration::from_secs(1)).then(|| wait.as_millis().div_ceil(1000) as u64)
+    }
+
     pub(crate) fn can_finish(&self) -> bool {
-        self.auth.as_ref().is_some_and(|a| a.token.is_some()) && self.flight.is_none()
+        self.auth.as_ref().is_some_and(|a| a.token.is_some())
+            && self.flight.is_none()
+            && self.sign_in_wait().is_none()
     }
 
     #[cfg(test)]
@@ -747,6 +759,7 @@ impl LastFm {
                 if self.storage_failed()
                     || self.auth.is_some()
                     || self.profile.as_ref().is_some_and(Profile::connected)
+                    || self.sign_in_wait().is_some()
                 {
                     return Task::none();
                 }

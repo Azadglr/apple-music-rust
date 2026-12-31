@@ -1441,6 +1441,46 @@ fn a_confirmed_favourite_waits_out_an_unrelated_backoff_only_while_connected() {
     assert!(service.send_due(false).is_none());
 }
 
+#[test]
+fn a_new_connect_during_backoff_cannot_open_a_browser_later() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = LastFm::load(root.path());
+    drop(service.update(Action::WebConnect(keys())));
+    let id = service.flight.as_ref().unwrap().id;
+    service.answer(id, Err(Error::Offline(300)), |_| panic!("browser"));
+    assert!(!service.authorizing());
+    let next = service.next;
+    assert!(matches!(service.sign_in_wait(), Some(295..=300)));
+    for action in [Action::WebConnect(keys()), Action::Connect(keys())] {
+        drop(service.update(action));
+        assert!(!service.authorizing() && service.flight.is_none());
+        assert_eq!(service.next, next);
+    }
+    // Only a new action after the server's delay may start another attempt.
+    service.next = Instant::now();
+    assert!(service.sign_in_wait().is_none());
+    drop(service.update(Action::WebConnect(keys())));
+    assert!(service.waiting_for_browser());
+}
+
+#[test]
+fn a_manual_approval_survives_a_delayed_exchange() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = LastFm::load(root.path());
+    drop(service.update(Action::Connect(keys())));
+    let id = service.flight.as_ref().unwrap().id;
+    service.answer(id, Ok(Reply::Token("test".into())), |_| true);
+    assert!(service.can_finish());
+    drop(service.update(Action::Finish));
+    let id = service.flight.as_ref().unwrap().id;
+    service.answer(id, Err(Error::Offline(60)), |_| panic!("browser"));
+    assert!(service.authorizing() && !service.can_finish());
+    drop(service.update(Action::Finish));
+    assert!(service.flight.is_none());
+    service.next = Instant::now();
+    assert!(service.can_finish());
+}
+
 #[tokio::test]
 async fn web_approval_exchanges_once_without_manual_finish() {
     let temp = tempfile::tempdir().unwrap();
