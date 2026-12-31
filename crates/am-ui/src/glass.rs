@@ -656,7 +656,13 @@ impl GlassApp {
         let mut selected = self.nav_index;
         let center = vec2(ctx.screen.center().x, metrics.tab_y + 33.0);
         let items = NAV_ITEMS.map(|(icon, name)| (icon, tr(name)));
-        if TabBar::new(&mut selected, &items).show_at(ctx, Id::new("liquid-tabs"), center) {
+        // Leave room for the lifted selection at either end, even as the bar grows 4% on press.
+        let width = (ctx.screen.width() - 2.0 * spacing::XL) / 1.04;
+        if TabBar::new(&mut selected, &items).max_width(width).show_at(
+            ctx,
+            Id::new("liquid-tabs"),
+            center,
+        ) {
             self.nav_index = selected;
             self.send(Message::Navigate(Self::destination(selected)));
             ctx.request_relayout();
@@ -2452,6 +2458,35 @@ pub(crate) mod preview_tests {
             properties: None,
             welcome: welcome::Welcome::dismissed(),
             web_signin: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn compact_tabs_fit_and_every_destination_is_reachable() {
+        use rust_glass::input::Event;
+        let mut app = preview_app(services().await);
+        let mut ctx = Context::new();
+        ctx.set_accessibility(true);
+        let mut time = 0.0;
+        for width in [320.0, 360.0, 390.0, 430.0, 500.0, 899.0] {
+            let metrics = Metrics::new(width, 844.0);
+            let mut frame = |ctx: &mut Context, events: &[Event]| {
+                time += 1.0 / 60.0;
+                ctx.begin_frame(vec2(width, 844.0), 1.0, time, events);
+                app.draw_compact_tabs(ctx, metrics);
+                ctx.end_frame();
+                app.nav_index
+            };
+            frame(&mut ctx, &[]);
+            let tabs = ctx.access_nodes().to_vec();
+            assert_eq!(tabs.len(), NAV_ITEMS.len());
+            for (index, tab) in tabs.iter().enumerate().rev() {
+                assert_eq!(tab.label, tr(NAV_ITEMS[index].1));
+                assert!(tab.rect.min.x >= spacing::XL && tab.rect.max.x <= width - spacing::XL);
+                frame(&mut ctx, &[Event::PointerMoved(tab.rect.center())]);
+                frame(&mut ctx, &[Event::PointerDown]);
+                assert_eq!(frame(&mut ctx, &[Event::PointerUp]), index);
+            }
         }
     }
 
