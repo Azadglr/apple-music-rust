@@ -274,6 +274,7 @@ impl App {
                 if before == format {
                     return Task::none();
                 }
+                self.sync_preloader();
                 return self.reopen_in(format);
             }
             Message::ToggleBitPerfect => return self.toggle_bit_perfect(),

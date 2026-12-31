@@ -108,6 +108,7 @@ impl App {
         let at = self.queue_index + 1 + self.chosen_upcoming();
         let at = at.min(self.queue.len());
         self.queue.splice(at..at, tracks);
+        self.sync_preloader();
     }
 
     /// The songs after the current one.
@@ -173,6 +174,7 @@ impl App {
                 _ => {}
             }
         }
+        self.sync_preloader();
     }
 
     pub(crate) fn autoplay(&self) -> bool {
@@ -233,6 +235,7 @@ impl App {
                 .map_or(original.len(), |index| index + 1);
             original.insert(original_at, track);
         }
+        self.sync_preloader();
     }
 
     /// Inserts at a random upcoming position rather than always at the end.
@@ -268,6 +271,7 @@ impl App {
             };
             original.insert(original_at, track);
         }
+        self.sync_preloader();
     }
 
     /// Removes one upcoming occurrence without changing the current track.
@@ -288,6 +292,7 @@ impl App {
                 original.remove(index);
             }
         }
+        self.sync_preloader();
         true
     }
 
@@ -305,6 +310,7 @@ impl App {
         }
         self.station = None;
         self.queue_source = None;
+        self.sync_preloader();
         true
     }
 
@@ -328,6 +334,7 @@ impl App {
                 .unwrap_or(0);
             self.queue = original;
         }
+        self.sync_preloader();
     }
 
     /// Drops only station history that is already behind the current track.

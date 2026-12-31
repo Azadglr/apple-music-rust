@@ -253,8 +253,24 @@ impl App {
         let slot = SourceSlot::new();
         let source = slot.clone();
         let id = track.id.0.clone();
+        let preloaded = (wait.is_zero())
+            .then(|| self.preloader.take_for_playback(&id, format))
+            .flatten();
         let opened = async move {
-            tokio::time::sleep(wait).await;
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+            if let Some(entry) = preloaded {
+                match entry.open_source().await {
+                    Ok(opened) => {
+                        source.put(Box::new(opened));
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        tracing::debug!(song_id = %id, %error, "preloaded track open failed, retrying fresh");
+                    }
+                }
+            }
             let opened = am_applemusic::AppleTrackSource::open(
                 &apple,
                 &id,

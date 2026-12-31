@@ -1308,6 +1308,7 @@ pub struct App {
     /// Failed tracks skipped since one last played to its end or was chosen by hand.
     skipped: u32,
     loading: loading::Loading,
+    preloader: am_applemusic::PreloadManager,
     now: Option<Track>,
     pub(crate) sound: song_sound::SongSound,
     /// Start timestamp and container of the current remote play activity.
@@ -1580,6 +1581,7 @@ impl App {
             last_session_save: None,
             skipped: 0,
             loading: loading::Loading::default(),
+            preloader: am_applemusic::PreloadManager::new(),
             now: if resume {
                 session.current_track.clone()
             } else {
@@ -3583,7 +3585,8 @@ impl App {
                     Repeat::Off => Repeat::All,
                     Repeat::All => Repeat::One,
                     Repeat::One => Repeat::Off,
-                }
+                };
+                self.sync_preloader();
             }
             Message::ToggleAutoplay => {
                 let on = !self.goes_on();
@@ -3779,6 +3782,7 @@ impl App {
                     tasks.push(self.apply_engine_event(event));
                 }
                 tasks.extend(self.follow_lastfm());
+                self.sync_preloader();
                 self.follow_diagnostics();
                 tasks.extend(self.follow_library_rules());
                 tasks.extend(self.keep_reached());
@@ -4161,6 +4165,7 @@ impl App {
                 self.forget_account_library();
                 drop(self.reset_library_cache(false, true));
                 self.home = Default::default();
+                self.preloader.clear();
                 *self.services.apple.write() = None;
                 self.reset_library_link();
                 // Drop every trace, otherwise the field would offer the old token back.
@@ -4617,10 +4622,13 @@ impl App {
         let shown = self.show_song(&track);
         if ready {
             let begun = self.begin_prepared(&track);
+            self.sync_preloader();
             return Task::batch([shown, begun]);
         }
         self.services.engine.silence();
         let load = self.load_song(track);
+        // Sync after `load_song` so a newly playing track can claim its Hot cache entry first.
+        self.sync_preloader();
         Task::batch([shown, load])
     }
 
