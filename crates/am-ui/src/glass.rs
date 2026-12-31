@@ -4597,7 +4597,17 @@ pub(crate) mod preview_tests {
                 host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(title)]);
                 host.step(&mut app, 1.0 / 60.0, &[Event::SecondaryDown]);
                 host.settle(&mut app, 0.8);
-                let submenu = find(&host, "Last.fm").center();
+                // The page heading can have the same name as the menu.
+                let submenu = host
+                    .ctx
+                    .access_nodes()
+                    .iter()
+                    .find(|n| {
+                        n.role == rust_glass::accessibility::Role::MenuItem && n.label == "Last.fm"
+                    })
+                    .expect("Last.fm submenu")
+                    .rect
+                    .center();
                 for event in [
                     Event::PointerMoved(submenu),
                     Event::PointerDown,
