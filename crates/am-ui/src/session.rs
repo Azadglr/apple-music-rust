@@ -42,6 +42,16 @@ impl From<SessionTransport> for Transport {
     }
 }
 
+/// Stable keys for the sidebar, independent of the language of the labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarSection {
+    Library,
+    Downloads,
+    Stations,
+    Playlists,
+}
+
 /// What the interface restores on the next start.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -64,6 +74,7 @@ pub struct SessionState {
     pub queue_source: Option<String>,
     /// The songs added from this computer are not sent to the account.
     pub add_only_here: bool,
+    pub collapsed_sections: std::collections::BTreeSet<SidebarSection>,
 }
 
 impl Default for SessionState {
@@ -82,6 +93,7 @@ impl Default for SessionState {
             station: None,
             queue_source: None,
             add_only_here: false,
+            collapsed_sections: Default::default(),
         }
     }
 }
@@ -153,6 +165,7 @@ mod tests {
             window_size: Some((1200.0, 800.0)),
             screen: Screen::Playlist("p.1".into()),
             queue_index: 99,
+            collapsed_sections: [SidebarSection::Downloads, SidebarSection::Playlists].into(),
             position_ms: 42_000,
             transport: SessionTransport::Paused,
             ..Default::default()
@@ -162,6 +175,7 @@ mod tests {
         let decoded = decoded.normalized();
         assert_eq!(decoded.window_size, state.window_size);
         assert_eq!(decoded.screen, state.screen);
+        assert_eq!(decoded.collapsed_sections, state.collapsed_sections);
         assert_eq!(decoded.queue_index, 0);
         assert_eq!(decoded.position_ms, 42_000);
         assert_eq!(decoded.transport, SessionTransport::Paused);
@@ -195,6 +209,7 @@ mod tests {
         .expect("old state");
         assert_eq!(decoded.window_size, Some((800.0, 600.0)));
         assert_eq!(decoded.screen, Screen::Home);
+        assert!(decoded.collapsed_sections.is_empty());
     }
 
     #[test]

@@ -69,6 +69,7 @@ pub(crate) use collections::{
     local_playlist_id, Collections, CreatedPlaylist, NewPlaylist, NewPlaylistMessage,
 };
 pub(crate) use playlist_cover::CoverMessage;
+pub use session::SidebarSection;
 pub use settings::{Listening, Storage};
 
 pub use task::Task;
@@ -693,6 +694,7 @@ pub enum Message {
     SetAppearance(Appearance),
     /// Size of everything in the window: 1 is the usual one.
     SetScale(f32),
+    ToggleSidebarSection(SidebarSection),
     LoadDevices,
     DevicesLoaded(Result<Vec<DeviceInfo>, String>),
     SelectDevice(Option<String>),
@@ -1286,6 +1288,7 @@ pub struct App {
     /// Where the songs added from this computer go: here, or also on the
     /// account. The last choice is proposed again.
     pub(crate) add_only_here: bool,
+    collapsed_sections: std::collections::BTreeSet<SidebarSection>,
     /// The songs of this computer that the account has too.
     shared_songs: std::collections::HashSet<String>,
     station_generation: u64,
@@ -1555,6 +1558,7 @@ impl App {
             station: restored_station,
             queue_source: session.queue_source.clone().filter(|_| resume),
             add_only_here: session.add_only_here,
+            collapsed_sections: session.collapsed_sections.clone(),
             shared_songs: std::collections::HashSet::new(),
             station_generation,
             window_size: session.window_size,
@@ -1712,6 +1716,7 @@ impl App {
             station: self.station.clone(),
             queue_source: self.queue_source.clone(),
             add_only_here: self.add_only_here,
+            collapsed_sections: self.collapsed_sections.clone(),
         }
     }
 
@@ -3664,6 +3669,11 @@ impl App {
             }
             Message::SetCorners(corners) => self.services.config.lock().ui.corners = corners,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
+            Message::ToggleSidebarSection(section) => {
+                if !self.collapsed_sections.remove(&section) {
+                    self.collapsed_sections.insert(section);
+                }
+            }
             Message::SetScale(scale) => self.services.config.lock().ui.scale = scale,
             Message::SetAppearance(appearance) => {
                 self.dark = match appearance {
