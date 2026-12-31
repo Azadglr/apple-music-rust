@@ -64,6 +64,7 @@ impl App {
                     self.update(Message::SetGlassClarity(ui.glass)),
                     self.update(Message::SetWindowButtons(ui.window_buttons)),
                     self.update(Message::SetCorners(ui.corners)),
+                    self.update(Message::SetSquareCovers(ui.square_covers)),
                     self.update(Message::SetFont(ui.font)),
                     self.update(Message::SetEmoji(ui.emoji)),
                 ])
@@ -289,6 +290,7 @@ mod tests {
             config.audio.resume_last_queue = false;
             config.ui.close_to_tray = true;
             config.ui.minimise_to_tray = true;
+            config.ui.square_covers = true;
             config.ui.immersive.clock = false;
             config.ui.immersive.fullscreen = true;
             config.ui.mouse_buttons = am_config::MouseButtons::Song;
@@ -307,6 +309,7 @@ mod tests {
             (ui.scale, ui.font, ui.design),
             (1.0, None, DesignStyle::default())
         );
+        assert!(!ui.square_covers);
         assert!(!ui.immersive.clock);
         assert_eq!(ui.language.as_deref(), Some("it"));
         let _ = app.reset_settings(Page::General);

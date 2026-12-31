@@ -6,6 +6,7 @@ use crate::lang::{fill, tr};
 use am_applemusic::home::HomeSection;
 use am_core::{Album, AudioBadge};
 use chrono::Datelike;
+use rust_glass::accessibility::Role;
 use rust_glass::paint::Feather;
 use rust_glass::prelude::*;
 
@@ -16,6 +17,24 @@ use crate::collection_menu::CollectionMessage;
 use crate::theme::{colors, spacing, Metrics, SIDEBAR_WIDTH};
 use crate::widgets;
 use crate::{glyphs, App, Message};
+
+mod square;
+
+/// Metadata and actions share the same placement in both layouts.
+#[derive(Clone, Copy)]
+enum Anchor {
+    Center(f32),
+    Leading(f32),
+}
+
+impl Anchor {
+    fn start(self, width: f32) -> f32 {
+        match self {
+            Self::Center(x) => x - width * 0.5,
+            Self::Leading(x) => x,
+        }
+    }
+}
 
 /// Distance of the page from the top of the window, which the cover reaches.
 pub(super) const ABOVE: f32 = TITLE_BAR + spacing::SM;
@@ -92,11 +111,21 @@ fn centered(
     layout.size
 }
 
+fn header_control(ui: &mut Ui, response: &Response, role: Role, name: &str) {
+    if let Some(node) = ui.access(response.id, role, response.rect) {
+        node.label(name);
+    }
+    ui.focusable(response.id);
+    if ui.ctx.shows_focus(response.id) {
+        // Space, including any repeats, belongs to this control while focused.
+        ui.ctx.input.take_key(rust_glass::input::Key::Space);
+    }
+}
+
 /// A round button of the page. The caller draws what is inside.
 pub(super) fn round(ui: &mut Ui, page: Page, name: &str) -> Response {
     let response = ui.allocate_response(vec2(BUTTON, BUTTON), Sense::Click);
-    ui.ctx.focusable(response.id);
-    ui.ctx.access_label(response.id, name);
+    header_control(ui, &response, Role::Button, name);
     if response.hovered {
         ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
         tooltip(ui.ctx, response.id, response.rect, name);
@@ -118,8 +147,7 @@ pub(super) fn round(ui: &mut Ui, page: Page, name: &str) -> Response {
 
 fn play_button(ui: &mut Ui, page: Page) -> Response {
     let response = ui.allocate_response(vec2(PLAY_WIDTH, BUTTON), Sense::Click);
-    ui.ctx.focusable(response.id);
-    ui.ctx.access_label(response.id, tr("Play"));
+    header_control(ui, &response, Role::Button, tr("Play"));
     if response.hovered {
         ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
     }
@@ -213,10 +241,18 @@ impl GlassApp {
     ) -> Page {
         let artwork = app.page_artwork();
         let (page, loaded) = self.page_colors(app, artwork);
+        if metrics.sidebar
+            && ui.available_width() >= square::MIN_WIDTH
+            && app.services.config.lock().ui.square_covers
+        {
+            self.square_head(ui, app, head, page, loaded);
+            return page;
+        }
 
         let width = ui.available_width();
         let origin = ui.next_pos();
         let middle = origin.x + width * 0.5;
+        let anchor = Anchor::Center(middle);
         let side = self.album_backdrop(
             ui,
             metrics,
@@ -246,16 +282,16 @@ impl GlassApp {
         }
         if !head.title.is_empty() {
             if let Some(coming) = &coming {
-                y += release_badge(ui, page, middle, y, &coming.label) + spacing::SM;
+                y += release_badge(ui, page, anchor, y, &coming.label) + spacing::SM;
             }
             let title = TextStyle::new(28.0).weight(Weight::Bold).wrap(text_width);
             y += centered(ui, middle, y, head.title, title, page.ink).y + 4.0;
             let subtitle = widgets::fitted(head.subtitle, text_width, 20.0);
-            self.album_artist(ui, head.artist, page, middle, y, &subtitle);
+            self.album_artist(ui, head.artist, page, anchor, y, &subtitle);
             y += 32.0;
-            draw_facts(ui, page, middle, y, &head.facts);
+            draw_facts(ui, page, anchor, y, &head.facts);
             y += 34.0;
-            self.album_buttons(ui, app, page, middle, y, head);
+            self.album_buttons(ui, app, page, anchor, y, head);
             y += BUTTON;
         }
         ui.allocate(vec2(width, y - origin.y));
@@ -457,7 +493,7 @@ impl GlassApp {
         ui: &mut Ui,
         track: Option<&am_core::Track>,
         page: Page,
-        middle: f32,
+        anchor: Anchor,
         y: f32,
         name: &str,
     ) {
@@ -465,17 +501,12 @@ impl GlassApp {
             return;
         }
         let layout = ui.layout_text(name, &TextStyle::new(20.0));
-        let area = rect(
-            middle - layout.size.x * 0.5,
-            y,
-            layout.size.x,
-            layout.size.y,
-        );
+        let area = rect(anchor.start(layout.size.x), y, layout.size.x, layout.size.y);
         let mut color = page.ink.alpha(0.9);
         if let Some(track) = track {
             let link = ui.interact(ui.make_id("album-artist"), area, Sense::Click);
-            ui.ctx.focusable(link.id);
-            ui.ctx.access_label(link.id, name);
+            header_control(ui, &link, Role::Link, name);
+            ui.focus_ring(link.id, area, Corner::Radius(6.0));
             if link.hovered {
                 ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
                 color = page.soft();
@@ -499,7 +530,7 @@ impl GlassApp {
         ui: &mut Ui,
         app: &App,
         page: Page,
-        middle: f32,
+        anchor: Anchor,
         y: f32,
         head: &Head<'_>,
     ) {
@@ -513,7 +544,7 @@ impl GlassApp {
             .filter(|_| row_width(circles + 1) <= ui.available_width());
         circles += download.is_some() as u8;
         let width = row_width(circles);
-        let row = rect(middle - width * 0.5, y, width, BUTTON);
+        let row = rect(anchor.start(width), y, width, BUTTON);
         ui.row_in_rect("album-actions", row, |ui| {
             ui.spacing = spacing::MD;
             // Keep tracks borrowed until a user action needs the whole list.
@@ -872,10 +903,10 @@ fn countdown(ui: &mut Ui, page: Page, origin: Vec2, width: f32, seconds: i64) {
 }
 
 /// "Coming 14 January", framed, above the title. It returns its height.
-fn release_badge(ui: &mut Ui, page: Page, middle: f32, y: f32, label: &str) -> f32 {
+fn release_badge(ui: &mut Ui, page: Page, anchor: Anchor, y: f32, label: &str) -> f32 {
     let layout = ui.layout_text(label, &TextStyle::new(META).weight(Weight::Semibold));
     let size = layout.size + vec2(20.0, 8.0);
-    let area = rect(middle - size.x * 0.5, y, size.x, size.y);
+    let area = rect(anchor.start(size.x), y, size.x, size.y);
     ui.painter()
         .fill(area, Corner::Radius(7.0), page.ink.alpha(0.13));
     ui.painter()
@@ -955,17 +986,26 @@ pub(super) fn album_facts(
     written.chain(format_facts(app, album, tracks)).collect()
 }
 
-/// One line of facts, with a dot between them.
-fn draw_facts(ui: &mut Ui, page: Page, middle: f32, y: f32, parts: &[Fact]) {
+/// Keep the facts together when possible. On the right of a cover,
+/// start a fresh line between facts when a translation needs more room.
+fn draw_facts(ui: &mut Ui, page: Page, anchor: Anchor, mut y: f32, parts: &[Fact]) -> f32 {
     const MARK: f32 = 9.0;
     const GAP: f32 = 4.0;
     let style = TextStyle::new(META).weight(Weight::Semibold);
     let dot = ui.layout_text(" · ", &style);
+    let room = match anchor {
+        Anchor::Center(_) => ui.available_width(),
+        Anchor::Leading(left) => ui.next_pos().x + ui.available_width() - left,
+    };
     let layouts: Vec<_> = parts
         .iter()
         .map(|(glyph, text)| {
             let mark = glyph.map_or(0.0, |glyph| glyph.width(MARK) + GAP);
-            (*glyph, mark, ui.layout_text(text, &style))
+            (
+                *glyph,
+                mark,
+                ui.layout_text(text, &style.truncate(room - mark)),
+            )
         })
         .collect();
     let total: f32 = layouts
@@ -973,9 +1013,18 @@ fn draw_facts(ui: &mut Ui, page: Page, middle: f32, y: f32, parts: &[Fact]) {
         .map(|(_, mark, l)| mark + l.size.x)
         .sum::<f32>()
         + dot.size.x * layouts.len().saturating_sub(1) as f32;
-    let mut x = middle - total * 0.5;
+    let start = anchor.start(total);
+    let right = match anchor {
+        Anchor::Center(_) => f32::INFINITY,
+        Anchor::Leading(_) => ui.next_pos().x + ui.available_width(),
+    };
+    let top = y;
+    let mut x = start;
     for (index, (glyph, mark, layout)) in layouts.iter().enumerate() {
-        if index > 0 {
+        if index > 0 && x + dot.size.x + mark + layout.size.x > right {
+            y += dot.size.y + GAP;
+            x = start;
+        } else if index > 0 {
             ui.painter().text(vec2(x, y), &dot, page.soft());
             x += dot.size.x;
         }
@@ -987,6 +1036,7 @@ fn draw_facts(ui: &mut Ui, page: Page, middle: f32, y: f32, parts: &[Fact]) {
         ui.painter().text(vec2(x, y), layout, page.soft());
         x += layout.size.x;
     }
+    y - top + dot.size.y
 }
 
 /// Two lines of the editorial notes, the rest behind "MORE".

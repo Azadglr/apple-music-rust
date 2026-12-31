@@ -2199,6 +2199,7 @@ pub(crate) mod preview_tests {
     mod preferences;
     mod side_buttons;
     mod smart_playlist_pages;
+    mod square_covers;
     use super::*;
     use rust_glass::headless::Headless;
 
