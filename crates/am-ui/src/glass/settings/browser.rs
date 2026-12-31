@@ -557,19 +557,25 @@ impl GlassApp {
                 });
                 x += 46.;
             }
-            let room = (header.max.x - x - if split { 0. } else { 52. }).max(40.);
-            let title = ui.layout_text(
-                page.title(),
-                &TextStyle::new(if split { 27. } else { 23. })
-                    .weight(Weight::Bold)
-                    .truncate(room),
-            );
+            // This page has a Back button but no trailing account button.
+            // A longer translation can use two lines in the existing header.
+            let room = (header.max.x - x).max(40.);
+            let style = TextStyle::new(if split { 27. } else { 23. }).weight(Weight::Bold);
+            let mut title = ui.layout_text(page.title(), &style.wrap(room));
+            if title.size.y > TOP - spacing::SM || title.size.x > room {
+                title = ui.layout_text(page.title(), &style.truncate(room));
+            }
+            let at = vec2(x, header.min.y + (25. - title.size.y * 0.5).max(0.));
+            let bounds = Rect::from_min_size(at, title.size);
+            if let Some(node) = ui.access(
+                ui.make_id("section-title"),
+                rust_glass::accessibility::Role::Heading,
+                bounds,
+            ) {
+                node.label(page.title());
+            }
             let ink = ui.surface.text_color();
-            ui.painter().text(
-                vec2(x, header.min.y + 25. - title.size.y * 0.5),
-                &title,
-                ink,
-            );
+            ui.painter().text(at, &title, ink);
             let jump_id = Id::new("preferences-target");
             if change {
                 set_scroll_offset(ui, DETAIL, Vec2::ZERO);
