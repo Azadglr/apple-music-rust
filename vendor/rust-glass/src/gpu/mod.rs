@@ -68,8 +68,22 @@ impl Gpu {
     pub fn instance() -> wgpu::Instance {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.backends = wgpu::Backends::PRIMARY;
+        // Older TV boxes have no usable Vulkan, only OpenGL ES. The two can't
+        // share an instance there: both would claim the window.
+        #[cfg(target_os = "android")]
+        {
+            let probe = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+            if pollster::block_on(probe.enumerate_adapters(wgpu::Backends::VULKAN)).is_empty() {
+                desc.backends = wgpu::Backends::GL;
+            }
+        }
         if cfg!(not(debug_assertions)) {
             desc.flags = wgpu::InstanceFlags::empty();
+        }
+        // The Android emulator's Vulkan driver crashes on the names given to
+        // objects, so none are given.
+        if cfg!(target_os = "android") {
+            desc.flags = wgpu::InstanceFlags::DISCARD_HAL_LABELS;
         }
         wgpu::Instance::new(desc.with_env())
     }
@@ -202,10 +216,21 @@ impl Gpu {
         adapter: &wgpu::Adapter,
     ) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        let mut required_limits = wgpu::Limits::default().using_resolution(adapter.limits());
+        if adapter.get_info().backend == wgpu::Backend::Gl {
+            // OpenGL ES offers less than the default limits ask for, so take
+            // what there is.
+            required_limits = adapter.limits();
+        }
+        // The Apple TV's GPU passes one variable less between shaders than
+        // wgpu asks for by default. The shaders use three.
+        required_limits.max_inter_stage_shader_variables = required_limits
+            .max_inter_stage_shader_variables
+            .min(adapter.limits().max_inter_stage_shader_variables);
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rust-glass"),
             required_features: features,
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+            required_limits,
             memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         }))

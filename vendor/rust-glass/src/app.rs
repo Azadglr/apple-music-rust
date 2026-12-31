@@ -16,6 +16,8 @@ use winit::window::Theme as WinitTheme;
 use winit::window::{CursorIcon, Window, WindowId};
 
 use crate::color::Color;
+#[cfg(any(target_os = "android", target_os = "tvos"))]
+use crate::no_clipboard as arboard;
 use crate::context::{Context, Cursor, HostCommand, Waker};
 use crate::geometry::{Rect, Vec2, vec2};
 pub use crate::gpu::{FrameStats, Quality};
@@ -340,6 +342,8 @@ struct Host<A: App> {
     /// What the desktop forgets about a hidden window. Linux only.
     placed: Option<Placed>,
     suspended: bool,
+    /// Android has taken the surface of the window away.
+    surface_taken: bool,
     /// Native size before the asynchronous initial resize and its requested target.
     initial_window_size: Option<(PhysicalSize<u32>, PhysicalSize<u32>)>,
     /// Keep the native window hidden until that initial resize has arrived.
@@ -358,6 +362,17 @@ struct Placed {
     fullscreen: bool,
 }
 
+#[cfg(target_os = "android")]
+static ANDROID_APP: std::sync::OnceLock<winit::platform::android::activity::AndroidApp> =
+    std::sync::OnceLock::new();
+
+/// Hands over the activity Android started. Call it from `android_main`, before
+/// [`run`].
+#[cfg(target_os = "android")]
+pub fn set_android_app(app: winit::platform::android::activity::AndroidApp) {
+    let _ = ANDROID_APP.set(app);
+}
+
 /// Opens a window and runs `app` until the window closes.
 ///
 /// # Errors
@@ -365,10 +380,30 @@ struct Placed {
 /// Returns an error when the window or the GPU cannot be set up.
 pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
     let start = Instant::now();
-    let el = EventLoop::<HostEvent>::with_user_event().build().map_err(|e| e.to_string())?;
+    let mut builder = EventLoop::<HostEvent>::with_user_event();
+    #[cfg(target_os = "android")]
+    {
+        use winit::platform::android::EventLoopBuilderExtAndroid as _;
+        let android = ANDROID_APP.get().ok_or("set_android_app was not called")?;
+        builder.with_android_app(android.clone());
+    }
+    // A TV is used with its remote, anything else with the fingers.
+    #[cfg(target_os = "android")]
+    let tv = ANDROID_APP.get().is_some_and(|app| {
+        use winit::platform::android::activity::ndk::configuration::UiModeType;
+        app.config().ui_mode_type() == UiModeType::Television
+    });
+    let el = builder.build().map_err(|e| e.to_string())?;
+    #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
+    let mut ctx = Context::new();
+    #[cfg(target_os = "android")]
+    {
+        ctx.remote = tv;
+        ctx.screen_keyboard = !tv;
+    }
     let mut host = Host {
         app,
-        ctx: Context::new(),
+        ctx,
         options,
         live: None,
         proxy: el.create_proxy(),
@@ -391,6 +426,7 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         minimized_told: false,
         placed: None,
         suspended: false,
+        surface_taken: false,
         initial_window_size: None,
         show_pending: false,
         show_deadline: None,
@@ -410,7 +446,7 @@ impl<A: App> Host<A> {
     }
 
     fn suspension_requested(&self) -> bool {
-        self.hidden || self.occluded || self.is_minimized()
+        self.hidden || self.surface_taken || self.occluded || self.is_minimized()
     }
 
     fn update_suspension(&mut self) {
@@ -547,10 +583,12 @@ impl<A: App> Host<A> {
         let o = &self.options;
         let attrs = Window::default_attributes()
             .with_title(&o.title)
-            .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
             .with_decorations(o.decorations)
             // Shown after the first frame, so there is no flash.
-            .with_visible(false);
+            // The TV's window is the whole screen: nothing to size or wait for.
+            .with_visible(cfg!(target_os = "tvos"));
+        #[cfg(not(target_os = "tvos"))]
+        let attrs = attrs.with_inner_size(LogicalSize::new(o.size.0, o.size.1));
         #[cfg(target_os = "macos")]
         let attrs = if o.content_under_title_bar {
             use winit::platform::macos::WindowAttributesExtMacOS;
@@ -584,10 +622,16 @@ impl<A: App> Host<A> {
         // Must exist before the window is shown.
         let access = accesskit_winit::Adapter::with_event_loop_proxy(el, &window, self.proxy.clone());
         let original_size = window.inner_size();
-        let target_size = fit_on_screen(&window, o.shrink_to_fit, o.size);
-        self.initial_window_size = Some((original_size, target_size));
-        self.show_pending = o.visible;
-        self.show_deadline = o.visible.then(|| Instant::now() + Duration::from_millis(250));
+        // A TV gives the window the whole screen and no other size, so there is
+        // none to wait for.
+        self.initial_window_size = if cfg!(any(target_os = "android", target_os = "tvos")) {
+            None
+        } else {
+            let target_size = fit_on_screen(&window, o.shrink_to_fit, o.size);
+            Some((original_size, target_size))
+        };
+        self.show_pending = o.visible && cfg!(not(target_os = "tvos"));
+        self.show_deadline = self.show_pending.then(|| Instant::now() + Duration::from_millis(250));
         let graphics = Some(Graphics::new(&window, o)?);
         let cursor = Cursor::Default;
         Ok(Live { window, graphics, failed: 0, cursor, access, ime: None, finger: None })
@@ -893,6 +937,9 @@ impl<A: App> Host<A> {
             WKey::Named(n) => match n {
                 NamedKey::Enter => Key::Enter,
                 NamedKey::Escape => Key::Escape,
+                // The Back button of a remote.
+                #[cfg(any(target_os = "android", target_os = "tvos"))]
+                NamedKey::BrowserBack | NamedKey::GoBack => Key::Escape,
                 NamedKey::Tab => Key::Tab,
                 NamedKey::Space => Key::Space,
                 NamedKey::Backspace => Key::Backspace,
@@ -946,6 +993,16 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.live.is_some() {
+            // Android gave the window a new surface.
+            #[cfg(target_os = "android")]
+            {
+                self.surface_taken = false;
+                self.update_suspension();
+            }
+            #[cfg(target_os = "android")]
+            if self.restore_graphics() {
+                self.redraw = true;
+            }
             return;
         }
         match self.create(el) {
@@ -967,6 +1024,16 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 el.exit();
             }
         }
+    }
+
+    // Android takes the surface away while another app is in front.
+    #[cfg(target_os = "android")]
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.surface_taken = true;
+        if let Some(live) = &mut self.live {
+            live.graphics = None;
+        }
+        self.update_suspension();
     }
 
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, ev: WindowEvent) {
@@ -1031,6 +1098,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                         P::Moved => {}
                         P::Ended => self.events.push(Event::PointerUp),
                         P::Cancelled => self.events.push(Event::PointerCancel),
+                    }
+                    // The keyboard of the system may have been closed with the
+                    // field still focused: a tap asks for it again.
+                    if cfg!(target_os = "android") && t.phase == P::Ended {
+                        live.ime = None;
                     }
                     if matches!(t.phase, P::Ended | P::Cancelled) {
                         live.finger = None;
@@ -1128,7 +1200,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_commands(el);
-        if self.error.is_some() {
+        if let Some(e) = &self.error {
+            // iOS and tvOS ignore the exit below: say what went wrong.
+            if cfg!(target_os = "tvos") {
+                eprintln!("cannot show the app: {e}");
+            }
             el.exit();
             return;
         }
@@ -1172,6 +1248,20 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     el.set_control_flow(ControlFlow::WaitUntil(at));
                     return;
                 }
+            }
+            // On tvOS a redraw asked from here waits for the next thing to
+            // happen, so the frame is drawn at once.
+            if cfg!(target_os = "tvos") {
+                self.redraw = false;
+                self.frame();
+                let soon = Instant::now() + Duration::from_millis(16);
+                let next = if self.redraw {
+                    Some(self.next_frame.unwrap_or(soon).min(soon))
+                } else {
+                    self.wake_at
+                };
+                el.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+                return;
             }
             live.window.request_redraw();
             el.set_control_flow(ControlFlow::Wait);

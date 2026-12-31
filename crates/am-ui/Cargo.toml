@@ -20,8 +20,6 @@ am-cloudsync.workspace = true
 am-auth.workspace = true
 am-platform.workspace = true
 am-output.workspace = true
-# The one rust-glass already uses for text, here for copied pictures.
-arboard = { version = "3", default-features = false, features = ["image-data"] }
 chrono.workspace = true
 sys-locale = "0.3"
 image.workspace = true
@@ -45,8 +43,13 @@ unicode-bidi.workspace = true
 # The rasterizer rust-glass draws its icons with, for the sidebar logo.
 zeno = "0.3"
 
-[target.'cfg(not(windows))'.dependencies]
+# The one rust-glass already uses for text, here for copied pictures.
+[target.'cfg(not(any(target_os = "android", target_os = "tvos")))'.dependencies]
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+
+[target.'cfg(not(any(windows, target_os = "tvos")))'.dependencies]
 # The animated covers, which Windows plays with a decoder of its own.
+# openh264 doesn't build for tvOS: covers stand still there.
 openh264 = "0.9"
 re_mp4 = "0.4"
 

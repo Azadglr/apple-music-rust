@@ -1660,11 +1660,16 @@ impl GlassApp {
         }
         // A modifier can already have been released by the end of the
         // frame. Use the modifiers recorded with each unhandled key.
+        let remote = ctx.remote;
         let input = &mut ctx.input;
         for (key, held) in input.keys.clone() {
             let Some(name) = shortcut(key, held, self.text_editing) else {
                 continue;
             };
+            // With a remote the arrows move between the controls.
+            if remote && !held.command && matches!(key, Key::Left | Key::Right) {
+                continue;
+            }
             // Holding a volume or seek key repeats. A held shortcut should
             // not skip a whole album or keep toggling playback.
             let repeat = !held.command || held.alt || matches!(key, Key::Up | Key::Down);
