@@ -629,6 +629,7 @@ pub struct UiConfig {
     pub show_remaining_time: bool,
     #[serde(skip_serializing_if = "is_default")]
     pub song_button: SongButton,
+    #[serde(skip_serializing_if = "is_default")]
     pub player_buttons: PlayerButtons,
     #[serde(skip_serializing_if = "is_default")]
     pub immersive_buttons: PlayerButtons,

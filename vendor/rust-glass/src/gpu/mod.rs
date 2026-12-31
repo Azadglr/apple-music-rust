@@ -259,13 +259,13 @@ impl Gpu {
 
 /// Whether the Vulkan part of a graphics driver is known to crash while the
 /// window opens: `igvk64.dll` 30.0.100.9805 does, and wgpu trusts Intel's from
-/// 31.0.101.2115 on. An unknown version is not touched.
+/// 31.0.101.2115 on. An unknown version (0.0.0.0) is not touched.
 #[cfg(any(target_os = "windows", test))]
 fn crashes_on_vulkan(vendor: u32, driver: &str) -> bool {
     const INTEL: u32 = 0x8086;
     const FIRST_GOOD: [u32; 4] = [31, 0, 101, 2115];
     let version: Result<Vec<u32>, _> = driver.trim().split('.').map(str::parse).collect();
-    vendor == INTEL && version.is_ok_and(|v| v.len() == 4 && v[..] < FIRST_GOOD[..])
+    vendor == INTEL && version.is_ok_and(|v| v.len() == 4 && v[0] > 0 && v[..] < FIRST_GOOD[..])
 }
 
 /// Ranks a Windows adapter for the first device attempt; lower is preferred.
@@ -2531,7 +2531,7 @@ mod tests {
             assert!(crashes_on_vulkan(0x8086, old), "{old}");
             assert!(!crashes_on_vulkan(0x10de, old), "{old}");
         }
-        for fine in ["31.0.101.2115", "32.0.101.5972", "", "unknown", "30.0"] {
+        for fine in ["31.0.101.2115", "0.0.0.0", "32.0.101.5972", "", "unknown", "30.0"] {
             assert!(!crashes_on_vulkan(0x8086, fine), "{fine}");
         }
     }
