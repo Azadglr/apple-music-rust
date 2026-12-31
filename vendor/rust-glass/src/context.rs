@@ -283,6 +283,9 @@ pub struct Context {
     pub screen: Rect,
     /// Physical pixels per point, from the display scale.
     pub pixels_per_point: f32,
+    /// Multiplier for mouse wheel line events. Pixel deltas keep their
+    /// physical distance and are converted to points only once.
+    pub wheel_multiplier: f32,
     /// Makes everything in the window larger, on top of the scale of the
     /// system. Takes effect on the next frame.
     pub zoom: f32,
@@ -418,6 +421,7 @@ impl Context {
             frame: 0,
             screen: Rect::default(),
             pixels_per_point: 1.0,
+            wheel_multiplier: 1.0,
             zoom: 1.0,
             clear_color: Color::gray(0.85),
             quality: crate::Quality::Auto,

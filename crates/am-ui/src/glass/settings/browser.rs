@@ -177,6 +177,7 @@ fn find(query: &str) -> Vec<Hit> {
             Integrations => &["Last.fm", "Discord"],
             Shortcuts => &[
                 "Mouse Side Buttons",
+                "Mouse Wheel Speed",
                 "Keyboard Shortcuts",
                 "Previous",
                 "Next",
@@ -209,6 +210,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Speed and pitch" => "slowed sped up",
                 "Theme" => "auto dark light",
                 "Mouse Side Buttons" => "back forward thumb navigation",
+                "Mouse Wheel Speed" => "scroll scrolling speed sensitivity wheel",
                 "Open in Full Screen" => "fullscreen window monitor",
                 "Keep Running When Closed" => "system tray close background quit",
                 "Hide When Minimised" => "system tray minimize background",
@@ -616,6 +618,7 @@ mod tests {
         for (term, page, key) in [
             ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
             ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),
+            ("scroll speed", Page::Shortcuts, "Mouse Wheel Speed"),
             ("scorciatoie", Page::Shortcuts, "Keyboard Shortcuts"),
             ("schermo intero", Page::Immersive, "Open in Full Screen"),
             ("fullscreen", Page::Immersive, "Open in Full Screen"),

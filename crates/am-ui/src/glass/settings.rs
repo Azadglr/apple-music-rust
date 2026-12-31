@@ -403,7 +403,11 @@ impl GlassApp {
                 self.discord_settings(ui, app, &app.config().discord, app.discord_status);
             }
             Page::Shortcuts => {
-                self.mouse_settings(ui, app.config().ui.mouse_buttons);
+                let (buttons, speed) = {
+                    let config = app.services.config.lock();
+                    (config.ui.mouse_buttons, config.ui.wheel_speed)
+                };
+                self.mouse_settings(ui, buttons, speed);
                 keyboard_shortcuts(ui);
             }
             Page::Advanced => group(ui, "", |ui| {

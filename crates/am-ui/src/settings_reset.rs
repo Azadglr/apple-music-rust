@@ -129,7 +129,10 @@ impl App {
                 self.update_sound(SoundMsg::Points(audio.equalizer_points))
             }
             Page::Immersive => self.update(Message::SetImmersive(ui.immersive)),
-            Page::Shortcuts => self.update(Message::SetMouseButtons(ui.mouse_buttons)),
+            Page::Shortcuts => Task::batch([
+                self.update(Message::SetMouseButtons(ui.mouse_buttons)),
+                self.update(Message::SetWheelSpeed(ui.wheel_speed)),
+            ]),
             Page::Library => {
                 let only_here = SessionState::default().add_only_here;
                 self.update(Message::Editor(EditorMessage::OnlyHere(only_here)))
@@ -279,6 +282,7 @@ mod tests {
             config.ui.immersive.clock = false;
             config.ui.immersive.fullscreen = true;
             config.ui.mouse_buttons = am_config::MouseButtons::Song;
+            config.ui.wheel_speed = am_config::WheelSpeed::Double;
             config.ui.font = Some("Example".into());
             config.ui.scale = 1.25;
             config.ui.design = DesignStyle::Solid;
@@ -298,6 +302,7 @@ mod tests {
         let _ = app.reset_settings(Page::General);
         let _ = app.reset_settings(Page::Immersive);
         assert_eq!(app.config().ui.mouse_buttons, am_config::MouseButtons::Song);
+        assert_eq!(app.config().ui.wheel_speed, am_config::WheelSpeed::Double);
         let _ = app.reset_settings(Page::Shortcuts);
         let mut expected = Config::default();
         expected

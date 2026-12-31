@@ -11284,6 +11284,30 @@ ru Клавиатура и мышь
 pt Teclado e mouse
 ko 키보드 및 마우스
 
+Mouse Wheel Speed
+it Velocità della rotellina
+zh-Hans 鼠标滚轮速度
+zh-Hant 滑鼠滾輪速度
+ja マウスホイールの速度
+es Velocidad de la rueda del ratón
+fr Vitesse de la molette
+de Mausradgeschwindigkeit
+ru Скорость колеса мыши
+pt Velocidade da roda do mouse
+ko 마우스 휠 속도
+
+How far a single step of the wheel scrolls.
+it Quanto scorre la pagina a ogni scatto della rotellina.
+zh-Hans 滚轮每滚动一格时页面移动的距离。
+zh-Hant 滾輪每滾動一格時頁面移動的距離。
+ja ホイールを1目盛り回したときのスクロール量です。
+es Distancia que se desplaza la página con cada paso de la rueda.
+fr Distance parcourue à chaque cran de la molette.
+de Scrollstrecke pro Rastschritt des Mausrads.
+ru Расстояние прокрутки за один шаг колеса.
+pt Distância percorrida a cada passo da roda do mouse.
+ko 휠을 한 칸 돌렸을 때 스크롤되는 거리입니다.
+
 Mouse Side Buttons
 it Tasti laterali del mouse
 zh-Hans 鼠标侧键
