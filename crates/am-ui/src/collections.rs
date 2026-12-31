@@ -501,6 +501,7 @@ impl App {
                 self.status = Some(status.clone());
                 self.notify(Icon::Heart, status);
                 // Shown at once; the reload below confirms what was stored.
+                self.smart.library_changed();
                 if favourite {
                     self.favourite_ids.insert(track.id.0.clone());
                 } else {

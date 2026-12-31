@@ -80,6 +80,12 @@ impl App {
                 if before.apple_music.cache_track_in_ram != apple_music.cache_track_in_ram {
                     tasks.push(self.update(Message::ToggleSlowNetwork));
                 }
+                if before.audio.gapless != audio.gapless {
+                    tasks.push(self.update(Message::ToggleGapless));
+                }
+                if before.apple_music.preload_count != apple_music.preload_count {
+                    tasks.push(self.update(Message::SetPreloadCount(apple_music.preload_count)));
+                }
                 if before.audio.restart_on_previous != audio.restart_on_previous {
                     tasks.push(self.update(Message::ToggleRestartOnPrevious));
                 }
@@ -178,6 +184,8 @@ mod tests {
         app.mark_similar(vec![song("second")]);
         let queue = app.queue.clone();
         let _ = app.update(Message::ToggleSlowNetwork);
+        let _ = app.update(Message::ToggleGapless);
+        let _ = app.update(Message::SetPreloadCount(5));
         let _ = app.update_sound(SoundMsg::Sleep(Some(Sleep::EndOfSong)));
         {
             let audio = &mut app.services.config.lock().audio;
@@ -188,8 +196,10 @@ mod tests {
             audio.fade_secs = 10.0;
         }
         assert!(app.goes_on() && !app.autoplay() && app.services.ram_cache.enabled());
+        assert!(!app.config().audio.gapless && app.config().apple_music.preload_count == 5);
         let _ = app.reset_settings(Page::Playback);
         assert!(!app.sleeps() && !app.services.ram_cache.enabled());
+        assert!(app.config().audio.gapless && app.config().apple_music.preload_count == 2);
         assert_eq!(app.queue, queue);
         assert_eq!(
             app.config().audio,

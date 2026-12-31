@@ -54,9 +54,11 @@ mod session;
 mod settings;
 mod settings_reset;
 mod sign_in_error;
+mod smart_playlists;
 mod song_sound;
 mod song_tone;
 mod stations;
+mod sync_refusals;
 mod system_theme;
 mod task;
 mod taskbar;
@@ -368,6 +370,8 @@ pub enum Screen {
     DownloadedGroup(String),
     Playlists,
     NewPlaylist,
+    /// The local rule editor (None) or a saved Smart Playlist.
+    SmartPlaylist(Option<u64>),
     Playlist(String),
     Queue,
     Lyrics,
@@ -659,6 +663,8 @@ pub enum Message {
         source: SourceSlot,
     },
     SetTransition(am_config::Transition),
+    ToggleGapless,
+    SetPreloadCount(u8),
     /// AutoMix listened to two songs and chose how to pass from the one to the
     /// other.
     MixChosen {
@@ -811,6 +817,7 @@ pub enum Message {
     OpenTrackAlbum(String),
     AlbumNotFound(Option<String>),
     NewPlaylist(NewPlaylistMessage),
+    SmartPlaylist(smart_playlists::Change),
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     SetRemainingTime(bool),
@@ -957,6 +964,7 @@ impl SyncScope {
             Screen::Albums | Screen::RecentlyAdded => (false, true, false),
             Screen::Library => (true, true, false),
             Screen::Favourites => (false, false, true),
+            Screen::SmartPlaylist(_) => (true, false, true),
             // Its button updates the whole library.
             Screen::Account => (true, true, true),
             _ => (false, false, false),
@@ -1220,6 +1228,8 @@ pub struct App {
     play_after_load: Option<(String, bool)>,
     account_sync_running: bool,
     account_sync_generation: u64,
+    /// Account syncs Apple has refused since the last one that worked.
+    sync_refusals: sync_refusals::Refusals,
     last_account_sync: Option<std::time::Instant>,
     /// The reading of the long lists of the account.
     library_lists: library_lists::Lists,
@@ -1308,6 +1318,7 @@ pub struct App {
     /// Failed tracks skipped since one last played to its end or was chosen by hand.
     skipped: u32,
     loading: loading::Loading,
+    preloader: am_applemusic::PreloadManager,
     now: Option<Track>,
     pub(crate) sound: song_sound::SongSound,
     /// Start timestamp and container of the current remote play activity.
@@ -1377,6 +1388,7 @@ pub struct App {
     /// Recently played tracks, newest first.
     played: Vec<Track>,
     local_playlists: Vec<am_db::Playlist>,
+    smart: smart_playlists::Playlists,
     /// Local tracks on their way to (or just arrived in) the cloud library.
     uploads: std::collections::HashMap<String, UploadPhase>,
     /// ID of tracks whose removal from the library is still running.
@@ -1409,6 +1421,7 @@ impl App {
             !config.library.disable_snapshots,
         );
         let restore_library = library_cache.restore();
+        let smart = smart_playlists::Playlists::load(&services, account.as_ref());
         drop(account);
         let library_link = if web_only {
             LibraryLink::Ready
@@ -1525,6 +1538,7 @@ impl App {
             play_after_load: None,
             account_sync_running: false,
             account_sync_generation: 0,
+            sync_refusals: Default::default(),
             last_account_sync: None,
             library_lists: Default::default(),
             account_songs_read: false,
@@ -1580,6 +1594,7 @@ impl App {
             last_session_save: None,
             skipped: 0,
             loading: loading::Loading::default(),
+            preloader: am_applemusic::PreloadManager::new(),
             now: if resume {
                 session.current_track.clone()
             } else {
@@ -1654,6 +1669,7 @@ impl App {
             favourite_ids: HashSet::new(),
             played: Vec::new(),
             local_playlists: Vec::new(),
+            smart,
             removal_pending: HashSet::new(),
             uploads: std::collections::HashMap::new(),
             local_covers: HashMap::new(),
@@ -1839,6 +1855,11 @@ impl App {
                 Task::done(Message::RefreshLibrary),
                 Task::done(Message::OpenLibraryPage),
             ]),
+            Screen::SmartPlaylist(_) => Task::batch([
+                Task::done(Message::RefreshLibrary),
+                Task::done(Message::LoadCollections),
+                Task::done(Message::OpenLibraryPage),
+            ]),
             Screen::Favourites => Task::batch([
                 Task::done(Message::LoadCollections),
                 Task::done(Message::OpenLibraryPage),
@@ -1946,6 +1967,7 @@ impl App {
     /// Rebuilds the visible library without discarding either local or cloud
     /// rows. This is called after either source changes.
     fn rebuild_library_tracks(&mut self) {
+        self.smart.library_changed();
         (self.library.tracks, self.shared_songs) =
             merge_library_tracks(&self.library.local_tracks, &self.library.account_tracks);
         self.library.artists = artists_of(&self.library.tracks);
@@ -2014,6 +2036,7 @@ impl App {
     /// ids of equivalent local/cloud twins are marked too, so the heart is
     /// consistent whichever row is being drawn.
     fn rebuild_favourites(&mut self) {
+        self.smart.library_changed();
         let mut favourites = self.local_favourites.clone();
         if let Some(account) = &self.account_favourites {
             for track in account {
@@ -2104,6 +2127,7 @@ impl App {
 
     /// Forgets what is known about the library: the account has changed.
     fn reset_library_link(&mut self) {
+        self.sync_refusals = Default::default();
         self.daap_watch_generation += 1;
         self.daap_watcher = Some(am_cloudsync::daap::DaapWatcher::new());
         self.daap_watch_running = false;
@@ -2566,6 +2590,7 @@ impl App {
                     }
                 }
             }
+            Message::SmartPlaylist(change) => return self.update_smart_playlist(change),
             Message::PlaylistEdit(message) => return self.update_playlist_edit(message),
             Message::PlaylistFolder(message) => return self.update_playlist_folders(message),
             Message::ArtistPictures(message) => return self.update_artist_pictures(message),
@@ -2782,14 +2807,13 @@ impl App {
                 let waiting = self.pending_full_sync || self.pending_changed_playlists.is_some();
                 self.last_account_sync = (!waiting).then(std::time::Instant::now);
                 return match result {
-                    Ok(snapshot) => self.apply_account_sync(snapshot),
+                    Ok(snapshot) => {
+                        self.sync_refusals = Default::default();
+                        self.apply_account_sync(snapshot)
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "account sync failed");
-                        // With web access nothing else notices an expired sign-in.
-                        if web_sign_in_expired(&error) && self.web_only() {
-                            self.library_link = LibraryLink::SignInNeeded;
-                            self.silence_if_closed();
-                        }
+                        self.account_sync_failed(&error, std::time::Instant::now());
                         Task::none()
                     }
                 };
@@ -3619,7 +3643,8 @@ impl App {
                     Repeat::Off => Repeat::All,
                     Repeat::All => Repeat::One,
                     Repeat::One => Repeat::Off,
-                }
+                };
+                self.sync_preloader();
             }
             Message::ToggleAutoplay => {
                 let on = !self.goes_on();
@@ -3815,6 +3840,7 @@ impl App {
                     tasks.push(self.apply_engine_event(event));
                 }
                 tasks.extend(self.follow_lastfm());
+                self.sync_preloader();
                 self.follow_diagnostics();
                 tasks.extend(self.follow_library_rules());
                 tasks.extend(self.keep_reached());
@@ -3826,7 +3852,8 @@ impl App {
                     WATCHED_SYNC_SAFETY_INTERVAL
                 } else {
                     ACCOUNT_SYNC_INTERVAL
-                };
+                }
+                .max(self.sync_refusals.wait());
                 tasks.push(self.read_changed_lists());
                 if self
                     .last_account_sync
@@ -3861,6 +3888,8 @@ impl App {
             | Message::ToggleBitPerfect
             | Message::OutputsChanged { .. }
             | Message::SetTransition(_)
+            | Message::ToggleGapless
+            | Message::SetPreloadCount(_)
             | Message::SetFade(_)
             | Message::SetMixLength(_)
             | Message::ToggleResume
@@ -4140,6 +4169,7 @@ impl App {
                         // A fresh sign-in may belong to a different listener.
                         self.lastfm.account_changed();
                         *self.services.apple.write() = payload.client.clone();
+                        self.switch_smart_playlists();
                         // Its credentials are new: the library is tried at once.
                         self.reset_library_link();
                         *self.services.storefront.lock() =
@@ -4197,7 +4227,9 @@ impl App {
                 self.forget_account_library();
                 drop(self.reset_library_cache(false, true));
                 self.home = Default::default();
+                self.preloader.clear();
                 *self.services.apple.write() = None;
+                self.switch_smart_playlists();
                 self.reset_library_link();
                 // Drop every trace, otherwise the field would offer the old token back.
                 self.cookie_input.clear();
@@ -4653,10 +4685,14 @@ impl App {
         let shown = self.show_song(&track);
         if ready {
             let begun = self.begin_prepared(&track);
+            self.sync_preloader();
             return Task::batch([shown, begun]);
         }
         self.services.engine.silence();
         let load = self.load_song(track);
+        // The songs after the one just left are not the next ones any more. What
+        // follows this one is asked for once it is here: see `sync_preloader`.
+        self.preloader.cancel_in_flight();
         Task::batch([shown, load])
     }
 
@@ -5408,7 +5444,7 @@ impl App {
 }
 
 /// Whether an account sync failed because Apple no longer accepts the token.
-fn web_sign_in_expired(error: &str) -> bool {
+fn sign_in_expired(error: &str) -> bool {
     ["rejected by Apple: 401", "rejected by Apple: 403"]
         .iter()
         .any(|refusal| error.contains(refusal))
@@ -5528,7 +5564,7 @@ mod account_sync_tests {
         assert_eq!(shared, local.map(|t| t.id.0).into_iter().collect());
     }
 
-    fn snapshot() -> AccountSyncSnapshot {
+    pub(crate) fn snapshot() -> AccountSyncSnapshot {
         AccountSyncSnapshot {
             folders: None,
             playlists: Vec::new(),
@@ -5841,6 +5877,21 @@ mod account_sync_tests {
         drop(app.update(Message::DisconnectAccount));
         assert!(!app.web_only());
         assert_eq!(app.library_link, LibraryLink::Checking);
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_burst_of_refused_syncs_does_not_ask_for_the_sign_in() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+        assert!(!app.web_only());
+        app.library_link = LibraryLink::Ready;
+        let generation = app.account_sync_generation;
+        for _ in 0..10 {
+            let result = Err("apple music: request rejected by Apple: 403 ".to_string());
+            drop(app.update(Message::AccountSyncLoaded { generation, result }));
+            assert_eq!(app.library_link, LibraryLink::Ready);
+        }
         services.engine.shutdown();
     }
 

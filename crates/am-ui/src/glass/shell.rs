@@ -126,6 +126,13 @@ fn entries(ctx: &mut Context, app: &App, open: &HashSet<String>) -> Vec<Entry> {
         Entry::item(Icon::Folder, tr("My Playlists"), Screen::Playlists),
         Entry::item(Icon::Plus, tr("Create Playlist"), Screen::NewPlaylist),
     ]);
+    entries.extend(app.smart.lists.iter().map(|playlist| {
+        Entry::item(
+            Icon::Filter,
+            &playlist.name,
+            Screen::SmartPlaylist(Some(playlist.id)),
+        )
+    }));
     entries.extend(app.local_playlists.iter().map(|playlist| {
         Entry::item(
             Icon::Star,

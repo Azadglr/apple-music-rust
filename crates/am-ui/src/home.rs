@@ -571,6 +571,14 @@ impl App {
 
     /// Title of the open album or playlist, where a queue starts from.
     pub(crate) fn page_title(&self) -> Option<String> {
+        if let crate::Screen::SmartPlaylist(Some(id)) = self.screen {
+            return self
+                .smart
+                .lists
+                .iter()
+                .find(|list| list.id == id)
+                .map(|list| list.name.clone());
+        }
         let open = matches!(
             &self.screen,
             crate::Screen::Album(_) | crate::Screen::Playlist(_)
