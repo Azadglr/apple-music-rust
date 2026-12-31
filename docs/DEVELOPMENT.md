@@ -142,6 +142,8 @@ logged. Unknown keys are rejected, so a typo doesn't go unnoticed. The schema is
 | `min_file_bytes` | `4096` | ignores smaller files |
 | `import_sample_kind` | `s16` | PCM format declared for imports |
 
+<a id="discord"></a>
+
 **`[discord]`**
 
 Rich Presence is off by default. Open Discord in Settings to preview the current

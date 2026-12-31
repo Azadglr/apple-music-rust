@@ -221,9 +221,10 @@ From the first start to the last page, in order.
 
 ### Make it yours
 
-**Discord Rich Presence** is optional. [Set it up](docs/DEVELOPMENT.md#configuration)
-to show the song and artist on your profile, choose whether to share artwork,
-progress and a song link, and decide when to hide paused songs.
+**Discord Rich Presence** is optional. Preview the text, artwork, progress and links
+in Settings before sharing. Choose what to hide and how long to show a paused song.
+[Setup](docs/DEVELOPMENT.md#discord) uses the Discord desktop app and a public
+application ID.
 
 <table>
 <tr>
