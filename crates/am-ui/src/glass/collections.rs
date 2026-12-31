@@ -155,7 +155,7 @@ impl GlassApp {
                 app.dark,
             );
         } else {
-            self.draw_albums(ui, &app.library.albums, usize::MAX, metrics);
+            self.album_list(ui, app, metrics);
         }
     }
 

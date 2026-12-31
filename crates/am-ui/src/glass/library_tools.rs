@@ -2,13 +2,16 @@
 //! is worked out when the library or a choice changes, never at every frame.
 use super::GlassApp;
 use crate::lang::tr;
-use crate::theme::{colors, spacing};
-use crate::{widgets, App};
-use am_core::Track;
+use crate::theme::{colors, spacing, Metrics};
+use crate::{widgets, App, Message};
+use am_config::{AlbumKey, AlbumSort};
+use am_core::{Album, Track};
 use rust_glass::accessibility::Role;
 use rust_glass::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+use crate::playlist_view::fold;
 
 const CHIP: f32 = 30.0;
 /// Rows of chips shown before "More".
@@ -46,6 +49,47 @@ fn songs_shown(tracks: &[Track], genre: Option<&str>, query: &str) -> Vec<Track>
     }
 }
 
+/// Albums matching `query`, in the chosen order. `added` has the date each
+/// album of the account was saved; those without one go last.
+fn albums_shown(
+    albums: &[Album],
+    added: &HashMap<&str, &str>,
+    sort: AlbumSort,
+    query: &str,
+) -> Vec<Album> {
+    let words: Vec<String> = query.split_whitespace().map(fold).collect();
+    let mut shown: Vec<Album> = albums
+        .iter()
+        .filter(|album| {
+            let text = fold(&format!("{}\n{}", album.title, album.artist));
+            words.iter().all(|word| text.contains(word))
+        })
+        .cloned()
+        .collect();
+    // The library comes by artist, then title.
+    match sort.key {
+        AlbumKey::Artist => {}
+        AlbumKey::Title => shown.sort_by_cached_key(|a| (fold(&a.title), fold(&a.artist))),
+        AlbumKey::Added => shown.sort_by_cached_key(|a| added.get(a.id.0.as_str()).copied()),
+    }
+    if sort.descending {
+        shown.reverse();
+    }
+    // Those without a date stay last in either direction.
+    if sort.key == AlbumKey::Added {
+        shown.sort_by_key(|a| !added.contains_key(a.id.0.as_str()));
+    }
+    shown
+}
+
+fn sort_name(key: AlbumKey) -> &'static str {
+    tr(match key {
+        AlbumKey::Artist => "Artist",
+        AlbumKey::Title => "Title",
+        AlbumKey::Added => "Date Added",
+    })
+}
+
 #[derive(Default)]
 pub(crate) struct LibraryTools {
     songs_query: String,
@@ -55,6 +99,9 @@ pub(crate) struct LibraryTools {
     genres: Option<(u64, Arc<Vec<String>>)>,
     /// The library, search and genre of the rows kept.
     songs: Option<(u64, String, Option<String>, Arc<Vec<Track>>)>,
+    albums_query: String,
+    /// The library, search and order of the albums kept.
+    albums: Option<(u64, String, AlbumSort, Arc<Vec<Album>>)>,
 }
 
 impl LibraryTools {
@@ -195,6 +242,95 @@ fn overflow(ui: &mut Ui, labels: &[(&str, bool)], more: &str) -> Option<usize> {
 }
 
 impl GlassApp {
+    pub(super) fn album_list(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
+        let sort = app.services.config.lock().ui.album_sort;
+        let height = ui.ctx.theme.control_height;
+        let width = ui.available_width();
+        let area = ui.allocate(vec2(width, height));
+        let menu = (width * 0.45).clamp(116.0, 200.0);
+        let search = (width - menu - spacing::MD).clamp(height, 360.0);
+        let search = rect(area.min.x, area.min.y, search, height);
+        let query = &mut self.library_tools.albums_query;
+        self.text_editing |= ui.row_in_rect("album-search", search, |ui| {
+            let field = TextEdit::new(query).hint(tr("Search in Albums")).search();
+            ui.add(field.width(search.width())).focused
+        });
+        let at = rect(area.max.x - menu, area.min.y, menu, height);
+        ui.row_in_rect("album-sort", at, |ui| self.album_order(ui, sort, menu));
+        ui.space(spacing::LG);
+
+        let albums = &app.library.albums;
+        let query = self.library_tools.albums_query.trim();
+        if query.is_empty() && sort == AlbumSort::default() {
+            self.draw_albums(ui, albums, usize::MAX, metrics);
+            return;
+        }
+        let revision = app.library_revision;
+        let rows = match &self.library_tools.albums {
+            Some((of, asked, by, rows)) if *of == revision && asked == query && *by == sort => {
+                rows.clone()
+            }
+            _ => {
+                let account = app.library.account_albums.as_deref().unwrap_or_default();
+                let added = account
+                    .iter()
+                    .filter_map(|a| Some((a.album.id.0.as_str(), a.added.as_deref()?)))
+                    .collect();
+                let rows = Arc::new(albums_shown(albums, &added, sort, query));
+                self.library_tools.albums = Some((revision, query.to_owned(), sort, rows.clone()));
+                rows
+            }
+        };
+        if rows.is_empty() {
+            widgets::empty_state(ui, tr("No Results"), "", app.dark);
+        } else {
+            self.draw_albums(ui, &rows, usize::MAX, metrics);
+        }
+    }
+
+    fn album_order(&mut self, ui: &mut Ui, sort: AlbumSort, width: f32) {
+        let mut next = None;
+        let icon = if sort.descending {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronUp
+        };
+        let menu_width = (ui.ctx.screen.width() - 36.0).min(260.0);
+        let button = MenuButton::new(sort_name(sort.key))
+            .icon(icon)
+            .min_width(width)
+            .menu_width(menu_width)
+            .show(ui, |ui| {
+                for key in [AlbumKey::Artist, AlbumKey::Title, AlbumKey::Added] {
+                    let (item, _) = ui.scope_id(ui.make_id(key as u8), |ui| {
+                        ui.add(MenuItem::new(sort_name(key)).checked(sort.key == key))
+                    });
+                    if item.clicked() && key != sort.key {
+                        next = Some(AlbumSort {
+                            key,
+                            descending: key == AlbumKey::Added,
+                        });
+                    }
+                }
+                widgets::divider(ui);
+                for (descending, name) in [(false, tr("ascending")), (true, tr("descending"))] {
+                    let item = MenuItem::new(name).checked(sort.descending == descending);
+                    if ui.add(item).clicked() {
+                        next = Some(AlbumSort { descending, ..sort });
+                    }
+                }
+            });
+        if ui.ctx.popup_open(button.id) {
+            self.text_editing = true;
+            if let Some(chosen) = next {
+                ui.ctx.set_popup(button.id, false);
+                if chosen != sort {
+                    self.send(Message::SetAlbumSort(chosen));
+                }
+            }
+        }
+    }
+
     pub(super) fn song_list(&mut self, ui: &mut Ui, app: &App) {
         let tracks = &app.library.tracks;
         self.text_editing |= search_field(
@@ -274,6 +410,33 @@ mod tests {
     }
 
     #[test]
+    fn albums_are_searched_and_sorted() {
+        let album = |id: &str, title: &str| Album {
+            id: am_core::Id::new(id),
+            title: title.into(),
+            artist: "Studio Aurora".into(),
+            artwork: None,
+            track_count: None,
+            release_date: None,
+            best_quality: None,
+            about: Default::default(),
+        };
+        let albums = [album("a", "Zenith"), album("b", "Été"), album("c", "Local")];
+        let added = HashMap::from([("a", "2026-01-01"), ("b", "2026-05-01")]);
+        let ids = |key, descending, query| {
+            let sort = AlbumSort { key, descending };
+            albums_shown(&albums, &added, sort, query)
+                .iter()
+                .map(|a| a.id.0.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(AlbumKey::Title, false, ""), ["b", "c", "a"]);
+        assert_eq!(ids(AlbumKey::Added, true, ""), ["b", "a", "c"]);
+        assert_eq!(ids(AlbumKey::Added, false, ""), ["a", "b", "c"]);
+        assert_eq!(ids(AlbumKey::Artist, false, "ete aurora"), ["b"]);
+    }
+
+    #[test]
     fn genres_are_counted_and_music_is_left_out() {
         let tracks = [
             song(0, "Pop"),
@@ -339,5 +502,8 @@ mod tests {
         }
         host.settle(&mut app, 0.6);
         save_preview(&host, 1280, 800, "library-genres");
+        app.app.lock().screen = Screen::Albums;
+        host.settle(&mut app, 0.6);
+        save_preview(&host, 1280, 800, "library-albums");
     }
 }

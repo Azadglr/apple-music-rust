@@ -599,6 +599,23 @@ pub struct SongSort {
     pub descending: bool,
 }
 
+/// What the Albums page is sorted by.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AlbumKey {
+    #[default]
+    Artist,
+    Title,
+    Added,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AlbumSort {
+    pub key: AlbumKey,
+    pub descending: bool,
+}
+
 /// Interface section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -620,6 +637,8 @@ pub struct UiConfig {
     pub playlist_sort: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "is_default")]
     pub song_sort: SongSort,
+    #[serde(skip_serializing_if = "is_default")]
+    pub album_sort: AlbumSort,
     /// The large player had two looks. Files that still name one are read, and
     /// lose it when they are written.
     #[serde(skip_serializing, deserialize_with = "ignored")]
@@ -680,6 +699,7 @@ impl Default for UiConfig {
             row_height: 36.0,
             playlist_sort: Default::default(),
             song_sort: SongSort::default(),
+            album_sort: AlbumSort::default(),
             player_style: (),
             show_remaining_time: false,
             song_button: SongButton::default(),

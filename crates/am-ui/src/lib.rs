@@ -826,6 +826,7 @@ pub enum Message {
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     SetSongSort(am_config::SongSort),
+    SetAlbumSort(am_config::AlbumSort),
     SetRemainingTime(bool),
     SetSongButton(am_config::SongButton),
     SetPlayerButtons {
@@ -3736,6 +3737,7 @@ impl App {
             Message::MoveQueued { from, to } => self.move_upcoming(from, to),
             Message::SetPlaylistSort(id, sort) => self.set_playlist_sort(id, sort),
             Message::SetSongSort(sort) => self.set_song_sort(sort),
+            Message::SetAlbumSort(sort) => self.services.config.lock().ui.album_sort = sort,
             Message::PlayQueued(index) => {
                 let Some(track) = self.queue.get(index).cloned() else {
                     return Task::none();

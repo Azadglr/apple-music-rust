@@ -12585,3 +12585,15 @@ de Weniger
 ru Меньше
 pt Menos
 ko 접기
+
+Search in Albums
+it Cerca negli album
+zh-Hans 在专辑中搜索
+zh-Hant 在專輯中搜尋
+ja アルバム内を検索
+es Buscar en los álbumes
+fr Rechercher dans les albums
+de In Alben suchen
+ru Поиск в альбомах
+pt Buscar nos álbuns
+ko 앨범에서 검색
