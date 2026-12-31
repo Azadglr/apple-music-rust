@@ -1086,11 +1086,19 @@ mod disclosure_tests {
             app.setup(&mut h.ctx);
             h.ctx.set_accessibility(true);
             let frame = 1.0 / 60.0;
+            // The Songs sort menu also exposes an expanded state and can
+            // start inside the first 240 points of a narrow window.
+            let sections = ["Library", "Downloads", "Stations", "Playlists"].map(tr);
             let headers = |h: &Headless| {
                 h.ctx
                     .access_nodes()
                     .iter()
-                    .filter(|n| n.expanded.is_some() && n.rect.min.x < SIDEBAR_WIDTH && n.focusable)
+                    .filter(|n| {
+                        n.expanded.is_some()
+                            && n.rect.min.x < SIDEBAR_WIDTH
+                            && n.focusable
+                            && sections.contains(&n.label.as_str())
+                    })
                     .map(|n| (n.id, n.rect, n.expanded.unwrap()))
                     .collect::<Vec<_>>()
             };
@@ -1112,6 +1120,12 @@ mod disclosure_tests {
             };
             if width == 390 {
                 assert!(headers(&h).is_empty());
+                let order = crate::lang::fill("Sort by {0}", &[&tr("Library Order")]);
+                assert!(h
+                    .ctx
+                    .access_nodes()
+                    .iter()
+                    .any(|n| n.label == order && n.expanded == Some(false) && n.focusable));
                 save(&h, "compact");
                 continue;
             }
