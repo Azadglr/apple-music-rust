@@ -178,11 +178,10 @@ From the first start to the last page, in order.
 <table>
 <tr>
 <td width="50%"><img src="docs/media/11-mini-player.webp" alt="Player bar"/><br/><b>Player bar.</b> Songs slide in and out. Click the badge to see the format you are really hearing.</td>
-<td width="50%"><img src="docs/media/12-big-player.webp" alt="Large player"/><br/><b>Large player.</b> Opens beside the page from the cover.</td>
+<td width="50%"><img src="docs/media/13-immersive.webp" alt="Immersive player"/><br/><b>Immersive player.</b> The cover fills the window, the words arrive as they are sung and the edges glow. It opens from the cover in the player bar.</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/media/13-immersive.webp" alt="Immersive player"/><br/><b>Immersive player.</b> The cover fills the window, the words arrive as they are sung and the edges glow.</td>
-<td width="50%"><img src="docs/media/15-queue.webp" alt="Queue and sleep timer"/><br/><b>Queue.</b> Drag to reorder, let similar songs go on when it ends, or set a sleep timer.</td>
+<td colspan="2" align="center"><img src="docs/media/15-queue.webp" alt="Queue and sleep timer" width="70%"/><br/><b>Queue.</b> Drag to reorder, let similar songs go on when it ends, or set a sleep timer. Use the list with a plus to make a playlist from the current song and the songs you queued.</td>
 </tr>
 </table>
 
@@ -221,10 +220,15 @@ From the first start to the last page, in order.
 
 ### Make it yours
 
+**Discord Rich Presence** is optional. Preview the text, artwork, progress and links
+in Settings before sharing. Choose what to hide and how long to show a paused song.
+[Setup](docs/DEVELOPMENT.md#discord) uses the Discord desktop app and a public
+application ID.
+
 <table>
 <tr>
 <td width="50%"><img src="docs/media/21-settings.webp" alt="Settings and languages"/><br/><b>Settings.</b> Theme, size of the app from 80% to 225%, font and emoji, song format, transitions, sound, output and language, all in one page.</td>
-<td width="50%"><img src="docs/media/22-account.webp" alt="Account page"/><br/><b>Account.</b> Your numbers and most played songs, counted on this PC.</td>
+<td width="50%"><img src="docs/media/22-account.webp" alt="Account page"/><br/><b>Account.</b> See your play count, how many different songs you heard and your top five on this PC for this month, this year or all time.</td>
 </tr>
 <tr>
 <td align="center"><img src="docs/media/23-compact.webp" alt="Narrow window" width="60%"/></td>
@@ -232,7 +236,30 @@ From the first start to the last page, in order.
 </tr>
 </table>
 
+### Last.fm
+
+Last.fm is off by default. To connect it, open **Settings → Last.fm → Set Up**. Choose
+**Get API Key** to [register a desktop app](https://www.last.fm/api/account/create).
+Last.fm [requires Pro for API access](https://www.last.fm/api/authentication). Enter your API key
+and shared secret, choose **Connect**, approve access on Last.fm in your browser, then choose **Finish**.
+
+**Love Favourites** is on for new connections. Adding a favourite or listening to one
+for two seconds marks it as loved on Last.fm. You can turn this off before connecting.
+Removing a favourite keeps the Last.fm love. You can choose **Unlove** in the player.
+
+**Now Playing** and **Scrobble Songs** work independently. To leave one play out of your history,
+right-click the song title in the player and choose **Skip This Scrobble** before it counts.
+For a longer break, choose **Pause Last.fm** in the same menu or in Settings. This pauses
+all Last.fm sharing and keeps pending scrobbles until you resume, even after a restart.
+Settings shows how much more listening time a song needs and when Last.fm has accepted it.
+Local files stay private unless you enable **Include Local Files**. **Disconnect** removes the
+connection and pending scrobbles from this computer. [Setup and privacy details](docs/DEVELOPMENT.md#lastfm)
+
 ## Always in sync with Apple's apps
+
+**Remember Library** shows your last saved playlists and songs while Apple Music checks
+for changes. It saves song details on this computer. Music for offline listening still
+needs to be downloaded separately. Turn it off in Settings to clear the saved details.
 
 <img src="docs/media/25-in-sync.webp" alt="A song is liked and a playlist is pinned from the sidebar" width="100%"/>
 
@@ -259,7 +286,7 @@ A fair question for anything that asks for your Apple password. Here is what the
 - **Your password goes to nobody but Apple, and never as plain text.** Sign-in uses SRP, a method that proves you know the password without sending it. The app doesn't save it.
 - **It checks who it is talking to.** Every connection has its certificate verified, so nobody on the same Wi-Fi can pose as Apple.
 - **Two-factor authentication stays on.** Apple still asks for your code.
-- **No accounts, servers, ads or analytics of ours.** The app talks to Apple. What you play is reported to Apple Music, as in Apple's app, so that Recently Played works.
+- **No accounts, servers, ads or analytics of ours.** The app reports plays to Apple Music for Recently Played. Sharing with [Last.fm](#lastfm) starts only if you connect it.
 - **You can check.** The source is all here, and automatic tests run on every change for Windows and Linux.
 
 **What you should know**
@@ -373,6 +400,10 @@ Found a problem? [Open an issue](https://github.com/cheditx/apple-music-rust/iss
 | `N` / `P` | Next / previous | `R` | Repeat |
 | `←` / `→` | Back / forward 5 seconds | `M` | Mute |
 | `+` / `-` | Volume | `Ctrl` + `F` | Search |
+
+You can also use **Ctrl + Space** to play or pause, **Ctrl + ←/→** to change songs,
+**Ctrl + ↑/↓** to adjust the volume and **Ctrl + Alt + ←/→** to seek by five seconds.
+On macOS use Command and Option in place of Ctrl and Alt.
 
 ## License
 

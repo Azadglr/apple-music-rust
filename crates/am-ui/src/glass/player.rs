@@ -15,9 +15,25 @@ const CONTROL: f32 = 32.0;
 /// Rounding of the bar, a soft rectangle rather than a capsule.
 const BAR_RADIUS: f32 = 16.0;
 
+/// A narrow window has a capsule, like an iPhone.
+fn bar_radius(area: Rect) -> f32 {
+    if area.height() < 60.0 {
+        area.height() * 0.5
+    } else {
+        BAR_RADIUS
+    }
+}
+
+// Fine type sits over a second translucent inset inside the player.
+fn caption(ui: &Ui) -> Color {
+    ui.surface
+        .secondary_color()
+        .lerp(ui.surface.text_color(), 0.36)
+}
+
 /// "LIVE" on a line that has no end, in place of the timeline.
 fn on_air(ui: &mut Ui, area: Rect) {
-    let color = ui.surface.secondary_color();
+    let color = caption(ui);
     let style = TextStyle::new(10.0).weight(Weight::Semibold);
     let layout = ui.layout_text(tr("LIVE"), &style);
     let middle = area.center();
@@ -47,7 +63,7 @@ impl GlassApp {
         let tuning = Tuning::new(0.5, 1.0);
         let clear = ctx.animate_bool(Id::new("player-over-lyrics"), on_lyrics, tuning);
         Panel::new("glass-mini-player", area)
-            .corner(Corner::Radius(BAR_RADIUS))
+            .corner(Corner::Radius(bar_radius(area)))
             .material(bar_material(app.dark, clear))
             .padding(if metrics.compact { 8.0 } else { 10.0 })
             .adaptive()
@@ -55,7 +71,7 @@ impl GlassApp {
                 let control_height = ui.ctx.theme.control_height;
                 ui.ctx.theme.control_height = CONTROL;
                 ui.spacing = 4.0;
-                self.cover_wash(ui, app, area, 1.0 - clear);
+                self.cover_wash(ui, area, 1.0 - clear);
                 let inner = ui.available();
                 if inner.width() >= 600.0 {
                     self.player_wide(ui, app, inner);
@@ -68,16 +84,20 @@ impl GlassApp {
 
     /// The blurred cover the window takes its colors from, across the bar, so
     /// that it carries those colors as they run over the artwork.
-    fn cover_wash(&self, ui: &mut Ui, app: &App, area: Rect, amount: f32) {
-        let opacity = amount * crate::song_tone::strength() * if app.dark { 0.42 } else { 0.28 };
-        if opacity <= 0.003 {
+    fn cover_wash(&self, ui: &mut Ui, area: Rect, amount: f32) {
+        let strength = amount * crate::song_tone::strength();
+        if theme::solid() || strength <= 0.003 {
             return;
         }
-        for (backdrop, share) in self.leading_backdrops() {
+        // The glass has already measured its backdrop and chosen its ink.
+        // A second cover pass must respect that choice, including on lyrics.
+        let dark = ui.surface.darkness();
+        for (backdrop, share, light) in self.leading_backdrops() {
+            let opacity = strength * lerp(light.light, light.dark, dark) * 0.55;
             // A band across the middle of the cover, as wide as the bar is.
             ui.painter().image(
                 area,
-                Corner::Radius(BAR_RADIUS),
+                Corner::Radius(bar_radius(area)),
                 backdrop,
                 rect(0.0, 0.35, 1.0, 0.3),
                 Color::white((opacity * share).clamp(0.0, 1.0)),
@@ -123,7 +143,7 @@ impl GlassApp {
 
     /// The inset panel with the cover, the titles and the timeline.
     pub(super) fn now_playing(&mut self, ui: &mut Ui, app: &App, well: Rect) {
-        let fill = ui.surface.fill_color();
+        let fill = ui.surface.fill_color().fade(0.66);
         ui.painter().fill(well, Corner::Radius(10.0), fill);
 
         let side = well.height() - 8.0;
@@ -156,18 +176,19 @@ impl GlassApp {
     }
 
     fn player_narrow(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
-        let art = rect(inner.min.x + 6.0, inner.center().y - 20.0, 40.0, 40.0);
+        let art = rect(inner.min.x + 6.0, inner.center().y - 19.0, 38.0, 38.0);
         let turn = self.follow_turn(ui.ctx, app);
         self.player_art(ui, app, art, turn);
         // Previous and queue give way first when the window gets narrow.
-        let full = inner.width() >= 430.0;
+        let phone = inner.width() < 430.0;
+        let full = !phone;
         let modes = inner.width() >= 520.0;
         let buttons = if modes {
             10.0
         } else if full {
             8.0
         } else {
-            4.0
+            3.0
         };
         let controls = buttons * (CONTROL + 4.0);
         let text_width = (inner.width() - controls - 62.0).max(40.0);
@@ -184,8 +205,11 @@ impl GlassApp {
                 let sound = ui.allocate(vec2(CONTROL, CONTROL));
                 self.sound_badge(ui, app, sound);
             }
-            let heart = ui.allocate(vec2(CONTROL, CONTROL));
-            self.favourite_button(ui, app, heart);
+            // On a phone the heart is in the menu of the song.
+            if !phone {
+                let heart = ui.allocate(vec2(CONTROL, CONTROL));
+                self.favourite_button(ui, app, heart);
+            }
             if modes {
                 self.shuffle_button(ui, app);
             }
@@ -202,12 +226,12 @@ impl GlassApp {
             }
         });
         let progress = rect(
-            inner.min.x + 20.0,
-            inner.max.y - 1.0,
-            (inner.width() - 40.0).max(0.0),
+            inner.min.x + 24.0,
+            inner.max.y + 3.0,
+            (inner.width() - 48.0).max(0.0),
             2.0,
         );
-        if app.on_air() {
+        if phone || app.on_air() {
             return;
         }
         let duration = app.duration_ms().unwrap_or(1).max(1) as f32;
@@ -271,7 +295,7 @@ impl GlassApp {
         centred: bool,
     ) {
         let style = TextStyle::new(size);
-        let color = ui.surface.secondary_color();
+        let color = caption(ui);
         let Some(track) = app.now.as_ref() else {
             let segments = [marquee::Segment::plain(tr("Choose a song to start"))];
             marquee::line(ui, key, area, &segments, &style, color, centred);
@@ -432,7 +456,7 @@ impl GlassApp {
         }
     }
 
-    /// Elapsed time, a thin scrubber and the total duration.
+    /// Elapsed time, a thin scrubber and either the duration or the time left.
     pub(super) fn timeline(&mut self, ui: &mut Ui, app: &App, area: Rect) {
         const TIME: f32 = 36.0;
         if app.on_air() {
@@ -440,25 +464,37 @@ impl GlassApp {
             on_air(ui, area);
             return;
         }
-        let duration = app.duration_ms().unwrap_or(1).max(1) as f32;
-        let secondary = ui.surface.secondary_color();
-        let elapsed = am_platform::format_duration(app.now.as_ref().map(|_| app.position_ms()));
-        let total = am_platform::format_duration(app.duration_ms());
+        let total = app.duration_ms();
+        let duration = total.unwrap_or(1).max(1) as f32;
+        let position = app.position_ms();
+        let secondary = caption(ui);
+        let elapsed = am_platform::format_duration(app.now.as_ref().map(|_| position));
         let style = TextStyle::new(10.5);
         let layout = ui.layout_text(&elapsed, &style);
         let top = area.center().y - layout.size.y * 0.5;
         ui.painter().text(vec2(area.min.x, top), &layout, secondary);
-        let layout = ui.layout_text(&total, &style);
+
+        // Leave room for the minus sign on long tracks in both modes, so the
+        // scrubber stays put even as the time left loses a digit.
+        let minutes = total.unwrap_or_default().div_ceil(1000) / 60;
+        let end = TIME + 7.0 * minutes.checked_ilog10().unwrap_or_default() as f32;
+        let target = rect(area.max.x - end, area.min.y, end, area.height());
+        let (text, color) = if let Some(ms) = total.filter(|&ms| ms > 0 && app.now.is_some()) {
+            self.duration_button(ui, app, target, ms, position)
+        } else {
+            (am_platform::format_duration(total), secondary)
+        };
+        let layout = ui.layout_text(&text, &style);
         ui.painter()
-            .text(vec2(area.max.x - layout.size.x, top), &layout, secondary);
+            .text(vec2(area.max.x - layout.size.x, top), &layout, color);
 
         let bar = rect(
             area.min.x + TIME,
             area.min.y,
-            (area.width() - TIME * 2.0).max(20.0),
+            (area.width() - TIME - end).max(20.0),
             area.height(),
         );
-        let fraction = app.position_ms() as f32 / duration;
+        let fraction = position as f32 / duration;
         let (held, value) = thin_bar(ui, "player-scrubber", bar, fraction, tr("Position"));
         if app.now.is_none() {
             return;
@@ -499,6 +535,47 @@ impl GlassApp {
         }
     }
 
+    fn duration_button(
+        &self,
+        ui: &mut Ui,
+        app: &App,
+        area: Rect,
+        duration: u64,
+        position: u64,
+    ) -> (String, Color) {
+        let remaining = app.services.config.lock().ui.show_remaining_time;
+        let (text, label) = if remaining {
+            (time_left(duration, position), tr("Show Total Duration"))
+        } else {
+            (
+                am_platform::format_duration(Some(duration)),
+                tr("Show Remaining Time"),
+            )
+        };
+        let id = ui.make_id("player-duration");
+        let response = ui.interact(id, area, Sense::Click);
+        ui.focusable(id);
+        if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
+            node.label(label).value(&text);
+        }
+        ui.focus_ring(id, area, Corner::Capsule);
+        if ui.ctx.shows_focus(id) {
+            // Space here should not also pause the song.
+            ui.ctx.input.take_key(rust_glass::input::Key::Space);
+        }
+        if response.clicked {
+            self.send(Message::SetRemainingTime(!remaining));
+        }
+        let color = if response.hovered {
+            ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
+            tooltip(ui.ctx, id, area, label);
+            crate::song_tone::text(ui.surface.text_color())
+        } else {
+            ui.surface.secondary_color()
+        };
+        (text, color)
+    }
+
     pub(super) fn volume_bar(&mut self, ui: &mut Ui, app: &App, width: f32) {
         let icon = ui.allocate(vec2(20.0, CONTROL));
         let color = ui.surface.secondary_color();
@@ -533,6 +610,19 @@ impl GlassApp {
             self.volume_bar(ui, app, 130.0);
         });
     }
+}
+
+/// Keep the last second visible until playback actually ends.
+fn time_left(duration: u64, position: u64) -> String {
+    let seconds = duration.saturating_sub(position).div_ceil(1000);
+    format!("−{}:{:02}", seconds / 60, seconds % 60)
+}
+
+#[test]
+fn time_left_counts_down_to_zero_without_wrapping() {
+    assert_eq!(time_left(224_000, 68_000), "−2:36");
+    assert_eq!(time_left(224_000, 223_999), "−0:01");
+    assert_eq!(time_left(224_000, 224_100), "−0:00");
 }
 
 /// Two circles that pass through each other, as long as two songs are mixed.
@@ -646,8 +736,8 @@ fn bar_material(dark: bool, clear: f32) -> Material {
         .tint
         .map(|tint| crate::song_tone::glass(tint, dark).lerp(Color::black(0.1), clear));
     let range = |from: (f32, f32)| (lerp(from.0, 0.03, clear), lerp(from.1, 0.85, clear));
-    material.light_range = range(material.light_range);
-    material.dark_range = range(material.dark_range);
+    material.light_range = range((0.74, material.light_range.1));
+    material.dark_range = range((material.dark_range.0, 0.36));
     material.saturation = lerp(material.saturation, 1.3, clear);
     material
 }

@@ -2,6 +2,7 @@
 //! ready in time to begin over the end of the current one.
 
 use crate::lang::tr;
+use crate::loading::Wanted;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -120,14 +121,14 @@ struct Opener {
 
 impl Opener {
     /// Listens to a whole song, in the smallest copy there is of it.
-    async fn study(&self, id: &str, downloaded: bool) -> Result<Known, String> {
+    async fn study(&self, id: &str, downloaded: bool, wanted: &Wanted) -> Result<Known, String> {
         let small = Self {
             format: am_core::AudioFormat::Normal,
             ram_cache: None,
             ..self.clone()
         };
         let (source, words) = tokio::join!(small.open(id, downloaded), self.words(id));
-        let source = source?;
+        let source = wanted.guard(source?);
         let shape = tokio::task::spawn_blocking(move || am_audio::study(source)).await;
         let shape = shape.map_err(|e| e.to_string())?;
         Ok(Known {
@@ -295,7 +296,7 @@ impl App {
         let (Some((next, passage)), Some(duration)) = (wanted, self.duration_ms()) else {
             return Task::none();
         };
-        if self.transport != Transport::Playing {
+        if self.transport != Transport::Playing || self.loading.is_refused(Instant::now()) {
             return Task::none();
         }
         let position = self.position_ms;
@@ -348,6 +349,25 @@ impl App {
         }
     }
 
+    /// Whether the engine has the song `id`, whole, to begin after this one. A mix
+    /// does not have its beginning.
+    pub(crate) fn prepared(&self, id: &str) -> bool {
+        self.upcoming_song.as_ref().is_some_and(|song| {
+            song.id == id && song.leaves.is_none() && matches!(song.stage, Stage::Ready)
+        })
+    }
+
+    /// Goes on at once with the song that was prepared for the end of the last one.
+    pub(crate) fn begin_prepared(&mut self, track: &Track) -> Task<Message> {
+        let engine = &self.services.engine;
+        engine.set_effect(self.effect_for(Some(track)));
+        engine.play_next(track.id.0.clone());
+        self.loading.leave();
+        self.transport = Transport::Playing;
+        self.status = None;
+        Task::batch([self.record_play(track), self.expect_similar(track)])
+    }
+
     /// The song prepared so far is not the next one any more.
     pub(crate) fn forget_transition(&mut self) {
         let song = self.upcoming_song.take();
@@ -359,6 +379,7 @@ impl App {
     /// Elsewhere in the song, a mix that should have begun by now has to be
     /// chosen again. One that is still to come is as good as before.
     pub(crate) fn moved_in_song(&mut self) {
+        self.lastfm.interrupt();
         let position = self.position_ms + MARGIN_MS;
         let late = |song: &Upcoming| match song.stage {
             Stage::Plain => true,
@@ -392,7 +413,7 @@ impl App {
         let source = slot.clone();
         let song = id.clone();
         let rules = self.engine_rules(&id);
-        Task::perform(
+        self.loading.wanted().perform(
             async move {
                 source.put(opener.open_with(&song, downloaded, rules).await?);
                 Ok(())
@@ -421,12 +442,14 @@ impl App {
         let earliest = self.position_ms + (left / 4).clamp(MARGIN_MS, 12_000);
         let (asked, choice) = (Instant::now(), ChoiceSlot::default());
         let (slot, from, to) = (choice.clone(), current.clone(), id.clone());
-        Task::perform(
+        let wanted = self.loading.wanted();
+        let listening = wanted.clone();
+        wanted.perform(
             async move {
                 let [old, new] = known;
                 let study = async |id: &str, downloaded: bool, known: Option<Known>| match known {
                     Some(known) => Ok(known),
-                    None => opener.study(id, downloaded).await,
+                    None => opener.study(id, downloaded, &listening).await,
                 };
                 let songs = tokio::join!(
                     study(&from, downloaded[0], old),
@@ -540,7 +563,7 @@ impl App {
         let made = MixSlot::default();
         let rules = self.engine_rules(&id);
         let (slot, from, to) = (made.clone(), current.clone(), id.clone());
-        Task::perform(
+        self.loading.wanted().perform(
             async move {
                 let (old, new) = tokio::join!(
                     opener.open(&from, downloaded.0),
@@ -626,6 +649,7 @@ impl App {
         };
         self.prune_station_history();
         let shown = self.show_song(&track);
+        self.lastfm.expect_deck(id.to_owned());
         self.follow_effect();
         self.transport = Transport::Playing;
         self.status = None;

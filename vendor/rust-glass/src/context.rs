@@ -1976,8 +1976,16 @@ impl Context {
     /// Returns `true` if the pointer was pressed this frame outside `rect`,
     /// with either button.
     pub fn pressed_outside(&self, rect: Rect) -> bool {
-        (self.input.pressed || self.input.secondary_clicked)
-            && self.input.pointer.is_some_and(|p| !rect.contains(p))
+        // The side buttons belong to no widget: they are always outside.
+        self.input.side.is_some()
+            || (self.input.pressed || self.input.secondary_clicked)
+                && self.input.pointer.is_some_and(|p| !rect.contains(p))
+    }
+
+    /// Returns `true` if a menu or another popup was drawn in this frame, one
+    /// that is closing included.
+    pub fn popup_shown(&self) -> bool {
+        self.layers.iter().any(|layer| layer.order == Order::Popup && layer.used == self.frame)
     }
 
     /// Returns the pointer position, or `fallback` while the pointer is outside

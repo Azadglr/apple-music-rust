@@ -164,7 +164,10 @@ impl App {
 
     /// What is done to a song while it plays.
     pub(crate) fn effect_for(&self, track: Option<&Track>) -> Effect {
-        let own = track.and_then(|track| self.sound.effects.get(&name_of(track)));
+        // No lookup key to build on each status update without per-song effects.
+        let own = track
+            .filter(|_| !self.sound.effects.is_empty())
+            .and_then(|track| self.sound.effects.get(&name_of(track)));
         let all = || self.services.config.lock().audio.effect;
         let effect = own.copied().unwrap_or_else(all).sane();
         // What is on air now cannot be heard faster than it is said.
@@ -505,7 +508,7 @@ impl App {
         if self.video.open.is_some() {
             return Some(self.update_video(crate::video::VideoMsg::Close));
         }
-        if self.transport == Transport::Playing {
+        if !self.stop_loading() && self.transport == Transport::Playing {
             self.sound.timer = Some(Timer::Fading);
             self.services.engine.rest(FADE);
         }

@@ -46,6 +46,15 @@ pub struct Modifiers {
     pub command: bool,
 }
 
+/// The buttons on the side of a mouse.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SideButton {
+    /// The one for the previous page.
+    Back,
+    /// The one for the next page.
+    Forward,
+}
+
 /// Something that happened since the last frame. Positions are in points.
 #[derive(Clone, Debug)]
 pub enum Event {
@@ -65,6 +74,8 @@ pub enum Event {
     PointerCancel,
     /// The secondary button went down.
     SecondaryDown,
+    /// A button on the side of the mouse went down.
+    SideDown(SideButton),
     /// The wheel or touchpad scrolled by this many points.
     Scroll(Vec2),
     /// A key was pressed.
@@ -113,6 +124,8 @@ pub struct Input {
     pub released: bool,
     /// The secondary button went down this frame.
     pub secondary_clicked: bool,
+    /// The button on the side of the mouse that went down this frame.
+    pub side: Option<SideButton>,
     /// This frame's press is the second of a double click.
     pub double_clicked: bool,
     /// Where the last press started.
@@ -155,6 +168,7 @@ impl Input {
         self.pressed = false;
         self.released = false;
         self.secondary_clicked = false;
+        self.side = None;
         self.double_clicked = false;
         self.scroll = Vec2::ZERO;
         self.keys.clear();
@@ -201,6 +215,7 @@ impl Input {
                 }
                 Event::PointerCancel => self.cancel(),
                 Event::SecondaryDown => self.secondary_clicked = true,
+                Event::SideDown(button) => self.side = Some(*button),
                 Event::Scroll(d) => self.scroll += *d,
                 Event::Key(k) => {
                     self.fresh.push(*k);
@@ -275,6 +290,16 @@ mod tests {
         assert!(i.pressed && i.down && !i.released && i.pending());
         i.begin(&[], 0.016);
         assert!(!i.pressed && !i.down && i.released);
+    }
+
+    #[test]
+    fn a_side_button_lasts_one_frame_and_clicks_nothing() {
+        let mut i = Input::new();
+        i.begin(&[Event::SideDown(SideButton::Back)], 0.0);
+        assert_eq!(i.side, Some(SideButton::Back));
+        assert!(!i.pressed && !i.down && !i.secondary_clicked);
+        i.begin(&[], 0.016);
+        assert_eq!(i.side, None);
     }
 
     #[test]

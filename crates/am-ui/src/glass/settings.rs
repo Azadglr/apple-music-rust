@@ -1,12 +1,16 @@
 //! The Settings page and the audio diagnostics behind it.
 
+pub(super) mod browser;
+mod outputs;
+
 use super::welcome::LANGUAGES;
 use crate::lang::{fill, tr};
+use crate::preferences::Page;
 use crate::update::{Status, UpdateMessage};
 use am_audio::{Limitation, PathReport, Transport};
 use am_config::{
-    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, MixLength, PlayerStyle,
-    Transition, WindowButtons,
+    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, MixLength, Transition,
+    WindowButtons,
 };
 use am_core::AudioFormat;
 use rust_glass::prelude::*;
@@ -56,6 +60,7 @@ pub(super) fn group(ui: &mut Ui, title: &str, f: impl FnOnce(&mut Ui)) {
     let (ink, soft) = (ui.surface.text_color(), ui.surface.secondary_color());
     if !title.is_empty() {
         let line = ui.allocate(vec2(width, 20.0));
+        browser::target(ui, title, line);
         let at = line.min + vec2(PAD.x, 0.0);
         widgets::text(ui, at, title, 13.0, Weight::Semibold, soft);
         ui.space(spacing::XS);
@@ -116,6 +121,7 @@ pub(super) fn row<R>(
     } else {
         tall.max(CONTROL)
     } + PAD.y * 2.0;
+    browser::target(ui, title, rect(start.x, start.y, width, height));
     let mut at = start + PAD;
     if !below {
         at.y = start.y + (height - tall) * 0.5;
@@ -137,7 +143,9 @@ pub(super) fn row<R>(
     let out = ui.in_rect(("row", title), place, |ui| {
         let before = std::mem::replace(&mut ui.ctx.theme.control_height, CONTROL);
         let size = std::mem::replace(&mut ui.ctx.theme.body_size, 13.5);
+        let first = ui.ctx.access_nodes().len();
         let out = f(ui, control);
+        ui.ctx.access_label_since(first, title);
         ui.ctx.theme.control_height = before;
         ui.ctx.theme.body_size = size;
         out
@@ -176,49 +184,75 @@ pub(super) fn button(ui: &mut Ui, title: &str, text: &str, label: &str) -> bool 
     })
 }
 
-/// One of the outputs, lit when it is the one in use.
-fn output(ui: &mut Ui, key: &str, name: &str, text: &str, on: bool) -> bool {
-    let width = ui.available_width();
-    let area = ui.allocate(vec2(width, 52.0));
-    let id = ui.make_id(("output", key));
-    let response = ui.interact(id, area, Sense::Click);
-    ui.ctx.focusable(id);
-    ui.ctx.access_label(id, name);
-    let (ink, soft) = (ui.surface.text_color(), ui.surface.secondary_color());
-    if response.hovered {
-        ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
-        ui.painter().fill(area.shrink(4.0), 12.0, ink.alpha(0.05));
+/// Keep key combinations together and let translated actions wrap on the left.
+fn keyboard_shortcuts(ui: &mut Ui) {
+    fn shortcut(ui: &mut Ui, name: &str, keys: &str) {
+        let width = ui.available_width();
+        let room = width - PAD.x * 2.0;
+        let combo = ui.layout_text(
+            keys,
+            &TextStyle::new(14.).weight(Weight::Medium).wrap(room * 0.62),
+        );
+        let label = ui.layout_text(
+            name,
+            &TextStyle::new(15.).wrap((room - combo.size.x - 14.).max(1.)),
+        );
+        let height: f32 = if ui.ctx.screen.height() < 800.0 {
+            38.0
+        } else {
+            44.0
+        };
+        let area = ui.allocate(vec2(
+            width,
+            height.max(label.size.y.max(combo.size.y) + 16.0),
+        ));
+        let id = ui.make_id(("shortcut", name));
+        if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Label, area) {
+            node.label(format!("{name}, {keys}"));
+        }
+        browser::target(ui, name, area);
+        let ink = ui.surface.text_color();
+        let soft = ui.surface.secondary_color();
+        if area.min.y - ui.max_rect.min.y > 1.0 {
+            let top = rect(area.min.x + PAD.x, area.min.y, room, 1.);
+            ui.painter().fill(top, 0., ink.alpha(0.08));
+        }
+        let y = area.center().y;
+        ui.painter().text(
+            vec2(area.min.x + PAD.x, y - label.size.y * 0.5),
+            &label,
+            ink,
+        );
+        ui.painter().text(
+            vec2(area.max.x - PAD.x - combo.size.x, y - combo.size.y * 0.5),
+            &combo,
+            soft,
+        );
     }
-    let middle = area.center().y;
-    let left = area.min.x + PAD.x;
-    ui.painter()
-        .icon(vec2(left + 10.0, middle), 18.0, Icon::Speaker, soft);
-    let room = width - PAD.x * 2.0 - 70.0;
-    let name = widgets::fitted(name, room, 14.5);
-    let weight = if on {
-        Weight::Semibold
+    let command = if cfg!(target_os = "macos") {
+        "⌘"
     } else {
-        Weight::Regular
+        "Ctrl"
     };
-    let top = if text.is_empty() { 9.0 } else { 17.0 };
-    widgets::text(
-        ui,
-        vec2(left + 34.0, middle - top),
-        &name,
-        14.5,
-        weight,
-        ink,
-    );
-    if !text.is_empty() {
-        let at = vec2(left + 34.0, middle + 3.0);
-        widgets::text(ui, at, text, 12.0, Weight::Regular, soft);
-    }
-    if on {
-        let sign = vec2(area.max.x - PAD.x - 9.0, middle);
-        ui.painter().icon(sign, 18.0, Icon::Check, ink);
-    }
-    ui.focus_ring(id, area, Corner::Radius(12.0));
-    response.clicked()
+    group(ui, tr("Playback"), |ui| {
+        shortcut(
+            ui,
+            &format!("{} / {}", tr("Play"), tr("Pause")),
+            tr("Space"),
+        );
+        shortcut(ui, tr("Previous"), "P");
+        shortcut(ui, tr("Next"), "N");
+        shortcut(ui, tr("Seek 5 Seconds"), "← / →");
+        shortcut(ui, tr("Volume"), "+ / −");
+        shortcut(ui, tr("Mute"), "M");
+        shortcut(ui, tr("Shuffle"), "S");
+        shortcut(ui, tr("Repeat"), "R");
+    });
+    group(ui, tr("General"), |ui| {
+        shortcut(ui, tr("Search"), &format!("{command} + F"));
+        shortcut(ui, tr("Open Settings"), &format!("{command} + ,"));
+        shortcut(ui, tr("Back"), "Esc");
+    });
 }
 
 /// Whether the song of now arrives as it is, and if not why, from what the engine
@@ -275,38 +309,104 @@ pub(super) fn page(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
 }
 
 impl GlassApp {
-    pub(super) fn draw_settings(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(ui, tr("Settings"), None, app.dark);
-        page(ui, |ui| {
-            let config = app.services.config.lock().clone();
-            self.look_settings(ui, app, &config);
-            self.playback_settings(ui, &config);
-            self.sound_settings(ui, &config, app.services.engine.held());
-            self.output_settings(ui, app, &config);
-            self.local_settings(ui, app);
-            self.storage_settings(ui, app);
-            group(ui, tr("Info"), |ui| {
-                row(ui, tr("Version"), "", 130.0, |ui, width| {
-                    let soft = ui.surface.secondary_color();
-                    let text = env!("CARGO_PKG_VERSION");
-                    let layout = ui.layout_text(text, &TextStyle::new(14.0));
-                    let place = ui.next_pos();
-                    let at = place + vec2(width - layout.size.x, (CONTROL - layout.size.y) * 0.5);
-                    ui.painter().text(at, &layout, soft);
+    fn settings_content(&mut self, ui: &mut Ui, app: &App, page: Page) {
+        // Do not enumerate devices, walk the cache, lay out the equalizer or
+        // clone lists of presets for a page that isn't being viewed.
+        match page {
+            Page::General => {
+                group(ui, "", |ui| {
+                    let config = app.config();
+                    self.language_setting(ui, &config);
+                    let text = tr("At startup you find the queue and the song from before.");
+                    if switch(
+                        ui,
+                        tr("Resume Where You Left Off"),
+                        text,
+                        config.audio.resume_last_queue,
+                    ) {
+                        self.send(Message::ToggleResume);
+                    }
+                    self.update_setting(ui, app);
                 });
-                self.update_setting(ui, app);
-                let text = [
-                    tr(
-                        "Space: play and pause. N and P: next and previous song. + and −: \
-                     volume. Arrows: back and forward 5 seconds.",
-                    ),
-                    tr(
-                        "M: mute. S: shuffle. R: repeat. Ctrl+F: search. The media keys \
-                         of keyboards and headphones work too.",
-                    ),
-                ];
-                let text = text.join("\n");
-                row(ui, tr("Keyboard Shortcuts"), &text, 0.0, |_, _| ());
+                self.tray_settings(ui, &app.config());
+                #[cfg(windows)]
+                group(ui, tr("Apple Music links"), |ui| {
+                    let (text, label) = if crate::link_handler::chosen() {
+                        (tr("Apple Music links open in this app."), tr("Change"))
+                    } else {
+                        (
+                            tr(
+                                "Choose “Apple Music Rust” on the Windows page that opens: links \
+                                 from other programs will come here instead of the original app.",
+                            ),
+                            tr("Choose"),
+                        )
+                    };
+                    if button(ui, tr("Open links in this app"), text, label) {
+                        if let Err(error) = crate::link_handler::ask() {
+                            tracing::warn!(%error, "links not registered");
+                            ui.ctx.toast(None, tr("Windows didn’t accept the request."));
+                        }
+                    }
+                });
+            }
+            Page::Appearance => self.look_settings(ui, app, &app.config()),
+            Page::Playback => self.playback_settings(ui, app, &app.config()),
+            Page::Quality => {
+                let config = app.config();
+                group(ui, "", |ui| {
+                    let format = config.apple_music.format;
+                    let on = FORMATS.iter().position(|entry| entry.0 == format);
+                    let on = on.unwrap_or(0);
+                    let labels = FORMATS.map(|entry| tr(entry.1));
+                    let text = fill(
+                        "{0} If a song doesn't have it, it plays in the best one available. It \
+                         applies right away; songs already downloaded keep their format.",
+                        &[&tr(FORMATS[on].2)],
+                    );
+                    if let Some(index) = choice(ui, tr("Song Format"), &text, on, &labels) {
+                        self.send(Message::SetFormat(FORMATS[index].0));
+                    }
+                    self.output_settings(ui, app, &config);
+                });
+            }
+            Page::Effects => {
+                self.sound_settings(ui, &app.config(), app.services.engine.held());
+                group(ui, tr("Effects"), |ui| {
+                    let start = ui.next_pos();
+                    let width = (ui.available_width() - 36.0).max(1.0);
+                    let area = rect(
+                        start.x + 18.0,
+                        start.y + 16.0,
+                        width,
+                        (ui.max_rect.max.y - start.y).max(1.0),
+                    );
+                    let (_, used) = ui.in_rect_sized("effects-in-settings", area, |ui| {
+                        ui.spacing = spacing::SM;
+                        self.effects_panel(ui, app);
+                    });
+                    ui.allocate(vec2(width + 36.0, used.y + 32.0));
+                });
+            }
+            Page::Immersive => {
+                let config = app.config();
+                group(ui, "", |ui| {
+                    self.immersive_settings(ui, config.ui.immersive);
+                });
+            }
+            Page::Library => {
+                self.local_settings(ui, app);
+                self.storage_settings(ui, app);
+            }
+            Page::Integrations => {
+                self.lastfm_settings(ui, app);
+                self.discord_settings(ui, app, &app.config().discord, app.discord_status);
+            }
+            Page::Shortcuts => {
+                self.mouse_settings(ui, app.config().ui.mouse_buttons);
+                keyboard_shortcuts(ui);
+            }
+            Page::Advanced => group(ui, "", |ui| {
                 let text = tr("What the audio engine is doing, in real time.");
                 if button(ui, tr("Audio Diagnostics"), text, tr("Open")) {
                     self.send(Message::Navigate(Screen::Diagnostics));
@@ -315,8 +415,24 @@ impl GlassApp {
                 if button(ui, tr("Log File"), text, tr("Open Folder")) {
                     self.send(Message::OpenLogs);
                 }
-            });
-        });
+            }),
+            Page::About => group(ui, "Apple Music Rust", |ui| {
+                row(ui, tr("Version"), "", 130.0, |ui, width| {
+                    let soft = ui.surface.secondary_color();
+                    let text = env!("CARGO_PKG_VERSION");
+                    let layout = ui.layout_text(text, &TextStyle::new(14.0));
+                    let place = ui.next_pos();
+                    let at = place + vec2(width - layout.size.x, (CONTROL - layout.size.y) * 0.5);
+                    ui.painter().text(at, &layout, soft);
+                });
+                if button(ui, "GitHub", "cheditx/apple-music-rust", tr("Open")) {
+                    self.send(Message::OpenLink(env!("CARGO_PKG_REPOSITORY").into()));
+                }
+            }),
+        }
+        if page.resettable() && browser::action(ui, Button::new(tr("Reset Section"))).clicked() {
+            self.confirm = Some(super::Confirm::ResetSettings(page));
+        }
     }
 
     /// What is known about newer versions, and a button to ask or install.
@@ -355,7 +471,7 @@ impl GlassApp {
     }
 
     fn look_settings(&mut self, ui: &mut Ui, app: &App, config: &am_config::Config) {
-        group(ui, tr("Appearance"), |ui| {
+        group(ui, "", |ui| {
             let mut looks = vec![Appearance::Light, Appearance::Dark];
             let mut labels = vec![tr("Light"), tr("Dark")];
             // Only Windows tells which one it uses.
@@ -370,18 +486,7 @@ impl GlassApp {
             }
             self.size_setting(ui, config);
             self.style_settings(ui, config);
-            let styles = [PlayerStyle::Classic, PlayerStyle::Immersive];
-            let on = usize::from(config.ui.player_style == PlayerStyle::Immersive);
-            let text = tr("It opens from the cover in the bar below.");
-            let labels = [tr("Classic"), tr("Immersive")];
-            if let Some(index) = choice(ui, tr("Large Player"), text, on, &labels) {
-                self.send(Message::SetPlayerStyle(styles[index]));
-            }
-            if config.ui.player_style == PlayerStyle::Immersive {
-                self.immersive_settings(ui, config.ui.immersive);
-            }
             self.font_settings(ui, config);
-            self.language_setting(ui, config);
         });
     }
 
@@ -450,6 +555,7 @@ impl GlassApp {
         });
         new.backdrop = [Backdrop::Video, Backdrop::Cover][selected];
         for (name, on) in [
+            (tr("Open in Full Screen"), &mut new.fullscreen),
             (tr("Clock"), &mut new.clock),
             (tr("Moving Light on the Edges"), &mut new.edge_light),
             (tr("Queue at the Side"), &mut new.queue),
@@ -559,11 +665,7 @@ impl GlassApp {
     fn language_setting(&mut self, ui: &mut Ui, config: &am_config::Config) {
         const WIDTH: f32 = 190.0;
         let names: Vec<&str> = LANGUAGES.iter().map(|language| language.name).collect();
-        let tag = config
-            .ui
-            .language
-            .as_deref()
-            .unwrap_or(crate::lang::DEFAULT);
+        let tag = crate::lang::selected(config.ui.language.as_deref());
         let on = LANGUAGES.iter().position(|language| language.tag == tag);
         let mut selected = on.unwrap_or(0);
         let text = tr("It applies to the app and, where Apple Music offers it, to its titles too.");
@@ -575,20 +677,8 @@ impl GlassApp {
         }
     }
 
-    fn playback_settings(&mut self, ui: &mut Ui, config: &am_config::Config) {
-        group(ui, tr("Playback"), |ui| {
-            let format = config.apple_music.format;
-            let on = FORMATS.iter().position(|entry| entry.0 == format);
-            let on = on.unwrap_or(0);
-            let labels = FORMATS.map(|entry| tr(entry.1));
-            let text = fill(
-                "{0} If a song doesn't have it, it plays in the best one available. It \
-                 applies right away; songs already downloaded keep their format.",
-                &[&tr(FORMATS[on].2)],
-            );
-            if let Some(index) = choice(ui, tr("Song Format"), &text, on, &labels) {
-                self.send(Message::SetFormat(FORMATS[index].0));
-            }
+    fn playback_settings(&mut self, ui: &mut Ui, app: &App, config: &am_config::Config) {
+        group(ui, "", |ui| {
             let transitions = [Transition::None, Transition::Fade, Transition::AutoMix];
             let chosen = config.audio.transition;
             let on = transitions.iter().position(|entry| *entry == chosen);
@@ -617,14 +707,16 @@ impl GlassApp {
             if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {
                 self.send(Message::ToggleAutoplay);
             }
-            let text = tr("At startup you find the queue and the song from before.");
+            let text = tr(
+                "After 3 seconds, press Previous to restart the song. Press again to go back a song.",
+            );
             if switch(
                 ui,
-                tr("Resume Where You Left Off"),
+                tr("Restart with Previous"),
                 text,
-                config.audio.resume_last_queue,
+                config.audio.restart_on_previous,
             ) {
-                self.send(Message::ToggleResume);
+                self.send(Message::ToggleRestartOnPrevious);
             }
             let text =
                 tr("Keeps the song in memory, so moving back and forth doesn’t download it again.");
@@ -632,6 +724,21 @@ impl GlassApp {
             if switch(ui, tr("Slow Connection"), text, on) {
                 self.send(Message::ToggleSlowNetwork);
             }
+            let timer = match app.sleeps_in() {
+                Some(left) => fill("Music stops in {0} minutes", &[&left]),
+                None if app.sleeps() => tr("End of the song").to_owned(),
+                None => tr("Off").to_owned(),
+            };
+            row(ui, tr("Sleep Timer"), "", 220.0, |ui, width| {
+                let menu = ui.make_id("preferences-sleep");
+                let response = ui.add(Button::new(&timer).width(width));
+                if response.clicked() {
+                    ui.ctx.toggle_popup(menu);
+                }
+                popup(ui.ctx, menu, response.rect, 240.0, |ui| {
+                    self.timer_menu(ui, app, menu)
+                });
+            });
         });
     }
 
@@ -682,47 +789,31 @@ impl GlassApp {
     }
 
     fn output_settings(&mut self, ui: &mut Ui, app: &App, config: &am_config::Config) {
-        group(ui, tr("Audio Output"), |ui| {
-            let chosen = config.audio.device.as_deref();
-            let standard = app.devices.iter().find(|device| device.is_default);
-            let name = standard.map_or("", |device| device.name.as_str());
-            ui.space(6.0);
-            if output(ui, "", tr("System Default"), name, chosen.is_none()) {
-                self.send(Message::SelectDevice(None));
-            }
-            for device in &app.devices {
-                let on = chosen == Some(device.key.as_str());
-                if output(ui, &device.key, &device.name, "", on) {
-                    self.send(Message::SelectDevice(Some(device.key.clone())));
-                }
-            }
-            ui.space(6.0);
-            let direct = app.is_direct();
-            let text = tr(
-                "The sound card receives the exact samples of the song, at its own rate. \
-                 Equalizer, effects, even volume and transitions are skipped, the volume of \
-                 the system may not count and the other apps are silent while music plays.",
-            );
-            if switch(ui, "Bit-perfect", text, direct) {
-                self.send(Message::ToggleBitPerfect);
-            }
-            if direct {
-                let (title, text) = verdict(app.path(), app.transport);
-                row(ui, title, &text, 0.0, |_, _| ());
-            }
-            let step = config.audio.volume_step;
-            let on = (0..STEPS.len())
-                .min_by(|a, b| {
-                    let far = |index: &usize| (STEPS[*index] - step).abs();
-                    far(a).total_cmp(&far(b))
-                })
-                .unwrap_or(0);
-            let text = tr("How much it changes with the wheel and with the + and − keys.");
-            if let Some(index) = choice(ui, tr("Volume Step"), text, on, &["1%", "2%", "5%", "10%"])
-            {
-                self.send(Message::SetVolumeStep(STEPS[index]));
-            }
-        });
+        self.choose_output(ui, &app.devices, &config.audio);
+        let direct = config.audio.output_mode.is_exclusive();
+        let text = tr(
+            "The sound card receives the exact samples of the song, at its own rate. \
+             Equalizer, effects, even volume and transitions are skipped, the volume of \
+             the system may not count and the other apps are silent while music plays.",
+        );
+        if switch(ui, "Bit-perfect", text, direct) {
+            self.send(Message::ToggleBitPerfect);
+        }
+        if direct {
+            let (title, text) = verdict(app.path(), app.transport);
+            row(ui, title, &text, 0.0, |_, _| ());
+        }
+        let step = config.audio.volume_step;
+        let on = (0..STEPS.len())
+            .min_by(|a, b| {
+                let far = |index: &usize| (STEPS[*index] - step).abs();
+                far(a).total_cmp(&far(b))
+            })
+            .unwrap_or(0);
+        let text = tr("How much it changes with the wheel and with the + and − keys.");
+        if let Some(index) = choice(ui, tr("Volume Step"), text, on, &["1%", "2%", "5%", "10%"]) {
+            self.send(Message::SetVolumeStep(STEPS[index]));
+        }
     }
 
     fn local_settings(&mut self, ui: &mut Ui, app: &App) {
@@ -764,27 +855,12 @@ impl GlassApp {
     }
 
     fn storage_settings(&mut self, ui: &mut Ui, app: &App) {
-        #[cfg(windows)]
-        group(ui, tr("Apple Music links"), |ui| {
-            let (text, label) = if crate::link_handler::chosen() {
-                (tr("Apple Music links open in this app."), tr("Change"))
-            } else {
-                (
-                    tr(
-                        "Choose “Apple Music Rust” on the Windows page that opens: links \
-                         from other programs will come here instead of the original app.",
-                    ),
-                    tr("Choose"),
-                )
-            };
-            if button(ui, tr("Open links in this app"), text, label) {
-                if let Err(error) = crate::link_handler::ask() {
-                    tracing::warn!(%error, "links not registered");
-                    ui.ctx.toast(None, tr("Windows didn’t accept the request."));
-                }
-            }
-        });
         group(ui, tr("Storage and Data"), |ui| {
+            let enabled = !app.services.config.lock().library.disable_snapshots;
+            let text = tr("Show saved playlists and songs while Apple Music checks for changes. Turning this off clears saved details and keeps downloads.");
+            if switch(ui, tr("Remember Library"), text, enabled) {
+                self.send(Message::SetLibraryCache(!enabled));
+            }
             let covers = app.storage.map(|storage| storage.covers);
             let text = match covers {
                 Some(size) => fill(
@@ -793,7 +869,10 @@ impl GlassApp {
                 ),
                 None => tr("Measuring the space…").to_string(),
             };
-            if button(ui, tr("Saved Covers"), &text, tr("Empty")) && covers.is_some() {
+            let can_empty = covers.is_some_and(|size| size > 0);
+            if ui.add_enabled(can_empty, |ui| {
+                button(ui, tr("Saved Covers"), &text, tr("Empty"))
+            }) {
                 self.send(Message::ClearCovers);
             }
             let records = app.download_records();

@@ -840,7 +840,10 @@ impl TextEngine {
                 end = base;
             }
             stops.push((end, last_x));
-            width = width.max(last_x - run.glyphs.first().map_or(0.0, |g| g.x / ppp).min(0.0));
+            // The last glyph isn't the rightmost one where the text runs to the left.
+            let left = run.glyphs.first().map_or(0.0, |g| g.x / ppp).min(0.0);
+            let right = run.glyphs.iter().map(|g| (g.x + g.w) / ppp).fold(0.0, f32::max);
+            width = width.max(right - left);
             lines.push(Line { top: run.line_top / ppp, height: run.line_height / ppp, start, end, stops });
         }
         // cosmic-text lays out the empty line after a final newline itself;

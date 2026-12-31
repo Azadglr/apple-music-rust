@@ -8,7 +8,7 @@ use rust_glass::prelude::*;
 use super::GlassApp;
 use crate::glyphs::{Glyph, DOLBY, LOSSLESS};
 use crate::lang::{fill, tr};
-use crate::{widgets, App, Message, Screen};
+use crate::{widgets, App, Message};
 
 /// Seconds a song takes to give its place to another.
 const TURN: f64 = 0.55;
@@ -218,7 +218,11 @@ impl GlassApp {
         ui.space(6.0);
         if ui.add(Button::new(tr("Change format"))).clicked() {
             ui.ctx.set_popup(menu, false);
-            self.send(Message::Navigate(Screen::Settings));
+            self.big_player.open = false;
+            self.send(Message::OpenSettings(
+                crate::preferences::Page::Quality,
+                Some("Song Format"),
+            ));
         }
     }
 
