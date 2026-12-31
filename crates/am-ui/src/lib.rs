@@ -982,6 +982,9 @@ pub(crate) const BACKDROP_WIDTH: u32 = if cfg!(target_os = "android") {
 const MAX_CONSECUTIVE_SKIPS: u32 = 3;
 const MAX_HISTORY: usize = 32;
 const ACCOUNT_SYNC_INTERVAL: Duration = Duration::from_secs(5);
+/// Refused account syncs in a row before the sign-in is asked for again:
+/// one refusal can be a passing answer from Apple, three cannot.
+const ACCOUNT_SYNC_AUTH_FAILURES: u32 = 3;
 /// Albums shown in Recently Added.
 const RECENT_ALBUMS: usize = 60;
 const PINS_SYNC_INTERVAL: Duration = Duration::from_secs(30);
@@ -1220,6 +1223,8 @@ pub struct App {
     play_after_load: Option<(String, bool)>,
     account_sync_running: bool,
     account_sync_generation: u64,
+    /// Account syncs Apple has refused (401/403) since the last one that worked.
+    account_sync_auth_failures: u32,
     last_account_sync: Option<std::time::Instant>,
     /// The reading of the long lists of the account.
     library_lists: library_lists::Lists,
@@ -1525,6 +1530,7 @@ impl App {
             play_after_load: None,
             account_sync_running: false,
             account_sync_generation: 0,
+            account_sync_auth_failures: 0,
             last_account_sync: None,
             library_lists: Default::default(),
             account_songs_read: false,
@@ -2104,6 +2110,7 @@ impl App {
 
     /// Forgets what is known about the library: the account has changed.
     fn reset_library_link(&mut self) {
+        self.account_sync_auth_failures = 0;
         self.daap_watch_generation += 1;
         self.daap_watcher = Some(am_cloudsync::daap::DaapWatcher::new());
         self.daap_watch_running = false;
@@ -2782,13 +2789,26 @@ impl App {
                 let waiting = self.pending_full_sync || self.pending_changed_playlists.is_some();
                 self.last_account_sync = (!waiting).then(std::time::Instant::now);
                 return match result {
-                    Ok(snapshot) => self.apply_account_sync(snapshot),
+                    Ok(snapshot) => {
+                        self.account_sync_auth_failures = 0;
+                        self.apply_account_sync(snapshot)
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "account sync failed");
-                        // With web access nothing else notices an expired sign-in.
-                        if web_sign_in_expired(&error) && self.web_only() {
-                            self.library_link = LibraryLink::SignInNeeded;
-                            self.silence_if_closed();
+                        // With web access nothing else notices an expired
+                        // sign-in. Without it the library listener usually
+                        // does, but it can stay healthy while Apple refuses
+                        // the account requests themselves (#117): then the
+                        // sync would retry every few seconds for ever, so
+                        // repeated refusals ask for the sign-in again too.
+                        if sign_in_expired(&error) {
+                            self.account_sync_auth_failures += 1;
+                            if self.web_only()
+                                || self.account_sync_auth_failures >= ACCOUNT_SYNC_AUTH_FAILURES
+                            {
+                                self.library_link = LibraryLink::SignInNeeded;
+                                self.silence_if_closed();
+                            }
                         }
                         Task::none()
                     }
@@ -5408,7 +5428,7 @@ impl App {
 }
 
 /// Whether an account sync failed because Apple no longer accepts the token.
-fn web_sign_in_expired(error: &str) -> bool {
+fn sign_in_expired(error: &str) -> bool {
     ["rejected by Apple: 401", "rejected by Apple: 403"]
         .iter()
         .any(|refusal| error.contains(refusal))
@@ -5841,6 +5861,38 @@ mod account_sync_tests {
         drop(app.update(Message::DisconnectAccount));
         assert!(!app.web_only());
         assert_eq!(app.library_link, LibraryLink::Checking);
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn repeated_refused_syncs_ask_for_the_sign_in_again() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+        assert!(!app.web_only());
+        app.library_link = LibraryLink::Ready;
+        let generation = app.account_sync_generation;
+        let refused = || {
+            Err("apple music: request rejected by Apple: 403 \
+                 {\"errors\":[{\"detail\":\"Invalid authentication\"}]}"
+                .to_string())
+        };
+        // One or two refusals can be a passing answer from Apple: the
+        // account stays open and the sync tries again.
+        for _ in 0..ACCOUNT_SYNC_AUTH_FAILURES - 1 {
+            drop(app.update(Message::AccountSyncLoaded {
+                generation,
+                result: refused(),
+            }));
+            assert_eq!(app.library_link, LibraryLink::Ready);
+        }
+        // The next one is not passing: ask for the sign-in instead of
+        // retrying the refused sync every few seconds for ever (#117).
+        drop(app.update(Message::AccountSyncLoaded {
+            generation,
+            result: refused(),
+        }));
+        assert_eq!(app.library_link, LibraryLink::SignInNeeded);
+        assert!(app.start_account_sync().is_none());
         services.engine.shutdown();
     }
 
