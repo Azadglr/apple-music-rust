@@ -62,7 +62,9 @@ adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
 swipe_up 10 02-language
 adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
 tap 500 822 10 03-theme
-tap 500 630 12 04-sign-in
+tap 500 630 6 03-theme-again
+# Where the button is when the title takes two lines.
+tap 500 697 12 04-sign-in
 # A tap on a field brings up the keyboard; then two of its letters are typed.
 tap 500 450 6 05-field
 tap 500 520 6 06-field
