@@ -67,6 +67,17 @@ fn only_a_public_application_id_is_accepted() {
 }
 
 #[test]
+fn the_player_has_its_own_application_id_unless_another_is_saved() {
+    let mut config = DiscordConfig::default();
+    if option_env!("AM_DISCORD_APPLICATION_ID").is_none() {
+        assert_eq!(application_id(&config), "1588044532501577780");
+    }
+    assert!(valid_id(application_id(&config)));
+    config.application_id = "123456789012345678".into();
+    assert_eq!(application_id(&config), "123456789012345678");
+}
+
+#[test]
 fn listening_payload_is_configurable_and_truncates_on_character_boundaries() {
     let mut config = DiscordConfig::default();
     let mut song = track("1234");

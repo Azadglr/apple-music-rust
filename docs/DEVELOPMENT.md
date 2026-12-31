@@ -173,18 +173,23 @@ Rich Presence is off by default. Open Discord in Settings to preview the current
 eligible song or a labeled example on this computer. You can change the format,
 buttons and exclusions before you connect.
 
-Choose **Set Up Discord**, register your application in the
-[Developer Portal](https://discord.com/developers/applications), enter only its
-public Application ID and save. A build may supply an ID through
-`AM_DISCORD_APPLICATION_ID` at compile time. No bot, token or client secret is used.
-Run the [Discord desktop client](https://docs.discord.com/developers/topics/rpc),
+The player comes with its own public Application ID, so there is nothing to
+register. Run the [Discord desktop client](https://docs.discord.com/developers/topics/rpc),
 allow activity sharing in Discord, then turn on **Rich Presence** in the player.
-Saving a new ID leaves sharing off.
+No bot, token or client secret is used.
+
+To use your own application, register it in the
+[Developer Portal](https://discord.com/developers/applications), choose **Change**
+next to Application ID and save its public ID. Saving a new ID leaves sharing off.
+A build may replace the default through `AM_DISCORD_APPLICATION_ID` at compile time.
+
+Discord does not show you the buttons of your own activity: only other people see
+them. Check them from a second account or ask a friend.
 
 | Key | Default | Purpose |
 |---|---|---|
 | `enabled` | `false` | Open local IPC only when enabled |
-| `application_id` | empty | Override the public application ID |
+| `application_id` | empty | Replace the player's public application ID |
 | `display` | `song` | Show the app, first line (`song`) or second line (`artist`) on the status line |
 | `format` | `song` | Show song and artist, add album (`album`) or use your own text (`custom`) |
 | `first_line`, `second_line` | `{song}`, `{artist}` | Custom text accepts `{song}`, `{artist}`, `{album}` and `{quality}`. Leave a line blank to omit it |
