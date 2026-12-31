@@ -227,6 +227,11 @@ a session. The player never asks for a Last.fm password. To revoke access on the
 
 #### Favourites and loved tracks
 
+[Last.fm allows existing registrations to scrobble without Pro](https://support.last.fm/t/api-update-pro-will-not-be-required-to-use-scrobbling-methods/121188).
+Love and Unlove still need Pro on the app owner's account. When Last.fm declines a rating
+for that reason, the player pauses ratings and keeps the session, scrobbles and Now Playing.
+**Try Again** allows future ratings without replaying old ones.
+
 **Love Favourites** is on for new connections. You can turn it off before connecting or at
 any time afterwards. Connections saved before this option existed leave it off until enabled.
 Reconnecting the same Last.fm account keeps its preferences.
