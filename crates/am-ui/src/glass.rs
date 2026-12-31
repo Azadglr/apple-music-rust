@@ -95,6 +95,7 @@ const GENRES: [Genre; 10] = [
 mod account;
 mod album;
 mod artist;
+mod artists;
 mod artwork;
 mod big_player;
 mod card_motion;
@@ -2116,6 +2117,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
 
 #[cfg(test)]
 pub(crate) mod preview_tests {
+    mod artists;
     mod artwork_contrast;
     mod narrow_player;
     mod preferences;

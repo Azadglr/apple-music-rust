@@ -160,27 +160,6 @@ impl GlassApp {
         }
     }
 
-    pub(super) fn draw_artists(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(ui, tr("Artists"), None, app.dark);
-        let wait = app.library_wait(app.account_songs_read);
-        if let (true, Some(wait)) = (app.library.artists.is_empty(), wait) {
-            widgets::empty_state(ui, wait, "", app.dark);
-        } else if app.library.artists.is_empty() {
-            widgets::empty_state(
-                ui,
-                tr("No Artists"),
-                tr("Import your music from Settings."),
-                app.dark,
-            );
-        }
-        for artist in &app.library.artists {
-            if widgets::plain_button(ui, &artist.name, Icon::User).clicked() {
-                self.send(Message::OpenArtist(artist.name.clone()));
-            }
-            widgets::divider(ui);
-        }
-    }
-
     /// Asks for the artists and the album of a song, unless they are known or
     /// on their way. After a failure they are asked for again, but not at once.
     pub(super) fn request_links(&mut self, app: &App, track: &am_core::Track) {
