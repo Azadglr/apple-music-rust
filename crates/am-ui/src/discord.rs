@@ -162,7 +162,7 @@ impl Presence {
     pub(crate) fn sync(&mut self, app: &App, input: &UnboundedSender<Message>) {
         let config = app.services.config.lock();
         let settings = &config.discord;
-        if !settings.enabled || !valid_id(application_id(settings)) {
+        if config.paused_sharing || !settings.enabled || !valid_id(application_id(settings)) {
             if self.worker.is_some() {
                 *self = Self::default();
             }

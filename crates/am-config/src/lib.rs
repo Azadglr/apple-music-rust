@@ -618,6 +618,9 @@ pub struct Config {
     pub ui: UiConfig,
     #[serde(skip_serializing_if = "is_default")]
     pub discord: DiscordConfig,
+    /// Pause optional sharing without changing either service's settings.
+    #[serde(skip_serializing_if = "is_off")]
+    pub paused_sharing: bool,
     /// Paths that were unknown in the loaded file.
     #[serde(skip)]
     pub warnings: Vec<String>,

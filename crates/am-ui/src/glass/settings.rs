@@ -399,8 +399,19 @@ impl GlassApp {
                 self.storage_settings(ui, app);
             }
             Page::Integrations => {
+                let config = app.config();
+                group(ui, "", |ui| {
+                    if switch(
+                        ui,
+                        tr("Pause Sharing"),
+                        tr("Pause Discord and Last.fm without clearing pending scrobbles."),
+                        config.paused_sharing,
+                    ) {
+                        self.send(Message::PauseSharing(!config.paused_sharing));
+                    }
+                });
                 self.lastfm_settings(ui, app);
-                self.discord_settings(ui, app, &app.config().discord, app.discord_status);
+                self.discord_settings(ui, app, &config, app.discord_status);
             }
             Page::Shortcuts => {
                 self.mouse_settings(ui, app.config().ui.mouse_buttons);

@@ -357,3 +357,47 @@ async fn preview_matches_sending_and_private_changes_clear_once() {
     assert!(presence.worker.is_none());
     services.engine.shutdown();
 }
+
+#[tokio::test]
+async fn shared_pause_stops_presence_and_survives_a_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut services = crate::glass::preview_tests::services().await;
+    let paths = &mut std::sync::Arc::get_mut(&mut services).unwrap().paths;
+    paths.data_dir = folder.path().to_owned();
+    paths.config_file = folder.path().join("config.toml");
+    let settings = DiscordConfig {
+        application_id: "123456789012345678".into(),
+        enabled: true,
+        quality: true,
+        ..Default::default()
+    };
+    services.config.lock().discord = settings.clone();
+    let (mut app, _) = App::new(services.clone());
+    let (worker, updates) = ipc::Worker::simulated(&settings.application_id);
+    let mut presence = Presence {
+        worker: Some(worker),
+        ..Default::default()
+    };
+    let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+    drop(app.dispatch(Message::PauseSharing(true)));
+    presence.sync(&app, &tx);
+    assert!(updates.has_changed().is_err());
+    assert!(presence.worker.is_none());
+    assert!(app.lastfm.sharing_paused);
+    drop(app.dispatch(Message::DiscordStatus(
+        settings.application_id.clone(),
+        Status::Sharing,
+    )));
+    assert_eq!(app.discord_status, Status::Waiting);
+    app.save_config_if_changed();
+    *services.config.lock() = am_config::Config::load_strict(&services.paths.config_file).unwrap();
+    let (mut restored, _) = App::new(services.clone());
+    assert!(restored.lastfm.sharing_paused);
+    assert!(restored.config().paused_sharing);
+    assert_eq!(restored.config().discord, settings);
+    drop(restored.dispatch(Message::PauseSharing(false)));
+    assert!(!restored.lastfm.sharing_paused);
+    assert!(!restored.config().paused_sharing);
+    assert_eq!(restored.config().discord, settings);
+    services.engine.shutdown();
+}

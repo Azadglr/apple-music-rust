@@ -389,6 +389,7 @@ pub enum Repeat {
 #[derive(Debug, Clone)]
 pub enum Message {
     Navigate(Screen),
+    PauseSharing(bool),
     SetDiscord(am_config::DiscordConfig),
     DiscordStatus(String, discord::Status),
     OpenSettings(preferences::Page, Option<&'static str>),
@@ -1475,9 +1476,11 @@ impl App {
         };
         let station_generation = if restored_station.is_some() { 1 } else { 0 };
         let downloads = services.catalog.downloads(services.paths.downloads_dir());
+        let mut lastfm = lastfm::LastFm::load(&services.paths.data_dir);
+        lastfm.set_sharing_paused(config.paused_sharing);
         let app = Self {
             home: Default::default(),
-            lastfm: lastfm::LastFm::load(&services.paths.data_dir),
+            lastfm,
             stations,
             station_create_pending: false,
             station_native_loading: false,
@@ -2366,6 +2369,12 @@ impl App {
             Message::OpenSettings(page, target) => return self.open_settings(Some(page), target),
             Message::ResetSettings(page) => return self.reset_settings(page),
             Message::Navigate(screen) => return self.navigate(screen),
+            Message::PauseSharing(paused)
+            | Message::LastFm(lastfm::Action::SharingPaused(paused)) => {
+                self.services.config.lock().paused_sharing = paused;
+                self.discord_status = discord::Status::Waiting;
+                self.lastfm.set_sharing_paused(paused);
+            }
             Message::SetDiscord(settings) => {
                 let mut config = self.services.config.lock();
                 if config.discord.enabled != settings.enabled
@@ -2377,7 +2386,10 @@ impl App {
             }
             Message::DiscordStatus(id, status) => {
                 let config = self.services.config.lock();
-                if config.discord.enabled && discord::application_id(&config.discord) == id {
+                if !config.paused_sharing
+                    && config.discord.enabled
+                    && discord::application_id(&config.discord) == id
+                {
                     self.discord_status = status;
                 }
             }

@@ -267,3 +267,54 @@ async fn settings_selection_stays_with_the_detail_on_neutral_artwork() {
     }
     services.engine.shutdown();
 }
+
+#[tokio::test]
+#[ignore = "requires a GPU; exercises the control through Settings"]
+async fn integrations_pause_is_reachable_in_both_settings_layouts() {
+    use crate::preferences::Page;
+    use rust_glass::input::Event;
+    let services = services().await;
+    for (w, h) in [(390, 844), (1280, 900)] {
+        let mut app = preview_app(services.clone());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.input = tx;
+        {
+            let mut state = app.app.lock();
+            state.screen = Screen::Settings;
+            state.preferences.page = Some(Page::Integrations);
+        }
+        let mut host = Headless::new(w, h, 1.).unwrap();
+        host.ctx.set_accessibility(true);
+        app.setup(&mut host.ctx);
+        host.settle(&mut app, 0.6);
+        for paused in [true, false] {
+            let at = host
+                .ctx
+                .access_nodes()
+                .iter()
+                .find(|n| n.label.starts_with(tr("Pause Sharing")))
+                .expect("sharing switch")
+                .rect
+                .center();
+            assert!(host.ctx.screen.contains(at));
+            for event in [Event::PointerMoved(at), Event::TouchDown, Event::PointerUp] {
+                host.step(&mut app, 1. / 60., &[event]);
+            }
+            let mut state = app.app.lock();
+            let toggles: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+                .filter_map(|m| match m {
+                    Message::PauseSharing(on) => Some(on),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(toggles, [paused]);
+            drop(state.dispatch(Message::PauseSharing(paused)));
+            assert_eq!(state.lastfm.sharing_paused, paused);
+            assert_eq!(state.config().paused_sharing, paused);
+            drop(state);
+            host.settle(&mut app, 0.4);
+            save_preview(&host, w, h, &format!("integrations-paused-{paused}-{w}"));
+        }
+    }
+    services.engine.shutdown();
+}
