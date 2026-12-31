@@ -171,7 +171,7 @@ impl PlaylistView {
 }
 
 /// Lower case without the accents of Latin letters, so that "E" finds "È".
-fn fold(value: &str) -> String {
+pub(crate) fn fold(value: &str) -> String {
     if value.is_ascii() {
         return value.to_ascii_lowercase();
     }

@@ -132,6 +132,7 @@ mod search;
 mod settings;
 mod shell;
 mod side_buttons;
+mod smart_playlists;
 mod sound;
 mod tray;
 mod video;
@@ -456,6 +457,7 @@ struct GlassApp {
     /// Track whose artist and album ids were last asked for.
     links_requested: std::collections::HashMap<String, std::time::Instant>,
     playlist_view: crate::playlist_view::PlaylistView,
+    smart_page: Option<Box<smart_playlists::Page>>,
     /// The playlist folders open in the sidebar.
     open_folders: HashSet<String>,
     big_player: big_player::BigPlayer,
@@ -674,6 +676,9 @@ impl GlassApp {
     }
 
     fn sync_nav(&mut self, screen: &Screen) {
+        if !matches!(screen, Screen::SmartPlaylist(_)) {
+            self.smart_page = None;
+        }
         if screen != &Screen::Settings {
             self.lastfm_form = None;
         }
@@ -720,6 +725,7 @@ impl GlassApp {
             Screen::LocalSongs => self.draw_local_songs(ui, app),
             Screen::Playlists => self.draw_my_playlists(ui, app, metrics),
             Screen::NewPlaylist => self.draw_new_playlist(ui, app),
+            Screen::SmartPlaylist(id) => self.draw_smart_playlist(ui, app, *id),
             Screen::ImportTrack => self.draw_local_editor(ui, app),
         }
         // Keep playlist progress visible while the listener moves to another
@@ -956,6 +962,19 @@ impl GlassApp {
     }
 
     fn draw_tracks(&mut self, ui: &mut Ui, tracks: &[am_core::Track], limit: usize, app: &App) {
+        self.draw_track_rows(ui, tracks, limit, app, None);
+    }
+
+    /// A Smart Playlist draws a window of its matched songs, but a click
+    /// should still start at the right spot in the entire filtered queue.
+    fn draw_track_rows(
+        &mut self,
+        ui: &mut Ui,
+        tracks: &[am_core::Track],
+        limit: usize,
+        app: &App,
+        smart: Option<(&[usize], usize)>,
+    ) {
         let count = tracks.len().min(limit);
         let reveal = locate::target(ui.ctx, app, &tracks[..count]);
         let reorderable = self.drag_reorder.is_some();
@@ -1069,10 +1088,13 @@ impl GlassApp {
             }
             // A click that became a drag plays nothing.
             if self.track_drag.is_none() && response.clicked() {
-                let (tracks, start) = self
-                    .playlist_view
-                    .queue_from(track, index)
-                    .unwrap_or_else(|| (tracks.iter().take(count).cloned().collect(), index));
+                let (tracks, start) = if let Some((order, start)) = smart {
+                    (crate::smart_playlists::queue(app, order), start)
+                } else {
+                    self.playlist_view
+                        .queue_from(track, index)
+                        .unwrap_or_else(|| (tracks.iter().take(count).cloned().collect(), index))
+                };
                 self.send(if app.screen == Screen::Search {
                     Message::PlayFound { tracks, start }
                 } else {
@@ -1982,8 +2004,9 @@ impl AppTrait for GlassApp {
             ctx.cursor = rust_glass::context::Cursor::Grab;
         }
         drop(app);
-        let confirming_playlist_delete =
-            self.draw_confirmation(ctx) | self.draw_playlist_deletion_confirmation(ctx);
+        let confirming_playlist_delete = self.draw_confirmation(ctx)
+            | self.draw_playlist_deletion_confirmation(ctx)
+            | self.smart_page.as_ref().is_some_and(|page| page.deleting);
         let confirming_track_delete = self.draw_track_deletion_confirmation(ctx);
         let showing_properties = self.draw_properties(ctx);
         let showing_update = self.draw_update(ctx, &shared.lock());
@@ -2125,6 +2148,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             lastfm_form: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
+            smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
             card_motion: Default::default(),
@@ -2167,6 +2191,7 @@ pub(crate) mod preview_tests {
     mod narrow_player;
     mod preferences;
     mod side_buttons;
+    mod smart_playlist_pages;
     use super::*;
     use rust_glass::headless::Headless;
 
@@ -2484,6 +2509,7 @@ pub(crate) mod preview_tests {
             lastfm_form: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
+            smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
             card_motion: Default::default(),
@@ -4078,6 +4104,7 @@ pub(crate) mod preview_tests {
             lastfm_form: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
+            smart_page: None,
             open_folders: Default::default(),
             big_player: Default::default(),
             card_motion: Default::default(),

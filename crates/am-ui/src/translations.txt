@@ -5618,6 +5618,391 @@ ru {0} мин
 pt {0} min
 ko {0}분
 
+Smart Playlist
+it Playlist smart
+zh-Hans 智能播放列表
+zh-Hant 智慧型播放列表
+ja スマートプレイリスト
+es Playlist inteligente
+fr Playlist intelligente
+de Intelligente Playlist
+ru Смарт-плейлист
+pt Playlist inteligente
+ko 스마트 플레이리스트
+
+New Smart Playlist
+it Nuova playlist smart
+zh-Hans 新建智能播放列表
+zh-Hant 新增智慧型播放列表
+ja 新規スマートプレイリスト
+es Nueva playlist inteligente
+fr Nouvelle playlist intelligente
+de Neue intelligente Playlist
+ru Новый смарт-плейлист
+pt Nova playlist inteligente
+ko 새로운 스마트 플레이리스트
+
+Updates automatically on this PC only.
+it Si aggiorna automaticamente solo su questo PC.
+zh-Hans 仅在这台电脑上自动更新。
+zh-Hant 僅在此電腦上自動更新。
+ja このコンピュータでのみ自動更新されます。
+es Se actualiza automáticamente solo en este PC.
+fr Mise à jour automatique sur ce PC uniquement.
+de Wird nur auf diesem PC automatisch aktualisiert.
+ru Обновляется автоматически только на этом компьютере.
+pt Atualizada automaticamente apenas neste PC.
+ko 이 PC에서만 자동으로 업데이트됩니다.
+
+Smart Playlist Unavailable
+it Playlist smart non disponibile
+zh-Hans 智能播放列表不可用
+zh-Hant 無法使用智慧型播放列表
+ja スマートプレイリストを利用できません
+es Playlist inteligente no disponible
+fr Playlist intelligente indisponible
+de Intelligente Playlist nicht verfügbar
+ru Смарт-плейлист недоступен
+pt Playlist inteligente indisponível
+ko 스마트 플레이리스트를 사용할 수 없음
+
+Couldn’t save Smart Playlists.
+it Impossibile salvare le playlist smart.
+zh-Hans 无法存储智能播放列表。
+zh-Hant 無法儲存智慧型播放列表。
+ja スマートプレイリストを保存できませんでした。
+es No se han podido guardar las playlists inteligentes.
+fr Impossible d’enregistrer les playlists intelligentes.
+de Intelligente Playlists konnten nicht gesichert werden.
+ru Не удалось сохранить смарт-плейлисты.
+pt Não foi possível salvar as playlists inteligentes.
+ko 스마트 플레이리스트를 저장할 수 없습니다.
+
+Delete “{0}” from this PC? Your songs will stay in the library.
+it Eliminare “{0}” da questo PC? I brani rimarranno nella libreria.
+zh-Hans 从这台电脑删除“{0}”吗？歌曲仍会保留在资料库中。
+zh-Hant 要從此電腦刪除「{0}」嗎？歌曲仍會保留在資料庫中。
+ja このコンピュータから「{0}」を削除しますか？曲はライブラリに残ります。
+es ¿Eliminar «{0}» de este PC? Las canciones seguirán en la biblioteca.
+fr Supprimer « {0} » de ce PC ? Vos morceaux resteront dans la bibliothèque.
+de „{0}“ von diesem PC löschen? Deine Titel bleiben in der Mediathek.
+ru Удалить «{0}» с этого компьютера? Песни останутся в медиатеке.
+pt Apagar “{0}” deste PC? As músicas ficarão na biblioteca.
+ko 이 PC에서 ‘{0}’을(를) 삭제하겠습니까? 노래는 보관함에 남아 있습니다.
+
+Edit Rules
+it Modifica regole
+zh-Hans 编辑规则
+zh-Hant 編輯規則
+ja ルールを編集
+es Editar reglas
+fr Modifier les règles
+de Regeln bearbeiten
+ru Изменить правила
+pt Editar regras
+ko 규칙 편집
+
+Add Rule
+it Aggiungi regola
+zh-Hans 添加规则
+zh-Hant 加入規則
+ja ルールを追加
+es Añadir regla
+fr Ajouter une règle
+de Regel hinzufügen
+ru Добавить правило
+pt Adicionar regra
+ko 규칙 추가
+
+Remove Rule
+it Rimuovi regola
+zh-Hans 移除规则
+zh-Hant 移除規則
+ja ルールを削除
+es Eliminar regla
+fr Supprimer la règle
+de Regel entfernen
+ru Удалить правило
+pt Remover regra
+ko 규칙 제거
+
+Match All
+it Tutte le regole
+zh-Hans 符合所有规则
+zh-Hant 符合所有規則
+ja すべてに一致
+es Todas las reglas
+fr Toutes les règles
+de Alle Regeln
+ru Все правила
+pt Todas as regras
+ko 모두 일치
+
+Match Any
+it Una qualsiasi
+zh-Hans 符合任一规则
+zh-Hant 符合任一規則
+ja いずれかに一致
+es Alguna regla
+fr Au moins une règle
+de Beliebige Regel
+ru Любое правило
+pt Qualquer regra
+ko 하나 이상 일치
+
+Contains
+it Contiene
+zh-Hans 包含
+zh-Hant 包含
+ja 含む
+es Contiene
+fr Contient
+de Enthält
+ru Содержит
+pt Contém
+ko 포함
+
+Doesn’t Contain
+it Non contiene
+zh-Hans 不包含
+zh-Hant 不包含
+ja 含まない
+es No contiene
+fr Ne contient pas
+de Enthält nicht
+ru Не содержит
+pt Não contém
+ko 포함 안 함
+
+Is
+it È
+zh-Hans 是
+zh-Hant 是
+ja 一致する
+es Es
+fr Est
+de Ist
+ru Совпадает
+pt É
+ko 일치
+
+Is Not
+it Non è
+zh-Hans 不是
+zh-Hant 不是
+ja 一致しない
+es No es
+fr N’est pas
+de Ist nicht
+ru Не совпадает
+pt Não é
+ko 일치하지 않음
+
+Favourite
+it Preferito
+zh-Hans 喜爱
+zh-Hant 喜好項目
+ja お気に入り
+es Favorito
+fr Favori
+de Favorit
+ru В избранном
+pt Favorito
+ko 즐겨찾기
+en-US Favorite
+
+Yes
+it Sì
+zh-Hans 是
+zh-Hant 是
+ja はい
+es Sí
+fr Oui
+de Ja
+ru Да
+pt Sim
+ko 예
+
+No
+it No
+zh-Hans 否
+zh-Hant 否
+ja いいえ
+es No
+fr Non
+de Nein
+ru Нет
+pt Não
+ko 아니요
+
+Duration (s)
+it Durata (s)
+zh-Hans 时长（秒）
+zh-Hant 時間長度（秒）
+ja 再生時間（秒）
+es Duración (s)
+fr Durée (s)
+de Dauer (s)
+ru Длительность (с)
+pt Duração (s)
+ko 길이(초)
+
+Shorter Than
+it Meno di
+zh-Hans 短于
+zh-Hant 短於
+ja より短い
+es Menor que
+fr Moins de
+de Kürzer als
+ru Короче
+pt Menor que
+ko 보다 짧음
+
+Longer Than
+it Più di
+zh-Hans 长于
+zh-Hant 長於
+ja より長い
+es Mayor que
+fr Plus de
+de Länger als
+ru Длиннее
+pt Maior que
+ko 보다 긺
+
+Seconds
+it Secondi
+zh-Hans 秒
+zh-Hant 秒
+ja 秒
+es Segundos
+fr Secondes
+de Sekunden
+ru Секунды
+pt Segundos
+ko 초
+
+Source
+it Origine
+zh-Hans 来源
+zh-Hant 來源
+ja ソース
+es Origen
+fr Source
+de Quelle
+ru Источник
+pt Origem
+ko 소스
+
+Sort By
+it Ordina per
+zh-Hans 排序方式
+zh-Hant 排序方式
+ja 並べ替え
+es Ordenar por
+fr Trier par
+de Sortieren nach
+ru Сортировать по
+pt Ordenar por
+ko 정렬 기준
+
+As in Songs
+it Come in Brani
+zh-Hans 与“歌曲”相同
+zh-Hant 與「歌曲」相同
+ja 「曲」と同じ
+es Como en Canciones
+fr Comme dans Morceaux
+de Wie in „Titel“
+ru Как в «Песнях»
+pt Como em Músicas
+ko 노래 목록 순서
+
+Shortest First
+it Prima i più brevi
+zh-Hans 最短优先
+zh-Hant 最短優先
+ja 短い順
+es Más cortas primero
+fr Plus courts d’abord
+de Kürzeste zuerst
+ru Сначала короткие
+pt Mais curtas primeiro
+ko 짧은 순
+
+Longest First
+it Prima i più lunghi
+zh-Hans 最长优先
+zh-Hant 最長優先
+ja 長い順
+es Más largas primero
+fr Plus longs d’abord
+de Längste zuerst
+ru Сначала длинные
+pt Mais longas primeiro
+ko 긴 순
+
+Song Limit
+it Limite di brani
+zh-Hans 歌曲数量上限
+zh-Hant 歌曲數量上限
+ja 曲数の上限
+es Límite de canciones
+fr Nombre maximal de morceaux
+de Maximale Titelanzahl
+ru Лимит песен
+pt Limite de músicas
+ko 노래 수 제한
+
+No Limit
+it Nessun limite
+zh-Hans 无限制
+zh-Hant 無限制
+ja 制限なし
+es Sin límite
+fr Aucune limite
+de Unbegrenzt
+ru Без ограничений
+pt Sem limite
+ko 제한 없음
+
+Complete the rules to see matches.
+it Completa le regole per vedere i risultati.
+zh-Hans 填写完整的规则以查看匹配结果。
+zh-Hant 填妥規則以查看符合的結果。
+ja ルールを入力すると結果が表示されます。
+es Completa las reglas para ver los resultados.
+fr Complétez les règles pour voir les résultats.
+de Vervollständige die Regeln, um Treffer zu sehen.
+ru Заполните правила, чтобы увидеть результаты.
+pt Complete as regras para ver os resultados.
+ko 규칙을 모두 입력하면 결과가 표시됩니다.
+
+Edit the rules or add matching songs to your library.
+it Modifica le regole o aggiungi alla libreria brani che le soddisfano.
+zh-Hans 请编辑规则或将符合规则的歌曲添加到资料库。
+zh-Hant 請編輯規則或將符合規則的歌曲加入資料庫。
+ja ルールを編集するか、条件に合う曲をライブラリに追加してください。
+es Edita las reglas o añade a la biblioteca canciones que las cumplan.
+fr Modifiez les règles ou ajoutez des morceaux correspondants à votre bibliothèque.
+de Ändere die Regeln oder füge passende Titel zu deiner Mediathek hinzu.
+ru Измените правила или добавьте подходящие песни в медиатеку.
+pt Edite as regras ou adicione à biblioteca músicas que atendam a elas.
+ko 규칙을 편집하거나 일치하는 노래를 보관함에 추가하세요.
+
+No Matching Songs
+it Nessun brano corrispondente
+zh-Hans 没有匹配的歌曲
+zh-Hant 沒有符合的歌曲
+ja 一致する曲がありません
+es No hay canciones que coincidan
+fr Aucun morceau correspondant
+de Keine passenden Titel
+ru Нет подходящих песен
+pt Nenhuma música correspondente
+ko 일치하는 노래 없음
+
 New Playlist
 it Nuova playlist
 zh-Hans 新建歌单
