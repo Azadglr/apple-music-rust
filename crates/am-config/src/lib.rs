@@ -387,6 +387,39 @@ pub enum MouseButtons {
     Off,
 }
 
+/// Visibility only. The queue, keyboard shortcuts and playback modes are independent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PlayerButtons {
+    pub previous: bool,
+    pub next: bool,
+    pub shuffle: bool,
+    pub repeat: bool,
+    pub favourite: bool,
+    pub quality: bool,
+    pub volume: bool,
+    pub effects: bool,
+    pub queue: bool,
+    pub lyrics: bool,
+}
+
+impl Default for PlayerButtons {
+    fn default() -> Self {
+        Self {
+            previous: true,
+            next: true,
+            shuffle: true,
+            repeat: true,
+            favourite: true,
+            quality: true,
+            volume: true,
+            effects: true,
+            queue: true,
+            lyrics: true,
+        }
+    }
+}
+
 /// What moves behind the immersive player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -474,6 +507,10 @@ pub struct UiConfig {
     /// Show the time left instead of the duration beside the scrubber.
     #[serde(skip_serializing_if = "is_default")]
     pub show_remaining_time: bool,
+    #[serde(skip_serializing_if = "is_default")]
+    pub player_buttons: PlayerButtons,
+    #[serde(skip_serializing_if = "is_default")]
+    pub immersive_buttons: PlayerButtons,
     #[serde(skip_serializing_if = "ImmersiveConfig::is_default")]
     pub immersive: ImmersiveConfig,
     /// The next five are written only when they are not the default, so that
@@ -517,6 +554,8 @@ impl Default for UiConfig {
             playlist_sort: Default::default(),
             player_style: (),
             show_remaining_time: false,
+            player_buttons: PlayerButtons::default(),
+            immersive_buttons: PlayerButtons::default(),
             immersive: ImmersiveConfig::default(),
             design: DesignStyle::default(),
             glass: GlassClarity::default(),
@@ -1001,6 +1040,9 @@ mod tests {
         assert!(text.contains("clock = false") && text.contains("backdrop = \"cover\""));
         assert!(!text.contains("fullscreen"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
+        assert!(!text.contains("player_buttons") && !text.contains("immersive_buttons"));
+        config.ui.player_buttons.lyrics = false;
+        config.ui.immersive_buttons.shuffle = false;
         config.ui.immersive.fullscreen = true;
         config.ui.mouse_buttons = MouseButtons::Song;
         let text = toml::to_string(&config).unwrap();

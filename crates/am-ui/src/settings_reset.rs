@@ -61,6 +61,10 @@ impl App {
                     self.update(Message::SetAppearance(theme)),
                     self.update(Message::SetScale(ui.scale)),
                     self.update(Message::SetDesign(ui.design)),
+                    self.update(Message::SetPlayerButtons {
+                        immersive: false,
+                        buttons: ui.player_buttons,
+                    }),
                     self.update(Message::SetGlassClarity(ui.glass)),
                     self.update(Message::SetWindowButtons(ui.window_buttons)),
                     self.update(Message::SetCorners(ui.corners)),
@@ -128,7 +132,13 @@ impl App {
                 self.follow_effect();
                 self.update_sound(SoundMsg::Points(audio.equalizer_points))
             }
-            Page::Immersive => self.update(Message::SetImmersive(ui.immersive)),
+            Page::Immersive => Task::batch([
+                self.update(Message::SetImmersive(ui.immersive)),
+                self.update(Message::SetPlayerButtons {
+                    immersive: true,
+                    buttons: ui.immersive_buttons,
+                }),
+            ]),
             Page::Shortcuts => self.update(Message::SetMouseButtons(ui.mouse_buttons)),
             Page::Library => {
                 let only_here = SessionState::default().add_only_here;
@@ -276,6 +286,8 @@ mod tests {
             config.audio.resume_last_queue = false;
             config.ui.close_to_tray = true;
             config.ui.minimise_to_tray = true;
+            config.ui.player_buttons.volume = false;
+            config.ui.immersive_buttons.shuffle = false;
             config.ui.immersive.clock = false;
             config.ui.immersive.fullscreen = true;
             config.ui.mouse_buttons = am_config::MouseButtons::Song;
@@ -294,6 +306,7 @@ mod tests {
             (1.0, None, DesignStyle::default())
         );
         assert!(!ui.immersive.clock);
+        assert!(ui.player_buttons.volume && !ui.immersive_buttons.shuffle);
         assert_eq!(ui.language.as_deref(), Some("it"));
         let _ = app.reset_settings(Page::General);
         let _ = app.reset_settings(Page::Immersive);

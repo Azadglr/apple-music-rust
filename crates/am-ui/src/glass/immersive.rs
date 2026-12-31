@@ -308,7 +308,10 @@ impl GlassApp {
         let ui = &mut ui;
         // Nothing below is to be clicked through it.
         ui.interact(ui.make_id("ground"), area, Sense::Click);
-        let parts = app.services.config.lock().ui.immersive;
+        let (parts, show) = {
+            let config = app.services.config.lock();
+            (config.ui.immersive, config.ui.immersive_buttons)
+        };
         self.immersive_backdrop(ui, app, area, parts);
         if parts.edge_light {
             self.edge_light(ui, area);
@@ -389,7 +392,8 @@ impl GlassApp {
         if round_button(ui, buttons, Icon::ChevronDown, tr("Close the Player")) {
             self.big_player.open = false;
         }
-        if !narrow {
+        let queue_button = !narrow && show.queue;
+        if queue_button {
             let name = if parts.queue {
                 tr("Hide Queue")
             } else {
@@ -412,11 +416,11 @@ impl GlassApp {
             self.big_player.immersive.screen.set(full);
             ui.ctx.request_repaint();
         }
-        let options = buttons - vec2(if narrow { 80.0 } else { 120.0 }, 0.0);
+        let options = buttons - vec2(if queue_button { 120.0 } else { 80.0 }, 0.0);
         if round_button(ui, options, Icon::Sliders, tr("Customize the Player")) {
             ui.ctx.toggle_popup(options_id());
         }
-        self.immersive_bar(ctx, app, bar);
+        self.immersive_bar(ctx, app, bar, show);
         let width = 372.0_f32.min(area.width() - 32.0);
         // As dark as the bar: the words are white, and the video may not be.
         let mut glass = theme::regular(true);
@@ -1077,7 +1081,13 @@ impl GlassApp {
         }
     }
 
-    fn immersive_bar(&mut self, ctx: &mut Context, app: &App, area: Rect) {
+    fn immersive_bar(
+        &mut self,
+        ctx: &mut Context,
+        app: &App,
+        area: Rect,
+        show: am_config::PlayerButtons,
+    ) {
         let mut material = theme::regular(true);
         material.tint = material.tint.map(|tint| song_tone::glass(tint, true));
         Panel::new("immersive-bar", area)
@@ -1092,26 +1102,37 @@ impl GlassApp {
                 ui.ctx.theme.control_height = 32.0;
                 ui.spacing = 4.0;
                 let inner = ui.available();
-                self.immersive_controls(ui, app, inner);
+                self.immersive_controls(ui, app, inner, show);
                 ui.ctx.theme.control_height = control_height;
             });
     }
 
-    fn immersive_controls(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
+    fn immersive_controls(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        inner: Rect,
+        show: am_config::PlayerButtons,
+    ) {
         let wide = inner.width() >= 640.0;
         let middle = inner.center().y - 16.0;
-        let left = if wide { 5.0 * 36.0 } else { 3.0 * 36.0 };
+        let left = super::player::controls::transport_width(show, wide) + 4.0;
         let transport = rect(inner.min.x + 4.0, middle, left, 32.0);
         ui.row_in_rect("immersive-transport", transport, |ui| {
-            if wide {
+            if wide && show.shuffle {
                 self.shuffle_button(ui, app);
             }
-            self.transport_buttons(ui, app, true);
-            if wide {
+            self.transport_buttons(ui, app, show.previous, show.next);
+            if wide && show.repeat {
                 self.repeat_button(ui, app);
             }
         });
-        let right = if wide { 156.0 } else { 0.0 };
+        let right = match (wide && show.volume, wide && show.effects) {
+            (true, true) => 156.0,
+            (true, false) => 116.0,
+            (false, true) => 40.0,
+            _ => 0.0,
+        };
         let from = transport.max.x + 10.0;
         let well = rect(
             from,
@@ -1119,12 +1140,16 @@ impl GlassApp {
             (inner.max.x - right - from).max(80.0),
             inner.height(),
         );
-        self.now_playing(ui, app, well);
-        if wide {
+        self.now_playing(ui, app, well, show);
+        if right > 0.0 {
             let volume = rect(inner.max.x - right + 8.0, middle, right - 8.0, 32.0);
             ui.row_in_rect("immersive-volume", volume, |ui| {
-                self.volume_bar(ui, app, 80.0);
-                self.effects_button(ui, app, "immersive");
+                if show.volume {
+                    self.volume_bar(ui, app, 80.0);
+                }
+                if show.effects {
+                    self.effects_button(ui, app, "immersive");
+                }
             });
         }
     }

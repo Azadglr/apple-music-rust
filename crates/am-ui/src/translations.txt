@@ -5222,6 +5222,30 @@ ru Позиция
 pt Posição
 ko 재생 위치
 
+Player Controls
+it Controlli del lettore
+zh-Hans 播放器控件
+zh-Hant 播放器控制項
+ja プレーヤーのコントロール
+es Controles del reproductor
+fr Commandes de lecture
+de Steuerelemente
+ru Кнопки проигрывателя
+pt Controles do player
+ko 플레이어 제어기
+
+Choose which controls to show. Some need a wider window.
+it Scegli quali controlli mostrare. Alcuni richiedono una finestra più larga.
+zh-Hans 选择要显示的控件。部分控件需要较宽的窗口。
+zh-Hant 選擇要顯示的控制項。部分控制項需要較寬的視窗。
+ja 表示するコントロールを選びます。一部の項目は広いウインドウで表示されます。
+es Elige qué controles mostrar. Algunos requieren una ventana más ancha.
+fr Choisissez les commandes à afficher. Certaines nécessitent une fenêtre plus large.
+de Wähle die sichtbaren Steuerelemente. Manche benötigen ein breiteres Fenster.
+ru Выберите видимые кнопки. Для некоторых нужно более широкое окно.
+pt Escolha quais controles mostrar. Alguns precisam de uma janela mais larga.
+ko 표시할 제어기를 선택하세요. 일부 제어기는 창이 넓어야 표시됩니다.
+
 Show Remaining Time
 it Mostra il tempo rimanente
 zh-Hans 显示剩余时间

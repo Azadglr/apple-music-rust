@@ -391,6 +391,7 @@ impl GlassApp {
             Page::Immersive => {
                 let config = app.config();
                 group(ui, "", |ui| {
+                    self.choose_buttons(ui, true, config.ui.immersive_buttons);
                     self.immersive_settings(ui, config.ui.immersive);
                 });
             }
@@ -485,6 +486,7 @@ impl GlassApp {
                 self.send(Message::SetAppearance(looks[index]));
             }
             self.size_setting(ui, config);
+            self.choose_buttons(ui, false, config.ui.player_buttons);
             self.style_settings(ui, config);
             self.font_settings(ui, config);
         });
