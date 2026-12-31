@@ -928,7 +928,7 @@ impl LibrarySnapshot {
             .iter()
             .find(|item| item.album.id.as_str() == id)?
             .album;
-        let tracks: Vec<_> = self
+        let mut tracks: Vec<_> = self
             .account_tracks
             .iter()
             .filter(|song| song.album_id.as_ref() == Some(&album.id))
@@ -937,6 +937,14 @@ impl LibrarySnapshot {
         if tracks.is_empty() {
             return None;
         }
+        // The library is in addition order. Keep the order of unnumbered
+        // uploads relative to one another at the end of each disc.
+        tracks.sort_by_key(|song| {
+            (
+                song.disc_number.unwrap_or(1),
+                song.track_number.unwrap_or(u32::MAX),
+            )
+        });
         let mut saved = album.clone();
         saved.track_count = Some(tracks.len() as u32);
         Some((saved, tracks))
@@ -5884,12 +5892,19 @@ mod account_sync_tests {
             track_number: Some(n),
             ..track(&format!("i.{n}"), "Song", 1000)
         };
+        let encore = Track {
+            disc_number: Some(2),
+            track_number: Some(1),
+            ..song(8, "l.saved")
+        };
         app.receive(
             List::Songs,
             Ok(Items::Songs(vec![
-                song(1, "l.saved"),
-                song(3, "l.other"),
+                encore.clone(),
+                // Library additions can arrive in the reverse of album order.
                 song(7, "l.saved"),
+                song(3, "l.other"),
+                song(1, "l.saved"),
                 track("i.unknown", "Song", 1000),
             ])),
         );
@@ -5899,7 +5914,11 @@ mod account_sync_tests {
         while let Some(result) = rx.recv().await {
             drop(app.dispatch(result));
         }
-        assert_eq!(app.detail_tracks, [song(1, "l.saved"), song(7, "l.saved")]);
+        assert_eq!(
+            app.detail_tracks,
+            [song(1, "l.saved"), song(7, "l.saved"), encore]
+        );
+        assert_eq!(app.detail_album.as_ref().unwrap().track_count, Some(3));
         assert!(!app.detail_loading);
         assert!(app.error.is_none());
 
