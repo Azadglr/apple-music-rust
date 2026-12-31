@@ -30,6 +30,7 @@ sudo apt-get install -y build-essential libasound2-dev pkg-config libxkbcommon-d
 ```
 
 ```bash
+cargo build --profile fast -p am-app   # target/fast/apple-music-rust, quicker to build, to try a change
 cargo build --release -p am-app        # target/release/apple-music-rust
 bash scripts/package-linux.sh deb target/release/apple-music-rust linux-x64   # or tar, rpm: in dist/
 ./scripts/install-linux.sh             # builds and installs for this Linux user
@@ -439,7 +440,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-CI runs them on Windows and Linux, then makes a release build.
+CI runs them on Windows and Linux, and `main` also makes a release build. Development builds keep
+only line numbers for the debugger: set `CARGO_PROFILE_DEV_DEBUG=full` to see variables too.
 
 - `am-audio/tests/transport.rs`: transport, seeking, gapless playback, exact samples.
 - `am-audio/tests/realtime_alloc.rs`: no allocations on the real-time path.
