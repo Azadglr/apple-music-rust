@@ -7021,6 +7021,7 @@ de Favoriten auf Last.fm
 ru Избранное в Last.fm
 pt Favoritas no Last.fm
 ko 즐겨찾기에 좋아요 표시
+en-US Love Favorites
 
 Wait for this much of the song. Songs must be longer than 30 seconds.
 it Attendi questa percentuale del brano. Il brano deve durare più di 30 secondi.
@@ -7057,6 +7058,7 @@ de Favoriten beim Hinzufügen oder Abspielen auch auf Last.fm als Lieblingstitel
 ru При добавлении в избранное или воспроизведении избранного отмечать трек как любимый в Last.fm. Удаление из избранного не снимает отметку в Last.fm.
 pt Ao adicionar ou ouvir uma favorita, marque-a como favorita também no Last.fm. Remover daqui não remove do Last.fm.
 ko 즐겨찾기에 추가하거나 즐겨찾는 노래를 재생하면 Last.fm에 좋아요를 표시합니다. 즐겨찾기에서 삭제해도 좋아요는 유지됩니다.
+en-US Love songs on Last.fm when you favorite them or play a favorite. Removing a favorite won’t unlove it.
 
 Connect to Last.fm
 it Connetti a Last.fm
