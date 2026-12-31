@@ -899,6 +899,30 @@ ru Удалить плейлист?
 pt Apagar a playlist?
 ko 플레이리스트를 삭제하겠습니까?
 
+Show Local Copy
+it Mostra copia locale
+zh-Hans 显示本地副本
+zh-Hant 顯示本機拷貝
+ja ローカルコピーを表示
+es Mostrar copia local
+fr Afficher la copie locale
+de Lokale Kopie anzeigen
+ru Показать локальную копию
+pt Mostrar cópia local
+ko 로컬 사본 보기
+
+Delete “{0}” on this PC and from Apple Music? This cannot be undone.
+it Vuoi eliminare “{0}” da questo PC e da Apple Music? L’operazione non può essere annullata.
+zh-Hans 要从此电脑和 Apple Music 中删除“{0}”吗？此操作无法撤销。
+zh-Hant 要從這部電腦和 Apple Music 刪除「{0}」嗎？此操作無法復原。
+ja このPCとApple Musicから「{0}」を削除しますか？この操作は取り消せません。
+es ¿Eliminar «{0}» de este PC y de Apple Music? Esta acción no se puede deshacer.
+fr Supprimer « {0} » de ce PC et d’Apple Music ? Cette action est irréversible.
+de „{0}“ von diesem PC und aus Apple Music löschen? Das lässt sich nicht rückgängig machen.
+ru Удалить «{0}» с этого компьютера и из Apple Music? Это действие нельзя отменить.
+pt Apagar “{0}” deste PC e do Apple Music? Esta ação não pode ser desfeita.
+ko 이 PC와 Apple Music에서 ‘{0}’을(를) 삭제하시겠습니까? 이 작업은 취소할 수 없습니다.
+
 Delete the playlist “{0}”? This cannot be undone.
 it Eliminare la playlist «{0}»? L’operazione non può essere annullata.
 zh-Hans 要删除歌单“{0}”吗？此操作无法撤销。

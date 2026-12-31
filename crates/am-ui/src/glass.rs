@@ -1546,15 +1546,21 @@ impl GlassApp {
             &mut open,
             tr("Delete Playlist?"),
             &fill(
-                "Delete the playlist “{0}”? This cannot be undone.",
+                if self.app.lock().linked_playlist(&confirmation.id) {
+                    "Delete “{0}” on this PC and from Apple Music? This cannot be undone."
+                } else {
+                    "Delete the playlist “{0}”? This cannot be undone."
+                },
                 &[&confirmation.name],
             ),
-            &[tr("Cancel"), tr("Delete")],
+            // Return chooses the final action when nothing has focus.
+            // Removing a linked list needs an explicit choice.
+            &[tr("Delete"), tr("Cancel")],
         );
         if choice.is_some() || !open {
             self.playlist_deletion = None;
         }
-        if choice == Some(1) {
+        if choice == Some(0) {
             let edit = if confirmation.local {
                 crate::playlist_edit::PlaylistEdit::DeleteLocalPlaylist {
                     playlist: confirmation.id,

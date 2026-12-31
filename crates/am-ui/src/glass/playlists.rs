@@ -42,7 +42,7 @@ impl GlassApp {
         let local: Vec<_> = std::iter::once(Card::New)
             .chain(app.smart.available().then_some(Card::NewSmart))
             .chain(app.smart.lists.iter().map(Card::Smart))
-            .chain(app.local_playlists.iter().map(Card::Local))
+            .chain(app.visible_local_playlists().map(Card::Local))
             .collect();
         self.playlist_grid(ui, app, &local, metrics);
         if !app.playlists.is_empty() {
@@ -149,17 +149,15 @@ impl GlassApp {
                 }
             }
             Card::Apple(playlist) => {
-                let image = self.listed_artwork(playlist.artwork.as_ref());
+                let art = app.listed_playlist_art(playlist);
+                let image = self.listed_artwork(art);
                 let count = playlist.track_count.map(|n| track_count(n as usize));
                 let subtitle = count
                     .as_deref()
                     .or(playlist.description.as_deref())
                     .unwrap_or("Apple Music");
                 let response = widgets::album_card(ui, &playlist.name, subtitle, image, app.dark);
-                self.request_card_artwork(
-                    response.rect.intersects(&ui.clip),
-                    playlist.artwork.as_ref(),
-                );
+                self.request_card_artwork(response.rect.intersects(&ui.clip), art);
                 if response.clicked() {
                     self.send(Message::OpenPlaylist(playlist.id.0.clone()));
                 }

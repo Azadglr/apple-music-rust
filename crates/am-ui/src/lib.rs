@@ -1430,6 +1430,8 @@ pub struct App {
     played: Vec<Track>,
     local_playlists: Vec<am_db::Playlist>,
     smart: smart_playlists::Playlists,
+    /// Visible account playlist ID to the local copy made at creation.
+    playlist_links: HashMap<String, i64>,
     /// Local tracks on their way to (or just arrived in) the cloud library.
     uploads: std::collections::HashMap<String, UploadPhase>,
     /// ID of tracks whose removal from the library is still running.
@@ -1713,6 +1715,7 @@ impl App {
             played: Vec::new(),
             local_playlists: Vec::new(),
             smart,
+            playlist_links: HashMap::new(),
             removal_pending: HashSet::new(),
             uploads: std::collections::HashMap::new(),
             local_covers: HashMap::new(),
@@ -2402,6 +2405,7 @@ impl App {
         };
         if playlists_changed {
             self.playlists = snapshot.playlists.clone();
+            self.refresh_playlist_links();
         }
         let mut folders_changed = false;
         if let Some(folders) = snapshot.folders.take() {
@@ -4214,6 +4218,7 @@ impl App {
                 self.pin_pending.clear();
                 self.playlist_edit_pending = 0;
                 self.playlists.clear();
+                self.playlist_links.clear();
                 self.playlist_folders.clear();
                 self.folder_edits = Default::default();
                 self.profile = None;
@@ -4279,6 +4284,7 @@ impl App {
                 self.pin_pending.clear();
                 self.playlist_edit_pending = 0;
                 self.playlists.clear();
+                self.playlist_links.clear();
                 self.playlist_folders.clear();
                 self.folder_edits = Default::default();
                 self.profile = None;
