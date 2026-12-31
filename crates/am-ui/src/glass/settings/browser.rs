@@ -209,7 +209,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Transition Between Songs" => "automix crossfade fade",
                 "Gapless Playback" => "gapless seamless transition silence",
                 "Preload Next Songs" => "preload prefetch buffer cache next memory",
-                "Equalizer" => "eq bass equaliser filters",
+                "Equalizer" => "eq bass equaliser filters late night dynamic range compression drc",
+                "Preset" => "late night drc",
                 "Language" => "english",
                 "Remember Library" => "startup cache playlists songs",
                 "Saved Covers" => "storage cache artwork",
@@ -642,6 +643,12 @@ mod tests {
         assert!(find("preload")
             .iter()
             .any(|hit| hit.page == Page::Playback && hit.key == Some("Preload Next Songs")));
+        assert!(find("late night")
+            .iter()
+            .any(|hit| hit.page == Page::Effects && hit.key == Some("Equalizer")));
+        assert!(find("late night")
+            .iter()
+            .any(|hit| hit.page == Page::Effects && hit.key == Some("Preset")));
         for (term, page, key) in [
             ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
             ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),

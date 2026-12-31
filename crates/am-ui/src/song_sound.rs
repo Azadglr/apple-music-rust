@@ -33,6 +33,8 @@ const FADE: Duration = Duration::from_secs(8);
 pub enum SoundMsg {
     ToggleEqualizer,
     Equalizer(Gains),
+    /// Flat 10-band EQ curve with the Late Night dynamic range compressor active.
+    LateNight,
     /// The filters chosen one by one instead of the bands.
     Expert(bool),
     Points(Vec<Point>),
@@ -159,6 +161,8 @@ impl App {
             preamp: audio.preamp,
             fit: audio.preamp_fit,
             level: audio.even_volume,
+            late_night: audio.equalizer_on
+                && audio.equalizer_preset == am_config::EqualizerPreset::LateNight,
         }
     }
 
@@ -325,11 +329,22 @@ impl App {
             SoundMsg::Equalizer(gains) => {
                 let audio = &mut self.services.config.lock().audio;
                 audio.equalizer = gains;
+                audio.equalizer_preset = am_config::EqualizerPreset::None;
+                audio.equalizer_on = true;
+            }
+            SoundMsg::LateNight => {
+                let audio = &mut self.services.config.lock().audio;
+                audio.equalizer = [0.0; am_audio::tone::BANDS];
+                audio.equalizer_preset = am_config::EqualizerPreset::LateNight;
+                audio.equalizer_expert = false;
                 audio.equalizer_on = true;
             }
             SoundMsg::Expert(on) => {
                 let audio = &mut self.services.config.lock().audio;
                 audio.equalizer_expert = on;
+                if on {
+                    audio.equalizer_preset = am_config::EqualizerPreset::None;
+                }
                 // It begins from the sound of the bands.
                 if on && audio.equalizer_points.is_empty() {
                     audio.equalizer_points = Curve::Bands(audio.equalizer).as_points();
@@ -383,6 +398,7 @@ impl App {
                 let audio = &mut self.services.config.lock().audio;
                 audio.preamp = profile.preamp.clamp(-Point::GAIN, Point::GAIN);
                 audio.equalizer_points = profile.points;
+                audio.equalizer_preset = am_config::EqualizerPreset::None;
                 (audio.equalizer_on, audio.equalizer_expert) = (true, true);
             }
             SoundMsg::ToggleEven => {
@@ -719,6 +735,49 @@ mod tests {
         assert_eq!(app.sound.timer, Some(Timer::Fading));
         let _ = app.dispatch(Message::Seek(1_000.0));
         assert!(!app.sleeps());
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn late_night_preset_keeps_eq_flat_and_clears_on_other_presets() {
+        let mut app = app().await;
+        assert!(!app.tone().late_night);
+
+        let _ = app.update_sound(SoundMsg::Equalizer([3.0; am_audio::tone::BANDS]));
+        let _ = app.update_sound(SoundMsg::LateNight);
+        let audio = app.config().audio;
+        assert!(audio.equalizer_on);
+        assert!(!audio.equalizer_expert);
+        assert_eq!(audio.equalizer, [0.0; am_audio::tone::BANDS]);
+        assert_eq!(
+            audio.equalizer_preset,
+            am_config::EqualizerPreset::LateNight
+        );
+        assert!(app.tone().late_night);
+
+        // Turning Equalizer off disables DRC immediately.
+        let _ = app.update_sound(SoundMsg::ToggleEqualizer);
+        assert!(!app.tone().late_night);
+
+        // Re-enabling keeps preset, switching to Flat disables DRC immediately.
+        let _ = app.update_sound(SoundMsg::ToggleEqualizer);
+        assert!(app.tone().late_night);
+        let _ = app.update_sound(SoundMsg::Equalizer([0.0; am_audio::tone::BANDS]));
+        assert_eq!(
+            app.config().audio.equalizer_preset,
+            am_config::EqualizerPreset::None
+        );
+        assert!(!app.tone().late_night);
+
+        // Switching to Professional mode clears Late Night too.
+        let _ = app.update_sound(SoundMsg::LateNight);
+        let _ = app.update_sound(SoundMsg::Expert(true));
+        assert_eq!(
+            app.config().audio.equalizer_preset,
+            am_config::EqualizerPreset::None
+        );
+        assert!(!app.tone().late_night);
+
         app.services.engine.shutdown();
     }
 }

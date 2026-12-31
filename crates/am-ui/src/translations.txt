@@ -12537,3 +12537,15 @@ de Lädt kommende Titel in den Arbeitsspeicher vor, um Pausen bei Lossless und D
 ru Предзагружает следующие треки в память, чтобы убрать паузы в Lossless и Dolby Atmos.
 pt Pré-carrega as próximas faixas na memória para eliminar pausas em Lossless e Dolby Atmos.
 ko 예정된 트랙을 메모리에 미리 불러와 Lossless 및 Dolby Atmos 재생 시 끊김을 없앱니다.
+
+Late Night
+it Notte
+zh-Hans 深夜
+zh-Hant 深夜
+ja レイトナイト
+es Noche
+fr Tard le soir
+de Spätabends
+ru Ночной режим
+pt Madrugada
+ko 심야 모드

@@ -97,6 +97,9 @@ pub struct AudioConfig {
     /// Decibels for each of its bands, from the lowest.
     #[serde(skip_serializing_if = "is_flat")]
     pub equalizer: [f32; 10],
+    /// Built-in DSP preset active alongside the equalizer curve.
+    #[serde(skip_serializing_if = "EqualizerPreset::is_default")]
+    pub equalizer_preset: EqualizerPreset,
     /// Every song as loud as the others.
     #[serde(skip_serializing_if = "is_off")]
     pub even_volume: bool,
@@ -137,6 +140,22 @@ fn is_true(on: &bool) -> bool {
 
 fn is_flat(gains: &[f32; 10]) -> bool {
     *gains == [0.0; 10]
+}
+
+/// Built-in equalizer presets that engage additional audio processing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum EqualizerPreset {
+    #[default]
+    None,
+    /// Apple Music style soft-knee dynamic range compression with flat EQ.
+    LateNight,
+}
+
+impl EqualizerPreset {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// Passage from a song to the next one.
@@ -201,6 +220,7 @@ impl Default for AudioConfig {
             mix_length: MixLength::Medium,
             equalizer_on: false,
             equalizer: [0.0; 10],
+            equalizer_preset: EqualizerPreset::default(),
             even_volume: false,
             preamp: 0.0,
             preamp_fit: false,
@@ -1009,6 +1029,7 @@ mod tests {
         assert!(cfg.audio.gapless);
         assert_eq!(cfg.apple_music.preload_count, 2);
         assert!(!cfg.apple_music.clone().normalized().1);
+        assert_eq!(cfg.audio.equalizer_preset, EqualizerPreset::None);
         assert_eq!(cfg.audio.volume_step, 0.05);
     }
 
@@ -1058,6 +1079,21 @@ mod tests {
             .warnings
             .iter()
             .any(|warning| warning == "preload_count clamped"));
+    }
+
+    #[test]
+    fn equalizer_preset_late_night_round_trips_and_omits_default() {
+        let mut cfg: Config = toml::from_str("[audio]").expect("older config");
+        assert_eq!(cfg.audio.equalizer_preset, EqualizerPreset::None);
+        assert!(!toml::to_string(&cfg)
+            .expect("save default")
+            .contains("equalizer_preset"));
+
+        cfg.audio.equalizer_preset = EqualizerPreset::LateNight;
+        let saved = toml::to_string(&cfg).expect("save late night");
+        assert!(saved.contains("equalizer_preset = \"late-night\""));
+        let loaded: Config = toml::from_str(&saved).expect("reload late night");
+        assert_eq!(loaded.audio.equalizer_preset, EqualizerPreset::LateNight);
     }
 
     #[test]
