@@ -289,6 +289,9 @@ impl AutomixConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LibraryConfig {
+    /// Opt out of restoring the last complete account metadata while syncing.
+    #[serde(skip_serializing_if = "is_off")]
+    pub disable_snapshots: bool,
     pub folders: Vec<PathBuf>,
     pub watch: bool,
     pub extensions: Vec<String>,
@@ -302,6 +305,7 @@ impl Default for LibraryConfig {
     fn default() -> Self {
         Self {
             folders: Vec::new(),
+            disable_snapshots: false,
             watch: false,
             extensions: vec![
                 "flac".into(),

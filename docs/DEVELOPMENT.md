@@ -136,6 +136,7 @@ logged. Unknown keys are rejected, so a typo doesn't go unnoticed. The schema is
 
 | Key | Default | Meaning |
 |---|---|---|
+| `disable_snapshots` | `false` | skip the local library snapshot and background playlist preparation |
 | `folders` | `[]` | folders to scan |
 | `watch` | `false` | watches them for changes |
 | `extensions` | the common audio ones | files to import |
@@ -291,6 +292,30 @@ Apple's web player. Genius stations made in the past are still read and played.
 TTML, word by word when Apple has the timing.
 
 ## Local library and sync
+
+### Restoring the last view
+
+**Remember Library** saves metadata under `library-v1/` in the system cache directory.
+The current sign-in selects a private cache namespace. The sidebar is read first, then
+Home and the library lists that Apple has already returned. A successful live response
+takes precedence, including an empty list. The cache cannot start playback by itself.
+
+Each playlist has a separate compressed file. Opening one reads only its own file and
+keeps the saved rows available until the replacement finishes. After launch the player
+can also prepare missing or changed playlists, one list and one page at a time. Selecting
+a list takes priority over background work. Refreshes back off on repeated errors.
+
+The playlist files have a combined 128 MiB budget. A single file is limited to 16 MiB
+compressed and 64 MiB decoded. Incomplete or unreadable files fall back to the normal
+loader. Individual caches can be evicted and rebuilt. No SQLite migration is needed.
+
+The snapshots contain personal library metadata. They are compressed, not encrypted.
+They contain no account credentials, audio, or animated-cover streams. Signed artwork
+is represented by its local cache identity. Turning the option off or signing out
+removes the current snapshot and leaves offline downloads and history alone.
+
+Run `cargo test -p am-ui --lib library_cache` for temporary-directory and loopback
+tests, including progressive replacement of a 1,852-song playlist.
 
 - Scanning reads tags with `am-meta`, updates the database and doesn't follow symlink loops.
 - A local song and its uploaded copy are matched by title, artist and length, within about

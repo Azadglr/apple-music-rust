@@ -234,6 +234,10 @@ From the first start to the last page, in order.
 
 ## Always in sync with Apple's apps
 
+**Remember Library** shows your last saved playlists and songs while Apple Music checks
+for changes. It saves song details on this computer. Music for offline listening still
+needs to be downloaded separately. Turn it off in Settings to clear the saved details.
+
 <img src="docs/media/25-in-sync.webp" alt="A song is liked and a playlist is pinned from the sidebar" width="100%"/>
 
 **It is the same library, not a copy.** Pin a playlist here and it is pinned on your iPhone. These changes are saved

@@ -535,7 +535,12 @@ impl GlassApp {
         if let Some(cover) = self.cover(artwork) {
             return Some(cover.image);
         }
-        let key = artwork_cache_key(&artwork.sized(ARTWORK_THUMBNAIL_SIZE));
+        let sized = artwork.sized(ARTWORK_THUMBNAIL_SIZE);
+        let key = if sized.starts_with(crate::library_cache::DISK_ART) {
+            sized
+        } else {
+            artwork_cache_key(&sized)
+        };
         if self.artwork_requested.borrow_mut().insert(key) {
             self.send(Message::PrefetchArtworks(vec![artwork.clone()]));
         }
@@ -550,7 +555,15 @@ impl GlassApp {
         if let Some(cover) = self.covers.get(&url) {
             return Some(cover.image);
         }
-        if self.artwork_requested.borrow_mut().insert(url) {
+        let request = if artwork
+            .url_template
+            .starts_with(crate::library_cache::DISK_ART)
+        {
+            artwork.sized(ARTWORK_DETAIL_SIZE)
+        } else {
+            url
+        };
+        if self.artwork_requested.borrow_mut().insert(request) {
             self.send(Message::LoadArtwork(artwork.clone()));
         }
         self.covers
@@ -589,6 +602,9 @@ impl GlassApp {
                     ctx.remove_image(backdrop);
                 }
                 self.artwork_requested.get_mut().remove(&url);
+                self.artwork_requested
+                    .get_mut()
+                    .remove(&format!("{}{url}", crate::library_cache::DISK_ART));
                 urls.push(url);
             }
             self.send(Message::ArtworksEvicted(urls));

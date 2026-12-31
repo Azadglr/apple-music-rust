@@ -292,11 +292,12 @@ pub enum TrackMenuMessage {
         pin: bool,
     },
     Pinned {
+        account: u64,
         id: String,
         pin: bool,
         result: Result<(), String>,
     },
-    PinsLoaded(Vec<String>),
+    PinsLoaded(u64, Vec<String>),
     SuggestLess(Box<Track>),
     SuggestedLess {
         title: String,
@@ -341,11 +342,12 @@ impl App {
 
     /// Reads the song pins of the account, after the playlists were loaded.
     pub(crate) fn load_song_pins(&self) -> Task<Message> {
+        let account = self.library_cache.login;
         let catalog = self.services.catalog.clone_refs();
         Task::perform(
             async move { catalog.pinned_library_songs().await.ok() },
-            |pins| match pins {
-                Some(pins) => Message::TrackMenu(TrackMenuMessage::PinsLoaded(pins)),
+            move |pins| match pins {
+                Some(pins) => Message::TrackMenu(TrackMenuMessage::PinsLoaded(account, pins)),
                 None => Message::DismissStatus,
             },
         )
@@ -354,6 +356,7 @@ impl App {
     pub(crate) fn update_track_menu(&mut self, message: TrackMenuMessage) -> Task<Message> {
         match message {
             TrackMenuMessage::Pin { id, pin } => {
+                let account = self.library_cache.login;
                 self.song_pin_pending.insert(id.clone());
                 // The change shows at once; Apple's refusal puts it back.
                 if pin {
@@ -370,12 +373,27 @@ impl App {
                             .await
                             .map_err(|e| e.to_string())
                     },
-                    move |result| Message::TrackMenu(TrackMenuMessage::Pinned { id, pin, result }),
+                    move |result| {
+                        Message::TrackMenu(TrackMenuMessage::Pinned {
+                            account,
+                            id,
+                            pin,
+                            result,
+                        })
+                    },
                 );
             }
-            TrackMenuMessage::Pinned { id, pin, result } => match result {
+            TrackMenuMessage::Pinned { account, .. } if account != self.library_cache.login => {
+                return Task::none()
+            }
+            TrackMenuMessage::Pinned {
+                id, pin, result, ..
+            } => match result {
                 Ok(()) => {
                     self.song_pin_pending.remove(&id);
+                    if self.song_pin_pending.is_empty() {
+                        self.library_cache.remember_pins(&self.pinned_songs, true);
+                    }
                     let text = if pin {
                         tr("Song pinned")
                     } else {
@@ -393,9 +411,12 @@ impl App {
                     self.error = Some(fill("Song not pinned: {0}", &[&error]));
                 }
             },
-            TrackMenuMessage::PinsLoaded(pins) => {
-                if self.song_pin_pending.is_empty() {
-                    self.pinned_songs = pins.into_iter().collect();
+            TrackMenuMessage::PinsLoaded(account, pins) => {
+                if account == self.library_cache.login && self.song_pin_pending.is_empty() {
+                    let pins = pins.into_iter().collect();
+                    self.library_cache
+                        .remember_pins(&pins, self.pinned_songs != pins);
+                    self.pinned_songs = pins;
                 }
             }
             TrackMenuMessage::SuggestLess(track) => {
