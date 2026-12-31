@@ -4,9 +4,9 @@
 //! on, plus a media-session hook that a future SMTC/MPRIS backend can implement without
 //! the player learning about either.
 
-#[cfg(windows)]
 pub mod secret;
 
+use std::process::Stdio;
 use std::sync::Arc;
 
 use thiserror::Error;
@@ -99,24 +99,27 @@ pub fn open_url(url: &str) -> Result<(), PlatformError> {
     if !allowed.iter().any(|start| url.starts_with(start)) {
         return Err(PlatformError::Unsupported);
     }
-    let status = match PlatformInfo::current().os {
+    let child = match PlatformInfo::current().os {
         // Asked directly, without a shell that would read the address, and
         // without waiting for the browser to come up.
-        Os::Windows => {
-            let asked = std::process::Command::new("rundll32.exe")
-                .args(["url.dll,FileProtocolHandler", url])
-                .spawn();
-            return asked.map(|_| ()).map_err(PlatformError::Io);
-        }
-        Os::Linux => std::process::Command::new("xdg-open").arg(url).status(),
-        Os::MacOs => std::process::Command::new("open").arg(url).status(),
+        Os::Windows => std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", url])
+            .spawn(),
+        Os::Linux => std::process::Command::new("xdg-open")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn(),
+        Os::MacOs => std::process::Command::new("open")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn(),
         Os::Other => return Err(PlatformError::Unsupported),
     };
-    match status {
-        Ok(s) if s.success() => Ok(()),
-        Ok(s) => Err(PlatformError::Exit(s.code().unwrap_or(-1))),
-        Err(e) => Err(PlatformError::Io(e)),
-    }
+    child.map(|_| ()).map_err(PlatformError::Io)
 }
 
 /// Selects a local file in Explorer or Finder. On Linux open its directory.
@@ -169,11 +172,11 @@ fn select_in_explorer(path: &std::path::Path) -> Result<(), PlatformError> {
 
 /// Reveals a path in the file manager.
 pub fn reveal_path(path: &std::path::Path) -> Result<(), PlatformError> {
-    let status = match PlatformInfo::current().os {
+    match PlatformInfo::current().os {
         Os::Windows => {
             // Explorer can reuse a window and return a nonzero exit code.
             std::process::Command::new("explorer").arg(path).status()?;
-            return Ok(());
+            Ok(())
         }
         Os::Linux => {
             let folder = if path.is_dir() {
@@ -183,18 +186,23 @@ pub fn reveal_path(path: &std::path::Path) -> Result<(), PlatformError> {
             };
             std::process::Command::new("xdg-open")
                 .arg(folder)
-                .status()?
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            Ok(())
         }
-        Os::MacOs => std::process::Command::new("open")
-            .arg("-R")
-            .arg(path)
-            .status()?,
-        Os::Other => return Err(PlatformError::Unsupported),
-    };
-    if status.success() {
-        Ok(())
-    } else {
-        Err(PlatformError::Exit(status.code().unwrap_or(-1)))
+        Os::MacOs => {
+            std::process::Command::new("open")
+                .arg("-R")
+                .arg(path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            Ok(())
+        }
+        Os::Other => Err(PlatformError::Unsupported),
     }
 }
 

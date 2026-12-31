@@ -7,17 +7,19 @@
 //!
 //! Secrets are never logged: [`Session::redacted`] is what diagnostics print.
 
+use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::auth::{self, Credentials};
 use crate::error::{AppleError, Result};
 
 /// Persisted credentials and account facts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Session {
     /// Bearer token for every request.
     pub developer_token: String,
@@ -39,6 +41,20 @@ pub struct Session {
     /// from the web API.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub web_only: bool,
+}
+
+impl fmt::Debug for Session {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Session")
+            .field("developer_token", &"[REDACTED]")
+            .field("expires_at", &self.expires_at)
+            .field("user_token", &"[REDACTED]")
+            .field("storefront", &self.storefront)
+            .field("store", &self.store)
+            .field("store_windows", &self.store_windows)
+            .field("web_only", &self.web_only)
+            .finish()
+    }
 }
 
 impl Session {
@@ -112,24 +128,32 @@ impl SessionStore {
 
     pub fn load(&self) -> Option<Session> {
         let bytes = std::fs::read(&self.path).ok()?;
-        #[cfg(windows)]
         let bytes = if is_plain(&bytes) {
-            bytes
+            Zeroizing::new(bytes)
         } else {
-            am_platform::secret::unprotect(bytes)
+            let clear = am_platform::secret::unprotect(bytes)
                 .inspect_err(|error| tracing::warn!(%error, "the saved session can't be read"))
-                .ok()?
+                .ok()?;
+            Zeroizing::new(clear)
         };
         serde_json::from_slice(&bytes).ok()
     }
 
     /// Encrypts a session saved in clear by an earlier version. Called at the start,
     /// before anything else can save a newer one.
-    #[cfg(windows)]
     pub fn seal(&self) -> Result<()> {
         if std::fs::read(&self.path).is_ok_and(|bytes| is_plain(&bytes)) {
             if let Some(session) = self.load() {
-                self.save(&session)?;
+                let plain =
+                    Zeroizing::new(serde_json::to_vec_pretty(&session).map_err(AppleError::from)?);
+                let protected = am_platform::secret::protect(plain.to_vec())?;
+                if am_platform::secret::is_protected(&protected) {
+                    let dir = self.path.parent().unwrap_or(Path::new("."));
+                    std::fs::create_dir_all(dir)?;
+                    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+                    tmp.write_all(&protected)?;
+                    tmp.persist(&self.path).map_err(|error| error.error)?;
+                }
             }
         }
         Ok(())
@@ -138,9 +162,8 @@ impl SessionStore {
     pub fn save(&self, session: &Session) -> Result<()> {
         let dir = self.path.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(dir)?;
-        let bytes = serde_json::to_vec_pretty(session).map_err(AppleError::from)?;
-        #[cfg(windows)]
-        let bytes = am_platform::secret::protect(bytes)?;
+        let bytes = Zeroizing::new(serde_json::to_vec_pretty(session).map_err(AppleError::from)?);
+        let bytes = am_platform::secret::protect(bytes.to_vec())?;
         // A new file with mode 0600 on Unix, even before the first write.
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         tmp.write_all(&bytes)?;
@@ -158,7 +181,6 @@ impl SessionStore {
 }
 
 /// Whether a session file is the JSON of the versions that didn't encrypt it.
-#[cfg(windows)]
 fn is_plain(bytes: &[u8]) -> bool {
     bytes.starts_with(b"{")
 }
@@ -223,6 +245,23 @@ mod tests {
         let text = session().redacted();
         assert!(text.contains("media-to…"), "{text}");
         assert!(!text.contains("media-token-value"));
+    }
+
+    #[test]
+    fn debug_redacts_tokens() {
+        let mut s = Session::new("super-secret-user-token", "super-secret-dev-token");
+        s.store = Some(am_auth::store::StoreSession::new(
+            "secret-guid",
+            "secret-dsid",
+            "secret-pw-token",
+            "143441-1,29",
+        ));
+        let dbg = format!("{s:?}");
+        assert!(!dbg.contains("super-secret-user-token"));
+        assert!(!dbg.contains("super-secret-dev-token"));
+        assert!(!dbg.contains("secret-pw-token"));
+        assert!(!dbg.contains("secret-guid"));
+        assert!(dbg.contains("[REDACTED]"));
     }
 
     #[test]
