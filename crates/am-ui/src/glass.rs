@@ -387,6 +387,12 @@ enum Confirm {
     LastFm(crate::lastfm::Action),
     ResetSettings(crate::preferences::Page),
     ClearHistory,
+    /// An album of the account's library, with the songs shown on its page.
+    RemoveAlbum {
+        id: String,
+        title: String,
+        songs: Vec<String>,
+    },
     /// A downloaded playlist or album.
     RemoveDownloads {
         id: String,
@@ -1235,6 +1241,17 @@ impl GlassApp {
                     text,
                     tr("Reset Section"),
                     Message::ResetSettings(page),
+                )
+            }
+            Confirm::RemoveAlbum { id, title, songs } => {
+                name = fill("Delete “{0}” from the library?", &[&title]);
+                (
+                    name.as_str(),
+                    tr("The album and its songs leave your Apple Music library on all your devices. The files on this PC are not deleted."),
+                    tr("Delete"),
+                    Message::Collection(crate::collection_menu::CollectionMessage::Library(
+                        crate::library_items::LibraryMessage::RemoveAlbum { id, title, songs },
+                    )),
                 )
             }
             Confirm::RemoveDownloads { id, title } => {

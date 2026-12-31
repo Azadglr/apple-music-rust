@@ -8,6 +8,7 @@ use super::collections::back_item;
 use super::{Confirm, GlassApp, PlaylistDeletion};
 use crate::collection_menu::{CollectionMessage, ALBUM_DOWNLOAD};
 use crate::collections::local_playlist_row;
+use crate::library_items::{LibraryMessage, Membership};
 use crate::playlist_edit::PlaylistEdit;
 use crate::widgets;
 use crate::{App, Message, Screen};
@@ -33,7 +34,26 @@ fn public_link(app: &App) -> Option<String> {
     }
 }
 
+/// The album whose page is open, also when it is one of the downloads.
+fn open_album_id(app: &App) -> Option<&str> {
+    match &app.screen {
+        Screen::Album(id) => Some(id),
+        Screen::DownloadedGroup(id) => id.strip_prefix(ALBUM_DOWNLOAD),
+        _ => None,
+    }
+}
+
 impl GlassApp {
+    /// Asks Apple whether what a menu was opened on is in the library.
+    pub(super) fn look_up_library(&self, kind: &'static str, id: &str) {
+        self.send(Message::Collection(CollectionMessage::Library(
+            LibraryMessage::LookUp {
+                kind,
+                id: id.to_string(),
+            },
+        )));
+    }
+
     /// Opens on a click of `target`. `tracks` are the songs in the order shown.
     pub(super) fn collection_menu(
         &mut self,
@@ -48,6 +68,9 @@ impl GlassApp {
         target.secondary_clicked |= target.clicked;
         if target.secondary_clicked {
             ui.ctx.set(face, 0u8);
+            if let Some(id) = open_album_id(app) {
+                self.look_up_library("albums", id);
+            }
         }
         context_menu(ui.ctx, &target, WIDTH, |ui| {
             if ui.ctx.get::<u8>(face) == 1 {
@@ -94,14 +117,32 @@ impl GlassApp {
         };
         let owned = !album && app.playlists.iter().any(|p| p.id.0 == id);
 
-        if catalog && !owned && app.connected() {
+        let membership = app.library_membership(id);
+        if catalog && album && app.connected() {
+            // The downloads have their own "Delete" below: here it is only said.
+            let there = downloaded.is_some() && membership == Membership::In;
+            let entry = if there {
+                Some((tr("Added to the library"), Icon::Check, false))
+            } else {
+                membership.adding()
+            };
+            if let Some((label, icon, enabled)) = entry {
+                if ui.add_enabled(enabled, |ui| item(ui, label, icon)) {
+                    self.send(Message::Collection(CollectionMessage::AddToLibrary {
+                        kind: "albums",
+                        id: id.to_string(),
+                    }));
+                    close(ui);
+                }
+            }
+        } else if catalog && !owned && app.connected() {
             if app.added_to_library(id) {
                 ui.add_enabled(false, |ui| {
                     item(ui, tr("Added to the library"), Icon::Check);
                 });
             } else if item(ui, tr("Add to Library"), Icon::Plus) {
                 self.send(Message::Collection(CollectionMessage::AddToLibrary {
-                    kind: if album { "albums" } else { "playlists" },
+                    kind: "playlists",
                     id: id.to_string(),
                 }));
                 close(ui);
@@ -237,6 +278,24 @@ impl GlassApp {
             close(ui);
         }
         // The destructive action stays last.
+        if album
+            && app.connected()
+            && membership == Membership::In
+            && ui
+                .add(
+                    MenuItem::new(tr("Delete from Library"))
+                        .icon(Icon::Trash)
+                        .destructive(),
+                )
+                .clicked()
+        {
+            self.confirm = Some(Confirm::RemoveAlbum {
+                id: id.to_string(),
+                title: app.detail_title.clone(),
+                songs: tracks.iter().map(|track| track.id.0.clone()).collect(),
+            });
+            close(ui);
+        }
         if (local || owned)
             && ui
                 .add(

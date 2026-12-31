@@ -5,6 +5,8 @@ use crate::lang::tr;
 use rust_glass::prelude::*;
 
 use super::GlassApp;
+use crate::collection_menu::CollectionMessage;
+use crate::library_items::{LibraryMessage, Membership};
 use crate::playlist_edit::PlaylistEdit;
 use crate::theme::{colors, spacing, Metrics};
 use crate::track_menu::TrackMenuMessage;
@@ -221,6 +223,7 @@ impl GlassApp {
             // Needed by "Show Artist" and "Show Album".
             self.request_links(app, track);
             self.send(Message::Video(VideoMsg::LookUp(Box::new(track.clone()))));
+            self.look_up_library("songs", &track.id.0);
         }
         let limit = (ui.ctx.screen.height() - 90.0).max(240.0);
         context_menu(ui.ctx, target, 340.0, |ui| {
@@ -269,6 +272,20 @@ impl GlassApp {
                     pin: !pinned,
                 }));
                 close(ui);
+            }
+        }
+        let membership = app.library_membership(&track.id.0);
+        if catalog_song && playable && app.connected() {
+            if let Some((label, icon, enabled)) = membership.adding() {
+                let clicked = ui.add_enabled(enabled, |ui| {
+                    ui.add(MenuItem::new(label).icon(icon)).clicked()
+                });
+                if clicked {
+                    self.send(Message::Collection(CollectionMessage::Library(
+                        LibraryMessage::AddSong(Box::new(track.clone())),
+                    )));
+                    close(ui);
+                }
             }
         }
         if app.can_share(&track.id.0)
@@ -505,7 +522,7 @@ impl GlassApp {
             }
         }
         // The destructive action stays last.
-        if (local_row.is_some() || library_song)
+        if (local_row.is_some() || membership == Membership::In)
             && ui
                 .add(
                     MenuItem::new(tr("Delete from Library"))

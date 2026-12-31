@@ -30,6 +30,7 @@ mod glyphs;
 mod home;
 mod lang;
 mod lastfm;
+mod library_items;
 pub mod link_handler;
 mod links;
 mod loading;
@@ -1254,8 +1255,8 @@ pub struct App {
     detail_title: String,
     /// The open album: artist, formats and the facts of its page.
     detail_album: Option<Album>,
-    /// Albums and playlists added to the library in this session.
-    library_added: HashSet<String>,
+    /// What is known to be in the library of the account.
+    library_items: library_items::LibraryItems,
     /// Catalog ids behind the names of the current track.
     track_links: HashMap<String, am_applemusic::client::SongLinks>,
     /// The picture of the account; the outer `None` until Apple has answered.
@@ -1536,7 +1537,7 @@ impl App {
             detail_tracks: Vec::new(),
             detail_title: String::new(),
             detail_album: None,
-            library_added: HashSet::new(),
+            library_items: Default::default(),
             track_links: HashMap::new(),
             profile: None,
             detail_loading: false,
@@ -1921,6 +1922,7 @@ impl App {
     fn forget_account_library(&mut self) {
         self.library.account_tracks.clear();
         self.library.account_albums = None;
+        self.library_items.forget();
         self.account_songs_read = false;
         self.last_library_sync = None;
         self.library_retry_at = None;
@@ -2455,7 +2457,10 @@ impl App {
             Message::Editor(message) => return self.update_local_editor(message),
             Message::RemoveTrackFromLibrary(track) => {
                 let id = track.id.0.clone();
-                self.removal_pending.insert(id.clone());
+                // Clicked twice: the first request is still on its way.
+                if !self.removal_pending.insert(id.clone()) {
+                    return Task::none();
+                }
                 self.status = Some(fill("Removing “{0}” from the library…", &[&track.title]));
                 self.error = None;
                 let catalog = self.services.catalog.clone_refs();
@@ -2465,7 +2470,7 @@ impl App {
                         catalog
                             .remove_track_from_library(&track)
                             .await
-                            .map_err(|error| error.to_string())?;
+                            .map_err(|error| library_items::not_removed(&error))?;
                         Ok(fill("“{0}” removed from the library", &[&title]))
                     },
                     move |result| Message::TrackRemovalFinished { id, result },
@@ -2478,6 +2483,7 @@ impl App {
                         self.status = Some(status.clone());
                         self.notify(Icon::Check, status);
                         self.error = None;
+                        self.song_left_library(&id);
                         return Task::batch([
                             Task::done(Message::RefreshLibrary),
                             Task::done(Message::SyncAccount),
@@ -2486,6 +2492,7 @@ impl App {
                     Err(error) => {
                         self.status = None;
                         self.error = Some(error);
+                        return self.look_up_library("songs", id);
                     }
                 }
             }
