@@ -197,6 +197,8 @@ Run `cargo test -p am-ui --lib discord` for in-memory IPC and privacy tests.
 | `show_diagnostics`, `debug` | `false` | extra audio information |
 | `row_height` | `36.0` | height of the rows |
 | `playlist_sort` | `{}` | order of each playlist, as `id = "title:desc"` |
+| `mouse_buttons` | `page` | back and forward buttons of the mouse: `page`, `song` or `off` |
+| `immersive.fullscreen` | `false` | the immersive player fills the monitor when it opens |
 
 Some keys are read but not used everywhere yet: `audio.mode`, `audio.allow_conversion`,
 `audio.minimum_tier`, `download_concurrency`, `token_refresh_skew`, `prefer_high_res`, most of

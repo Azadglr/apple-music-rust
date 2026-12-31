@@ -42,7 +42,7 @@ impl Page {
             Self::Immersive => tr("Immersive Player"),
             Self::Library => tr("Library & Downloads"),
             Self::Integrations => tr("Integrations"),
-            Self::Shortcuts => tr("Keyboard Shortcuts"),
+            Self::Shortcuts => tr("Keyboard & Mouse"),
             Self::Advanced => tr("Advanced"),
             Self::About => tr("About"),
         }
@@ -74,6 +74,7 @@ impl App {
             return self.navigate(Screen::Settings);
         }
         if changed {
+            self.ahead.clear();
             self.load_preferences()
         } else {
             Task::none()

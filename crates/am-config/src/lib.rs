@@ -325,23 +325,6 @@ impl Default for LibraryConfig {
     }
 }
 
-/// Look of the large player opened from the cover.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum PlayerStyle {
-    /// A panel on the right with the cover, the titles and the controls.
-    #[default]
-    Classic,
-    /// The whole window: moving backdrop, clock, queue and large lyrics.
-    Immersive,
-}
-
-impl PlayerStyle {
-    fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
 /// How the bars, menus and buttons over the content are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -388,6 +371,18 @@ pub enum Corners {
     Square,
 }
 
+/// What the back and forward buttons on the side of the mouse do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MouseButtons {
+    /// The previous page, and the one that was left with it.
+    #[default]
+    Page,
+    /// The previous and the next song.
+    Song,
+    Off,
+}
+
 /// What moves behind the immersive player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -403,6 +398,10 @@ pub enum Backdrop {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ImmersiveConfig {
+    /// Fill the monitor as soon as it opens. Written only when on, so that
+    /// versions without this setting can still read the file.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fullscreen: bool,
     pub backdrop: Backdrop,
     pub clock: bool,
     /// The light that moves along the edges.
@@ -418,6 +417,7 @@ pub struct ImmersiveConfig {
 impl Default for ImmersiveConfig {
     fn default() -> Self {
         Self {
+            fullscreen: false,
             backdrop: Backdrop::default(),
             clock: true,
             edge_light: true,
@@ -439,6 +439,11 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
+/// Reads the value of a setting that no longer exists.
+fn ignored<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<(), D::Error> {
+    serde::de::IgnoredAny::deserialize(value).map(|_| ())
+}
+
 /// Interface section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -458,16 +463,16 @@ pub struct UiConfig {
     pub row_height: f32,
     /// Order chosen for each playlist, by playlist id, as `key:direction`.
     pub playlist_sort: std::collections::BTreeMap<String, String>,
-    /// Look of the large player. Written only when it is not the default, so
-    /// that versions without this setting can still read the file.
-    #[serde(skip_serializing_if = "PlayerStyle::is_default")]
-    pub player_style: PlayerStyle,
+    /// The large player had two looks. Files that still name one are read, and
+    /// lose it when they are written.
+    #[serde(skip_serializing, deserialize_with = "ignored")]
+    pub player_style: (),
     /// Show the time left instead of the duration beside the scrubber.
     #[serde(skip_serializing_if = "is_default")]
     pub show_remaining_time: bool,
     #[serde(skip_serializing_if = "ImmersiveConfig::is_default")]
     pub immersive: ImmersiveConfig,
-    /// The next four are written only when they are not the default, so that
+    /// The next five are written only when they are not the default, so that
     /// versions without them can still read the file.
     #[serde(skip_serializing_if = "is_default")]
     pub design: DesignStyle,
@@ -477,6 +482,8 @@ pub struct UiConfig {
     pub window_buttons: WindowButtons,
     #[serde(skip_serializing_if = "is_default")]
     pub corners: Corners,
+    #[serde(skip_serializing_if = "is_default")]
+    pub mouse_buttons: MouseButtons,
     /// Explicit interface language. Until then the UI picks an English variant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -498,13 +505,14 @@ impl Default for UiConfig {
             debug: false,
             row_height: 36.0,
             playlist_sort: Default::default(),
-            player_style: PlayerStyle::default(),
+            player_style: (),
             show_remaining_time: false,
             immersive: ImmersiveConfig::default(),
             design: DesignStyle::default(),
             glass: GlassClarity::default(),
             window_buttons: WindowButtons::default(),
             corners: Corners::default(),
+            mouse_buttons: MouseButtons::default(),
             language: None,
             font: None,
             emoji: None,
@@ -923,6 +931,16 @@ mod tests {
     }
 
     #[test]
+    fn the_look_of_the_old_large_player_is_read_but_not_written() {
+        for style in ["immersive", "classic"] {
+            let text = format!("[ui]\nplayer_style = \"{style}\"\nscale = 1.25\n");
+            let config: Config = toml::from_str(&text).expect("old config loads");
+            assert_eq!(config.ui.scale, 1.25);
+            assert!(!toml::to_string(&config).unwrap().contains("player_style"));
+        }
+    }
+
+    #[test]
     fn playlist_order_survives_a_restart() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
@@ -945,21 +963,26 @@ mod tests {
     fn what_is_new_is_written_only_when_chosen() {
         let mut config = Config::default();
         let text = toml::to_string(&config).unwrap();
-        assert!(!text.contains("player_style") && !text.contains("immersive"));
-        assert!(!text.contains("show_remaining_time"));
+        assert!(!text.contains("immersive"));
+        assert!(!text.contains("show_remaining_time") && !text.contains("mouse_buttons"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         assert!(!text.contains("format =") && !text.contains("mix_length"));
         config.apple_music.format = AudioFormat::Dolby;
-        config.ui.player_style = PlayerStyle::Immersive;
         config.ui.show_remaining_time = true;
         config.ui.immersive.clock = false;
         config.ui.immersive.backdrop = Backdrop::Cover;
         config.audio.mix_length = MixLength::Short;
         let text = toml::to_string(&config).unwrap();
-        assert!(text.contains("player_style = \"immersive\""));
         assert!(text.contains("show_remaining_time = true"));
         assert!(text.contains("mix_length = \"short\""));
         assert!(text.contains("clock = false") && text.contains("backdrop = \"cover\""));
+        assert!(!text.contains("fullscreen"));
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
+        config.ui.immersive.fullscreen = true;
+        config.ui.mouse_buttons = MouseButtons::Song;
+        let text = toml::to_string(&config).unwrap();
+        assert!(text.contains("fullscreen = true"));
+        assert!(text.contains("mouse_buttons = \"song\""));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
     }
 }

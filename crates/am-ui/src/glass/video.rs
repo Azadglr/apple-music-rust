@@ -118,7 +118,7 @@ impl GlassApp {
             return false;
         };
         // The immersive player gives its screen back first.
-        self.follow_fullscreen(ctx, false);
+        self.follow_fullscreen(ctx, None);
         self.video_events(ctx);
         self.video.closed_at = None;
 

@@ -59,3 +59,10 @@ debug = false
 row_height = 36.0
 # Example: playlist_sort = { "playlist-id" = "title:desc" }
 playlist_sort = {}
+# The back and forward buttons of the mouse: "page" (previous page and the one
+# left with it), "song" (previous and next song) or "off".
+# mouse_buttons = "page"
+
+[ui.immersive]
+# Fills the monitor as soon as the immersive player opens.
+# fullscreen = true

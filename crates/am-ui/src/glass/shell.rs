@@ -681,7 +681,7 @@ impl GlassApp {
             Some(Pressed::Close) => ui.ctx.close_window(),
             Some(Pressed::Minimise) => ui.ctx.minimize_window(),
             Some(Pressed::Maximise) if self.big_player.fullscreen => {
-                self.big_player.immersive.windowed = true;
+                self.big_player.immersive.screen.set(false);
                 ui.ctx.request_repaint();
             }
             Some(Pressed::Maximise) => {

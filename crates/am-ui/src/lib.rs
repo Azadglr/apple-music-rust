@@ -35,6 +35,7 @@ mod links;
 mod loading;
 mod local_editor;
 mod media_session;
+mod navigation;
 mod pictures;
 mod playlist_cover;
 mod playlist_edit;
@@ -333,6 +334,8 @@ const THEME_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 pub enum Screen {
     /// The form of a local track.
     ImportTrack,
+    /// A larger player used to be a page.
+    #[serde(alias = "full_player")]
     Home,
     Stations,
     Browse,
@@ -363,7 +366,6 @@ pub enum Screen {
     Settings,
     Diagnostics,
     Account,
-    FullPlayer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -393,6 +395,8 @@ pub enum Message {
         result: Result<String, String>,
     },
     Back,
+    /// The page left with `Back`.
+    Forward,
     SearchChanged(String),
     SearchSubmitted,
     /// The searched term and what was found.
@@ -744,9 +748,8 @@ pub enum Message {
     ArtworksLoaded(Vec<(String, Vec<u8>)>),
     /// The interface freed these images; they can be loaded again.
     ArtworksEvicted(Vec<String>),
-    /// Downloads the animated cover of a song into the slot.
-    LoadMotion(String, MotionSlot),
-    /// The music video of a song, or its animated cover when it has none.
+    /// Downloads into the slot the music video of a song, or its animated cover
+    /// when it has none.
     LoadClip(String, MotionSlot),
     /// The animated cover of a card: its key and the width wanted.
     LoadCardMotion(String, u32, MotionSlot),
@@ -794,11 +797,11 @@ pub enum Message {
     NewPlaylist(NewPlaylistMessage),
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
-    SetPlayerStyle(am_config::PlayerStyle),
     SetRemainingTime(bool),
     SetDesign(am_config::DesignStyle),
     SetGlassClarity(am_config::GlassClarity),
     SetWindowButtons(am_config::WindowButtons),
+    SetMouseButtons(am_config::MouseButtons),
     SetCorners(am_config::Corners),
     SetImmersive(am_config::ImmersiveConfig),
     /// Jumps to a place of the queue, which stays as it is.
@@ -1182,6 +1185,10 @@ pub struct App {
     playlist_download_generation: u64,
     screen: Screen,
     history: Vec<Screen>,
+    /// The pages left with Back, the nearest last.
+    ahead: Vec<navigation::Ahead>,
+    /// The page on screen was reached with Forward.
+    forwarded: bool,
     search: String,
     results: Option<SearchResults>,
     search_state: search::SearchState,
@@ -1487,6 +1494,8 @@ impl App {
             playlist_download_generation: 0,
             screen: session.screen.clone(),
             history: Vec::new(),
+            ahead: Vec::new(),
+            forwarded: false,
             search: String::new(),
             results: None,
             search_state: Default::default(),
@@ -1752,11 +1761,9 @@ impl App {
         if Self::is_detail_screen(&self.screen) && !Self::is_detail_screen(&screen) {
             self.invalidate_detail();
         }
-        self.history.push(self.screen.clone());
-        if self.history.len() > MAX_HISTORY {
-            let excess = self.history.len() - MAX_HISTORY;
-            self.history.drain(..excess);
-        }
+        self.ahead.clear();
+        self.forwarded = false;
+        self.remember_page();
         self.screen = screen.clone();
         self.load_screen(&screen)
     }
@@ -1819,25 +1826,6 @@ impl App {
             Screen::Search => self.load_screen(&Screen::Search),
             Screen::Downloaded | Screen::DownloadedGroup(_) => Task::done(Message::LoadDownloads),
             _ => Task::none(),
-        }
-    }
-
-    fn back(&mut self) -> Task<Message> {
-        if self.screen == Screen::Settings && self.preferences.page.is_some() {
-            return self.open_settings(None, None);
-        }
-        let Some(previous) = self.history.pop() else {
-            return Task::none();
-        };
-        if Self::is_detail_screen(&self.screen) && !Self::is_detail_screen(&previous) {
-            self.invalidate_detail();
-        }
-        self.screen = previous.clone();
-        match &previous {
-            Screen::Album(id) => Task::done(Message::OpenAlbum(id.clone())),
-            Screen::Playlist(id) => Task::done(Message::OpenPlaylist(id.clone())),
-            Screen::Artist(name) => self.open_artist_route(name.clone()),
-            _ => self.load_screen(&previous),
         }
     }
 
@@ -2458,6 +2446,7 @@ impl App {
                 }
             }
             Message::Back => return self.back(),
+            Message::Forward => return self.forward(),
             Message::Editor(message) => return self.update_local_editor(message),
             Message::RemoveTrackFromLibrary(track) => {
                 let id = track.id.0.clone();
@@ -3662,9 +3651,6 @@ impl App {
                 }
                 return self.play(track);
             }
-            Message::SetPlayerStyle(style) => {
-                self.services.config.lock().ui.player_style = style;
-            }
             Message::SetRemainingTime(on) => {
                 self.services.config.lock().ui.show_remaining_time = on;
             }
@@ -3672,6 +3658,9 @@ impl App {
             Message::SetGlassClarity(glass) => self.services.config.lock().ui.glass = glass,
             Message::SetWindowButtons(buttons) => {
                 self.services.config.lock().ui.window_buttons = buttons;
+            }
+            Message::SetMouseButtons(buttons) => {
+                self.services.config.lock().ui.mouse_buttons = buttons;
             }
             Message::SetCorners(corners) => self.services.config.lock().ui.corners = corners,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,
@@ -3924,31 +3913,20 @@ impl App {
                     }
                 }
             }
-            message @ (Message::LoadMotion(..) | Message::LoadClip(..)) => {
-                let (song, slot, clip) = match message {
-                    Message::LoadMotion(song, slot) => (song, slot, false),
-                    Message::LoadClip(song, slot) => (song, slot, true),
-                    _ => return Task::none(),
-                };
+            Message::LoadClip(song, slot) => {
                 let apple = self.services.apple.clone();
                 let download = keep_trying(apple, move |client| {
                     let song = song.clone();
                     async move {
-                        if clip {
-                            match client.video_preview(&song).await {
-                                Ok(Some(video)) => return Ok(Some(video)),
-                                Ok(None) => {}
-                                Err(error) => tracing::warn!(%error, %song, "no music video"),
-                            }
+                        match client.video_preview(&song).await {
+                            Ok(Some(video)) => return Ok(Some(video)),
+                            Ok(None) => {}
+                            Err(error) => tracing::warn!(%error, %song, "no music video"),
                         }
                         // Behind the immersive player it fills the screen.
-                        if clip {
-                            client
-                                .cover_motion(&format!("songs/{song}"), BACKDROP_WIDTH)
-                                .await
-                        } else {
-                            client.motion_video(&song).await
-                        }
+                        client
+                            .cover_motion(&format!("songs/{song}"), BACKDROP_WIDTH)
+                            .await
                     }
                 });
                 let cancel_slot = slot.clone();

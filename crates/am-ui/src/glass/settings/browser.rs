@@ -155,7 +155,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Only for this song",
             ],
             Immersive => &[
-                "Large Player",
+                "Open in Full Screen",
                 "Background",
                 "Clock",
                 "Moving Light on the Edges",
@@ -174,6 +174,8 @@ fn find(query: &str) -> Vec<Hit> {
             ],
             Integrations => &["Last.fm", "Discord"],
             Shortcuts => &[
+                "Mouse Side Buttons",
+                "Keyboard Shortcuts",
                 "Previous",
                 "Next",
                 "Seek 5 Seconds",
@@ -204,6 +206,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Sleep Timer" => "sleep stop bedtime",
                 "Speed and pitch" => "slowed sped up",
                 "Theme" => "auto dark light",
+                "Mouse Side Buttons" => "back forward thumb navigation",
+                "Open in Full Screen" => "fullscreen window monitor",
                 _ => "",
             };
             let words = format!("{title} {key} {} {synonyms}", tr(key)).to_lowercase();
@@ -541,6 +545,17 @@ mod tests {
         assert!(find("automix")
             .iter()
             .any(|hit| hit.key == Some("Transition Between Songs")));
+        for (term, page, key) in [
+            ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
+            ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),
+            ("scorciatoie", Page::Shortcuts, "Keyboard Shortcuts"),
+            ("schermo intero", Page::Immersive, "Open in Full Screen"),
+            ("fullscreen", Page::Immersive, "Open in Full Screen"),
+        ] {
+            let hits = find(term);
+            let found = |hit: &Hit| hit.page == page && hit.key == Some(key);
+            assert!(hits.iter().any(found), "{term}");
+        }
         assert!(find("  ").is_empty());
     }
 

@@ -1,4 +1,4 @@
-//! The immersive look of the large player: it takes the whole window, with the
+//! The immersive player: it takes the whole window, with the
 //! music video behind a tall clock, the queue, the words being sung and a thin
 //! glass bar.
 
@@ -34,8 +34,7 @@ const POP: f64 = 0.16;
 
 #[derive(Default)]
 pub(super) struct Immersive {
-    /// Put back in the window from full screen, until it is closed.
-    pub(super) windowed: bool,
+    pub(super) screen: FullScreen,
     /// Only the current song of the queue is shown.
     queue_folded: bool,
     /// Rows scrolled past, and the song for which they were.
@@ -50,6 +49,31 @@ pub(super) struct Immersive {
     beat: f32,
     /// The song whose lyrics were asked for from here.
     lyrics_requested: String,
+}
+
+/// Whether the player fills the monitor: as the setting says, unless it was
+/// changed by hand since the player opened.
+#[derive(Default)]
+pub(super) struct FullScreen {
+    setting: bool,
+    by_hand: Option<bool>,
+}
+
+impl FullScreen {
+    /// For this time only: the setting stays as it is.
+    pub(super) fn set(&mut self, full: bool) {
+        self.by_hand = Some(full);
+    }
+
+    /// What is wanted now. Closing the player or changing the setting forgets
+    /// what was done by hand.
+    pub(super) fn wanted(&mut self, open: bool, setting: bool) -> bool {
+        if !open || self.setting != setting {
+            self.by_hand = None;
+        }
+        self.setting = setting;
+        open && self.by_hand.unwrap_or(setting)
+    }
 }
 
 /// A few words shown together, each with the moment it is sung.
@@ -223,8 +247,10 @@ fn round_area(centre: Vec2) -> Rect {
 fn round_button(ui: &mut Ui, centre: Vec2, icon: Icon, name: &str) -> bool {
     let area = round_area(centre);
     let response = ui.interact(ui.make_id(("immersive", name)), area, Sense::Click);
+    if let Some(node) = ui.access(response.id, rust_glass::accessibility::Role::Button, area) {
+        node.label(name);
+    }
     ui.ctx.focusable(response.id);
-    ui.ctx.access_label(response.id, name);
     if response.hovered {
         tooltip(ui.ctx, response.id, area, name);
     }
@@ -363,17 +389,13 @@ impl GlassApp {
         if round_button(ui, buttons, Icon::ChevronDown, tr("Close the Player")) {
             self.big_player.open = false;
         }
-        let at = buttons - vec2(40.0, 0.0);
-        if round_button(ui, at, Icon::Window, tr("Switch to the Classic Player")) {
-            self.send(Message::SetPlayerStyle(am_config::PlayerStyle::Classic));
-        }
         if !narrow {
             let name = if parts.queue {
                 tr("Hide Queue")
             } else {
                 tr("Show Queue")
             };
-            if round_button(ui, at - vec2(80.0, 0.0), Icon::Layers, name) {
+            if round_button(ui, buttons - vec2(80.0, 0.0), Icon::Layers, name) {
                 self.send(Message::SetImmersive(ImmersiveConfig {
                     queue: !parts.queue,
                     ..parts
@@ -385,11 +407,12 @@ impl GlassApp {
         } else {
             tr("Full Screen")
         };
-        if round_button(ui, at - vec2(40.0, 0.0), Icon::ChevronsUpDown, name) {
-            self.big_player.immersive.windowed = self.big_player.fullscreen;
+        if round_button(ui, buttons - vec2(40.0, 0.0), Icon::ChevronsUpDown, name) {
+            let full = !self.big_player.fullscreen;
+            self.big_player.immersive.screen.set(full);
             ui.ctx.request_repaint();
         }
-        let options = at - vec2(if narrow { 80.0 } else { 120.0 }, 0.0);
+        let options = buttons - vec2(if narrow { 80.0 } else { 120.0 }, 0.0);
         if round_button(ui, options, Icon::Sliders, tr("Customize the Player")) {
             ui.ctx.toggle_popup(options_id());
         }
@@ -399,19 +422,24 @@ impl GlassApp {
         let mut glass = theme::regular(true);
         glass.tint = glass.tint.map(|tint| song_tone::glass(tint, true));
         let usual = std::mem::replace(&mut ctx.theme.thick, glass);
+        // In a low window it scrolls.
+        let room = (options.y - 60.0).max(200.0);
         popup(ctx, options_id(), round_area(options), width, |ui| {
-            self.immersive_settings(ui, parts);
-            if ui
-                .add(Button::new(tr("Open Immersive Settings")).plain())
-                .clicked()
-            {
-                ui.ctx.set_popup(options_id(), false);
-                self.big_player.open = false;
-                self.send(Message::OpenSettings(
-                    crate::preferences::Page::Immersive,
-                    None,
-                ));
-            }
+            let list = ScrollArea::new().id("immersive-options").max_height(room);
+            list.show(ui, |ui| {
+                self.immersive_settings(ui, parts);
+                if ui
+                    .add(Button::new(tr("Open Immersive Settings")).plain())
+                    .clicked()
+                {
+                    ui.ctx.set_popup(options_id(), false);
+                    self.big_player.open = false;
+                    self.send(Message::OpenSettings(
+                        crate::preferences::Page::Immersive,
+                        None,
+                    ));
+                }
+            });
         });
         ctx.theme.thick = usual;
         song_tone::set_dark(dark);
@@ -1372,6 +1400,25 @@ mod tests {
 
     fn texts(chunk: &Chunk) -> Vec<&str> {
         chunk.words.iter().map(|(word, _)| word.as_str()).collect()
+    }
+
+    #[test]
+    fn full_screen_follows_the_setting_until_it_is_changed_by_hand() {
+        let mut screen = FullScreen::default();
+        assert!(!screen.wanted(true, false), "it opens in the window");
+        screen.set(true);
+        assert!(screen.wanted(true, false) && screen.wanted(true, false));
+        // Closed and opened again: back to the setting.
+        assert!(!screen.wanted(false, false));
+        assert!(!screen.wanted(true, false));
+        // The setting applies at once, over what was done by hand.
+        screen.set(false);
+        assert!(screen.wanted(true, true));
+        screen.set(false);
+        assert!(!screen.wanted(true, true));
+        assert!(!screen.wanted(true, false));
+        // Nothing fills the monitor while the player is closed.
+        assert!(!screen.wanted(false, true) && screen.wanted(true, true));
     }
 
     #[test]

@@ -64,8 +64,7 @@ fn needs_back(app: &App) -> bool {
         | Screen::Playlist(_)
         | Screen::DownloadedGroup(_)
         | Screen::Artist(_)
-        | Screen::Diagnostics
-        | Screen::FullPlayer => false,
+        | Screen::Diagnostics => false,
         screen => !TABS.iter().any(|(_, _, page)| page == screen),
     }
 }
