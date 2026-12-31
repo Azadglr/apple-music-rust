@@ -28,6 +28,7 @@ mod glass;
 mod glyphs;
 mod home;
 mod lang;
+mod lastfm;
 pub mod link_handler;
 mod links;
 mod local_editor;
@@ -371,6 +372,7 @@ pub enum Message {
     Navigate(Screen),
 
     Update(UpdateMessage),
+    LastFm(lastfm::Action),
     DataMove(data_move::DataMoveMessage),
     Editor(local_editor::EditorMessage),
     /// Confirmed in the dialog: removes the local song and its cloud twin.
@@ -1339,6 +1341,7 @@ pub struct App {
     local_favourites: Vec<Track>,
     /// Last successfully read Apple ratings; `None` means not loaded yet.
     account_favourites: Option<Vec<Track>>,
+    account_favourites_complete: bool,
     favourite_ids: HashSet<String>,
     /// Recently played tracks, newest first.
     played: Vec<Track>,
@@ -1356,6 +1359,7 @@ pub struct App {
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: String,
     updater: update::Updater,
+    lastfm: lastfm::LastFm,
     /// Asked after the program was moved to another disk.
     data_move: Option<data_move::Ask>,
 }
@@ -1432,6 +1436,7 @@ impl App {
         let downloads = services.catalog.downloads(services.paths.downloads_dir());
         let app = Self {
             home: Default::default(),
+            lastfm: lastfm::LastFm::load(&services.paths.data_dir),
             stations,
             station_create_pending: false,
             station_native_loading: false,
@@ -1598,6 +1603,7 @@ impl App {
             favourites: Vec::new(),
             local_favourites: Vec::new(),
             account_favourites: None,
+            account_favourites_complete: false,
             favourite_ids: HashSet::new(),
             played: Vec::new(),
             local_playlists: Vec::new(),
@@ -1895,6 +1901,7 @@ impl App {
         self.rebuild_library_tracks();
         self.rebuild_library_albums();
         self.account_favourites = None;
+        self.account_favourites_complete = false;
         self.rebuild_favourites();
     }
 
@@ -1945,6 +1952,7 @@ impl App {
         }
         self.favourite_ids = ids;
         self.favourites = favourites;
+        self.lastfm_favourites_loaded();
     }
 
     /// Starts the next step of the library change listener, if it is idle.
@@ -2315,6 +2323,7 @@ impl App {
                 Ok(read) => {
                     let songs = read.tracks.len();
                     tracing::info!(songs, complete = read.complete, "Apple favourites read");
+                    self.account_favourites_complete = read.complete;
                     let mut tracks = read.tracks;
                     // A partial answer adds songs but takes none away.
                     if !read.complete {
@@ -3430,6 +3439,7 @@ impl App {
                     .filter(|pending| pending.track_id == track.id.0);
                 if let Some(decoded) = source.take() {
                     let decoded = self.ruled(&track.id.0, decoded);
+                    self.lastfm.expect_deck(decoded.describe());
                     self.services
                         .engine
                         .set_effect(self.effect_for(Some(&track)));
@@ -3466,6 +3476,7 @@ impl App {
                     .clone()
                     .filter(|pending| pending.track_id == track.id.0);
                 let rules = self.engine_rules(&track.id.0);
+                self.lastfm.expect_deck(path.display().to_string());
                 self.services
                     .engine
                     .set_effect(self.effect_for(Some(&track)));
@@ -3755,6 +3766,13 @@ impl App {
                 return Task::batch([screen_task, task]);
             }
             Message::Update(message) => return self.update_updater(message),
+            Message::LastFm(action) => {
+                let task = self.lastfm.update(action);
+                if let Some(text) = self.lastfm.take_feedback() {
+                    self.notify(Icon::Heart, text);
+                }
+                return task;
+            }
             Message::DataMove(message) => return self.update_data_move(message),
             Message::Tick => {
                 self.follow_system_theme();
@@ -3779,6 +3797,7 @@ impl App {
                 for event in events {
                     tasks.push(self.apply_engine_event(event));
                 }
+                tasks.extend(self.follow_lastfm());
                 self.follow_diagnostics();
                 tasks.extend(self.follow_library_rules());
                 tasks.extend(self.keep_reached());
@@ -4118,6 +4137,8 @@ impl App {
                         self.error = Some(fill("sign-in failed: {0}", &[&reason]));
                     }
                     None => {
+                        // A fresh sign-in may belong to a different listener.
+                        self.lastfm.account_changed();
                         *self.services.apple.write() = payload.client.clone();
                         // Its credentials are new: the library is tried at once.
                         self.reset_library_link();
@@ -4169,6 +4190,7 @@ impl App {
                 self.playlist_folders.clear();
                 self.profile = None;
                 self.pinned_playlists.clear();
+                self.lastfm.account_changed();
                 self.forget_account_library();
                 self.home = Default::default();
                 *self.services.apple.write() = None;
@@ -4410,6 +4432,7 @@ impl App {
                 if transport == Transport::Playing && self.video.open.is_some() {
                     self.services.engine.pause();
                 }
+                self.lastfm.interrupt();
                 self.transport = transport;
                 self.silence_if_closed();
                 self.suppress_track_end = false;
@@ -4425,6 +4448,7 @@ impl App {
                     self.position_ms = position_ms;
                 }
                 self.duration_ms = duration_ms;
+                self.lastfm.interrupt();
             }
             Event::Position {
                 position_ms,
@@ -4434,12 +4458,18 @@ impl App {
                     self.position_ms = position_ms;
                 }
                 self.duration_ms = duration_ms;
+                self.lastfm_position(position_ms, duration_ms);
                 self.follow_position();
                 return self.prepare_transition();
             }
             Event::NextStarted { id } => return self.next_song_started(&id),
             Event::Mixing(since) => self.mixing = since,
-            Event::Prepared { quality, path, .. } => {
+            Event::Prepared {
+                label,
+                quality,
+                path,
+            } => {
+                self.lastfm.deck_ready(&label);
                 self.path = path;
                 self.path.source = Some(quality);
             }
@@ -4471,6 +4501,7 @@ impl App {
                 {
                     return Task::none();
                 }
+                self.lastfm.new_song();
                 self.skipped = 0;
                 let end = self.finish_activity(7);
                 if self.ends_with_song() {
@@ -4564,6 +4595,7 @@ impl App {
 
     /// Stops the engine and leaves the queue where it is.
     fn stop_playback(&mut self) {
+        self.lastfm.new_song();
         self.cancel_restore();
         self.station = None;
         self.services.engine.stop();
@@ -4591,6 +4623,7 @@ impl App {
 
     /// Makes `track` the current one, with its picture and its words.
     fn show_song(&mut self, track: &Track) -> Task<Message> {
+        self.lastfm.new_song();
         self.now = Some(track.clone());
         self.turned_back = std::mem::take(&mut self.turning_back);
         self.position_ms = 0;

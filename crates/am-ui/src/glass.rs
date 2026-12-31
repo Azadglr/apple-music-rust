@@ -119,6 +119,7 @@ mod glow;
 mod home;
 mod icons;
 mod immersive;
+mod lastfm;
 mod local_editor;
 mod logo;
 mod lyrics;
@@ -384,6 +385,7 @@ struct TrackDeletion {
 #[derive(Clone)]
 enum Confirm {
     SignOut,
+    LastFm(crate::lastfm::Action),
     ClearHistory,
     /// A downloaded playlist or album.
     RemoveDownloads {
@@ -420,6 +422,7 @@ struct GlassApp {
     nav_index: usize,
     library_tab: usize,
     text_editing: bool,
+    lastfm_form: Option<crate::lastfm::Keys>,
     /// Track whose artist and album ids were last asked for.
     links_requested: std::collections::HashMap<String, std::time::Instant>,
     playlist_view: crate::playlist_view::PlaylistView,
@@ -637,6 +640,9 @@ impl GlassApp {
     }
 
     fn sync_nav(&mut self, screen: &Screen) {
+        if screen != &Screen::Settings {
+            self.lastfm_form = None;
+        }
         let index = match screen {
             Screen::Home => Some(0),
             Screen::Browse => Some(1),
@@ -1394,12 +1400,39 @@ impl GlassApp {
             }
             Confirm::SignOut => (
                 tr("Sign Out?"),
-                tr(
-                    "To listen to Apple Music you will have to sign in again. The music on \
-                 this PC stays here.",
-                ),
+                if self.app.lock().lastfm.profile.is_some() {
+                    tr("Signing out also disconnects Last.fm and clears pending scrobbles. Your music stays on this device.")
+                } else {
+                    tr("To listen to Apple Music you will have to sign in again. The music on this PC stays here.")
+                },
                 tr("Sign Out"),
                 Message::DisconnectAccount,
+            ),
+            Confirm::LastFm(crate::lastfm::Action::ClearPending) => (
+                tr("Clear pending scrobbles?"),
+                tr("This removes the affected pending scrobbles from this device. Your Last.fm history won’t change."),
+                tr("Clear"),
+                Message::LastFm(crate::lastfm::Action::ClearPending),
+            ),
+            Confirm::LastFm(action @ crate::lastfm::Action::Exclude(_)) => (
+                tr("Exclude from Last.fm"),
+                tr("This removes the affected pending scrobbles from this device. Your Last.fm history won’t change."),
+                tr("Exclude"),
+                Message::LastFm(action),
+            ),
+            Confirm::LastFm(action) => (
+                if matches!(action, crate::lastfm::Action::Disconnect) {
+                    tr("Disconnect Last.fm?")
+                } else {
+                    tr("Turn off sharing?")
+                },
+                tr("This removes the affected pending scrobbles from this device. Your Last.fm history won’t change."),
+                if matches!(action, crate::lastfm::Action::Disconnect) {
+                    tr("Disconnect")
+                } else {
+                    tr("Turn Off")
+                },
+                Message::LastFm(action),
             ),
             Confirm::ClearHistory => (
                 tr("Clear History?"),
@@ -2097,6 +2130,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             nav_index: 0,
             library_tab: 0,
             text_editing: false,
+            lastfm_form: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             open_folders: Default::default(),
@@ -2436,6 +2470,7 @@ pub(crate) mod preview_tests {
             nav_index: 0,
             library_tab: 0,
             text_editing: false,
+            lastfm_form: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             open_folders: Default::default(),
@@ -3854,6 +3889,7 @@ pub(crate) mod preview_tests {
             nav_index: 0,
             library_tab: 0,
             text_editing: false,
+            lastfm_form: None,
             links_requested: Default::default(),
             playlist_view: Default::default(),
             open_folders: Default::default(),
@@ -4090,6 +4126,137 @@ pub(crate) mod preview_tests {
         app.text_editing = true;
         app.paste_cover(&app.app.lock(), true);
         assert!(sent.try_recv().is_err(), "the words go to the field");
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn render_lastfm_previews() {
+        use rust_glass::input::Event;
+        let services = services().await;
+        for (width, height, dark, name, language) in [
+            (1200, 840, true, "lastfm", "en-GB"),
+            (390, 875, false, "lastfm-compact", "en-GB"),
+            (390, 875, false, "lastfm-german", "de-DE"),
+            (490, 960, true, "lastfm-450", "en-GB"),
+            (740, 1024, false, "lastfm-700", "en-GB"),
+            (2560, 1080, false, "lastfm-21-9", "en-GB"),
+            (3840, 1080, true, "lastfm-32-9", "en-GB"),
+        ] {
+            crate::lang::tests::only_here(language);
+            let mut app = preview_app(services.clone());
+            {
+                let mut state = app.app.lock();
+                state.screen = Screen::Settings;
+                state.dark = dark;
+            }
+            let mut host = Headless::new(width, height, 1.0).expect("GPU");
+            app.setup(&mut host.ctx);
+            host.ctx.set_accessibility(true);
+            app.lastfm_form = Some(crate::lastfm::Keys {
+                key: "a".repeat(32),
+                secret: "b".repeat(32),
+            });
+            for _ in 0..4 {
+                host.step(&mut app, 1.0 / 60.0, &[]);
+            }
+            let find = |host: &Headless, label: &str| {
+                host.ctx
+                    .access_nodes()
+                    .iter()
+                    .find(|n| n.label == label)
+                    .unwrap_or_else(|| panic!("no accessible {label}"))
+                    .rect
+            };
+            let y = find(&host, tr("Get API Key")).center().y;
+            let at = vec2(width as f32 * 0.6, height as f32 * 0.4);
+            host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(at)]);
+            host.step(&mut app, 1.0 / 60.0, &[Event::Scroll(vec2(0.0, 190.0 - y))]);
+            host.settle(&mut app, 1.2);
+            let bounds = find(&host, tr("Shared Secret"));
+            find(&host, tr("Love Favourites"));
+            assert!(host.ctx.access_nodes().iter().all(|node| {
+                !node
+                    .value
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains(&"b".repeat(32))
+            }));
+            assert!(
+                bounds.min.y > 0.0 && bounds.max.y < height as f32,
+                "{bounds:?}"
+            );
+            save_preview(&host, width, height, &format!("{name}-setup"));
+            let cancel = find(&host, tr("Cancel")).center();
+            for event in [
+                Event::PointerMoved(cancel),
+                Event::PointerDown,
+                Event::PointerUp,
+            ] {
+                host.step(&mut app, 1.0 / 60.0, &[event]);
+            }
+            assert!(app.lastfm_form.is_none());
+            app.app.lock().lastfm.preview(&track(0));
+            host.settle(&mut app, 0.8);
+            for label in [
+                tr("Scrobble Songs"),
+                tr("Now Playing"),
+                tr("Include Local Files"),
+                tr("Love Favourites"),
+                tr("Clean Up Titles"),
+            ] {
+                let control = find(&host, label);
+                assert!(control.min.x > 0.0 && control.max.x <= width as f32);
+            }
+            save_preview(&host, width, height, name);
+            let y = find(&host, tr("Love Favourites")).center().y;
+            host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(at)]);
+            host.step(
+                &mut app,
+                1.0 / 60.0,
+                &[Event::Scroll(vec2(0.0, height as f32 * 0.65 - y))],
+            );
+            host.settle(&mut app, 1.0);
+            let control = find(&host, tr("Love Favourites"));
+            assert!(
+                control.min.y > 0.0 && control.max.y < height as f32 - 160.0,
+                "{name}: {control:?}"
+            );
+            save_preview(&host, width, height, &format!("{name}-options"));
+            if dark || width == 390 {
+                let metrics = Metrics::new(width as f32, height as f32);
+                let title = vec2(
+                    metrics.player_x
+                        + if metrics.player_width < 616.0 {
+                            90.0
+                        } else {
+                            metrics.player_width * 0.5
+                        },
+                    metrics.player_y + 21.0,
+                );
+                host.step(&mut app, 1.0 / 60.0, &[Event::PointerMoved(title)]);
+                host.step(&mut app, 1.0 / 60.0, &[Event::SecondaryDown]);
+                host.settle(&mut app, 0.8);
+                let submenu = find(&host, "Last.fm").center();
+                for event in [
+                    Event::PointerMoved(submenu),
+                    Event::PointerDown,
+                    Event::PointerUp,
+                ] {
+                    host.step(&mut app, 1.0 / 60.0, &[event]);
+                }
+                host.settle(&mut app, 0.5);
+                save_preview(&host, width, height, &format!("{name}-menu"));
+                find(&host, tr("Open on Last.fm"));
+                find(&host, tr("Skip This Scrobble"));
+                find(&host, tr("Love"));
+                find(&host, tr("Unlove"));
+                find(&host, tr("Exclude Song"));
+                let last = find(&host, tr("Exclude Artist"));
+                assert!(last.min.x > 0.0 && last.max.x <= width as f32);
+                assert!(last.min.y > 0.0 && last.max.y <= height as f32);
+            }
+        }
         services.engine.shutdown();
     }
 
