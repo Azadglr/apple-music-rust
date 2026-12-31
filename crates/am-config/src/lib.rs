@@ -83,6 +83,9 @@ pub struct AudioConfig {
     /// it is not the default, for the versions that do not know it.
     #[serde(skip_serializing_if = "Transition::is_default")]
     pub transition: Transition,
+    /// Play consecutive songs without silence when `transition` is `none` (or in exclusive mode).
+    #[serde(default = "default_gapless", skip_serializing_if = "is_true")]
+    pub gapless: bool,
     /// Seconds two songs overlap when fading.
     #[serde(skip_serializing_if = "is_usual_fade")]
     pub fade_secs: f32,
@@ -122,6 +125,14 @@ fn is_zero(value: &f32) -> bool {
 
 fn is_off(on: &bool) -> bool {
     !on
+}
+
+fn default_gapless() -> bool {
+    true
+}
+
+fn is_true(on: &bool) -> bool {
+    *on
 }
 
 fn is_flat(gains: &[f32; 10]) -> bool {
@@ -185,6 +196,7 @@ impl Default for AudioConfig {
             restart_on_previous: false,
             autoplay: true,
             transition: Transition::None,
+            gapless: default_gapless(),
             fade_secs: FADE_SECS,
             mix_length: MixLength::Medium,
             equalizer_on: false,
@@ -236,6 +248,24 @@ pub struct AppleMusicConfig {
     /// (clear fMP4) in RAM, so seeking backwards does not download them again.
     /// Off by default because it can use a lot of memory on long Hi-Res tracks.
     pub cache_track_in_ram: bool,
+    /// Number of upcoming queue tracks to preload (0 disables, max 5).
+    /// N+1 is buffered hot (manifest, keys, init and first media segments);
+    /// N+2..=N+preload_count are warmed (metadata, manifest, keys and init).
+    #[serde(
+        default = "default_preload_count",
+        skip_serializing_if = "is_default_preload_count"
+    )]
+    pub preload_count: u8,
+}
+
+const DEFAULT_PRELOAD_COUNT: u8 = 2;
+
+fn default_preload_count() -> u8 {
+    DEFAULT_PRELOAD_COUNT
+}
+
+fn is_default_preload_count(count: &u8) -> bool {
+    *count == DEFAULT_PRELOAD_COUNT
 }
 
 impl Default for AppleMusicConfig {
@@ -248,7 +278,23 @@ impl Default for AppleMusicConfig {
             prefer_high_res: true,
             format: AudioFormat::default(),
             cache_track_in_ram: false,
+            preload_count: DEFAULT_PRELOAD_COUNT,
         }
+    }
+}
+
+impl AppleMusicConfig {
+    /// Allowed range for `preload_count` (0 disables preloading).
+    pub const PRELOAD_RANGE: (u8, u8) = (0, 5);
+
+    /// Clamps `preload_count` into [`Self::PRELOAD_RANGE`] and reports whether it changed.
+    pub fn normalized(mut self) -> (Self, bool) {
+        let before = self.preload_count;
+        self.preload_count = self
+            .preload_count
+            .clamp(Self::PRELOAD_RANGE.0, Self::PRELOAD_RANGE.1);
+        let changed = before != self.preload_count;
+        (self, changed)
     }
 }
 
@@ -741,6 +787,11 @@ impl Config {
                         cfg.warnings.push("buffer_frames clamped".into());
                     }
                     cfg.audio = audio;
+                    let (apple_music, preload_clamped) = cfg.apple_music.clone().normalized();
+                    if preload_clamped {
+                        cfg.warnings.push("preload_count clamped".into());
+                    }
+                    cfg.apple_music = apple_music;
                     (cfg, Vec::new())
                 }
                 Err(e) => (
@@ -764,6 +815,7 @@ impl Config {
             }
         })?;
         cfg.audio = cfg.audio.normalized().0;
+        cfg.apple_music = cfg.apple_music.normalized().0;
         Ok(cfg)
     }
 
@@ -848,7 +900,58 @@ mod tests {
         assert!(cfg.automix.enabled);
         assert_eq!(cfg.audio.output_mode, OutputMode::Shared);
         assert!(!cfg.apple_music.cache_track_in_ram);
+        assert!(cfg.audio.gapless);
+        assert_eq!(cfg.apple_music.preload_count, 2);
+        assert!(!cfg.apple_music.clone().normalized().1);
         assert_eq!(cfg.audio.volume_step, 0.05);
+    }
+
+    #[test]
+    fn gapless_defaults_true_and_omits_default_in_toml() {
+        let mut cfg: Config = toml::from_str("[audio]").expect("older config");
+        assert!(cfg.audio.gapless);
+        assert!(!toml::to_string(&cfg).expect("save").contains("gapless"));
+
+        cfg.audio.gapless = false;
+        let saved = toml::to_string(&cfg).expect("save disabled");
+        assert!(saved.contains("gapless = false"));
+        assert!(
+            !toml::from_str::<Config>(&saved)
+                .expect("reload disabled")
+                .audio
+                .gapless
+        );
+    }
+
+    #[test]
+    fn preload_count_defaults_clamps_and_omits_default_in_toml() {
+        let mut cfg: Config = toml::from_str("[apple_music]").expect("older config");
+        assert_eq!(cfg.apple_music.preload_count, 2);
+        assert!(!toml::to_string(&cfg)
+            .expect("save")
+            .contains("preload_count"));
+
+        cfg.apple_music.preload_count = 0;
+        let saved = toml::to_string(&cfg).expect("save disabled");
+        assert!(saved.contains("preload_count = 0"));
+        assert_eq!(
+            toml::from_str::<Config>(&saved)
+                .expect("reload disabled")
+                .apple_music
+                .preload_count,
+            0
+        );
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[apple_music]\npreload_count = 9\n").expect("write");
+        let (loaded, warnings) = Config::load(&path);
+        assert!(warnings.is_empty());
+        assert_eq!(loaded.apple_music.preload_count, 5);
+        assert!(loaded
+            .warnings
+            .iter()
+            .any(|warning| warning == "preload_count clamped"));
     }
 
     #[test]

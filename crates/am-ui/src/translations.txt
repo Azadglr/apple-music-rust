@@ -12201,3 +12201,51 @@ de Gespeicherte Playlists und Titel anzeigen, während Apple Music nach Änderun
 ru Показывать сохранённые плейлисты и песни, пока Apple Music проверяет изменения. При отключении сохранённые сведения удаляются, а загрузки остаются.
 pt Mostra as playlists e músicas salvas enquanto o Apple Music verifica alterações. Desativar apaga os detalhes salvos e mantém os downloads.
 ko Apple Music이 변경 사항을 확인하는 동안 저장된 플레이리스트와 노래를 표시합니다. 끄면 저장된 정보가 삭제되며 다운로드 항목은 유지됩니다.
+
+Gapless Playback
+it Riproduzione senza pause
+zh-Hans 无缝播放
+zh-Hant 無縫播放
+ja ギャップレス再生
+es Reproducción sin pausas
+fr Lecture sans interruption
+de Unterbrechungsfreie Wiedergabe
+ru Воспроизведение без пауз
+pt Reprodução contínua
+ko 끊김 없는 재생
+
+Plays consecutive songs without silence when Transition is None.
+it Riproduce i brani consecutivi senza silenzi quando Transizione è Nessuna.
+zh-Hans 当过渡设为“无”时，连续播放歌曲且不留静音间隔。
+zh-Hant 當過渡設為「無」時，連續播放歌曲且不留靜音間隔。
+ja トランジションが「なし」のときに、曲間を無音なしで連続再生します。
+es Reproduce canciones consecutivas sin silencio cuando Transición es Ninguna.
+fr Enchaîne les morceaux consécutifs sans silence lorsque Transition est réglée sur Aucune.
+de Spielt aufeinanderfolgende Titel ohne Pause ab, wenn der Übergang auf „Ohne“ steht.
+ru Воспроизводит подряд идущие песни без тишины, когда переход выключен.
+pt Reproduz músicas consecutivas sem silêncio quando Transição está em Nenhuma.
+ko 전환이 없음으로 설정된 경우 연속된 노래를 무음 없이 재생합니다.
+
+Preload Next Songs
+it Precarica i brani successivi
+zh-Hans 预加载接下来的歌曲
+zh-Hant 預載接下來的歌曲
+ja 次の曲を先読み
+es Precargar próximas canciones
+fr Précharger les morceaux suivants
+de Nächste Titel vorladen
+ru Предзагрузка следующих песен
+pt Pré-carregar próximas músicas
+ko 다음 노래 미리 불러오기
+
+Preloads upcoming tracks in memory to eliminate gaps on Lossless and Dolby Atmos.
+it Precarica i brani in arrivo in memoria per eliminare le pause su Lossless e Dolby Atmos.
+zh-Hans 将即将播放的曲目预加载到内存中，消除无损与杜比全景声的切换停顿。
+zh-Hant 將即將播放的曲目預載至記憶體中，消除無損與杜比全景聲的切換停頓。
+ja 次に再生する曲をメモリに先読みして、ロスレスやドルビーアトモスの曲間の途切れを防ぎます。
+es Precarga las próximas pistas en memoria para eliminar pausas en Lossless y Dolby Atmos.
+fr Précharge les morceaux à venir en mémoire pour supprimer les coupures en Lossless et Dolby Atmos.
+de Lädt kommende Titel in den Arbeitsspeicher vor, um Pausen bei Lossless und Dolby Atmos zu vermeiden.
+ru Предзагружает следующие треки в память, чтобы убрать паузы в Lossless и Dolby Atmos.
+pt Pré-carrega as próximas faixas na memória para eliminar pausas em Lossless e Dolby Atmos.
+ko 예정된 트랙을 메모리에 미리 불러와 Lossless 및 Dolby Atmos 재생 시 끊김을 없앱니다.
