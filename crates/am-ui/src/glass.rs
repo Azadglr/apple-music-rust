@@ -22,16 +22,6 @@ use rust_glass::Waker;
 #[cfg(test)]
 pub(crate) use welcome::LANGUAGES;
 
-const NAV_ITEMS: [(Icon, &str); 7] = [
-    (Icon::Home, "Home"),
-    (Icon::Grid, "Discover"),
-    (Icon::Music, "Library"),
-    (Icon::Flash, "Stations"),
-    (Icon::Layers, "Queue"),
-    (Icon::Search, "Search"),
-    (Icon::Download, "Downloaded|songs"),
-];
-
 struct Genre {
     label: &'static str,
     query: &'static str,
@@ -127,6 +117,7 @@ mod lyrics;
 mod marquee;
 mod motion;
 mod new_playlist;
+mod phone;
 mod player;
 mod playlists;
 mod properties;
@@ -632,82 +623,13 @@ impl GlassApp {
         }
     }
 
-    fn destination(index: usize) -> Screen {
-        match index {
-            0 => Screen::Home,
-            1 => Screen::Browse,
-            2 => Screen::Library,
-            3 => Screen::Stations,
-            4 => Screen::Queue,
-            6 => Screen::Downloaded,
-            _ => Screen::Search,
-        }
-    }
-
     fn sync_nav(&mut self, screen: &Screen) {
         if screen != &Screen::Settings {
             self.lastfm_form = None;
         }
-        let index = match screen {
-            Screen::Home => Some(0),
-            Screen::Browse => Some(1),
-            Screen::Library => Some(2),
-            Screen::Stations => Some(3),
-            Screen::Queue => Some(4),
-            Screen::Search => Some(5),
-            Screen::Downloaded => Some(6),
-            _ => None,
-        };
-        if let Some(index) = index {
+        if let Some(index) = phone::tab_of(screen) {
             self.nav_index = index;
         }
-    }
-
-    fn draw_compact_tabs(&mut self, ctx: &mut Context, metrics: Metrics) {
-        let mut selected = self.nav_index;
-        let center = vec2(ctx.screen.center().x, metrics.tab_y + 33.0);
-        let items = NAV_ITEMS.map(|(icon, name)| (icon, tr(name)));
-        if TabBar::new(&mut selected, &items).show_at(ctx, Id::new("liquid-tabs"), center) {
-            self.nav_index = selected;
-            self.send(Message::Navigate(Self::destination(selected)));
-            ctx.request_relayout();
-        }
-    }
-
-    fn draw_account_fab(&self, ctx: &mut Context, app: &App) {
-        let width = ctx.screen.width();
-        // Below the window buttons, when they are on this side.
-        let top = match self.window_buttons {
-            am_config::WindowButtons::Windows => 36.0,
-            _ => 20.0,
-        };
-        region(
-            ctx,
-            "account-lens",
-            rect(width - 64.0, top, 44.0, 44.0),
-            |ui| {
-                let response = ui.allocate_response(vec2(44.0, 44.0), Sense::Click);
-                let surface = ui.glass(
-                    response.id,
-                    response.rect,
-                    Corner::Capsule,
-                    theme::regular(app.dark),
-                    true,
-                );
-                ui.painter().icon(
-                    response.rect.center(),
-                    21.0,
-                    Icon::User,
-                    crate::song_tone::text(surface.text_color()),
-                );
-                ui.ctx.focusable(response.id);
-                ui.ctx.access_label(response.id, tr("Account"));
-                ui.focus_ring(response.id, response.rect, Corner::Capsule);
-                if response.clicked() {
-                    self.send(Message::Navigate(Screen::Account));
-                }
-            },
-        );
     }
 
     fn draw_art(&self, ui: &mut Ui, artwork: Option<&am_core::Artwork>, size: f32) {
@@ -717,11 +639,15 @@ impl GlassApp {
     }
 
     fn draw_page(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
+        if metrics.compact {
+            self.compact_account(ui, app);
+        }
         match &app.screen {
             Screen::Home => self.draw_home(ui, app, metrics),
             Screen::Stations => self.draw_stations(ui, app, metrics),
             Screen::Browse => self.draw_browse(ui, app, metrics),
             Screen::Search => self.draw_search(ui, app, metrics),
+            Screen::Library if metrics.compact => self.draw_compact_library(ui, app, metrics),
             Screen::Library => self.draw_library(ui, app, metrics),
             Screen::Radio => self.draw_radio(ui, app, metrics),
             Screen::Downloaded => self.draw_downloaded(ui, app, metrics),
@@ -1943,7 +1869,7 @@ impl AppTrait for GlassApp {
         }
         if self.draw_video(ctx, request) {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            self.handle_window_input(ctx, Metrics::new(ctx.screen.width(), ctx.screen.height()));
+            self.handle_window_input(ctx, 0.0);
             if !self.video.full {
                 self.draw_window_buttons(ctx, true);
             }
@@ -1991,9 +1917,9 @@ impl AppTrait for GlassApp {
 
         if self.draw_welcome(ctx, &app) {
             #[cfg(any(target_os = "linux", target_os = "macos"))]
-            self.handle_window_input(ctx, metrics);
+            self.handle_window_input(ctx, phone::back_inset(&app, metrics, self.window_buttons));
             self.draw_window_buttons(ctx, app.dark);
-            let (left, right) = shell::title_insets(self.window_buttons, true);
+            let (left, right) = shell::title_insets(self.window_buttons);
             chrome::set_title_bar_insets(left, right);
             return;
         }
@@ -2060,9 +1986,8 @@ impl AppTrait for GlassApp {
             self.draw_compact_tabs(ctx, metrics);
         }
         if !full_player {
-            // The sidebar already has an account entry.
             if !metrics.sidebar && !covered {
-                self.draw_account_fab(ctx, &app);
+                self.draw_compact_back(ctx, &app);
             }
             if !covered {
                 self.draw_player(ctx, &app, metrics);
@@ -2071,10 +1996,11 @@ impl AppTrait for GlassApp {
         }
         self.follow_fullscreen(ctx, !full_player);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        self.handle_window_input(ctx, metrics);
+        self.handle_window_input(ctx, phone::back_inset(&app, metrics, self.window_buttons));
         let lyrics = matches!(app.screen, Screen::Lyrics);
         self.draw_window_buttons(ctx, app.dark || lyrics);
-        let (left, right) = shell::title_insets(self.window_buttons, metrics.sidebar);
+        let (left, right) = shell::title_insets(self.window_buttons);
+        let left = left.max(phone::back_inset(&app, metrics, self.window_buttons));
         chrome::set_title_bar_insets(left, right);
         // A carried row keeps the hand closed wherever the pointer goes.
         if self.track_drag.is_some() {
@@ -2668,6 +2594,59 @@ pub(crate) mod preview_tests {
             image::ColorType::Rgba8,
         )
         .expect("save UI preview");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn render_phone_previews() {
+        use am_applemusic::home::{HomeItem, HomeSection, ItemKind};
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        let section = |title: &str, hero: bool| HomeSection {
+            title: title.into(),
+            hero,
+            recent: false,
+            items: (0..8)
+                .map(|index| HomeItem {
+                    kind: ItemKind::Album,
+                    id: format!("{title}-{index}"),
+                    title: ["Heavy Rotation", "The Way of Life - Single", "Blue Hour"][index % 3]
+                        .into(),
+                    subtitle: "Studio Aurora, Mira Lane and more".into(),
+                    artwork: Some(artwork()),
+                    motion: None,
+                })
+                .collect(),
+            tracks: Vec::new(),
+        };
+        app.app.lock().home.sections = vec![
+            section("Top Picks for You", true),
+            section("Recently Played", false),
+            section("New Releases", false),
+        ];
+        for (screen, name) in [
+            (Screen::Home, "home"),
+            (Screen::Library, "library"),
+            (Screen::Albums, "albums"),
+            (Screen::Queue, "queue"),
+            (Screen::Lyrics, "lyrics"),
+            (Screen::Settings, "settings"),
+        ] {
+            for dark in [true, false] {
+                {
+                    let mut state = app.app.lock();
+                    state.screen = screen.clone();
+                    state.dark = dark;
+                }
+                let theme = if dark { "dark" } else { "light" };
+                render(&mut app, 390, 844, &format!("phone-{name}-{theme}"));
+            }
+        }
+        app.window_buttons = am_config::WindowButtons::Windows;
+        app.app.lock().screen = Screen::Home;
+        render(&mut app, 640, 900, "phone-home-640");
+        render(&mut app, 880, 900, "phone-home-880");
+        services.engine.shutdown();
     }
 
     #[tokio::test]

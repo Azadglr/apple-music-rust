@@ -351,7 +351,7 @@ impl GlassApp {
 
 pub(super) fn title_insets(buttons: am_config::WindowButtons) {
     // The button that closes the video is on the left.
-    let right = super::shell::title_insets(buttons, true).1;
+    let right = super::shell::title_insets(buttons).1;
     chrome::set_title_bar_insets(128.0, right);
 }
 

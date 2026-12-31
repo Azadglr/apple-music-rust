@@ -6,8 +6,6 @@ use std::collections::HashSet;
 
 use super::{logo, GlassApp, PlaylistDeletion};
 use crate::chrome::TITLE_BAR;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use crate::theme::Metrics;
 use crate::theme::{colors, SIDEBAR_WIDTH};
 use crate::widgets;
 use crate::{App, Message, Screen};
@@ -557,7 +555,7 @@ impl GlassApp {
     /// Handles title-bar dragging and, on Linux, edge resizing without native
     /// decorations. The Mac window keeps its own frame, which resizes it.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(super) fn handle_window_input(&mut self, ctx: &mut Context, metrics: Metrics) {
+    pub(super) fn handle_window_input(&mut self, ctx: &mut Context, taken: f32) {
         if !ctx.input.pressed {
             return;
         }
@@ -592,7 +590,8 @@ impl GlassApp {
         if pointer.y >= TITLE_BAR || self.window_buttons == WindowButtons::System {
             return;
         }
-        let (left, right) = title_insets(self.window_buttons, metrics.sidebar);
+        let (left, right) = title_insets(self.window_buttons);
+        let left = left.max(taken);
         let drag = rect(left, 0.0, (width - left - right).max(0.0), TITLE_BAR);
         let dots = rect(12.0, 10.0, 64.0, 20.0);
         if drag.contains(pointer)
@@ -723,13 +722,12 @@ pub(super) fn corner_radius(corners: Corners) -> u32 {
 }
 
 /// Widths at the two ends of the title strip that do not drag the window: the
-/// window buttons and, in narrow windows, the account button.
-pub(super) fn title_insets(buttons: WindowButtons, sidebar: bool) -> (f32, f32) {
-    let account = if sidebar { 0.0 } else { 72.0 };
+/// window buttons.
+pub(super) fn title_insets(buttons: WindowButtons) -> (f32, f32) {
     match buttons {
-        WindowButtons::Mac => (84.0, account),
+        WindowButtons::Mac => (84.0, 0.0),
         WindowButtons::Windows => (0.0, 3.0 * CAPTION.x),
-        WindowButtons::System => (0.0, account),
+        WindowButtons::System => (0.0, 0.0),
     }
 }
 
