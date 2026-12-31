@@ -1,5 +1,6 @@
 //! Search and ordering of the tracks of a playlist.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use am_core::Track;
@@ -134,7 +135,10 @@ impl PlaylistView {
                 } else {
                     &self.ordered
                 };
-                Arc::new(matching(source, filter))
+                match filter_tracks(source, filter) {
+                    Cow::Borrowed(_) => source.clone(),
+                    Cow::Owned(rows) => Arc::new(rows),
+                }
             };
             filter.clone_into(&mut self.filter);
         }
@@ -223,15 +227,23 @@ pub fn sorted(tracks: &[Track], sort: PlaylistSort) -> Vec<Track> {
 
 /// Tracks whose title, artist or album contain every word of `query`.
 pub fn matching(tracks: &[Track], query: &str) -> Vec<Track> {
+    filter_tracks(tracks, query).into_owned()
+}
+
+// A first character often matches the entire list. A longer query can
+// still match every previous result. Don't copy any rows until one drops out.
+fn filter_tracks<'a>(tracks: &'a [Track], query: &str) -> Cow<'a, [Track]> {
     let words: Vec<String> = query.split_whitespace().map(fold).collect();
-    tracks
-        .iter()
-        .filter(|t| {
-            let text = fold(&format!("{}\n{}\n{}", t.title, t.artist, t.album));
-            words.iter().all(|word| text.contains(word))
-        })
-        .cloned()
-        .collect()
+    let matches = |t: &Track| {
+        let text = fold(&format!("{}\n{}\n{}", t.title, t.artist, t.album));
+        words.iter().all(|word| text.contains(word))
+    };
+    let Some(miss) = tracks.iter().position(|t| !matches(t)) else {
+        return Cow::Borrowed(tracks);
+    };
+    let mut rows = tracks[..miss].to_vec();
+    rows.extend(tracks[miss + 1..].iter().filter(|t| matches(t)).cloned());
+    Cow::Owned(rows)
 }
 
 #[cfg(test)]
@@ -312,7 +324,7 @@ mod tests {
         let (queue, _) = view.arrange("p.1", &tracks, sort);
         view.query = "disc".into();
         let (_, all) = view.arrange("p.1", &tracks, sort);
-        assert_eq!(*all, *queue);
+        assert!(Arc::ptr_eq(&all, &queue));
         view.query = "br".into();
         let (_, both) = view.arrange("p.1", &tracks, sort);
         assert_eq!(titles(&both), ["alba", "Zebra"]);
@@ -334,6 +346,26 @@ mod tests {
         assert!(view.arrange("p.1", &tracks, sort).1.is_empty());
         let (new, shown) = view.arrange("p.2", &tracks, sort);
         assert!(Arc::ptr_eq(&new, &shown));
+    }
+
+    #[test]
+    fn extending_a_filter_keeps_the_same_rows_until_a_song_drops_out() {
+        let mut view = PlaylistView::default();
+        let tracks = list();
+        let sort = PlaylistSort::default();
+        view.arrange("p.1", &tracks, sort);
+        view.query = "br".into();
+        let (_, both) = view.arrange("p.1", &tracks, sort);
+        assert_eq!(titles(&both), ["Zebra", "alba"]);
+        view.query.push_str(" disc");
+        let (_, still_both) = view.arrange("p.1", &tracks, sort);
+        assert!(Arc::ptr_eq(&both, &still_both));
+        view.query.push_str(" anna");
+        let (_, one) = view.arrange("p.1", &tracks, sort);
+        assert_eq!(titles(&one), ["Zebra"]);
+        view.query = "disc".into();
+        let (queue, all) = view.arrange("p.1", &tracks, sort);
+        assert!(Arc::ptr_eq(&queue, &all));
     }
 
     #[test]
