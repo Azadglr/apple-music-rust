@@ -390,6 +390,7 @@ struct TrackDeletion {
 enum Confirm {
     SignOut,
     LastFm(crate::lastfm::Action),
+    ResetSettings(crate::preferences::Page),
     ClearHistory,
     /// A downloaded playlist or album.
     RemoveDownloads {
@@ -736,7 +737,8 @@ impl GlassApp {
             Screen::Queue => self.draw_queue(ui, app, metrics),
             // A full-bleed page of its own, drawn by `draw_lyrics`.
             Screen::Lyrics => {}
-            Screen::Settings => self.draw_settings(ui, app),
+            // The Settings panes scroll independently.
+            Screen::Settings => {}
             Screen::Diagnostics => self.draw_diagnostics(ui, app),
             Screen::Account => self.draw_account(ui, app),
             Screen::RecentlyAdded => self.draw_recently_added(ui, app, metrics),
@@ -1390,6 +1392,21 @@ impl GlassApp {
         };
         let name;
         let (title, text, action, message) = match confirm {
+            Confirm::ResetSettings(page) => {
+                use crate::preferences::Page;
+                name = fill("Reset {0}?", &[&page.title()]);
+                let text = match page {
+                    Page::Library => tr("This restores Everywhere for future additions. Existing files won’t change."),
+                    Page::Quality => tr("Resetting audio quality can briefly interrupt playback."),
+                    _ => tr("Restore the default settings in this section. Your library and saved presets won’t change."),
+                };
+                (
+                    name.as_str(),
+                    text,
+                    tr("Reset Section"),
+                    Message::ResetSettings(page),
+                )
+            }
             Confirm::RemoveDownloads { id, title } => {
                 name = fill("Delete “{0}” from this PC?", &[&title]);
                 (
@@ -1687,6 +1704,9 @@ impl GlassApp {
 
     fn handle_keyboard(&self, ctx: &mut Context) {
         use rust_glass::input::Key;
+        if take_command(&mut ctx.input, Key::Char(',')) {
+            self.send(Message::Navigate(Screen::Settings));
+        }
         if ctx.input.preedit.is_some() {
             return;
         }
@@ -1749,6 +1769,21 @@ fn shortcut(
         Key::Char('-') => Some("-"),
         _ => None,
     }
+}
+
+// Releasing Ctrl or Command within the frame must not lose the shortcut.
+fn take_command(input: &mut rust_glass::input::Input, key: rust_glass::input::Key) -> bool {
+    if input.preedit.is_some()
+        || !input
+            .keys
+            .iter()
+            .any(|(k, m)| *k == key && m.command && !m.alt && !m.shift)
+    {
+        return false;
+    }
+    let fresh = input.key_once(key);
+    input.take_key(key);
+    fresh
 }
 
 fn app_dark(ui: &Ui) -> bool {
@@ -1984,6 +2019,10 @@ impl AppTrait for GlassApp {
                     // itself: it moves the page this frame is drawn with.
                     self.scroll_for_drag(ui, &app, height, metrics);
                     self.start_page(ui, &app);
+                    if app.screen == Screen::Settings {
+                        self.settings_page(ui, &app, metrics.bottom_inset);
+                        return;
+                    }
                     search::back_to_top(ui, &app);
                     let content_width = ui.available_width().min(1280.0);
                     ScrollArea::new()
@@ -2212,6 +2251,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
 
 #[cfg(test)]
 pub(crate) mod preview_tests {
+    mod preferences;
     use super::*;
     use rust_glass::headless::Headless;
 
@@ -4281,6 +4321,7 @@ pub(crate) mod preview_tests {
             {
                 let mut state = app.app.lock();
                 state.screen = Screen::Settings;
+                state.preferences.page = Some(crate::preferences::Page::Integrations);
                 state.dark = dark;
                 state.discord_status = Status::Sharing;
                 state.services.config.lock().discord = am_config::DiscordConfig {
@@ -4397,6 +4438,7 @@ pub(crate) mod preview_tests {
             {
                 let mut state = app.app.lock();
                 state.screen = Screen::Settings;
+                state.preferences.page = Some(crate::preferences::Page::Integrations);
                 state.dark = dark;
             }
             let mut host = Headless::new(width, height, 1.0).expect("GPU");
@@ -4522,6 +4564,7 @@ pub(crate) mod preview_tests {
             let mut state = app.app.lock();
             state.dark = true;
             state.screen = Screen::Settings;
+            state.preferences.page = Some(crate::preferences::Page::Quality);
             state.library.local_folders = vec!["C:/Music".into(), "D:/Vinyl".into()];
             state.storage = Some(crate::Storage { covers: 236 << 20 });
             state.services.config.lock().audio.equalizer_on = true;
@@ -4583,6 +4626,7 @@ pub(crate) mod preview_tests {
             let state = app.app.lock();
             state.services.config.lock().ui.font = fonts.families.last().cloned();
         }
+        app.app.lock().preferences.page = Some(crate::preferences::Page::Appearance);
         render(&mut app, 1280, 900, "settings-font");
         app.app.lock().services.config.lock().ui.font = None;
         {
@@ -4605,6 +4649,7 @@ pub(crate) mod preview_tests {
                 point(PointKind::HighShelf, 9_000.0, -3.0, 0.7),
             ];
         }
+        app.app.lock().preferences.page = Some(crate::preferences::Page::Effects);
         render(&mut app, 1280, 2400, "settings-expert");
         render(&mut app, 390, 2800, "settings-expert-compact");
         {

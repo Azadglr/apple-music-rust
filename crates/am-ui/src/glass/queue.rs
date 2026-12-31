@@ -300,7 +300,7 @@ impl GlassApp {
         }
     }
 
-    fn timer_menu(&mut self, ui: &mut Ui, app: &App, menu: Id) {
+    pub(super) fn timer_menu(&mut self, ui: &mut Ui, app: &App, menu: Id) {
         let minutes = [15, 30, 45, 60, 90].map(|minutes| {
             let name = fill("{0} minutes", &[&minutes]);
             (name, Some(Sleep::After(minutes)))

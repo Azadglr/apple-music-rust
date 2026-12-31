@@ -339,7 +339,7 @@ async fn the_first_check_ends_in_the_app_or_in_the_sign_in() {
 #[ignore = "requires a GPU"]
 async fn who_cannot_sign_in_is_offered_the_web_access() {
     let mut stage = Stage::new(1200, 800, 1.0).await;
-    stage.app.welcome.language = 9;
+    stage.app.welcome.language = 10;
     stage.app.welcome.step = Step::Account;
     stage.app.welcome.opened = true;
     stage.app.welcome.lift.value = 1.0;

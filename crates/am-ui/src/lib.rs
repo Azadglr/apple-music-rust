@@ -39,10 +39,12 @@ mod playlist_cover;
 mod playlist_edit;
 mod playlist_refresh;
 mod playlist_view;
+mod preferences;
 mod queue;
 mod search;
 mod session;
 mod settings;
+mod settings_reset;
 mod song_sound;
 mod song_tone;
 mod stations;
@@ -374,6 +376,8 @@ pub enum Message {
     Navigate(Screen),
     SetDiscord(am_config::DiscordConfig),
     DiscordStatus(String, discord::Status),
+    OpenSettings(preferences::Page, Option<&'static str>),
+    ResetSettings(preferences::Page),
 
     Update(UpdateMessage),
     LastFm(lastfm::Action),
@@ -1368,6 +1372,7 @@ pub struct App {
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: Config,
     discord_status: discord::Status,
+    preferences: preferences::Destination,
     updater: update::Updater,
     lastfm: lastfm::LastFm,
     /// Asked after the program was moved to another disk.
@@ -1629,6 +1634,7 @@ impl App {
             data_move: None,
             discord_status: discord::Status::default(),
             saved_config: config,
+            preferences: Default::default(),
         };
         let saved = app.load_song_sound();
         (
@@ -1637,7 +1643,6 @@ impl App {
                 saved,
                 Task::done(Message::RefreshLibrary),
                 Task::done(Message::LoadDownloads),
-                Task::done(Message::LoadDevices),
                 Task::done(Message::LoadAvatar),
                 Task::done(Message::LoadHome),
                 Task::done(Message::LoadNativeStations),
@@ -1778,11 +1783,7 @@ impl App {
                 self.load_group_details(id),
             ]),
             Screen::Stations => Task::done(Message::LoadNativeStations),
-            Screen::Settings => Task::batch([
-                Task::done(Message::LoadDevices),
-                Task::done(Message::LoadDownloads),
-                Task::done(Message::MeasureStorage),
-            ]),
+            Screen::Settings => self.load_preferences(),
             Screen::Account => Task::batch([
                 Task::done(Message::LoadAvatar),
                 Task::done(Message::LoadCollections),
@@ -1815,6 +1816,9 @@ impl App {
     }
 
     fn back(&mut self) -> Task<Message> {
+        if self.screen == Screen::Settings && self.preferences.page.is_some() {
+            return self.open_settings(None, None);
+        }
         let Some(previous) = self.history.pop() else {
             return Task::none();
         };
@@ -2427,6 +2431,9 @@ impl App {
             // The media keys still arrive while the app is closed off.
             Message::TogglePlay | Message::Next | Message::Previous
                 if self.library_link.blocked() => {}
+            Message::Navigate(Screen::Settings) => return self.open_settings(None, None),
+            Message::OpenSettings(page, target) => return self.open_settings(Some(page), target),
+            Message::ResetSettings(page) => return self.reset_settings(page),
             Message::Navigate(screen) => return self.navigate(screen),
             Message::SetDiscord(settings) => {
                 let mut config = self.services.config.lock();
