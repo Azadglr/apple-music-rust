@@ -2,11 +2,14 @@
 //! listening counts.
 
 use crate::lang::{fill, tr};
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use am_audio::Transport;
 use am_core::Track;
+use chrono::{Datelike, Months, NaiveDate};
 
 use crate::collections::{resolve, KIND};
 use crate::{artwork_disk, App, Message, Screen, SourceSlot, Task};
@@ -24,7 +27,49 @@ pub struct Storage {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Listening {
     pub plays: i64,
+    pub songs: usize,
     pub most_played: Vec<(Track, i64)>,
+}
+
+/// Load all time, this year and this month when Account opens. Switching
+/// between them then needs no database round trip.
+async fn listening(db: am_db::Db, today: NaiveDate) -> Result<[Listening; 3], String> {
+    let month = today.with_day(1).unwrap();
+    let year = month.with_month(1).unwrap();
+    let periods = [
+        None,
+        Some(year..year + Months::new(12)),
+        Some(month..month + Months::new(1)),
+    ];
+    let mut views: [Listening; 3] = Default::default();
+    let mut tracks = HashMap::new();
+    for (view, dates) in views.iter_mut().zip(periods) {
+        let summary = db
+            .play_summary(KIND, dates, MOST_PLAYED)
+            .await
+            .map_err(|e| e.to_string())?;
+        view.plays = summary.plays;
+        view.songs = summary.unique;
+        // Each remaining period is a subset of this one.
+        if summary.plays == 0 {
+            break;
+        }
+        for (id, count) in summary.top {
+            // The same song often leads all three lists. Look it up once,
+            // even if its cached metadata is missing.
+            let track = match tracks.entry(id) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let track = resolve(&db, [entry.key().clone()]).await?.pop();
+                    entry.insert(track)
+                }
+            };
+            if let Some(track) = track {
+                view.most_played.push((track.clone(), count));
+            }
+        }
+    }
+    Ok(views)
 }
 
 impl App {
@@ -311,21 +356,8 @@ impl App {
                 );
             }
             Message::LoadListening => {
-                let db = self.db();
                 return Task::perform(
-                    async move {
-                        let plays = db.play_count(KIND).await.map_err(|e| e.to_string())?;
-                        let ids = db
-                            .most_played(KIND, MOST_PLAYED)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        let mut most_played = Vec::new();
-                        for (id, count) in ids {
-                            let track = resolve(&db, [id]).await?.pop();
-                            most_played.extend(track.map(|track| (track, count)));
-                        }
-                        Ok(Listening { plays, most_played })
-                    },
+                    listening(self.db(), chrono::Local::now().date_naive()),
                     Message::ListeningLoaded,
                 );
             }
@@ -384,5 +416,52 @@ impl App {
                 self.stats = None;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn listening_resolves_the_same_song_in_every_period() {
+        let db = am_db::Db::open_memory().await.unwrap();
+        let track: Track = serde_json::from_value(serde_json::json!({
+            "id": "one", "title": "Song", "artist": "Artist", "album": "Album",
+            "qualities": [], "has_lyrics": false, "is_favourite": false
+        }))
+        .unwrap();
+        crate::collections::remember(&db, &track).await.unwrap();
+        db.record_play(KIND, track.id.as_str(), 0, false)
+            .await
+            .unwrap();
+        let (_, when) = db.play_stats(track.id.as_str()).await.unwrap();
+        let utc = chrono::NaiveDateTime::parse_from_str(&when.unwrap(), "%F %T").unwrap();
+        let day = utc.and_utc().with_timezone(&chrono::Local).date_naive();
+        for view in listening(db, day).await.unwrap() {
+            assert_eq!(view.most_played, [(track.clone(), 1)]);
+        }
+    }
+
+    #[tokio::test]
+    async fn listening_keeps_unresolved_plays_in_the_totals() {
+        let db = am_db::Db::open_memory().await.unwrap();
+        db.record_play(KIND, "missing", 0, false).await.unwrap();
+        let (_, when) = db.play_stats("missing").await.unwrap();
+        let utc = chrono::NaiveDateTime::parse_from_str(&when.unwrap(), "%F %T").unwrap();
+        let day = utc.and_utc().with_timezone(&chrono::Local).date_naive();
+        for view in listening(db.clone(), day).await.unwrap() {
+            assert_eq!((view.plays, view.songs), (1, 1));
+            assert!(view.most_played.is_empty());
+        }
+
+        let month = if day.month() == 1 { 2 } else { 1 };
+        let another_month = NaiveDate::from_ymd_opt(day.year(), month, 1).unwrap();
+        let [all, year, month] = listening(db.clone(), another_month).await.unwrap();
+        assert_eq!((all.plays, year.plays, month.plays), (1, 1, 0));
+        let [all, year, month] = listening(db, another_month + Months::new(12))
+            .await
+            .unwrap();
+        assert_eq!((all.plays, year.plays, month.plays), (1, 0, 0));
     }
 }

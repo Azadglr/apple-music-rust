@@ -224,7 +224,7 @@ From the first start to the last page, in order.
 <table>
 <tr>
 <td width="50%"><img src="docs/media/21-settings.webp" alt="Settings and languages"/><br/><b>Settings.</b> Theme, size of the app from 80% to 225%, font and emoji, song format, transitions, sound, output and language, all in one page.</td>
-<td width="50%"><img src="docs/media/22-account.webp" alt="Account page"/><br/><b>Account.</b> Your numbers and most played songs, counted on this PC.</td>
+<td width="50%"><img src="docs/media/22-account.webp" alt="Account page"/><br/><b>Account.</b> See your play count, how many different songs you heard and your top five on this PC for this month, this year or all time.</td>
 </tr>
 <tr>
 <td align="center"><img src="docs/media/23-compact.webp" alt="Narrow window" width="60%"/></td>

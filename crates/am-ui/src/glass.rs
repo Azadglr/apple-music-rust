@@ -4203,10 +4203,11 @@ pub(crate) mod preview_tests {
                 storefront: Some("it".into()),
             });
             state.last_account_sync = Some(std::time::Instant::now());
-            state.listening = Some(crate::Listening {
+            state.listening = Some(std::array::from_fn(|_| crate::Listening {
                 plays: 1284,
+                songs: 173,
                 most_played: (0..5).map(|n| (track(n), 42 - n as i64 * 7)).collect(),
-            });
+            }));
         }
         render(&mut app, 1280, 1300, "account");
         app.app.lock().dark = false;

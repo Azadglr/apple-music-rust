@@ -2522,6 +2522,42 @@ ru Нет подписки
 pt Sem assinatura
 ko 구독 없음
 
+All Time
+it Sempre
+zh-Hans 全部时间
+zh-Hant 所有時間
+ja 全期間
+es Siempre
+fr Depuis le début
+de Insgesamt
+ru За всё время
+pt Todo o período
+ko 전체 기간
+
+This Year
+it Quest’anno
+zh-Hans 今年
+zh-Hant 今年
+ja 今年
+es Este año
+fr Cette année
+de Dieses Jahr
+ru В этом году
+pt Este ano
+ko 올해
+
+This Month
+it Questo mese
+zh-Hans 本月
+zh-Hant 本月
+ja 今月
+es Este mes
+fr Ce mois-ci
+de Dieser Monat
+ru В этом месяце
+pt Este mês
+ko 이번 달
+
 Most Played on This PC
 it I più ascoltati su questo PC
 zh-Hans 这台电脑上播放最多

@@ -1453,10 +1453,11 @@ async fn account() {
         });
         state.favourites = (0..9).map(song).collect();
         state.last_account_sync = Some(std::time::Instant::now());
-        state.listening = Some(crate::Listening {
+        state.listening = Some(std::array::from_fn(|_| crate::Listening {
             plays: 1284,
+            songs: 173,
             most_played: (0..5).map(|n| (song(n), 42 - n as i64 * 7)).collect(),
-        });
+        }));
     });
     film.roll();
     film.wait(1.2);

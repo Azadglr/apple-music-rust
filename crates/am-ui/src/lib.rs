@@ -712,7 +712,7 @@ pub enum Message {
     OpenLogs,
     ClearHistory,
     LoadListening,
-    ListeningLoaded(Result<Listening, String>),
+    ListeningLoaded(Result<[Listening; 3], String>),
     Scanned(Result<String, String>),
     ImportFolder,
     FolderPicked(Option<PathBuf>),
@@ -1350,7 +1350,7 @@ pub struct App {
     pub(crate) new_playlist: NewPlaylist,
     /// Room taken on the disk, once measured.
     pub(crate) storage: Option<Storage>,
-    pub(crate) listening: Option<Listening>,
+    pub(crate) listening: Option<[Listening; 3]>,
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: String,
     updater: update::Updater,
