@@ -8,7 +8,7 @@ use crate::lang::{fill, tr};
 use std::collections::HashMap;
 
 use am_core::{Artwork, Track};
-use am_db::Db;
+use am_db::{track_metadata_key, Db};
 use rust_glass::icon::Icon;
 
 use crate::{playlist_cover, App, Message, Screen, Task};
@@ -68,8 +68,11 @@ impl NewPlaylist {
         }
     }
 
-    pub(crate) fn has(&self, id: &str) -> bool {
-        self.songs.iter().any(|song| song.id.0 == id)
+    pub(crate) fn started(&self) -> bool {
+        !self.name.is_empty()
+            || !self.description.is_empty()
+            || !self.cover.is_empty()
+            || !self.songs.is_empty()
     }
 }
 
@@ -93,13 +96,9 @@ pub fn local_playlist_row(id: &str) -> Option<i64> {
     id.strip_prefix(PLAYLIST_PREFIX)?.parse().ok()
 }
 
-fn metadata_key(id: &str) -> String {
-    format!("track_meta:{id}")
-}
-
 pub(crate) async fn remember(db: &Db, track: &Track) -> Result<(), String> {
     let json = serde_json::to_string(track).map_err(|e| e.to_string())?;
-    db.set_kv(&metadata_key(&track.id.0), &json)
+    db.set_kv(&track_metadata_key(&track.id.0), &json)
         .await
         .map_err(|e| e.to_string())
 }
@@ -109,17 +108,7 @@ pub(crate) async fn resolve(
     db: &Db,
     ids: impl IntoIterator<Item = String>,
 ) -> Result<Vec<Track>, String> {
-    let mut tracks = Vec::new();
-    for id in ids {
-        let stored = db
-            .get_kv(&metadata_key(&id))
-            .await
-            .map_err(|e| e.to_string())?;
-        if let Some(track) = stored.and_then(|json| serde_json::from_str(&json).ok()) {
-            tracks.push(track);
-        }
-    }
-    Ok(tracks)
+    db.cached_tracks(ids).await.map_err(|e| e.to_string())
 }
 
 pub(crate) async fn load(db: Db) -> Result<Box<Collections>, String> {
@@ -133,13 +122,18 @@ pub(crate) async fn load(db: Db) -> Result<Box<Collections>, String> {
             covers.insert(playlist.id, cover);
             continue;
         }
-        let ids: Vec<String> = playlist.items.iter().map(|item| item.1.clone()).collect();
-        if let Some(cover) = resolve(&db, ids)
-            .await?
-            .into_iter()
-            .find_map(|track| track.artwork)
-        {
-            covers.insert(playlist.id, cover);
+        // History refreshes on every play. Stop at the first cover instead
+        // of decoding every song on every saved playlist.
+        for batch in playlist.items.chunks(32) {
+            let ids: Vec<_> = batch.iter().map(|item| item.1.clone()).collect();
+            if let Some(cover) = resolve(&db, ids)
+                .await?
+                .into_iter()
+                .find_map(|track| track.artwork)
+            {
+                covers.insert(playlist.id, cover);
+                break;
+            }
         }
     }
     Ok(Box::new(Collections {
@@ -172,6 +166,31 @@ impl App {
     /// Whether a playlist of the account can hold this song.
     pub(crate) fn can_travel(&self, id: &str) -> bool {
         !am_catalog::is_local(id) || self.is_shared(id)
+    }
+
+    pub(crate) fn queue_to_playlist(&mut self) -> Task<Message> {
+        // Match the editor's one selection per song. Keep any work already
+        // in the form, including a chosen cover and custom order.
+        let mut seen: std::collections::HashSet<_> = self
+            .new_playlist
+            .songs
+            .iter()
+            .map(|song| song.id.as_str())
+            .collect();
+        let mut queue = self.queue_songs().peekable();
+        if queue.peek().is_none() {
+            return Task::none();
+        }
+        let added: Vec<_> = queue
+            .filter(|song| seen.insert(song.id.as_str()))
+            .cloned()
+            .collect();
+        if added.iter().any(|song| !self.can_travel(song.id.as_str())) {
+            self.new_playlist.only_here = true;
+        }
+        self.new_playlist.songs.extend(added);
+        self.new_playlist.search.clear();
+        self.navigate(Screen::NewPlaylist)
     }
 
     /// Songs to start a playlist with: the ones that match the search, or what
@@ -558,18 +577,9 @@ impl App {
                         let error = |e: am_db::DbError| e.to_string();
                         let description = (!description.is_empty()).then_some(description.as_str());
                         let row = db
-                            .create_playlist(&name, description)
+                            .create_playlist_with_tracks(&name, description, &cover, &songs)
                             .await
                             .map_err(error)?;
-                        // Written even when empty: the row may have belonged
-                        // to a deleted playlist that had one.
-                        playlist_cover::store(&db, row, &cover).await?;
-                        for song in &songs {
-                            remember(&db, song).await?;
-                            db.append_playlist_item(row, KIND, &song.id.0)
-                                .await
-                                .map_err(error)?;
-                        }
                         if !share {
                             return Ok(CreatedPlaylist {
                                 row,
@@ -775,6 +785,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn queue_opens_a_draft_without_writing_or_changing_playback() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.screen = Screen::Queue;
+        app.queue = ["past", "now", "next", "now", "local:4"]
+            .map(track)
+            .to_vec();
+        app.queue_index = 1;
+        app.now = Some(track("now"));
+        app.mark_similar(vec![track("suggestion")]);
+        let queue = app.queue.clone();
+        assert_eq!(queue.last().unwrap().id.as_str(), "suggestion");
+        drop(app.dispatch(Message::QueueToPlaylist));
+        assert_eq!(app.screen, Screen::NewPlaylist);
+        assert!(app.new_playlist.only_here);
+        assert_eq!(
+            app.new_playlist.songs,
+            ["now", "next", "local:4"].map(track)
+        );
+        assert_eq!(app.queue, queue);
+        assert_eq!(app.queue_index, 1);
+        assert_eq!(app.now, Some(track("now")));
+        assert!(app.db().playlists().await.unwrap().is_empty());
+
+        // The ordinary editor is still in charge of the final selection.
+        app.new_playlist.name = "Mix".into();
+        app.new_playlist
+            .change(NewPlaylistMessage::Toggle(Box::new(track("next"))));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.dispatch(Message::CreatePlaylist).spawn(tx);
+        assert!(matches!(
+            rx.recv().await,
+            Some(Message::PlaylistCreated(Ok(_)))
+        ));
+        let saved = app.db().playlists().await.unwrap();
+        assert_eq!(
+            saved[0].items,
+            [(KIND.into(), "now".into()), (KIND.into(), "local:4".into())]
+        );
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn adding_the_queue_keeps_an_unfinished_playlist() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.screen = Screen::Queue;
+        app.now = Some(track("ra.live"));
+        drop(app.dispatch(Message::QueueToPlaylist));
+        assert_eq!(app.screen, Screen::Queue);
+        app.new_playlist.name = "Draft".into();
+        app.new_playlist.cover = "chosen".into();
+        app.new_playlist.search = "old query".into();
+        app.new_playlist.songs = vec![track("first"), track("now")];
+        app.queue = ["now", "second"].map(track).to_vec();
+        app.now = Some(track("now"));
+        drop(app.dispatch(Message::QueueToPlaylist));
+        let draft = &app.new_playlist;
+        assert_eq!(draft.name, "Draft");
+        assert_eq!(draft.cover, "chosen");
+        assert!(draft.search.is_empty() && !draft.only_here);
+        assert_eq!(draft.songs, ["first", "now", "second"].map(track));
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
     async fn collections_survive_with_their_metadata() {
         let db = Db::open_memory().await.expect("db");
         for id in ["1", "2"] {
@@ -794,5 +868,37 @@ mod tests {
             Some(row)
         );
         assert_eq!(local_playlist_row("pl.abc"), None);
+    }
+
+    #[tokio::test]
+    async fn a_saved_queue_keeps_order_and_covers_across_batches() {
+        let db = Db::open_memory().await.unwrap();
+        let mut songs: Vec<_> = (0..513).map(|i| track(&i.to_string())).collect();
+        songs[33].artwork = Some(Artwork {
+            url_template: "preview://first".into(),
+            width: None,
+            height: None,
+        });
+        songs[256].artwork = Some(Artwork {
+            url_template: "preview://later".into(),
+            width: None,
+            height: None,
+        });
+        let row = db
+            .create_playlist_with_tracks("Mix", Some("Draft"), "", &songs)
+            .await
+            .unwrap();
+        let loaded = load(db.clone()).await.unwrap();
+        assert_eq!(loaded.covers.get(&row), songs[33].artwork.as_ref());
+        let mut ids: Vec<_> = loaded.playlists[0]
+            .items
+            .iter()
+            .map(|(_, id)| id.clone())
+            .collect();
+        assert_eq!(ids.len(), songs.len());
+        db.set_kv(&track_metadata_key("broken"), "{").await.unwrap();
+        ids.extend(["missing".into(), "broken".into(), "1".into()]);
+        songs.push(track("1"));
+        assert_eq!(resolve(&db, ids).await.unwrap(), songs);
     }
 }

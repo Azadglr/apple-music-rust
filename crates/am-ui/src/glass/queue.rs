@@ -198,7 +198,9 @@ impl GlassApp {
     fn queue_modes(&mut self, ui: &mut Ui, app: &App) {
         let area = ui.allocate(vec2(ui.available_width(), PILL));
         let gap = 10.0;
-        let wide = (area.width() - gap * 3.0) / 4.0;
+        let can_save = app.queue_songs().next().is_some();
+        let count = if can_save { 5 } else { 4 };
+        let wide = (area.width() + gap) / count as f32 - gap;
         let autoplay = app.goes_on();
         let timer = match app.sleeps_in() {
             Some(minutes) => fill("Music stops in {0} minutes", &[&minutes]),
@@ -230,10 +232,19 @@ impl GlassApp {
                 Some(Message::ToggleAutoplay),
             ),
             (&timer, app.sleeps(), None),
+            (
+                if app.new_playlist.started() {
+                    tr("Add Queue to Draft…")
+                } else {
+                    tr("Save Queue as Playlist…")
+                },
+                false,
+                Some(Message::QueueToPlaylist),
+            ),
         ];
         let menu = Id::new("sleep-timer");
         let ink = colors::label(app.dark);
-        for (index, (name, active, message)) in modes.into_iter().enumerate() {
+        for (index, (name, active, message)) in modes.into_iter().take(count).enumerate() {
             let x = area.min.x + (wide + gap) * index as f32;
             let pill = rect(x, area.min.y, wide, PILL);
             let id = ui.make_id(("queue-mode", index));
@@ -259,7 +270,19 @@ impl GlassApp {
                 1 if app.repeat == Repeat::One => icons::REPEAT_ONE.draw(ui, center, color),
                 1 => icons::REPEAT.draw(ui, center, color),
                 2 => ui.painter().icon(center, 24.0, Icon::Infinity, color),
-                _ => ui.painter().icon(center, 21.0, Icon::Clock, color),
+                3 => ui.painter().icon(center, 21.0, Icon::Clock, color),
+                _ => {
+                    // A list with a plus, distinct from adding a song to the library.
+                    let mut painter = ui.painter();
+                    for (offset, width) in [(-7.0, 18.0), (-1.0, 10.0), (5.0, 10.0)] {
+                        painter.fill(
+                            rect(center.x - 10.0, center.y + offset, width, 2.0),
+                            Corner::Capsule,
+                            color,
+                        );
+                    }
+                    painter.icon(center + vec2(6.5, 3.0), 15.0, Icon::Plus, color);
+                }
             }
             ui.focus_ring(id, pill, Corner::Capsule);
             match message {
