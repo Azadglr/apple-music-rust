@@ -151,11 +151,10 @@ pub fn hand_over(_link: &str) -> bool {
 
 #[cfg(windows)]
 mod pipe_security {
-    use std::ffi::c_void;
     use std::io;
     use std::ptr::null_mut;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL};
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
     use windows_sys::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
         SDDL_REVISION_1,
@@ -195,7 +194,7 @@ mod pipe_security {
                 // SAFETY: `self.sd` was allocated by
                 // `ConvertStringSecurityDescriptorToSecurityDescriptorW`.
                 unsafe {
-                    LocalFree(self.sd as HLOCAL);
+                    LocalFree(self.sd);
                 }
             }
         }
@@ -250,7 +249,7 @@ mod pipe_security {
                     len += 1;
                 }
                 let s = String::from_utf16_lossy(std::slice::from_raw_parts(sid_wide, len));
-                LocalFree(sid_wide as HLOCAL);
+                LocalFree(sid_wide.cast());
                 s
             };
 
@@ -274,7 +273,7 @@ mod pipe_security {
         pub fn security_attributes(&self) -> SECURITY_ATTRIBUTES {
             SECURITY_ATTRIBUTES {
                 nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-                lpSecurityDescriptor: self.sd as *mut c_void,
+                lpSecurityDescriptor: self.sd,
                 bInheritHandle: 0,
             }
         }
@@ -306,7 +305,10 @@ pub async fn receive(open: impl Fn(&str) + Send + Sync + 'static) {
         let mut sa = sd.security_attributes();
         // SAFETY: `sa` points to `sd` which outlives the pipe creation call.
         unsafe {
-            options.create_with_security_attributes_raw(pipe_name(), (&mut sa as *mut _).cast())
+            options.create_with_security_attributes_raw(
+                pipe_name(),
+                std::ptr::from_mut(&mut sa).cast(),
+            )
         }
     };
     // Another copy is already receiving them.
@@ -330,10 +332,11 @@ pub async fn receive(open: impl Fn(&str) + Send + Sync + 'static) {
             let mut client = client.take(LONGEST as u64);
             let read = client.read_to_end(&mut link);
             let read = tokio::time::timeout(std::time::Duration::from_secs(2), read).await;
-            if let Ok(Ok(_)) = read {
-                if let Ok(link) = std::str::from_utf8(&link) {
-                    open(link.trim());
-                }
+            let Ok(Ok(_)) = read else {
+                return;
+            };
+            if let Ok(link) = std::str::from_utf8(&link) {
+                open(link.trim());
             }
         });
     }
