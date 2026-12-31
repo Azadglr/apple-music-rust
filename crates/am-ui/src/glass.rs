@@ -130,6 +130,7 @@ mod settings;
 mod shell;
 mod side_buttons;
 mod sound;
+mod tray;
 mod video;
 mod welcome;
 
@@ -358,6 +359,7 @@ async fn dispatch_loop(
             app.transport == am_audio::Transport::Playing,
         );
         crate::media_session::sync(&app);
+        crate::tray::sync(&app);
         presence.sync(&app, &input);
     }
     presence.shutdown().await;
@@ -1702,7 +1704,15 @@ impl AppTrait for GlassApp {
         self.send(Message::Editor(dropped));
     }
 
-    fn close_requested(&mut self, _: &mut Context) -> bool {
+    fn window_minimized(&mut self, ctx: &mut Context) {
+        self.minimise_to_tray(ctx);
+    }
+
+    fn woken(&mut self, ctx: &mut Context) {
+        self.follow_tray(ctx);
+    }
+
+    fn close_requested(&mut self, ctx: &mut Context) -> bool {
         tracing::info!("native window close requested");
         let mut app = self.app.lock();
         let size = self
@@ -1713,12 +1723,14 @@ impl AppTrait for GlassApp {
         }
         app.save_config_if_changed();
         app.save_session_state();
-        true
+        drop(app);
+        !self.close_to_tray(ctx)
     }
 
     fn setup(&mut self, ctx: &mut Context) {
         tracing::info!("glass app setup");
         *self.waker.lock() = ctx.waker();
+        crate::tray::install(ctx.waker(), self.input.clone());
         if !self.install_fonts(ctx) {
             self.send(Message::LoadFonts);
         }

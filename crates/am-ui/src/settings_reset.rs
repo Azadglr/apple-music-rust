@@ -41,6 +41,10 @@ impl App {
                 if before.apple_music.language != apple_music.language {
                     tasks.push(self.update(Message::SetLanguage(apple_music.language)));
                 }
+                tasks.push(self.update(Message::SetTray {
+                    closed: ui.close_to_tray,
+                    minimised: ui.minimise_to_tray,
+                }));
                 lang::set(ui.language.as_deref().unwrap_or(lang::DEFAULT));
                 self.services.config.lock().ui.language = ui.language;
                 Task::batch(tasks)
@@ -270,6 +274,8 @@ mod tests {
             config.ui.language = Some("it".into());
             config.apple_music.language = "it".into();
             config.audio.resume_last_queue = false;
+            config.ui.close_to_tray = true;
+            config.ui.minimise_to_tray = true;
             config.ui.immersive.clock = false;
             config.ui.immersive.fullscreen = true;
             config.ui.mouse_buttons = am_config::MouseButtons::Song;

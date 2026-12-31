@@ -63,6 +63,7 @@ mod track_edits;
 mod track_menu;
 mod track_sync;
 mod transition;
+mod tray;
 mod update;
 mod video;
 mod widgets;
@@ -806,6 +807,11 @@ pub enum Message {
     SetGlassClarity(am_config::GlassClarity),
     SetWindowButtons(am_config::WindowButtons),
     SetMouseButtons(am_config::MouseButtons),
+    /// Whether the window hides next to the clock when closed and when minimised.
+    SetTray {
+        closed: bool,
+        minimised: bool,
+    },
     SetCorners(am_config::Corners),
     SetImmersive(am_config::ImmersiveConfig),
     /// Jumps to a place of the queue, which stays as it is.
@@ -3678,6 +3684,10 @@ impl App {
             }
             Message::SetMouseButtons(buttons) => {
                 self.services.config.lock().ui.mouse_buttons = buttons;
+            }
+            Message::SetTray { closed, minimised } => {
+                let ui = &mut self.services.config.lock().ui;
+                (ui.close_to_tray, ui.minimise_to_tray) = (closed, minimised);
             }
             Message::SetCorners(corners) => self.services.config.lock().ui.corners = corners,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,

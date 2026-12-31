@@ -119,6 +119,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Language",
                 "Resume Where You Left Off",
                 "Updates",
+                "Keep Running When Closed",
+                "Hide When Minimised",
                 "Open links in this app",
             ],
             Appearance => &[
@@ -208,6 +210,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Theme" => "auto dark light",
                 "Mouse Side Buttons" => "back forward thumb navigation",
                 "Open in Full Screen" => "fullscreen window monitor",
+                "Keep Running When Closed" => "system tray close background quit",
+                "Hide When Minimised" => "system tray minimize background",
                 _ => "",
             };
             let words = format!("{title} {key} {} {synonyms}", tr(key)).to_lowercase();
@@ -615,6 +619,8 @@ mod tests {
             ("scorciatoie", Page::Shortcuts, "Keyboard Shortcuts"),
             ("schermo intero", Page::Immersive, "Open in Full Screen"),
             ("fullscreen", Page::Immersive, "Open in Full Screen"),
+            ("tray", Page::General, "Keep Running When Closed"),
+            ("minimize tray", Page::General, "Hide When Minimised"),
         ] {
             let hits = find(term);
             let found = |hit: &Hit| hit.page == page && hit.key == Some(key);

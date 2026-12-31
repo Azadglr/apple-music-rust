@@ -62,6 +62,9 @@ playlist_sort = {}
 # The back and forward buttons of the mouse: "page" (previous page and the one
 # left with it), "song" (previous and next song) or "off".
 # mouse_buttons = "page"
+# Hide the window behind an icon next to the clock when it is closed or minimised.
+# close_to_tray = true
+# minimise_to_tray = true
 
 [ui.immersive]
 # Fills the monitor as soon as the immersive player opens.
