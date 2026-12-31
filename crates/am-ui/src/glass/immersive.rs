@@ -1034,13 +1034,17 @@ impl GlassApp {
                 }
             }
             let response = ui.interact(ui.make_id(("cover-flow", index)), hit, Sense::Click);
-            if let Some(node) = ui.access(response.id, rust_glass::accessibility::Role::Button, hit)
-            {
-                node.label(&track.title);
-            }
             if compact {
+                // A wider player can already expose this song in the side queue.
+                if let Some(node) =
+                    ui.access(response.id, rust_glass::accessibility::Role::Button, hit)
+                {
+                    node.label(&track.title);
+                }
                 ui.focusable(response.id);
                 ui.focus_ring(response.id, hit, Corner::Radius(8.0));
+            } else {
+                ui.ctx.access_label(response.id, &track.title);
             }
             if response.clicked {
                 if response.focused {
