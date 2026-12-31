@@ -475,7 +475,7 @@ impl GlassApp {
                 }
             }),
         }
-        if page.resettable() && ui.add(Button::new(tr("Reset Section")).plain()).clicked() {
+        if page.resettable() && browser::action(ui, Button::new(tr("Reset Section"))).clicked() {
             self.confirm = Some(super::Confirm::ResetSettings(page));
         }
     }
