@@ -131,14 +131,29 @@ impl AppleClient {
         Ok(copies)
     }
 
+    /// Whether a deleted folder is out of Apple's list, looked at for a while. Asked
+    /// for by its id, Apple still answers for some time after it is gone.
+    pub async fn playlist_folder_is_gone(&self, id: &str) -> Result<bool> {
+        let mut waits = self.waits().into_iter();
+        loop {
+            if self.every_folder().await?.iter().all(|it| it.id != id) {
+                return Ok(true);
+            }
+            let Some(wait) = waits.next() else {
+                return Ok(false);
+            };
+            tokio::time::sleep(wait).await;
+        }
+    }
+
     /// Whether Apple lists nothing in a folder.
     pub async fn playlist_folder_is_empty(&self, id: &str) -> Result<bool> {
         Ok(self.folder_children(id).await?.is_empty())
     }
 
     /// Removes one folder, already empty. Apple documents no request for it: this is
-    /// how the web player deletes the rest of the library, so whether it worked has
-    /// to be asked with [`Self::playlist_folder_name`].
+    /// how the web player deletes the rest of the library. Whether it worked is asked
+    /// with [`Self::playlist_folder_is_gone`].
     pub async fn delete_playlist_folder(&self, id: &str) -> Result<()> {
         self.change_folder(Method::DELETE, id, None).await
     }
@@ -203,9 +218,10 @@ impl AppleClient {
         }
     }
 
-    /// How long to wait before each new look at a change.
-    fn waits(&self) -> [Duration; 4] {
-        [1, 2, 4, 8].map(|times| self.config().base_backoff * times)
+    /// How long to wait before each new look at a change. Apple's list is five to
+    /// eight seconds late.
+    fn waits(&self) -> [Duration; 6] {
+        [2, 4, 4, 6, 10, 20].map(|times| self.config().base_backoff * times)
     }
 
     /// Makes a folder in the account's library, inside `parent` or at the top, and
@@ -605,12 +621,10 @@ mod tests {
         assert!(requests[0].starts_with("PATCH /v1/me/library/playlist-folders/p.a "));
         assert!(requests[1].starts_with("PATCH /v1/me/library/playlists/p.a "));
 
-        let (client, handle) = server(vec![done(), named("Old"), none()]).await;
+        // Out of the list, after a while: the root, what is in the folder, the root.
+        let (client, handle) = server(vec![done(), named("Old"), none(), none()]).await;
         client.delete_playlist_folder("p.a").await.unwrap();
-        assert_eq!(
-            client.playlist_folder_name("p.a", None).await.unwrap(),
-            None
-        );
+        assert!(client.playlist_folder_is_gone("p.a").await.unwrap());
         let requests = handle.await.expect("server");
         assert!(requests[0].starts_with("DELETE /v1/me/library/playlist-folders/p.a "));
     }

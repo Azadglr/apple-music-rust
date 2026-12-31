@@ -1640,7 +1640,7 @@ impl Catalog {
             }
             let deleted = apple.delete_playlist_folder(&id).await;
             // Asked also after an error: a request sent again finds it gone.
-            if apple.playlist_folder_name(&id, None).await?.is_none() {
+            if apple.playlist_folder_is_gone(&id).await? {
                 continue;
             }
             // The way the desktop apps delete what is in the list of playlists.
@@ -1661,7 +1661,7 @@ impl Catalog {
                 tracing::warn!(%error, "playlist folder not deleted by the native client");
                 deleted?;
             }
-            if apple.playlist_folder_name(&id, None).await?.is_some() {
+            if !apple.playlist_folder_is_gone(&id).await? {
                 return Err(CatalogError::NotSynced("folder".into()));
             }
         }
