@@ -356,6 +356,28 @@ impl AutomixConfig {
     }
 }
 
+/// What stations and similar songs must leave out.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Blocked {
+    pub artists: Vec<String>,
+    pub songs: Vec<BlockedSong>,
+}
+
+impl Blocked {
+    pub fn is_empty(&self) -> bool {
+        self.artists.is_empty() && self.songs.is_empty()
+    }
+}
+
+/// A song by what it is called, the same in the library and in the catalogue.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BlockedSong {
+    pub title: String,
+    pub artist: String,
+}
+
 /// Library section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -370,6 +392,9 @@ pub struct LibraryConfig {
     pub min_file_bytes: u64,
     /// Preferred bit depth for imported PCM files.
     pub import_sample_kind: SampleKind,
+    /// Written last: it is a table.
+    #[serde(skip_serializing_if = "Blocked::is_empty")]
+    pub blocked: Blocked,
 }
 
 impl Default for LibraryConfig {
@@ -390,6 +415,7 @@ impl Default for LibraryConfig {
                 "opus".into(),
             ],
             min_file_bytes: 4096,
+            blocked: Blocked::default(),
             import_sample_kind: SampleKind::S16,
         }
     }

@@ -368,7 +368,11 @@ impl GlassApp {
                 });
             }
             Page::Appearance => self.look_settings(ui, app, &app.config()),
-            Page::Playback => self.playback_settings(ui, app, &app.config()),
+            Page::Playback => {
+                let config = app.config();
+                self.playback_settings(ui, app, &config);
+                self.blocked_settings(ui, &config);
+            }
             Page::Quality => {
                 let config = app.config();
                 group(ui, "", |ui| {

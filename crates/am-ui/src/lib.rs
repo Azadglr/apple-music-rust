@@ -18,6 +18,7 @@ mod apple_fonts;
 mod artist;
 mod artist_pictures;
 mod artwork_disk;
+mod blocking;
 mod chrome;
 mod collection_menu;
 mod collections;
@@ -829,6 +830,7 @@ pub enum Message {
     SetAlbumSort(am_config::AlbumSort),
     /// Hides a sidebar page, or brings it back.
     ToggleSidebarPage(&'static str),
+    Blocking(blocking::Change),
     SetRemainingTime(bool),
     SetSongButton(am_config::SongButton),
     SetPlayerButtons {
@@ -1290,6 +1292,8 @@ pub struct App {
     library_cache: library_cache::LibraryCache,
     /// Counts the changes of the library, for what is worked out from it.
     library_revision: u64,
+    /// Station pages in a row that held only blocked songs.
+    blocked_pages: u8,
     /// When the pin list was last downloaded: it needs a full DAAP session.
     last_pins_sync: Option<std::time::Instant>,
     /// Listens for library changes made by other clients (DAAP long-poll).
@@ -1603,6 +1607,7 @@ impl App {
             account_songs_read: false,
             library_cache,
             library_revision: 0,
+            blocked_pages: 0,
             last_pins_sync: None,
             daap_watcher: Some(am_cloudsync::daap::DaapWatcher::new()),
             daap_watch_running: false,
@@ -3740,6 +3745,7 @@ impl App {
             Message::SetPlaylistSort(id, sort) => self.set_playlist_sort(id, sort),
             Message::SetSongSort(sort) => self.set_song_sort(sort),
             Message::SetAlbumSort(sort) => self.services.config.lock().ui.album_sort = sort,
+            Message::Blocking(change) => self.change_blocked(change),
             Message::ToggleSidebarPage(page) => {
                 let hidden = &mut self.services.config.lock().ui.hidden_sidebar;
                 if !hidden.remove(page) {

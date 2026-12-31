@@ -391,6 +391,9 @@ impl GlassApp {
             ))));
             close(ui);
         }
+        if self.block_items(ui, app, track) {
+            close(ui);
+        }
         if ui
             .add(MenuItem::new(tr("Properties…")).icon(Icon::Info))
             .clicked()

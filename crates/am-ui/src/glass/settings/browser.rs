@@ -146,6 +146,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Slow Connection",
                 "Preload Next Songs",
                 "Sleep Timer",
+                "Blocked from Stations",
             ],
             Quality => &["Song Format", "Audio Output", "Bit-perfect", "Volume Step"],
             Effects => &[
@@ -227,6 +228,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Speed and pitch" => "slowed sped up",
                 "Theme" => "auto dark light",
                 "Sidebar" => "hide pages tabs menu",
+                "Blocked from Stations" => "block hide artist song radio autoplay",
                 "Mouse Side Buttons" => "back forward thumb navigation",
                 "Mouse Wheel Speed" => "scroll scrolling speed sensitivity wheel",
                 "Open in Full Screen" => "fullscreen window monitor",

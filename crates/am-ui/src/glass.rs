@@ -99,6 +99,7 @@ mod artists;
 mod artwork;
 mod artwork_inbox;
 mod big_player;
+mod blocking;
 mod card_motion;
 mod clock;
 mod collection_menu;
@@ -2242,7 +2243,7 @@ pub(crate) mod preview_tests {
         }
     }
 
-    pub(super) fn track(index: usize) -> am_core::Track {
+    pub(crate) fn track(index: usize) -> am_core::Track {
         let titles = ["Velvet Lights", "Blue Hour", "Afterglow", "Night Drive"];
         am_core::Track {
             id: am_core::Id::new(format!("preview-{index}")),

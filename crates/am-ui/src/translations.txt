@@ -12621,3 +12621,99 @@ de Auf eine Seite klicken, um sie aus- oder wieder einzublenden.
 ru Нажмите на страницу, чтобы скрыть или вернуть её.
 pt Clique numa página para ocultá-la ou trazê-la de volta.
 ko 페이지를 눌러 숨기거나 다시 표시합니다.
+
+Allow in Stations Again
+it Consenti di nuovo nelle stazioni
+zh-Hans 重新允许在电台中播放
+zh-Hant 重新允許在電台中播放
+ja ステーションで再び許可
+es Permitir de nuevo en emisoras
+fr Réautoriser dans les stations
+de In Sendern wieder zulassen
+ru Снова разрешить на станциях
+pt Permitir novamente nas estações
+ko 스테이션에서 다시 허용
+
+Block from Stations
+it Blocca dalle stazioni
+zh-Hans 不在电台中播放
+zh-Hant 不在電台中播放
+ja ステーションでブロック
+es Bloquear en emisoras
+fr Bloquer dans les stations
+de In Sendern blockieren
+ru Не играть на станциях
+pt Bloquear nas estações
+ko 스테이션에서 차단
+
+Block {0}
+it Blocca {0}
+zh-Hans 屏蔽{0}
+zh-Hant 封鎖 {0}
+ja {0}をブロック
+es Bloquear a {0}
+fr Bloquer {0}
+de {0} blockieren
+ru Заблокировать: {0}
+pt Bloquear {0}
+ko {0} 차단
+
+Unblock {0}
+it Sblocca {0}
+zh-Hans 取消屏蔽{0}
+zh-Hant 解除封鎖 {0}
+ja {0}のブロックを解除
+es Desbloquear a {0}
+fr Débloquer {0}
+de {0} freigeben
+ru Разблокировать: {0}
+pt Desbloquear {0}
+ko {0} 차단 해제
+
+Unblock
+it Sblocca
+zh-Hans 取消屏蔽
+zh-Hant 解除封鎖
+ja ブロック解除
+es Desbloquear
+fr Débloquer
+de Freigeben
+ru Разблокировать
+pt Desbloquear
+ko 차단 해제
+
+Blocked from Stations
+it Bloccati nelle stazioni
+zh-Hans 电台屏蔽列表
+zh-Hant 電台封鎖清單
+ja ステーションのブロックリスト
+es Bloqueados en emisoras
+fr Bloqués dans les stations
+de In Sendern blockiert
+ru Заблокировано на станциях
+pt Bloqueados nas estações
+ko 스테이션에서 차단됨
+
+Nothing Blocked
+it Niente di bloccato
+zh-Hans 没有屏蔽任何内容
+zh-Hant 沒有封鎖任何項目
+ja ブロックした項目はありません
+es Nada bloqueado
+fr Rien de bloqué
+de Nichts blockiert
+ru Ничего не заблокировано
+pt Nada bloqueado
+ko 차단한 항목 없음
+
+Block a song or an artist from the menu of a song. Stations and similar songs leave them out, on this computer only.
+it Blocca un brano o un artista dal menu di un brano. Stazioni e brani simili li saltano, solo su questo computer.
+zh-Hans 在歌曲菜单中屏蔽歌曲或艺人。电台和相似歌曲会跳过它们，仅限本机。
+zh-Hant 在歌曲選單中封鎖歌曲或藝人。電台和相似歌曲會略過它們，僅限此電腦。
+ja 曲のメニューから曲やアーティストをブロックできます。ステーションと似ている曲で除外されます（このパソコンのみ）。
+es Bloquea una canción o un artista desde el menú de una canción. Las emisoras y las canciones similares los omiten, solo en este ordenador.
+fr Bloquez un morceau ou un artiste depuis le menu d’un morceau. Les stations et les morceaux similaires les ignorent, sur cet ordinateur seulement.
+de Titel oder Künstler im Menü eines Titels blockieren. Sender und ähnliche Titel lassen sie aus, nur auf diesem Computer.
+ru Заблокируйте песню или исполнителя в меню песни. Станции и похожие песни их пропускают, только на этом компьютере.
+pt Bloqueie uma música ou um artista no menu de uma música. Estações e músicas parecidas os ignoram, apenas neste computador.
+ko 노래 메뉴에서 노래나 아티스트를 차단하세요. 이 컴퓨터에서만 스테이션과 비슷한 노래에서 제외됩니다.
