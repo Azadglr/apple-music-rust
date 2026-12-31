@@ -45,7 +45,7 @@ Francisco there or on the system, `crates/am-ui/src/apple_fonts.rs` takes it fro
 | File or folder | Content |
 |---|---|
 | `config.toml` | settings |
-| `session.json` and the device files | credentials and device state, kept on this computer only |
+| `session.json` and the device files | credentials and device state, kept on this computer only; on Windows the session is encrypted for the user (DPAPI) |
 | `ui-state.json` | window, page, queue, position, shuffle and repeat |
 | `lastfm.dat` | optional Last.fm registration, session, preferences and pending scrobbles |
 | `tokens/`, `artwork/`, `logs/` | caches and logs |
