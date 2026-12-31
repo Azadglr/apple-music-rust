@@ -60,7 +60,7 @@ pub struct AudioConfig {
     pub mode: PlaybackMode,
     /// Digital gain, applied only when it is not exactly 1.0.
     pub volume: f32,
-    /// Amount changed by one scroll wheel notch or volume keyboard shortcut.
+    /// Part of the volume slider moved by one scroll wheel notch or keyboard shortcut.
     pub volume_step: f32,
     /// Preferred device by stable name. `None` follows the OS default.
     pub device: Option<String>,
