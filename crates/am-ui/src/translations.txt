@@ -12549,3 +12549,39 @@ de Spätabends
 ru Ночной режим
 pt Madrugada
 ko 심야 모드
+
+Search in Songs
+it Cerca nei brani
+zh-Hans 在歌曲中搜索
+zh-Hant 在歌曲中搜尋
+ja 曲内を検索
+es Buscar en las canciones
+fr Rechercher dans les morceaux
+de In Titeln suchen
+ru Поиск в песнях
+pt Buscar nas músicas
+ko 노래에서 검색
+
+More
+it Altri
+zh-Hans 更多
+zh-Hant 更多
+ja もっと見る
+es Más
+fr Plus
+de Mehr
+ru Ещё
+pt Mais
+ko 더 보기
+
+Less
+it Meno
+zh-Hans 收起
+zh-Hant 顯示較少
+ja 閉じる
+es Menos
+fr Moins
+de Weniger
+ru Меньше
+pt Menos
+ko 접기

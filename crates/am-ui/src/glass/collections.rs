@@ -57,8 +57,12 @@ impl GlassApp {
         self.song_tools(ui, app);
         ui.space(spacing::LG);
         let wait = app.library_wait(app.account_songs_read);
-        let none = tr("No Songs in the Library");
-        self.track_page(ui, app, &app.library.tracks, none, wait);
+        if app.library.tracks.is_empty() {
+            let none = tr("No Songs in the Library");
+            self.track_page(ui, app, &app.library.tracks, none, wait);
+        } else {
+            self.song_list(ui, app);
+        }
     }
 
     /// The songs added from this computer, newest first. With an account they
