@@ -41,6 +41,14 @@ pub enum AppleError {
     /// The store will not give this account the key; the web player may.
     #[error("key source: FPS refused the SPC: {0}")]
     KeyRefused(String),
+    /// Too much was asked in a short time, or the service is overloaded: the same
+    /// request works again later.
+    #[error("key source: Apple Music is busy: {reason}")]
+    Busy {
+        reason: String,
+        /// When to ask again, if Apple says it.
+        retry_after: Option<std::time::Duration>,
+    },
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
     #[error("audio: {0}")]

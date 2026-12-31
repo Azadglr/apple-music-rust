@@ -32,6 +32,7 @@ mod lang;
 mod lastfm;
 pub mod link_handler;
 mod links;
+mod loading;
 mod local_editor;
 mod media_session;
 mod pictures;
@@ -657,6 +658,11 @@ pub enum Message {
     /// Seconds two songs overlap.
     SetFade(f32),
     SetMixLength(am_config::MixLength),
+    /// Apple is too busy to give the song; it may say when to ask again.
+    TrackRefused {
+        track: Box<Track>,
+        retry_after: Option<Duration>,
+    },
     TrackFailed {
         track: Box<Track>,
         error: String,
@@ -1289,6 +1295,7 @@ pub struct App {
     last_session_save: Option<std::time::Instant>,
     /// Failed tracks skipped since one last played to its end or was chosen by hand.
     skipped: u32,
+    loading: loading::Loading,
     now: Option<Track>,
     pub(crate) sound: song_sound::SongSound,
     /// Start timestamp and container of the current remote play activity.
@@ -1548,6 +1555,7 @@ impl App {
             session_saved: Some(session.clone()),
             last_session_save: None,
             skipped: 0,
+            loading: loading::Loading::default(),
             now: if resume {
                 session.current_track.clone()
             } else {
@@ -3442,6 +3450,7 @@ impl App {
                     .clone()
                     .filter(|pending| pending.track_id == track.id.0);
                 if let Some(decoded) = source.take() {
+                    self.loading.answered();
                     let decoded = self.ruled(&track.id.0, decoded);
                     self.lastfm.expect_deck(decoded.describe());
                     self.services
@@ -3479,6 +3488,7 @@ impl App {
                     .pending_restore
                     .clone()
                     .filter(|pending| pending.track_id == track.id.0);
+                self.loading.leave();
                 let rules = self.engine_rules(&track.id.0);
                 self.lastfm.expect_deck(path.display().to_string());
                 self.services
@@ -3511,6 +3521,9 @@ impl App {
             Message::NextSongOpened { id, result, source } => {
                 self.next_song_opened(id, result, source)
             }
+            Message::TrackRefused { track, retry_after } => {
+                return self.wait_for_apple(*track, retry_after);
+            }
             Message::TrackFailed { track, error } => {
                 // A late answer for a track the user already left changes nothing.
                 if self.now.as_ref().is_some_and(|now| now.id == track.id) {
@@ -3522,6 +3535,9 @@ impl App {
             Message::TogglePlay if self.video.open.is_some() => self.video.toggles += 1,
             Message::TogglePlay => {
                 self.cancel_restore();
+                if self.stop_loading() {
+                    return Task::none();
+                }
                 match self.transport {
                     Transport::Playing => {
                         self.services.engine.pause();
@@ -3544,7 +3560,9 @@ impl App {
             }
             Message::Pause => {
                 self.cancel_restore();
-                self.services.engine.pause();
+                if !self.stop_loading() {
+                    self.services.engine.pause();
+                }
             }
             Message::Next => {
                 self.cancel_restore();
@@ -4470,6 +4488,10 @@ impl App {
                 return self.prepare_transition();
             }
             Event::NextStarted { id } => return self.next_song_started(&id),
+            Event::NextMissing { id } => {
+                let track = self.now.clone().filter(|now| now.id.0 == id);
+                return track.map_or_else(Task::none, |track| self.load_song(track));
+            }
             Event::Mixing(since) => self.mixing = since,
             Event::Prepared {
                 label,
@@ -4604,6 +4626,7 @@ impl App {
     fn stop_playback(&mut self) {
         self.lastfm.new_song();
         self.cancel_restore();
+        self.loading.leave();
         self.station = None;
         self.services.engine.stop();
         self.transport = Transport::Idle;
@@ -4646,14 +4669,27 @@ impl App {
     }
 
     fn play_inner(&mut self, track: Track) -> Task<Message> {
-        self.forget_transition();
+        let ready = self.prepared(&track.id.0);
+        self.leave_song();
         let shown = self.show_song(&track);
+        if ready {
+            let begun = self.begin_prepared(&track);
+            return Task::batch([shown, begun]);
+        }
+        self.services.engine.silence();
+        let load = self.load_song(track);
+        Task::batch([shown, load])
+    }
+
+    /// Asks for the current song, wherever it is.
+    fn load_song(&mut self, track: Track) -> Task<Message> {
+        self.loading.begin();
         if let Some(row) = am_catalog::local_row(track.id.as_str()) {
             // The previous engine deck may still be marked Playing after it
             // ended. Mark the new load so the UI cannot remain stuck.
             self.transport = Transport::Playing;
             let catalog = self.services.catalog.clone_refs();
-            let load = Task::perform(
+            return self.loading.wanted().perform(
                 async move { catalog.local_path(row).await.map_err(|e| e.to_string()) },
                 move |result| match result {
                     Ok(path) => Message::LocalPathReady {
@@ -4666,13 +4702,12 @@ impl App {
                     },
                 },
             );
-            return Task::batch([shown, load]);
         }
         if self.is_downloaded(&track.id.0) {
             self.transport = Transport::Playing;
             let catalog = self.services.catalog.clone_refs();
             let id = track.id.0.clone();
-            let load = Task::perform(
+            return self.loading.wanted().perform(
                 async move {
                     match catalog.offline_path(&id).await {
                         Ok(Some(path)) => Ok(path),
@@ -4691,12 +4726,9 @@ impl App {
                     },
                 },
             );
-            return Task::batch([shown, load]);
         }
-        let apple = self.services.apple.read().clone();
-        let keys = self.services.key_source.clone();
-        let ram_cache = self.services.ram_cache.clone();
-        let Some(apple) = apple else {
+        if self.services.apple.read().is_none() {
+            self.loading.leave();
             if self
                 .pending_restore
                 .as_ref()
@@ -4708,44 +4740,14 @@ impl App {
                 self.status = Some(tr("Waiting for Apple Music to resume…").into());
             } else {
                 self.error = Some(tr("Apple Music is not connected").into());
+                self.transport = Transport::Idle;
             }
-            return shown;
-        };
+            return Task::none();
+        }
         // As above, do not wait for an event the engine may suppress because
         // its internal transport is already Playing.
         self.transport = Transport::Playing;
-        let slot = SourceSlot::new();
-        let slot_in = slot.clone();
-        let format = self.config().apple_music.format;
-        let load = Task::perform(
-            async move {
-                let source = am_applemusic::AppleTrackSource::open(
-                    &apple,
-                    track.id.as_str(),
-                    keys.clone(),
-                    None,
-                    format,
-                    None,
-                    Some(ram_cache),
-                )
-                .await;
-                match source {
-                    Ok(source) => {
-                        slot_in.put(Box::new(source));
-                        Message::TrackReady {
-                            track: Box::new(track),
-                            source: slot,
-                        }
-                    }
-                    Err(e) => Message::TrackFailed {
-                        track: Box::new(track),
-                        error: e.to_string(),
-                    },
-                }
-            },
-            |message| message,
-        );
-        Task::batch([shown, load])
+        self.load_online(track, Duration::ZERO)
     }
 
     /// Resolves the real quality of `ids` in the background, a few at a time.
