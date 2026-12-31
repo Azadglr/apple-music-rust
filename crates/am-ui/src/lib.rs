@@ -31,6 +31,7 @@ mod glyphs;
 mod home;
 mod lang;
 mod lastfm;
+mod library_cache;
 mod library_items;
 pub mod link_handler;
 mod links;
@@ -286,6 +287,9 @@ const ARTWORK_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15);
 /// every API response. The signature is required for HTTP, but it must not
 /// turn the same object into a new cache entry.
 pub(crate) fn artwork_cache_key(url: &str) -> String {
+    if let Some(key) = url.strip_prefix(library_cache::DISK_ART) {
+        return key.to_owned();
+    }
     let Ok(mut parsed) = reqwest::Url::parse(url) else {
         return url.to_string();
     };
@@ -415,7 +419,7 @@ pub enum Message {
     },
     LoadPlaylists,
     LoadHome,
-    HomeLoaded(Result<Vec<am_applemusic::home::HomeSection>, String>),
+    HomeLoaded(u64, Result<Vec<am_applemusic::home::HomeSection>, String>),
     BrowseLoaded(Result<Vec<am_applemusic::browse::BrowseBlock>, String>),
     RadioLoaded(Result<Vec<am_applemusic::browse::BrowseBlock>, String>),
     /// A channel or a show of the radio, which is a single stream.
@@ -510,9 +514,11 @@ pub enum Message {
         generation: u64,
         result: Result<am_applemusic::home::StationPage, String>,
     },
-    PlaylistsLoaded(Result<Vec<am_core::Playlist>, String>),
+    PlaylistsLoaded(u64, Result<Vec<am_core::Playlist>, String>),
     /// The pins or the folders of those playlists, read after them.
     PlaylistExtrasLoaded(playlist_load::PlaylistExtras),
+    LibraryCache(Box<library_cache::Update>),
+    SetLibraryCache(bool),
     SyncAccount,
     /// One step of the DAAP change listener has finished.
     DaapWatchStep {
@@ -1237,6 +1243,7 @@ pub struct App {
     library_retry_at: Option<std::time::Instant>,
     /// The songs of the account have been read at least once.
     account_songs_read: bool,
+    library_cache: library_cache::LibraryCache,
     /// When the pin list was last downloaded: it needs a full DAAP session.
     last_pins_sync: Option<std::time::Instant>,
     /// Listens for library changes made by other clients (DAAP long-poll).
@@ -1412,7 +1419,15 @@ impl App {
     pub fn new(services: Arc<Services>) -> (Self, Task<Message>) {
         let config = services.config.lock().clone();
         // With web access there is no library service to wait for.
-        let web_only = services.session.load().is_some_and(|saved| saved.web_only);
+        let account = services.session.load();
+        let web_only = account.as_ref().is_some_and(|saved| saved.web_only);
+        let library_cache = library_cache::LibraryCache::new(
+            &services,
+            account.as_ref(),
+            !config.library.disable_snapshots,
+        );
+        let restore_library = library_cache.restore();
+        drop(account);
         let library_link = if web_only {
             LibraryLink::Ready
         } else {
@@ -1533,6 +1548,7 @@ impl App {
             last_library_sync: None,
             library_retry_at: None,
             account_songs_read: false,
+            library_cache,
             last_pins_sync: None,
             daap_watcher: Some(am_cloudsync::daap::DaapWatcher::new()),
             daap_watch_running: false,
@@ -1676,6 +1692,7 @@ impl App {
             app,
             Task::batch([
                 saved,
+                restore_library,
                 Task::done(Message::RefreshLibrary),
                 Task::done(Message::LoadDownloads),
                 Task::done(Message::LoadAvatar),
@@ -1863,6 +1880,7 @@ impl App {
     /// route loads a fresh page instead of retaining hidden pagination.
     fn invalidate_detail(&mut self) {
         self.playlist_refresh = None;
+        self.library_cache.opening = None;
         self.detail_generation += 1;
         self.detail_owner = None;
         self.detail_tracks.clear();
@@ -1878,6 +1896,7 @@ impl App {
     /// Makes `owner` the playlist being loaded and drops older page requests.
     fn replace_detail(&mut self, owner: Option<String>) {
         self.playlist_refresh = None;
+        self.library_cache.opening = None;
         if owner.is_none() {
             self.detail_next = None;
             self.detail_from_home = false;
@@ -1938,6 +1957,18 @@ impl App {
 
     /// Drops what was read from the account: it is another one, or none.
     fn forget_account_library(&mut self) {
+        self.library_cache.leave();
+        self.pinned_songs.clear();
+        self.song_pin_pending.clear();
+        if self
+            .detail_owner
+            .as_deref()
+            .is_some_and(|id| !id.starts_with("db:"))
+        {
+            self.invalidate_detail();
+            self.detail_title.clear();
+            self.play_after_load = None;
+        }
         self.library.account_tracks.clear();
         self.library.account_albums = None;
         self.library_items.forget();
@@ -2097,16 +2128,17 @@ impl App {
         let generation = self.account_sync_generation;
         let catalog = self.services.catalog.clone_refs();
         let data_dir = self.services.paths.data_dir.clone();
-        let open_playlist = if self.playlist_edit_pending == 0 {
-            match &self.screen {
-                Screen::Playlist(id) if !id.starts_with("db:") => Some(id.clone()),
-                _ => None,
-            }
-        } else {
-            // Do not fetch a page while a local edit is still in flight: the
-            // server may not have applied that edit yet.
-            None
-        };
+        let open_playlist =
+            if self.playlist_edit_pending == 0 && self.library_cache.opening.is_none() {
+                match &self.screen {
+                    Screen::Playlist(id) if !id.starts_with("db:") => Some(id.clone()),
+                    _ => None,
+                }
+            } else {
+                // Do not fetch a page while a local edit is still in flight: the
+                // server may not have applied that edit yet.
+                None
+            };
         // A DAAP delta that names the changed playlists limits the download to
         // them: no library, no ratings, and the open playlist only if it is
         // one of those.
@@ -2127,6 +2159,7 @@ impl App {
             (_, open) => open,
         };
         let open_playlist_edit_generation = self.playlist_edit_generation;
+        self.library_cache.sync_detail = Some(self.detail_generation);
         // Pins come from a complete DAAP handshake and snapshot: on the five-second
         // poll that was a heavy exchange for a list that rarely changes. A forced
         // sync (`last_account_sync` cleared) still refreshes them at once.
@@ -2191,22 +2224,9 @@ impl App {
         if let Some(row) = collections::local_playlist_row(&id) {
             return self.open_local_playlist(row);
         }
-        let catalog = self.services.catalog.clone_refs();
-        let result_id = id.clone();
         Task::batch([
             self.navigate(Screen::Playlist(id.clone())),
-            Task::perform(
-                async move {
-                    catalog
-                        .apple_playlist_first_page(&id)
-                        .await
-                        .map_err(|e| e.to_string())
-                },
-                move |result| Message::PlaylistLoaded {
-                    id: result_id,
-                    result,
-                },
-            ),
+            self.load_playlist_rows(id),
         ])
     }
 
@@ -2278,6 +2298,11 @@ impl App {
                 self.freshen(tracks);
             }
         }
+        self.library_cache.sidebar_request = self.library_cache.sidebar_request.wrapping_add(1);
+        let folders_changed = snapshot
+            .folders
+            .as_ref()
+            .is_some_and(|folders| folders != &self.playlist_folders);
         let playlists_changed =
             playlist_refresh::playlists_changed(&mut self.playlists, &snapshot.playlists);
         let pins_changed = match &snapshot.pins {
@@ -2291,8 +2316,15 @@ impl App {
             }
             _ => false,
         };
+        let obsolete = self
+            .library_cache
+            .sync_detail
+            .take()
+            .is_some_and(|generation| generation != self.detail_generation);
         let open_is_stale = snapshot.open_playlist.is_some()
-            && snapshot.open_playlist_edit_generation != self.playlist_edit_generation;
+            && (obsolete
+                || self.library_cache.opening.is_some()
+                || snapshot.open_playlist_edit_generation != self.playlist_edit_generation);
         let open_is_current = !open_is_stale
             && snapshot
                 .open_playlist
@@ -2329,6 +2361,8 @@ impl App {
         if let Some(Ok(pins)) = snapshot.song_pins {
             if self.song_pin_pending.is_empty() {
                 self.pinned_songs = pins.into_iter().collect();
+                self.library_cache
+                    .remember_pins(&self.pinned_songs, song_pins_changed);
             }
         }
         let mut library_failed = false;
@@ -2351,6 +2385,8 @@ impl App {
                         );
                     }
                     library_changed |= first;
+                    self.library_cache
+                        .remember_songs(&self.library.account_tracks, library_changed);
                 }
                 Err(error) => {
                     library_failed = true;
@@ -2364,6 +2400,7 @@ impl App {
                 Ok(albums) => {
                     tracing::info!(albums = albums.len(), "cloud albums read");
                     albums_changed = self.library.account_albums.as_ref() != Some(&albums);
+                    self.library_cache.remember_albums(&albums, albums_changed);
                     if albums_changed {
                         self.library.account_albums = Some(albums);
                         self.rebuild_library_albums();
@@ -2392,6 +2429,10 @@ impl App {
                         }
                     }
                     favourites_changed = self.account_favourites.as_ref() != Some(&tracks);
+                    if read.complete {
+                        self.library_cache
+                            .remember_favourites(&tracks, favourites_changed);
+                    }
                     if favourites_changed {
                         self.account_favourites = Some(tracks);
                         self.rebuild_favourites();
@@ -2410,6 +2451,7 @@ impl App {
         }
         let failure_changed = self.note_library_failure(library_failed);
         self.account_sync_changed = playlists_changed
+            || folders_changed
             || (pins_changed && self.pin_pending.is_empty())
             || song_pins_changed
             || library_changed
@@ -2417,7 +2459,11 @@ impl App {
             || favourites_changed
             || failure_changed
             || missing_open;
-        let mut tasks = Vec::new();
+        let sidebar = self.remember_sidebar(
+            playlists_changed || folders_changed || (pins_changed && self.pin_pending.is_empty()),
+            playlists_changed,
+        );
+        let mut tasks = vec![sidebar];
         if playlists_changed || library_changed || favourites_changed {
             tasks.push(self.prefetch_artworks(artworks));
         }
@@ -2649,7 +2695,10 @@ impl App {
                 self.error = None;
             }
             Message::LoadHome => return self.load_home(),
-            Message::HomeLoaded(result) => {
+            Message::HomeLoaded(account, result) => {
+                if account != self.library_cache.login {
+                    return Task::none();
+                }
                 self.home_loaded(result);
                 let artworks: Vec<Artwork> = self
                     .home
@@ -2844,9 +2893,29 @@ impl App {
                     }
                 };
             }
+            Message::LibraryCache(update) => return self.update_library_cache(*update),
+            Message::SetLibraryCache(enabled) => {
+                self.services.config.lock().library.disable_snapshots = !enabled;
+                let reload = self.reset_library_cache(enabled, !enabled);
+                return if enabled {
+                    Task::batch([
+                        reload,
+                        Task::done(Message::LoadPlaylists),
+                        Task::done(Message::SyncAccount),
+                    ])
+                } else {
+                    reload
+                };
+            }
             Message::LoadPlaylists => return self.load_playlists(),
-            Message::PlaylistsLoaded(result) => return self.playlists_loaded(result),
-            Message::PlaylistExtrasLoaded(extras) => self.playlist_extras_loaded(extras),
+            // A sync, or a later request, has shown a newer list.
+            Message::PlaylistsLoaded(request, _)
+                if request != self.library_cache.sidebar_request =>
+            {
+                return Task::none()
+            }
+            Message::PlaylistsLoaded(_, result) => return self.playlists_loaded(result),
+            Message::PlaylistExtrasLoaded(extras) => return self.playlist_extras_loaded(extras),
             Message::SearchChanged(value) => {
                 self.search = value;
                 return self.suggest();
@@ -3255,22 +3324,10 @@ impl App {
                         // playback, not downloaded in full while its page is open.
                         self.detail_loading = next.is_some() && !generated_station;
                         let artwork = self.load_artwork(playlist.artwork.as_ref());
-                        // Started from the menu of the sidebar: play it now.
-                        let start = match self.play_after_load.take() {
-                            Some((pending, shuffle)) if pending == id => {
-                                let tracks = self.detail_tracks.clone();
-                                Some(if shuffle {
-                                    Message::PlayShuffled(tracks)
-                                } else {
-                                    Message::PlayTracks { tracks, start: 0 }
-                                })
-                            }
-                            other => {
-                                self.play_after_load = other;
-                                None
-                            }
-                        };
-                        let start = start.map_or_else(Task::none, Task::done);
+                        if next.is_none() {
+                            self.remember_open_playlist();
+                        }
+                        let start = self.play_requested_playlist();
                         if let Some(next) = next.filter(|_| !generated_station) {
                             return Task::batch([
                                 artwork,
@@ -3348,6 +3405,9 @@ impl App {
                         self.detail_next = next.clone();
                         self.detail_tracks.extend(tracks);
                         self.detail_loading = next.is_some();
+                        if next.is_none() {
+                            self.remember_open_playlist();
+                        }
                         if let Some(next) = next {
                             return Task::done(Message::LoadPlaylistPage {
                                 generation,
@@ -4196,8 +4256,10 @@ impl App {
                         self.cookie_input.clear();
                         self.home = Default::default();
                         let link = self.start_daap_watch().unwrap_or_else(Task::none);
+                        let restore = self.reset_library_cache(true, false);
                         reload = Task::batch([
                             link,
+                            restore,
                             Task::done(Message::LoadAvatar),
                             Task::done(Message::LoadPlaylists),
                             Task::done(Message::LoadHome),
@@ -4239,6 +4301,7 @@ impl App {
                 self.pinned_playlists.clear();
                 self.lastfm.account_changed();
                 self.forget_account_library();
+                drop(self.reset_library_cache(false, true));
                 self.home = Default::default();
                 *self.services.apple.write() = None;
                 self.reset_library_link();
@@ -4819,7 +4882,9 @@ impl App {
         if self.artwork_loaded.contains(&key) || self.artwork_pending.contains(&key) {
             return Task::none();
         }
-        self.artwork_pending.insert(key.clone());
+        if !url.starts_with(library_cache::DISK_ART) {
+            self.artwork_pending.insert(key.clone());
+        }
         let client = self.services.artwork_http.clone();
         let dir = self.services.paths.artwork_cache.clone();
         Task::perform(download_artwork(client, dir, url, key), |(url, bytes)| {
@@ -4846,8 +4911,11 @@ impl App {
         if urls.is_empty() {
             return Task::none();
         }
-        self.artwork_pending
-            .extend(urls.iter().map(|(_, key)| key.clone()));
+        self.artwork_pending.extend(
+            urls.iter()
+                .filter(|(url, _)| !url.starts_with(library_cache::DISK_ART))
+                .map(|(_, key)| key.clone()),
+        );
         let client = self.services.artwork_http.clone();
         let dir = self.services.paths.artwork_cache.clone();
         use futures_util::StreamExt;
@@ -4924,6 +4992,11 @@ async fn download_artwork(
     }
     if let Some(bytes) = artwork_disk::read(&dir, &cache_key).await {
         return (cache_key, bytes);
+    }
+    if url.starts_with(library_cache::DISK_ART) {
+        // A snapshot has a disk identity only. A later online request can
+        // retry with fresh artwork when this computer has no cached copy.
+        return (url, Vec::new());
     }
     // Cache written by older versions used the complete signed URL. Reuse
     // that entry when the session still has the same URL, then migrate it.

@@ -23,7 +23,10 @@ impl App {
             .map_or(0, |client| Arc::as_ptr(client) as *const () as usize)
     }
 
-    pub(crate) fn load_playlists(&self) -> Task<Message> {
+    pub(crate) fn load_playlists(&mut self) -> Task<Message> {
+        let cache = &mut self.library_cache;
+        cache.sidebar_request = cache.sidebar_request.wrapping_add(1);
+        let request = cache.sidebar_request;
         let catalog = self.services.catalog.clone_refs();
         Task::perform(
             async move {
@@ -32,7 +35,7 @@ impl App {
                     .await
                     .map_err(|error| error.to_string())
             },
-            Message::PlaylistsLoaded,
+            move |result| Message::PlaylistsLoaded(request, result),
         )
     }
 
@@ -56,12 +59,15 @@ impl App {
             .iter()
             .filter_map(|playlist| playlist.artwork.clone())
             .collect();
+        let changed = self.playlists != playlists;
         self.playlists = playlists;
+        let sidebar = self.remember_sidebar(changed, changed);
         let account = self.account_mark();
         if account == 0 {
             return Task::none();
         }
         Task::batch([
+            sidebar,
             self.prefetch_artworks(artworks),
             self.load_song_pins(),
             self.load_playlist_pins(account),
@@ -112,16 +118,19 @@ impl App {
         )
     }
 
-    pub(crate) fn playlist_extras_loaded(&mut self, extras: PlaylistExtras) {
+    pub(crate) fn playlist_extras_loaded(&mut self, extras: PlaylistExtras) -> Task<Message> {
         if extras.account != self.account_mark() {
-            return;
+            return Task::none();
         }
+        let before = (self.playlist_folders.clone(), self.pinned_playlists.clone());
         if let Some(folders) = extras.folders {
             self.show_playlist_folders(folders);
         }
         if let Some(pins) = extras.pins.filter(|_| self.pin_pending.is_empty()) {
             self.pinned_playlists = pins;
         }
+        let changed = before.0 != self.playlist_folders || before.1 != self.pinned_playlists;
+        self.remember_sidebar(changed, false)
     }
 }
 
@@ -166,18 +175,18 @@ mod tests {
             pins: None,
             folders: Some(vec![folder]),
         };
-        app.playlist_extras_loaded(extras.clone());
+        drop(app.playlist_extras_loaded(extras.clone()));
         assert_eq!(app.playlist_folders.len(), 1);
         // Pins that come later leave the folders alone.
         extras.folders = None;
         extras.pins = Some(vec![("p.2".into(), None)]);
-        app.playlist_extras_loaded(extras.clone());
+        drop(app.playlist_extras_loaded(extras.clone()));
         assert_eq!(app.playlist_folders.len(), 1);
         assert_eq!(app.pinned_playlists.len(), 1);
         // The answer for an account that is gone is dropped.
         *services.apple.write() = None;
         app.pinned_playlists.clear();
-        app.playlist_extras_loaded(extras);
+        drop(app.playlist_extras_loaded(extras));
         assert!(app.pinned_playlists.is_empty());
         services.engine.shutdown();
     }
