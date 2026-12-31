@@ -828,6 +828,7 @@ pub enum Message {
     SetGlassClarity(am_config::GlassClarity),
     SetWindowButtons(am_config::WindowButtons),
     SetMouseButtons(am_config::MouseButtons),
+    SetWheelSpeed(am_config::WheelSpeed),
     /// Whether the window hides next to the clock when closed and when minimised.
     SetTray {
         closed: bool,
@@ -3736,6 +3737,7 @@ impl App {
             Message::SetWindowButtons(buttons) => {
                 self.services.config.lock().ui.window_buttons = buttons;
             }
+            Message::SetWheelSpeed(speed) => self.services.config.lock().ui.wheel_speed = speed,
             Message::SetMouseButtons(buttons) => {
                 self.services.config.lock().ui.mouse_buttons = buttons;
             }

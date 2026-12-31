@@ -1847,6 +1847,7 @@ impl AppTrait for GlassApp {
             let app = self.app.lock();
             let config = app.services.config.lock();
             let ui = &config.ui;
+            ctx.wheel_multiplier = ui.wheel_speed.multiplier();
             (ui.scale, ui.design, ui.glass, ui.window_buttons, ui.corners)
         };
         self.chosen_zoom = zoom_in(self.window_points, scale);

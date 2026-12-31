@@ -421,6 +421,28 @@ pub enum Corners {
     Square,
 }
 
+/// Distance travelled per step on a mouse wheel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WheelSpeed {
+    Half,
+    #[default]
+    Normal,
+    Faster,
+    Double,
+}
+
+impl WheelSpeed {
+    pub fn multiplier(self) -> f32 {
+        match self {
+            Self::Half => 0.5,
+            Self::Normal => 1.0,
+            Self::Faster => 1.5,
+            Self::Double => 2.0,
+        }
+    }
+}
+
 /// What the back and forward buttons on the side of the mouse do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -534,6 +556,8 @@ pub struct UiConfig {
     pub corners: Corners,
     #[serde(skip_serializing_if = "is_default")]
     pub mouse_buttons: MouseButtons,
+    #[serde(skip_serializing_if = "is_default")]
+    pub wheel_speed: WheelSpeed,
     /// The window hides behind an icon next to the clock when it is closed, and
     /// when it is minimised. Written only when on, for the same reason.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -569,6 +593,7 @@ impl Default for UiConfig {
             window_buttons: WindowButtons::default(),
             corners: Corners::default(),
             mouse_buttons: MouseButtons::default(),
+            wheel_speed: WheelSpeed::default(),
             close_to_tray: false,
             minimise_to_tray: false,
             language: None,
@@ -1080,6 +1105,16 @@ mod tests {
         cfg.save(&path).expect("save");
         let read = Config::load_strict(&path).expect("load");
         assert_eq!(read.ui.playlist_sort, cfg.ui.playlist_sort);
+    }
+
+    #[test]
+    fn the_wheel_stays_at_normal_speed_until_changed() {
+        let mut config: Config = toml::from_str("[ui]").unwrap();
+        assert_eq!(config.ui.wheel_speed.multiplier(), 1.0);
+        assert!(!toml::to_string(&config).unwrap().contains("wheel_speed"));
+        config.ui.wheel_speed = WheelSpeed::Faster;
+        let loaded: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(loaded.ui.wheel_speed.multiplier(), 1.5);
     }
 
     #[test]
