@@ -154,7 +154,9 @@ async fn the_lists_of_the_last_launch_are_shown_until_apple_answers() {
             .all(|s| s.retry_at.is_some())
     })
     .await;
-    run.until(|app| app.account_favourites.is_some()).await;
+    // Favourites restore independently and can finish before the songs.
+    run.until(|app| app.account_songs_read && app.account_favourites.is_some())
+        .await;
     assert_eq!(run.app.library.account_tracks.len(), 2_990);
     assert_eq!(run.app.account_favourites.as_ref().map(Vec::len), Some(800));
     // They may be out of date: nothing is concluded from what they lack.
