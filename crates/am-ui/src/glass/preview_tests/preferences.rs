@@ -275,39 +275,44 @@ async fn compact_settings_headings_use_the_space_beside_back() {
     use rust_glass::accessibility::Role;
     let services = services().await;
     let mut app = preview_app(services.clone());
-    let mut host = Headless::new(320, 620, 1.0).unwrap();
-    host.ctx.set_accessibility(true);
-    app.setup(&mut host.ctx);
-    for (tag, page) in [
-        ("en-US", Page::Library),
-        ("de-DE", Page::Library),
-        ("fr-FR", Page::Shortcuts),
-    ] {
-        crate::lang::tests::only_here(tag);
-        {
-            let mut state = app.app.lock();
-            state.screen = Screen::Settings;
-            state.dark = true;
-            drop(state.open_settings(Some(page), None));
-        }
-        host.settle(&mut app, 0.7);
-        save_preview(&host, 320, 620, &format!("settings-title-{tag}"));
-        let nodes = host.ctx.access_nodes();
-        let back = nodes.iter().find(|n| n.label == tr("Back")).unwrap().rect;
-        let title = nodes
-            .iter()
-            .find(|n| n.role == Role::Heading && n.label == page.title())
-            .unwrap()
-            .rect;
-        assert!(
-            title.min.x >= back.max.x && title.max.x <= 300.5,
-            "{tag}: {title:?}"
-        );
-        assert!(title.max.y <= back.min.y + 70.0);
-        if tag == "en-US" {
+    for width in [320, 390] {
+        let mut host = Headless::new(width, 620, 1.0).unwrap();
+        host.ctx.set_accessibility(true);
+        app.setup(&mut host.ctx);
+        for (tag, page) in [
+            ("en-US", Page::Library),
+            ("de-DE", Page::Library),
+            ("fr-FR", Page::Shortcuts),
+        ] {
+            crate::lang::tests::only_here(tag);
+            {
+                let mut state = app.app.lock();
+                state.screen = Screen::Settings;
+                state.dark = true;
+                drop(state.open_settings(Some(page), None));
+            }
+            host.settle(&mut app, 0.7);
+            save_preview(&host, width, 620, &format!("settings-title-{tag}-{width}"));
+            let nodes = host.ctx.access_nodes();
+            let back = nodes.iter().find(|n| n.label == tr("Back")).unwrap().rect;
+            let title = nodes
+                .iter()
+                .find(|n| n.role == Role::Heading && n.label == page.title())
+                .unwrap()
+                .rect;
+            assert!(
+                title.min.x >= back.max.x && title.max.x <= width as f32 - 19.5,
+                "{tag}: {title:?}"
+            );
+            assert!(title.max.y <= back.min.y + 70.0);
             let style = TextStyle::new(23.0).weight(Weight::Bold);
-            let uncut = host.ctx.text.layout(page.title(), &style).size;
-            assert!(title.size() == uncut || title.height() > uncut.y);
+            let available = width as f32 - 20.0 - title.min.x;
+            let uncut = host
+                .ctx
+                .text
+                .layout(page.title(), &style.wrap(available))
+                .size;
+            assert!((title.size() - uncut).length() < 0.5, "{tag} at {width}");
         }
     }
     services.engine.shutdown();
