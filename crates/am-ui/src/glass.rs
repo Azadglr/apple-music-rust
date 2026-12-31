@@ -2829,6 +2829,61 @@ pub(crate) mod preview_tests {
 
     #[tokio::test]
     #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn render_arabic_lyrics_previews() {
+        use am_applemusic::lyrics::{LyricLine, Syllable};
+        let mut app = preview_app(services().await);
+        {
+            let mut state = app.app.lock();
+            state.dark = true;
+            state.screen = Screen::Lyrics;
+            state.transport = am_audio::Transport::Paused;
+            state.position_ms = 5_900;
+            // Written for this test. A word without a space after it goes on.
+            let lines: [&[(&str, bool)]; 3] = [
+                &[("صباح", true), ("الخير", true), ("يا", true), ("بحر", true)],
+                &[
+                    ("مر", false),
+                    ("حبا", true),
+                    ("بكم", true),
+                    ("في", true),
+                    ("مدينتي", true),
+                ],
+                &[
+                    ("نسمع", true),
+                    ("Apple", true),
+                    ("Music", true),
+                    ("دائما", true),
+                ],
+            ];
+            state.lyrics = lines
+                .iter()
+                .enumerate()
+                .map(|(index, words)| {
+                    let begin = 4.0 * index as f64;
+                    let syllables = words.iter().enumerate().map(|(at, (text, space_after))| {
+                        let begin = begin + 0.7 * at as f64;
+                        Syllable {
+                            begin,
+                            end: begin + 0.7,
+                            text: (*text).into(),
+                            space_after: *space_after,
+                        }
+                    });
+                    LyricLine {
+                        begin,
+                        end: Some(begin + 4.0),
+                        syllables: syllables.collect(),
+                        ..Default::default()
+                    }
+                })
+                .collect();
+        }
+        render(&mut app, 1280, 800, "lyrics-arabic");
+        render(&mut app, 390, 844, "lyrics-arabic-compact");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
     async fn the_lyrics_page_shows_the_animated_cover() {
         let mut app = preview_app(services().await);
         {

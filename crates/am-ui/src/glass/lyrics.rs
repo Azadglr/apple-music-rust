@@ -126,10 +126,14 @@ pub(super) fn backdrop(cover: &image::DynamicImage) -> image::RgbaImage {
 }
 
 /// Text, whether a space follows it, and when it is sung.
-type Part = (String, bool, Option<(f64, f64)>);
+pub(super) type Part = (String, bool, Option<(f64, f64)>);
 
 /// A syllable placed inside its line.
 struct Glyphs {
+    /// Which way it is read.
+    level: unicode_bidi::Level,
+    /// The syllables of a word have the same.
+    word_index: usize,
     layout: Rc<TextLayout>,
     at: Vec2,
     timing: Option<(f64, f64)>,
@@ -150,6 +154,9 @@ fn flow(
     right: bool,
     top: f32,
 ) -> (Vec<Glyphs>, f32) {
+    let (joined, levels, rtl) = prepare_words(parts);
+    let parts = &joined;
+    let right = right || rtl;
     let style = TextStyle::new(size).weight(Weight::Bold);
     let space = ui.layout_text("a a", &style).size.x - ui.layout_text("aa", &style).size.x;
     let row_height = size * 1.28;
@@ -163,20 +170,20 @@ fn flow(
             index += 1;
             let layout = ui.layout_text(text, &style);
             word_width += layout.size.x;
-            word.push((layout, *timing));
+            word.push((layout, *timing, levels[index - 1]));
             if *space_after {
                 break;
             }
         }
         if x > 0.0 && x + word_width > width {
-            if right {
-                align_right(&mut placed[row_start..], width);
-            }
+            position_row(&mut placed[row_start..], width, right, space);
             (x, y, row_start) = (0.0, y + row_height, placed.len());
         }
-        for (layout, timing) in word {
+        for (layout, timing, level) in word {
             let advance = layout.size.x;
             placed.push(Glyphs {
+                level,
+                word_index: index,
                 layout,
                 at: vec2(x, y),
                 timing,
@@ -185,9 +192,7 @@ fn flow(
         }
         x += space;
     }
-    if right {
-        align_right(&mut placed[row_start..], width);
-    }
+    position_row(&mut placed[row_start..], width, right, space);
     let height = if placed.is_empty() {
         0.0
     } else {
@@ -196,11 +201,63 @@ fn flow(
     (placed, height)
 }
 
-fn align_right(row: &mut [Glyphs], width: f32) {
+/// The way each part is read, and whether the line starts from the right. The
+/// letters of a word join in Arabic, so its syllables become one part there, sung
+/// for the time of all.
+pub(super) fn prepare_words(parts: &[Part]) -> (Vec<Part>, Vec<unicode_bidi::Level>, bool) {
+    use unicode_bidi::{BidiInfo, Level};
+    let mut text = String::new();
+    let mut offsets = Vec::new();
+    for (s, space, _) in parts {
+        offsets.push(text.len());
+        text.push_str(s);
+        if *space {
+            text.push(' ');
+        }
+    }
+    let bidi = BidiInfo::new(&text, None);
+    let rtl = bidi.paragraphs.first().is_some_and(|p| p.level.is_rtl());
+    let mut joined: Vec<Part> = Vec::new();
+    let mut levels: Vec<Level> = Vec::new();
+    for ((s, space, timing), offset) in parts.iter().zip(offsets) {
+        let level = bidi.levels.get(offset).copied().unwrap_or(Level::ltr());
+        if level.is_rtl() && levels.last() == Some(&level) {
+            if let Some((prev, gap, interval)) = joined.last_mut() {
+                if !*gap {
+                    prev.push_str(s);
+                    *gap = *space;
+                    if let Some((_, end)) = timing {
+                        if let Some((_, last)) = interval {
+                            *last = *end;
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
+        joined.push((s.clone(), *space, *timing));
+        levels.push(level);
+    }
+    (joined, levels, rtl)
+}
+
+/// Puts the words of a row in the order they are seen.
+fn position_row(row: &mut [Glyphs], width: f32, right: bool, space: f32) {
     let Some(last) = row.last() else { return };
-    let shift = width - (last.at.x + last.layout.size.x);
-    for glyphs in row {
-        glyphs.at.x += shift;
+    let mut x = if right {
+        width - last.at.x - last.layout.size.x
+    } else {
+        0.0
+    };
+    let levels: Vec<_> = row.iter().map(|g| g.level).collect();
+    let mut previous = None;
+    for i in unicode_bidi::BidiInfo::reorder_visual(&levels) {
+        if previous.is_some_and(|id| id != row[i].word_index) {
+            x += space;
+        }
+        previous = Some(row[i].word_index);
+        row[i].at.x = x;
+        x += row[i].layout.size.x;
     }
 }
 
@@ -308,8 +365,13 @@ fn draw_words(painter: &mut Painter<'_>, words: &[Glyphs], base: Vec2, strength:
         let soft = size * 0.45;
         let edge = (word.layout.size.x + soft) * sung;
         let from = origin + (at - origin) * scale;
+        let rtl = word.level.is_rtl();
         let lit = rect(
-            from.x - size,
+            if rtl {
+                from.x + (word.layout.size.x - edge) * scale
+            } else {
+                from.x - size
+            },
             from.y - size,
             size + edge * scale,
             word.layout.size.y * scale + size * 2.0,
@@ -321,9 +383,9 @@ fn draw_words(painter: &mut Painter<'_>, words: &[Glyphs], base: Vec2, strength:
                 Corner::Radius(0.0),
                 false,
                 Feather {
-                    left: 0.0,
+                    left: if rtl { soft } else { 0.0 },
                     top: 0.0,
-                    right: soft,
+                    right: if rtl { 0.0 } else { soft },
                     bottom: 0.0,
                 },
             );
@@ -929,7 +991,11 @@ impl GlassApp {
                 size,
                 position,
                 origin: vec2(
-                    if line.opposite { left + width } else { left },
+                    if line.opposite || laid.words.first().is_some_and(|g| g.level.is_rtl()) {
+                        left + width
+                    } else {
+                        left
+                    },
                     top + laid.height * 0.5,
                 ),
                 mask,
@@ -941,5 +1007,69 @@ impl GlassApp {
                 draw_words(painter, &laid.background, base, 0.72, &look);
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod direction_tests {
+    use super::*;
+
+    #[test]
+    fn arabic_layout_has_room_for_every_word() {
+        let mut engine = rust_glass::text::TextEngine::new();
+        let style = TextStyle::new(40.0).weight(Weight::Bold);
+        let single = engine.layout("ب", &style);
+        let repeated = engine.layout("ب ب ب", &style);
+        assert!(repeated.size.x > single.size.x * 2.5);
+        let mut row = ["صباح", "الخير"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| Glyphs {
+                layout: engine.layout(s, &style),
+                level: unicode_bidi::Level::rtl(),
+                word_index: i,
+                at: vec2(0.0, 0.0),
+                timing: None,
+            })
+            .collect::<Vec<_>>();
+        row[1].at.x = row[0].layout.size.x + 10.0;
+        position_row(&mut row, 600.0, true, 10.0);
+        assert!((row[0].at.x + row[0].layout.size.x - 600.0).abs() < 0.01);
+        assert!((row[0].at.x - row[1].at.x - row[1].layout.size.x - 10.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn arabic_preserves_word_timing_and_spaces() {
+        let (parts, levels, rtl) = prepare_words(&[
+            ("مر".into(), false, Some((1.0, 1.2))),
+            ("حبا".into(), true, Some((1.2, 1.8))),
+            ("بكم".into(), false, Some((1.9, 2.3))),
+        ]);
+        assert!(rtl);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0], ("مرحبا".into(), true, Some((1.0, 1.8))));
+        assert_eq!(unicode_bidi::BidiInfo::reorder_visual(&levels), [1, 0]);
+    }
+
+    #[test]
+    fn mixed_lyrics_keep_english_in_order() {
+        let parts = ["أحب", "Apple", "Music", "دائماً"].map(|s| (s.to_owned(), true, None));
+        let (_, levels, rtl) = prepare_words(&parts);
+        assert!(rtl);
+        assert_eq!(
+            unicode_bidi::BidiInfo::reorder_visual(&levels),
+            [3, 1, 2, 0]
+        );
+    }
+
+    #[test]
+    fn english_syllables_keep_individual_timings() {
+        let input = [
+            ("hel".into(), false, Some((0.0, 0.2))),
+            ("lo".into(), true, Some((0.2, 0.5))),
+        ];
+        let (parts, _, rtl) = prepare_words(&input);
+        assert!(!rtl);
+        assert_eq!(parts, input);
     }
 }

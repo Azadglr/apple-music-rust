@@ -1269,6 +1269,13 @@ fn turned_cover(
     tilt.bounds(flat)
 }
 
+/// Which way each word of the group is read.
+fn visual_order(chunk: &Chunk) -> Vec<unicode_bidi::Level> {
+    let words = chunk.words.iter();
+    let parts: Vec<_> = words.map(|(word, _)| (word.clone(), true, None)).collect();
+    super::lyrics::prepare_words(&parts).1
+}
+
 /// Shows the words sung so far among the ones of the group.
 fn draw_words(
     ui: &mut Ui,
@@ -1334,9 +1341,13 @@ fn draw_words(
     }
     let height = size * 1.32;
     let mut y = stage.center().y - rows.len() as f32 * height * 0.5;
+    let order = visual_order(chunk);
     let mut painter = ui.painter();
-    for (row, width) in rows {
+    for (mut row, width) in rows {
         let mut x = stage.center().x - (width - gap) * 0.5;
+        let levels: Vec<_> = row.iter().map(|(index, _)| order[*index]).collect();
+        let seen = unicode_bidi::BidiInfo::reorder_visual(&levels);
+        row = seen.into_iter().map(|at| row[at].clone()).collect();
         for (index, layout) in row {
             let sung = ((position - chunk.words[index].1) / POP).clamp(0.0, 1.0) as f32;
             let seen = alpha * sung;
@@ -1419,6 +1430,17 @@ mod tests {
         assert!(!screen.wanted(true, false));
         // Nothing fills the monitor while the player is closed.
         assert!(!screen.wanted(false, true) && screen.wanted(true, true));
+    }
+
+    #[test]
+    fn arabic_words_go_from_right_to_left() {
+        let seen = |words: &[&str]| {
+            let words: Vec<_> = words.iter().map(|word| (*word, true)).collect();
+            let chunk = &chunks(&line(0.0, &words))[0];
+            unicode_bidi::BidiInfo::reorder_visual(&visual_order(chunk))
+        };
+        assert_eq!(seen(&["صباح", "الخير"]), [1, 0]);
+        assert_eq!(seen(&["good", "day"]), [0, 1]);
     }
 
     #[test]
