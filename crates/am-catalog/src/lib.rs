@@ -2420,6 +2420,14 @@ mod tests {
     async fn answering(
         replies: Vec<serde_json::Value>,
     ) -> (Catalog, Arc<parking_lot::Mutex<Vec<String>>>) {
+        let mut replies = replies.into_iter();
+        answering_by_path(replies.len(), move |_| replies.next().unwrap()).await
+    }
+
+    async fn answering_by_path(
+        count: usize,
+        mut reply: impl FnMut(&str) -> serde_json::Value + Send + 'static,
+    ) -> (Catalog, Arc<parking_lot::Mutex<Vec<String>>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -2429,14 +2437,14 @@ mod tests {
         let requests = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let seen = requests.clone();
         tokio::spawn(async move {
-            for body in replies {
+            for _ in 0..count {
                 let (mut socket, _) = listener.accept().await.expect("connection");
                 let mut buffer = [0u8; 8192];
                 let read = socket.read(&mut buffer).await.expect("request");
                 let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
                 let line = request.lines().next().unwrap_or_default();
                 seen.lock().push(line.replace(" HTTP/1.1", ""));
-                let body = body.to_string();
+                let body = reply(line).to_string();
                 let response = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
@@ -2459,6 +2467,73 @@ mod tests {
         client.set_user_token("user");
         let db = Db::open_memory().await.expect("db");
         (Catalog::new(db, Some(Arc::new(client))), requests)
+    }
+
+    #[tokio::test]
+    async fn library_album_opens_only_the_saved_tracks_even_with_a_catalog_twin() {
+        use serde_json::json;
+        let (catalog, requests) = answering_by_path(4, |line| {
+            let song = |n: u32| json!({
+                "id": format!("i.{n}"), "type": "library-songs",
+                "attributes": {"name": format!("Track {n}"), "trackNumber": n,
+                    "playParams": {"catalogId": format!("10{n}")}}
+            });
+            let album = |id: &str, tracks| json!({"data": [{
+                "id": id, "attributes": {"name":"Example", "trackCount": 10},
+                "relationships": {"tracks": tracks}
+            }]});
+            if line.starts_with("GET /v1/me/library/albums?") {
+                json!({"data":[{"id":"l.saved","attributes":{"name":"Example","dateAdded":"2026-01-01"}}]})
+            } else if line.starts_with("GET /v1/me/library/albums/l.saved/catalog") {
+                json!({"data":[{"id":"42"}]})
+            } else if line.starts_with("GET /v1/catalog/it/albums/42?") {
+                album("42", json!({"data": (1..=10).map(|n| json!({
+                    "id":format!("10{n}"), "attributes":{"trackNumber":n}
+                })).collect::<Vec<_>>() }))
+            } else if line.starts_with("GET /v1/me/library/albums/l.saved/tracks?offset=2") {
+                json!({"data":[song(7),song(10)]})
+            } else {
+                assert!(line.starts_with("GET /v1/me/library/albums/l.saved?"));
+                assert!(line.contains("include=tracks") && line.contains("relate=catalog"));
+                let mut saved = album("l.saved", json!({"data":[song(1),song(2)],
+                    "next":"/v1/me/library/albums/l.saved/tracks?offset=2"}));
+                saved["data"][0]["relationships"]["catalog"] = json!({"data":[{"id":"42","type":"albums"}]});
+                saved
+            }
+        }).await;
+        let recent = catalog.apple_library_albums().await.unwrap();
+        let (saved, tracks) = catalog
+            .apple_album(recent[0].album.id.as_str())
+            .await
+            .unwrap();
+        assert_eq!(ids(&tracks), ["101", "102", "107", "1010"]);
+        assert_eq!(saved.id.as_str(), "l.saved");
+        assert_eq!(saved.track_count, Some(4));
+        assert_eq!(
+            saved.about.url.as_deref(),
+            Some("https://music.apple.com/it/album/42")
+        );
+        assert_eq!(tracks[2].track_number, Some(7));
+        assert!(requests
+            .lock()
+            .iter()
+            .all(|path| !path.contains("/catalog")));
+        let (album, full) = catalog.apple_album("42").await.unwrap();
+        assert_eq!(album.id.as_str(), "42");
+        assert_eq!(full.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn an_uploaded_library_album_does_not_need_a_catalog_match() {
+        let reply = serde_json::json!({"data":[{
+            "id":"l.upload","attributes":{"name":"Unknown"},
+            "relationships":{"tracks":{"data":[{"id":"i.upload","type":"library-songs"}]}}
+        }]});
+        let (catalog, requests) = answering(vec![reply]).await;
+        let (album, tracks) = catalog.apple_album("l.upload").await.unwrap();
+        assert_eq!(ids(&tracks), ["i.upload"]);
+        assert!(album.about.url.is_none());
+        assert_eq!(requests.lock().len(), 1);
     }
 
     #[tokio::test]

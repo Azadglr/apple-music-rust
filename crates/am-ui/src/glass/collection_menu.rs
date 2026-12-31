@@ -34,6 +34,22 @@ fn public_link(app: &App) -> Option<String> {
     }
 }
 
+/// Only a link supplied for the open library album can lead to its full release.
+fn complete_album(app: &App) -> Option<String> {
+    let Screen::Album(id) = &app.screen else {
+        return None;
+    };
+    let album = app.detail_album.as_ref()?;
+    if !id.starts_with("l.") || album.id.as_str() != id {
+        return None;
+    }
+    use am_applemusic::link::AppleLink;
+    match AppleLink::parse(album.about.url.as_deref()?)? {
+        AppleLink::Album { id, song: None } => Some(id),
+        _ => None,
+    }
+}
+
 /// The album whose page is open, also when it is one of the downloads.
 fn open_album_id(app: &App) -> Option<&str> {
     match &app.screen {
@@ -238,6 +254,12 @@ impl GlassApp {
                 close(ui);
             }
         }
+        if let Some(catalog) = complete_album(app) {
+            if item(ui, tr("Show Complete Album"), Icon::Music) {
+                self.send(Message::OpenAlbum(catalog));
+                close(ui);
+            }
+        }
         if let Some(link) = public_link(app) {
             if item(ui, tr("Share"), Icon::Share) {
                 ui.ctx.copy_text(link);
@@ -388,5 +410,38 @@ impl GlassApp {
             self.send(Message::Navigate(Screen::NewPlaylist));
             ui.ctx.set_popup(menu, false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn only_the_matching_library_album_offers_the_complete_edition() {
+        let services = crate::glass::preview_tests::services().await;
+        let app = crate::glass::preview_tests::preview_app(services.clone());
+        {
+            let mut state = app.app.lock();
+            let mut album = state.library.albums[0].clone();
+            album.id = am_core::Id::new("l.saved");
+            album.about.url = Some("https://music.apple.com/gb/album/42".to_owned());
+            state.detail_album = Some(album);
+            for (screen, expected) in [
+                (Screen::Album("l.saved".into()), Some("42")),
+                (Screen::Album("l.different".into()), None),
+                (Screen::Album("42".into()), None),
+                (Screen::Playlist("p.saved".into()), None),
+            ] {
+                state.screen = screen;
+                assert_eq!(complete_album(&state).as_deref(), expected);
+            }
+            state.screen = Screen::Album("l.saved".into());
+            for url in [None, Some("https://music.apple.com/gb/song/42")] {
+                state.detail_album.as_mut().unwrap().about.url = url.map(str::to_owned);
+                assert!(complete_album(&state).is_none());
+            }
+        }
+        services.engine.shutdown();
     }
 }

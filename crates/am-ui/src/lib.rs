@@ -610,7 +610,7 @@ pub enum Message {
     AlbumLoaded {
         id: String,
         generation: u64,
-        result: Result<(Album, Vec<Track>), String>,
+        result: Result<(Album, Vec<Track>), Arc<am_catalog::CatalogError>>,
     },
     OpenPlaylist(String),
     /// Opens a playlist card from Home. Apple can represent its generated
@@ -920,6 +920,42 @@ pub struct LibrarySnapshot {
     pub artists: Vec<am_core::Artist>,
     pub playlists: Vec<Playlist>,
     pub local_folders: Vec<String>,
+}
+
+impl LibrarySnapshot {
+    /// Offline only. Two editions can have identical names and artists.
+    /// Keep the original library rows, before local twins replace them.
+    fn saved_album(&self, id: &str) -> Option<(Album, Vec<Track>)> {
+        if !id.starts_with("l.") {
+            return None;
+        }
+        let album = &self
+            .account_albums
+            .as_ref()?
+            .iter()
+            .find(|item| item.album.id.as_str() == id)?
+            .album;
+        let mut tracks: Vec<_> = self
+            .account_tracks
+            .iter()
+            .filter(|song| song.album_id.as_ref() == Some(&album.id))
+            .cloned()
+            .collect();
+        if tracks.is_empty() {
+            return None;
+        }
+        // The library is in addition order. Keep the order of unnumbered
+        // uploads relative to one another at the end of each disc.
+        tracks.sort_by_key(|song| {
+            (
+                song.disc_number.unwrap_or(1),
+                song.track_number.unwrap_or(u32::MAX),
+            )
+        });
+        let mut saved = album.clone();
+        saved.track_count = Some(tracks.len() as u32);
+        Some((saved, tracks))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -3160,10 +3196,7 @@ impl App {
                         async move {
                             if am_catalog::is_local(&id) {
                                 let title = id.strip_prefix("local:").unwrap_or(&id).to_string();
-                                let tracks = catalog
-                                    .local_album_tracks(&title)
-                                    .await
-                                    .map_err(|e| e.to_string())?;
+                                let tracks = catalog.local_album_tracks(&title).await?;
                                 let album = Album {
                                     id: Id::new(id.clone()),
                                     title: title.clone(),
@@ -3179,13 +3212,13 @@ impl App {
                                 };
                                 Ok((album, tracks))
                             } else {
-                                catalog.apple_album(&id).await.map_err(|e| e.to_string())
+                                catalog.apple_album(&id).await
                             }
                         },
                         move |result| Message::AlbumLoaded {
                             id: result_id,
                             generation,
-                            result,
+                            result: result.map_err(Arc::new),
                         },
                     ),
                 ]);
@@ -3200,6 +3233,15 @@ impl App {
                 {
                     return Task::none();
                 }
+                // A fresh response, including an empty one, is authoritative.
+                // Only consult saved rows when the service is unreachable.
+                let result = result.or_else(|error| match error.as_ref() {
+                    am_catalog::CatalogError::NotConnected
+                    | am_catalog::CatalogError::Apple(am_applemusic::AppleError::Http(_)) => {
+                        self.library.saved_album(&id).ok_or(error)
+                    }
+                    _ => Err(error),
+                });
                 match result {
                     Ok((album, mut tracks)) => {
                         self.freshen(&mut tracks);
@@ -3213,7 +3255,7 @@ impl App {
                     }
                     Err(e) => {
                         self.detail_loading = false;
-                        self.error = Some(e);
+                        self.error = Some(e.to_string());
                     }
                 }
             }
@@ -5921,6 +5963,69 @@ mod account_sync_tests {
         assert_eq!(ids(&library.recent_albums), ["l.new", "l.old"]);
         app.forget_account_library();
         assert!(app.library.albums.is_empty() && app.library.artists.is_empty());
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_saved_album_offline_uses_only_its_own_tracks() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+        app.screen = Screen::RecentlyAdded;
+        let first = album("l.saved", "Album", "2026-01-01");
+        let other = album("l.other", "Album", "2025-01-01");
+        app.receive(List::Albums, Ok(Items::Albums(vec![first, other])));
+        let song = |n: u32, group: &str| Track {
+            album_id: Some(Id::new(group)),
+            track_number: Some(n),
+            ..track(&format!("i.{n}"), "Song", 1000)
+        };
+        let encore = Track {
+            disc_number: Some(2),
+            track_number: Some(1),
+            ..song(8, "l.saved")
+        };
+        app.receive(
+            List::Songs,
+            Ok(Items::Songs(vec![
+                encore.clone(),
+                // Library additions can arrive in the reverse of album order.
+                song(7, "l.saved"),
+                song(3, "l.other"),
+                song(1, "l.saved"),
+                track("i.unknown", "Song", 1000),
+            ])),
+        );
+        let id = app.library.recent_albums[0].id.0.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.dispatch(Message::OpenAlbum(id)).spawn(tx);
+        while let Some(result) = rx.recv().await {
+            drop(app.dispatch(result));
+        }
+        assert_eq!(
+            app.detail_tracks,
+            [song(1, "l.saved"), song(7, "l.saved"), encore]
+        );
+        assert_eq!(app.detail_album.as_ref().unwrap().track_count, Some(3));
+        assert!(!app.detail_loading);
+        assert!(app.error.is_none());
+
+        // A fresh empty list or a removed album must not resurrect those rows.
+        let album = app.detail_album.clone().unwrap();
+        for result in [
+            Ok((album, vec![])),
+            Err(Arc::new(am_catalog::CatalogError::NotFound("album".into()))),
+        ] {
+            let id = "l.saved".to_string();
+            drop(app.dispatch(Message::OpenAlbum(id.clone())));
+            let failed = result.is_err();
+            drop(app.dispatch(Message::AlbumLoaded {
+                id,
+                generation: app.detail_generation,
+                result,
+            }));
+            assert!(app.detail_tracks.is_empty());
+            assert_eq!(app.error.is_some(), failed);
+        }
         services.engine.shutdown();
     }
 

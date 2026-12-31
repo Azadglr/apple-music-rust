@@ -3998,6 +3998,18 @@ ru Показать артиста
 pt Mostrar artista
 ko 아티스트 보기
 
+Show Complete Album
+it Mostra album completo
+zh-Hans 显示完整专辑
+zh-Hant 顯示完整專輯
+ja アルバム全体を表示
+es Mostrar álbum completo
+fr Afficher l’album complet
+de Vollständiges Album anzeigen
+ru Показать весь альбом
+pt Mostrar álbum completo
+ko 전체 앨범 보기
+
 Show Album
 it Mostra album
 zh-Hans 显示专辑
