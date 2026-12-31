@@ -10,7 +10,11 @@ pub(super) struct Inbox {
 }
 
 impl Inbox {
-    /// Check both before queuing a decode and when the worker starts it.
+    pub fn suspended(&self) -> bool {
+        self.deferred.is_some()
+    }
+
+    /// A worker queued before suspension may only start after it.
     pub fn defer(&mut self, key: &str) -> bool {
         let Some(deferred) = &mut self.deferred else {
             return false;
@@ -40,6 +44,15 @@ impl GlassApp {
     pub(super) fn artwork_visibility(&mut self, visible: bool) {
         if !visible {
             self.pending_artwork.lock().suspend();
+            // Requests in flight can finish while hidden. Let the next
+            // frame retry missing images, including disk-only thumbnails.
+            let cache = &self.covers;
+            self.artwork_requested.get_mut().retain(|url| {
+                cache.contains(
+                    url.strip_prefix(crate::library_cache::DISK_ART)
+                        .unwrap_or(url),
+                )
+            });
             return;
         }
         let deferred = self.pending_artwork.lock().deferred.take();
@@ -122,6 +135,11 @@ mod tests {
         app.artwork_requested
             .get_mut()
             .extend([key.clone(), disk.clone(), "resident".into()]);
+        app.pending_artwork.lock().push(cover(&key));
+        app.app
+            .lock()
+            .artwork_loaded
+            .extend([key.clone(), "resident".into()]);
         app.window_visibility_changed(&mut ctx, false);
         let mut bytes = std::io::Cursor::new(Vec::new());
         image::RgbaImage::new(4, 4)
@@ -140,10 +158,26 @@ mod tests {
                 },
             );
         }
+        let new_covers = (0..256)
+            .map(|i| (format!("hidden-{i}"), png.clone()))
+            .collect::<Vec<_>>();
+        app.app
+            .lock()
+            .artwork_pending
+            .extend(new_covers.iter().map(|(key, _)| key.clone()));
+        dispatch_message(
+            &app.app,
+            &app.input,
+            &app.waker,
+            &app.pending_artwork,
+            Message::ArtworksLoaded(new_covers),
+        );
+        assert!(app.app.lock().artwork_pending.is_empty());
+        assert_eq!(app.app.lock().artwork_loaded.len(), 2);
         assert!(app.pending_artwork.lock().ready.is_empty());
         assert_eq!(
             app.pending_artwork.lock().deferred.as_ref().unwrap().len(),
-            2
+            1
         );
         app.window_visibility_changed(&mut ctx, true);
         assert!(app.artwork_requested.borrow().contains("resident"));

@@ -173,8 +173,14 @@ fn decode_artwork(url: String, bytes: &[u8]) -> Option<DecodedArtwork> {
 }
 
 /// Decodes away from the interface thread, then asks for a frame.
-fn spawn_decode(url: &str, bytes: &[u8], pending: &PendingArtwork, waker: &SharedWaker) {
-    if pending.lock().defer(url) || bytes.is_empty() {
+fn spawn_decode(url: &str, bytes: &mut Vec<u8>, pending: &PendingArtwork, waker: &SharedWaker) {
+    if bytes.is_empty() {
+        return;
+    }
+    if pending.lock().suspended() {
+        // The existing empty result finishes the request without marking the
+        // picture as uploaded. A long stay in the tray needn't keep its key.
+        bytes.clear();
         return;
     }
     let (url, bytes) = (url.to_owned(), bytes.to_vec());
@@ -235,9 +241,9 @@ fn dispatch_message(
     input: &UnboundedSender<Message>,
     waker: &SharedWaker,
     pending_artwork: &PendingArtwork,
-    message: Message,
+    mut message: Message,
 ) {
-    match &message {
+    match &mut message {
         Message::ArtworkLoaded { url, bytes } => {
             spawn_decode(url, bytes, pending_artwork, waker);
         }
