@@ -30,6 +30,7 @@ sudo apt-get install -y build-essential libasound2-dev pkg-config libxkbcommon-d
 ```
 
 ```bash
+cargo build --profile fast -p am-app   # target/fast/apple-music-rust, quicker to build, to try a change
 cargo build --release -p am-app        # target/release/apple-music-rust
 bash scripts/package-linux.sh deb target/release/apple-music-rust linux-x64   # or tar, rpm: in dist/
 ./scripts/install-linux.sh             # builds and installs for this Linux user
