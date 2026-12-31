@@ -447,6 +447,7 @@ impl Film {
             Message::SearchChanged(text) => self.state(|state| state.search = text),
             Message::ScrubberMoved(to) => self.state(|state| state.position_ms = to as u64),
             Message::Sound(_)
+            | Message::OpenSettings(..)
             | Message::NewPlaylist(_)
             | Message::SetAppearance(_)
             | Message::ToggleShuffle
@@ -1304,6 +1305,7 @@ async fn equalizer() {
     let mut film = Film::new("17-equalizer").await;
     film.state(|state| {
         state.screen = Screen::Settings;
+        state.preferences.page = Some(crate::preferences::Page::Effects);
         let audio = &mut state.services.config.lock().audio;
         audio.equalizer_on = true;
     });
@@ -1354,6 +1356,7 @@ async fn automix() {
     let mut film = Film::new("18-automix").await;
     film.state(|state| {
         state.screen = Screen::Settings;
+        state.preferences.page = Some(crate::preferences::Page::Playback);
         drop(state.dispatch(Message::SetTransition(am_config::Transition::Fade)));
         state.expect_mix(150.0);
         state.duration_ms = Some(200_000);
@@ -1428,10 +1431,10 @@ async fn settings() {
     film.state(|state| state.screen = Screen::Settings);
     film.roll();
     film.wait(0.8);
-    film.glide(vec2(700.0, 420.0), 0.3);
-    film.scroll(900.0, 2.6);
-    film.wait(0.6);
-    film.scroll(-900.0, 1.4);
+    for page in [tr("Appearance"), tr("Playback"), tr("General")] {
+        film.click(page);
+        film.wait(0.8);
+    }
     for tag in ["ja", "fr-FR", "de-DE", "es-ES", "en-GB"] {
         crate::lang::tests::only_here(tag);
         film.state(|state| state.services.config.lock().ui.language = Some(tag.into()));
@@ -1470,6 +1473,7 @@ async fn lossless() {
     let mut film = Film::new("24-lossless").await;
     film.state(|state| {
         state.screen = Screen::Settings;
+        state.preferences.page = Some(crate::preferences::Page::Quality);
         state.services.config.lock().apple_music.format = am_core::AudioFormat::Normal;
     });
     // The first song of the list with more than a CD holds.

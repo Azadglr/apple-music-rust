@@ -9385,3 +9385,279 @@ de Die Daten wurden nicht verschoben: {0}
 ru Данные не перемещены: {0}
 pt Os dados não foram movidos: {0}
 ko 데이터를 옮기지 못했습니다: {0}
+
+General
+it Generali
+zh-Hans 通用
+zh-Hant 一般
+ja 一般
+es General
+fr Général
+de Allgemein
+ru Основные
+pt Geral
+ko 일반
+
+Audio Quality
+it Qualità audio
+zh-Hans 音频质量
+zh-Hant 音訊品質
+ja オーディオの品質
+es Calidad del audio
+fr Qualité audio
+de Audioqualität
+ru Качество звука
+pt Qualidade do áudio
+ko 오디오 음질
+
+Audio Effects
+it Effetti audio
+zh-Hans 音效
+zh-Hant 音效
+ja オーディオエフェクト
+es Efectos de audio
+fr Effets audio
+de Audioeffekte
+ru Звуковые эффекты
+pt Efeitos de áudio
+ko 오디오 효과
+
+Immersive Player
+it Player immersivo
+zh-Hans 沉浸式播放器
+zh-Hant 沉浸式播放器
+ja 没入型プレーヤー
+es Reproductor inmersivo
+fr Lecteur immersif
+de Immersiver Player
+ru Иммерсивный плеер
+pt Player imersivo
+ko 몰입형 플레이어
+
+Library & Downloads
+it Libreria e download
+zh-Hans 资料库与下载
+zh-Hant 資料庫與下載
+ja ライブラリとダウンロード
+es Biblioteca y descargas
+fr Bibliothèque et téléchargements
+de Mediathek und Downloads
+ru Медиатека и загрузки
+pt Biblioteca e downloads
+ko 보관함 및 다운로드
+
+Advanced
+it Avanzate
+zh-Hans 高级
+zh-Hant 進階
+ja 詳細
+es Avanzado
+fr Avancé
+de Erweitert
+ru Дополнительно
+pt Avançado
+ko 고급
+
+About
+it Informazioni
+zh-Hans 关于
+zh-Hant 關於
+ja このアプリについて
+es Acerca de
+fr À propos
+de Info
+ru О приложении
+pt Sobre
+ko 앱 정보
+
+Search Settings
+it Cerca nelle impostazioni
+zh-Hans 搜索设置
+zh-Hant 搜尋設定
+ja 設定を検索
+es Buscar en los ajustes
+fr Rechercher dans les réglages
+de Einstellungen durchsuchen
+ru Поиск по настройкам
+pt Buscar nos ajustes
+ko 설정 검색
+
+Reset Section
+it Reimposta sezione
+zh-Hans 还原此部分
+zh-Hant 重置此區段
+ja このセクションをリセット
+es Restablecer sección
+fr Réinitialiser la section
+de Bereich zurücksetzen
+ru Сбросить настройки раздела
+pt Redefinir seção
+ko 이 섹션 재설정
+
+Reset {0}?
+it Reimpostare «{0}»?
+zh-Hans 要还原“{0}”吗？
+zh-Hant 要重置「{0}」嗎？
+ja 「{0}」をリセットしますか？
+es ¿Restablecer «{0}»?
+fr Réinitialiser « {0} » ?
+de „{0}“ zurücksetzen?
+ru Сбросить настройки раздела «{0}»?
+pt Redefinir “{0}”?
+ko ‘{0}’ 설정을 재설정할까요?
+
+Restore the default settings in this section. Your library and saved presets won’t change.
+it Ripristina le impostazioni predefinite di questa sezione. La libreria e le preimpostazioni salvate non cambieranno.
+zh-Hans 将此部分的设置恢复为默认值。资料库和已存储的预设不会更改。
+zh-Hant 將此區段的設定回復為預設值。資料庫和已儲存的預設不會變更。
+ja このセクションの設定をデフォルトに戻します。ライブラリと保存済みのプリセットは変更されません。
+es Se restablecerán los ajustes por omisión de esta sección. Tu biblioteca y los preajustes guardados no cambiarán.
+fr Les réglages par défaut de cette section seront rétablis. Votre bibliothèque et vos préréglages enregistrés resteront inchangés.
+de Die Standardeinstellungen für diesen Bereich werden wiederhergestellt. Deine Mediathek und gespeicherten Voreinstellungen bleiben unverändert.
+ru Настройки этого раздела вернутся к значениям по умолчанию. Медиатека и сохранённые пресеты не изменятся.
+pt Os ajustes padrão desta seção serão restaurados. Sua biblioteca e as predefinições salvas não serão alteradas.
+ko 이 섹션의 설정을 기본값으로 복원합니다. 보관함과 저장된 프리셋은 변경되지 않습니다.
+
+This restores Everywhere for future additions. Existing files won’t change.
+it Per le prossime aggiunte verrà ripristinata l’opzione «Ovunque». I file esistenti non cambieranno.
+zh-Hans 今后添加内容时将重新使用“所有设备”。现有文件不会更改。
+zh-Hant 日後加入內容時將重新使用「所有裝置」。現有檔案不會變更。
+ja 今後の追加先を「どこでも」に戻します。既存のファイルは変更されません。
+es Se volverá a usar «En todas partes» para lo que añadas a partir de ahora. Los archivos existentes no cambiarán.
+fr L’option « Partout » sera rétablie pour les prochains ajouts. Les fichiers existants resteront inchangés.
+de Für neue Inhalte gilt wieder „Überall“. Vorhandene Dateien bleiben unverändert.
+ru При добавлении новых файлов снова будет использоваться вариант «Везде». Существующие файлы не изменятся.
+pt A opção “Em todo lugar” será restaurada para os próximos itens adicionados. Os arquivos existentes não serão alterados.
+ko 앞으로 추가하는 항목에 ‘모든 곳’이 다시 적용됩니다. 기존 파일은 변경되지 않습니다.
+
+Off
+it Disattivato
+zh-Hans 关
+zh-Hant 關
+ja オフ
+es Desactivado
+fr Désactivé
+de Aus
+ru Выкл.
+pt Desativado
+ko 끔
+
+Open Settings
+it Apri impostazioni
+zh-Hans 打开设置
+zh-Hant 打開設定
+ja 設定を開く
+es Abrir ajustes
+fr Ouvrir les réglages
+de Einstellungen öffnen
+ru Открыть настройки
+pt Abrir ajustes
+ko 설정 열기
+
+No matching settings
+it Nessuna impostazione corrispondente
+zh-Hans 没有匹配的设置
+zh-Hant 沒有符合的設定
+ja 一致する設定がありません
+es No hay ajustes que coincidan
+fr Aucun réglage correspondant
+de Keine passenden Einstellungen
+ru Подходящих настроек нет
+pt Nenhum ajuste correspondente
+ko 일치하는 설정 없음
+
+Open Audio Effects
+it Apri effetti audio
+zh-Hans 打开音效
+zh-Hant 打開音效
+ja オーディオエフェクトを開く
+es Abrir efectos de audio
+fr Ouvrir les effets audio
+de Audioeffekte öffnen
+ru Открыть звуковые эффекты
+pt Abrir efeitos de áudio
+ko 오디오 효과 열기
+
+Open Immersive Settings
+it Apri le impostazioni del player immersivo
+zh-Hans 打开沉浸式播放器设置
+zh-Hant 打開沉浸式播放器設定
+ja 没入型プレーヤーの設定を開く
+es Abrir ajustes del reproductor inmersivo
+fr Ouvrir les réglages du lecteur immersif
+de Einstellungen des immersiven Players öffnen
+ru Открыть настройки иммерсивного плеера
+pt Abrir ajustes do player imersivo
+ko 몰입형 플레이어 설정 열기
+
+Sleep Timer
+it Timer di spegnimento
+zh-Hans 睡眠定时器
+zh-Hant 睡眠計時器
+ja スリープタイマー
+es Temporizador de apagado
+fr Minuteur de veille
+de Sleeptimer
+ru Таймер сна
+pt Temporizador para dormir
+ko 취침 타이머
+
+Resetting audio quality can briefly interrupt playback.
+it La riproduzione potrebbe interrompersi per un istante quando reimposti la qualità audio.
+zh-Hans 还原音频质量设置可能会短暂中断播放。
+zh-Hant 重置音訊品質設定可能會短暫中斷播放。
+ja オーディオの品質設定をリセットすると、再生が一時的に途切れることがあります。
+es Al restablecer la calidad del audio, la reproducción puede interrumpirse unos instantes.
+fr La réinitialisation de la qualité audio peut interrompre brièvement la lecture.
+de Beim Zurücksetzen der Audioqualität kann die Wiedergabe kurz unterbrochen werden.
+ru При сбросе настроек качества звука воспроизведение может ненадолго прерваться.
+pt Redefinir a qualidade do áudio pode interromper a reprodução por alguns instantes.
+ko 오디오 음질 설정을 재설정하면 재생이 잠시 중단될 수 있습니다.
+
+Space
+it Spazio
+zh-Hans 空格键
+zh-Hant 空白鍵
+ja スペース
+es Espacio
+fr Espace
+de Leertaste
+ru Пробел
+pt Espaço
+ko 스페이스바
+
+Mute
+it Disattiva audio
+zh-Hans 静音
+zh-Hant 靜音
+ja 消音
+es Silenciar
+fr Couper le son
+de Stummschalten
+ru Выключить звук
+pt Silenciar
+ko 음소거
+
+Repeat
+it Ripeti
+zh-Hans 重复播放
+zh-Hant 重複播放
+ja リピート
+es Repetir
+fr Répéter
+de Wiederholen
+ru Повтор
+pt Repetir
+ko 반복
+
+Seek 5 Seconds
+it Avanti o indietro di 5 secondi
+zh-Hans 快退或快进 5 秒
+zh-Hant 倒轉或快轉 5 秒
+ja 5秒戻す／進める
+es Retroceder o avanzar 5 segundos
+fr Reculer ou avancer de 5 secondes
+de 5 Sekunden vor oder zurück
+ru Перемотка на 5 секунд
+pt Voltar ou avançar 5 segundos
+ko 5초 뒤로 또는 앞으로 이동

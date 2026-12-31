@@ -390,6 +390,17 @@ impl GlassApp {
         let usual = std::mem::replace(&mut ctx.theme.thick, glass);
         popup(ctx, options_id(), round_area(options), width, |ui| {
             self.immersive_settings(ui, parts);
+            if ui
+                .add(Button::new(tr("Open Immersive Settings")).plain())
+                .clicked()
+            {
+                ui.ctx.set_popup(options_id(), false);
+                self.big_player.open = false;
+                self.send(Message::OpenSettings(
+                    crate::preferences::Page::Immersive,
+                    None,
+                ));
+            }
         });
         ctx.theme.thick = usual;
         song_tone::set_dark(dark);
