@@ -269,6 +269,14 @@ impl<T> Default for ResourceList<T> {
 #[serde(default)]
 pub struct ResourceRelationships {
     pub tracks: ResourceList<SongResource>,
+    /// An optional reference, without fetching the entire catalog edition.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<Box<ResourceList<CatalogReference>>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct CatalogReference {
+    pub id: String,
 }
 
 /// Search response: Apple nests per result type.

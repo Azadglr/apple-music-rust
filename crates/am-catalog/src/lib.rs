@@ -2494,9 +2494,11 @@ mod tests {
                 json!({"data":[song(7),song(10)]})
             } else {
                 assert!(line.starts_with("GET /v1/me/library/albums/l.saved?"));
-                assert!(line.contains("include=tracks"));
-                album("l.saved", json!({"data":[song(1),song(2)],
-                    "next":"/v1/me/library/albums/l.saved/tracks?offset=2"}))
+                assert!(line.contains("include=tracks") && line.contains("relate=catalog"));
+                let mut saved = album("l.saved", json!({"data":[song(1),song(2)],
+                    "next":"/v1/me/library/albums/l.saved/tracks?offset=2"}));
+                saved["data"][0]["relationships"]["catalog"] = json!({"data":[{"id":"42","type":"albums"}]});
+                saved
             }
         }).await;
         let recent = catalog.apple_library_albums().await.unwrap();
@@ -2507,6 +2509,10 @@ mod tests {
         assert_eq!(ids(&tracks), ["101", "102", "107", "1010"]);
         assert_eq!(saved.id.as_str(), "l.saved");
         assert_eq!(saved.track_count, Some(4));
+        assert_eq!(
+            saved.about.url.as_deref(),
+            Some("https://music.apple.com/it/album/42")
+        );
         assert_eq!(tracks[2].track_number, Some(7));
         assert!(requests
             .lock()
@@ -2515,6 +2521,19 @@ mod tests {
         let (album, full) = catalog.apple_album("42").await.unwrap();
         assert_eq!(album.id.as_str(), "42");
         assert_eq!(full.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn an_uploaded_library_album_does_not_need_a_catalog_match() {
+        let reply = serde_json::json!({"data":[{
+            "id":"l.upload","attributes":{"name":"Unknown"},
+            "relationships":{"tracks":{"data":[{"id":"i.upload","type":"library-songs"}]}}
+        }]});
+        let (catalog, requests) = answering(vec![reply]).await;
+        let (album, tracks) = catalog.apple_album("l.upload").await.unwrap();
+        assert_eq!(ids(&tracks), ["i.upload"]);
+        assert!(album.about.url.is_none());
+        assert_eq!(requests.lock().len(), 1);
     }
 
     #[tokio::test]

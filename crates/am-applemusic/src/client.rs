@@ -455,7 +455,11 @@ impl AppleClient {
     /// Its own tracks relationship gives the saved rows in album order.
     async fn library_album(&self, id: &str) -> Result<AlbumResource> {
         let path = format!("/v1/me/library/albums/{id}");
-        let query = [("include", "tracks".to_string()), ("l", self.language())];
+        let query = [
+            ("include", "tracks".to_string()),
+            ("relate", "catalog".to_string()),
+            ("l", self.language()),
+        ];
         let mut list: crate::model::ResourceList<AlbumResource> =
             self.request(Method::GET, &path, &query, true, None).await?;
         let mut resource = list
@@ -466,6 +470,21 @@ impl AppleClient {
             .fetch_track_pages(resource.track_list().clone(), true)
             .await?;
         resource.attributes.track_count = Some(resource.relationships.tracks.data.len() as u32);
+        // Keep a way to open the whole release. Never substitute its tracks
+        // or infer the edition by name.
+        if let Some([album]) = resource
+            .relationships
+            .catalog
+            .as_ref()
+            .map(|c| c.data.as_slice())
+        {
+            if !album.id.is_empty() && album.id.bytes().all(|b| b.is_ascii_digit()) {
+                resource.attributes.url = Some(format!(
+                    "https://music.apple.com/{}/album/{}",
+                    self.config.storefront, album.id
+                ));
+            }
+        }
         Ok(resource)
     }
 
