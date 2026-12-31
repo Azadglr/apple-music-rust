@@ -50,6 +50,8 @@ pub fn strength() -> f32 {
 pub(crate) struct BackdropLight {
     pub dark: f32,
     pub light: f32,
+    /// The least and the most light along its left edge.
+    edge: (f32, f32),
 }
 
 impl BackdropLight {
@@ -60,7 +62,16 @@ impl BackdropLight {
         Self {
             dark: 0.10 / (max - 0.12).max(0.20),
             light: 0.11 / (0.97 - min).max(0.11 / 0.26),
+            edge: (min, max),
         }
+    }
+
+    /// How well the left edge goes behind the words of a dark or light sidebar,
+    /// from 0 to 1: they are light on the one and dark on the other.
+    pub(crate) fn behind_words(&self, dark: bool) -> f32 {
+        let (min, max) = self.edge;
+        let away = if dark { 0.35 - max } else { min - 0.6 };
+        (away / 0.25).clamp(0.0, 1.0)
     }
 }
 
@@ -77,7 +88,8 @@ pub(crate) fn analyse(cover: &image::RgbaImage) -> (Color, BackdropLight) {
     let mut sum = [[0.0_f32; 3]; BINS];
     let mut total = [0.0_f32; 3];
     let (mut min, mut max) = (1.0_f32, 0.0_f32);
-    for pixel in cover.pixels() {
+    let mut edge = (1.0_f32, 0.0_f32);
+    for (x, _, pixel) in cover.enumerate_pixels() {
         let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(|c| f32::from(c) / 255.0);
         for (total, value) in total.iter_mut().zip([r, g, b]) {
             *total += value;
@@ -86,6 +98,9 @@ pub(crate) fn analyse(cover: &image::RgbaImage) -> (Color, BackdropLight) {
         let luma = color.luma();
         min = min.min(luma);
         max = max.max(luma);
+        if x == 0 {
+            edge = (edge.0.min(luma), edge.1.max(luma));
+        }
         let (hue, saturation, value) = color.to_hsv();
         if saturation < 0.2 || value < 0.2 {
             continue;
@@ -103,7 +118,10 @@ pub(crate) fn analyse(cover: &image::RgbaImage) -> (Color, BackdropLight) {
     let best = (0..BINS)
         .max_by(|&a, &b| weight[a].total_cmp(&weight[b]))
         .unwrap_or(0);
-    let light = BackdropLight::new(min, max);
+    let light = BackdropLight {
+        edge,
+        ..BackdropLight::new(min, max)
+    };
     if weight[best] < pixels * 0.01 {
         let [r, g, b] = total.map(|c| c / pixels);
         let grey = 0.299 * r + 0.587 * g + 0.114 * b;
@@ -207,6 +225,22 @@ pub fn surface(default: Color) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_edges_unlike_the_words_go_behind_them() {
+        // The other columns do not count.
+        let light = |edge: u8| {
+            let cover = image::RgbaImage::from_fn(8, 8, |x, _| {
+                let value = if x == 0 { edge } else { 128 };
+                image::Rgba([value, value, value, 255])
+            });
+            analyse(&cover).1
+        };
+        for (edge, dark, pale) in [(0, 1.0, 0.0), (128, 0.0, 0.0), (255, 0.0, 1.0)] {
+            assert_eq!(light(edge).behind_words(true), dark, "{edge}");
+            assert_eq!(light(edge).behind_words(false), pale, "{edge}");
+        }
+    }
 
     fn cover(rgb: [u8; 3]) -> image::RgbaImage {
         image::RgbaImage::from_pixel(8, 8, image::Rgba([rgb[0], rgb[1], rgb[2], 255]))

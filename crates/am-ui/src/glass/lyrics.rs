@@ -34,9 +34,16 @@ const MELT: f32 = 0.34;
 const MELT_DOWN: f32 = 0.16;
 /// Share of the picture along its edge whose colors the page takes.
 const EDGE: f32 = 0.1;
-/// Blur of what reaches under the sidebar, and over how many points it comes in.
-const UNDER_BLUR: f32 = 22.0;
-const UNDER_BLUR_IN: f32 = 28.0;
+/// Where the colors under the sidebar start, as a share of its width, when they
+/// would hide its words. The others start from its left side.
+const UNDER_FROM: f32 = 0.25;
+/// How far the picture goes on there, in points. Only the columns along its edge
+/// do, stretched and blurred: its shapes would look like a mirror.
+const UNDER: f32 = 88.0;
+const UNDER_COLUMNS: f32 = 0.02;
+const UNDER_BLUR: f32 = 56.0;
+/// Points over which the picture comes out of those colors.
+const UNDER_MEET: f32 = 24.0;
 /// Width in pixels asked for an upright animation.
 const TALL_VIDEO: u32 = 720;
 /// Height of the title and the artist over the lines.
@@ -50,6 +57,8 @@ struct Layer {
     image: ImageId,
     /// Its blurred copy, for what is around it.
     soft: Option<ImageId>,
+    /// How well its edge goes behind the words of the sidebar, from 0 to 1.
+    behind: f32,
     /// Width over height.
     shape: f32,
     shown: f32,
@@ -57,8 +66,7 @@ struct Layer {
     joined: bool,
 }
 
-/// Draws the columns `from..to` of a blurred cover over `area`, mirrored when
-/// they run backwards, `height` tall at the top, its last row going on down to the bottom.
+/// Draws the columns `from..to` of a blurred cover over `area`, `height` tall at the top, its last row going on down to the bottom.
 fn extended(
     p: &mut Painter,
     area: Rect,
@@ -83,6 +91,53 @@ fn extended(
     let mask = p.add_mask(top, Corner::Radius(0.0), false, Feather { bottom, ..side });
     let uv = rect(from, 0.0, to - from, 1.0);
     p.with_mask(mask, |p| p.image(top, Corner::Radius(0.0), image, uv, tint));
+}
+
+/// The colors along the left edge of a picture in `area`, `height` tall, going on
+/// under the sidebar and fading into its own. To be blurred.
+fn under_sidebar(p: &mut Painter, area: Rect, height: f32, layer: &Layer) {
+    let shown = layer.shown.clamp(0.0, 1.0);
+    // Past the edge too, for the blur to have only these colors to take from.
+    let end = area.min.x + UNDER_MEET + UNDER_BLUR * 2.0;
+    let start = area.min.x * UNDER_FROM * (1.0 - layer.behind);
+    let under = rect(start, area.min.y, end - start, area.height());
+    let fade = Feather {
+        left: area.min.x - start,
+        ..Feather::default()
+    };
+    // Twice the same fade, faint as far as the words go, unless they stay clear.
+    let left = fade.left * (1.0 - layer.behind);
+    let twice = Feather { left, ..fade };
+    let thin = p.add_mask(under, Corner::Radius(0.0), false, twice);
+    p.with_mask(thin, |p| {
+        if let Some(soft) = layer.soft.filter(|_| !layer.joined) {
+            let columns = (UNDER_COLUMNS, 0.0);
+            extended(p, under, height, soft, columns, fade, shown);
+        }
+        // From the picture itself, for an animated one to match at every frame.
+        let start = area.min.x - UNDER;
+        let place = rect(start, area.min.y, end - start, height);
+        let feather = Feather {
+            left: UNDER,
+            bottom: if height < area.height() - 1.0 {
+                height * MELT_DOWN
+            } else {
+                0.0
+            },
+            ..Feather::default()
+        };
+        let mask = p.add_mask(place, Corner::Radius(0.0), false, feather);
+        let uv = rect(UNDER_COLUMNS, 0.0, -UNDER_COLUMNS, 1.0);
+        p.with_mask(mask, |p| {
+            p.image(
+                place,
+                Corner::Radius(0.0),
+                layer.image,
+                uv,
+                Color::white(shown),
+            )
+        });
+    });
 }
 
 /// Where the lines start in `view`, and how wide they are.
@@ -524,20 +579,26 @@ impl GlassApp {
                 .map(|image| (image, 1.0)),
         };
 
-        let still_soft = track
-            .artwork
-            .as_ref()
-            .and_then(|art| self.cover(art)?.backdrop);
-        let tall_soft = tall
-            .and_then(|tall| tall.picture.as_ref())
-            .and_then(|picture| self.cover(picture)?.backdrop);
+        let soft = |artwork: &am_core::Artwork| {
+            let cover = self.cover(artwork)?;
+            Some((cover.backdrop?, cover.light.behind_words(app.dark)))
+        };
+        let still_soft = track.artwork.as_ref().and_then(soft);
+        let tall_soft = tall.and_then(|tall| tall.picture.as_ref()).and_then(soft);
+        let film_soft = match film {
+            Some((_, shape)) if shape < 1.0 => tall_soft.or(still_soft),
+            _ => still_soft,
+        };
+        let image = |soft: Option<(ImageId, f32)>| soft.map(|(image, _)| image);
+        let behind = |soft: Option<(ImageId, f32)>| soft.map_or(0.0, |(_, behind)| behind);
 
         let id = Id::new(("lyrics-picture", key.as_deref().unwrap_or(&track.id.0)));
         let slow = Tuning::new(0.6, 1.0);
         let mut layers = Vec::with_capacity(3);
-        layers.extend(still.map(|image| Layer {
-            image,
-            soft: still_soft,
+        layers.extend(still.map(|picture| Layer {
+            image: picture,
+            soft: image(still_soft),
+            behind: behind(still_soft),
             shape: 1.0,
             shown: 1.0,
             joined: false,
@@ -545,23 +606,21 @@ impl GlassApp {
         let shown = ui
             .ctx
             .animate_bool(id.with("tall"), upright.is_some(), slow);
-        layers.extend(upright.map(|image| Layer {
-            image,
-            soft: tall_soft,
+        layers.extend(upright.map(|picture| Layer {
+            image: picture,
+            soft: image(tall_soft),
+            behind: behind(tall_soft),
             shape: TALL,
             shown,
             joined: false,
         }));
         let shown = ui.ctx.animate_bool(id.with("film"), film.is_some(), slow);
         let extended_still = tall.is_some_and(|tall| tall.extended) && upright.is_some();
-        layers.extend(film.map(|(image, shape)| Layer {
+        layers.extend(film.map(|(picture, shape)| Layer {
             joined: shape == 1.0 && extended_still,
-            image,
-            soft: if shape < 1.0 {
-                tall_soft.or(still_soft)
-            } else {
-                still_soft
-            },
+            image: picture,
+            soft: image(film_soft),
+            behind: behind(film_soft),
             shape,
             shown,
         }));
@@ -604,45 +663,42 @@ impl GlassApp {
             Color::black(0.42),
             vec2(1.0, 0.0),
         );
+        if area.min.x > 0.0 && !layers.is_empty() {
+            for layer in layers {
+                under_sidebar(&mut painter, area, height(layer), layer);
+            }
+            let left = area.min.x - UNDER;
+            let place = rect(left, area.min.y, UNDER + UNDER_MEET, area.height());
+            let feather = Feather {
+                left: UNDER * 0.3,
+                ..Feather::default()
+            };
+            let mask = painter.add_mask(place, Corner::Radius(0.0), false, feather);
+            painter.with_mask(mask, |p| p.blur(place, Corner::Radius(0.0), UNDER_BLUR));
+        }
+        let side = Feather {
+            left: if area.min.x > 0.0 { UNDER_MEET } else { 0.0 },
+            ..side
+        };
         for layer in layers {
             let shown = layer.shown.clamp(0.0, 1.0);
             let height = height(layer);
             let place = rect(area.min.x, area.min.y, area.width(), height);
-            // Mirrored and blurred up to the middle of the sidebar, where it
-            // has faded into its color. One point more, as the picture covers
-            // where the two meet.
-            let middle = area.min.x * 0.5;
-            let under = rect(middle, area.min.y, middle + 1.0, area.height());
-            let mirrored = (under.width() / area.width(), 0.0);
-            let fade = Feather {
-                left: under.width(),
-                ..Feather::default()
-            };
-            // Twice the same fade: faint as far as the words go.
-            let thin = painter.add_mask(under, Corner::Radius(0.0), false, fade);
-            if let Some(soft) = layer.soft.filter(|_| under.width() > 1.0 && !layer.joined) {
-                painter.with_mask(thin, |p| {
-                    extended(p, under, height, soft, mirrored, fade, shown);
-                });
-            }
             let mut bottom = 0.0;
             if height < area.height() - 1.0 {
                 if let Some(soft) = layer.soft.filter(|_| !layer.joined) {
-                    extended(&mut painter, area, height, soft, (0.0, 1.0), side, shown);
+                    // Where the picture is nearly whole, or it would show as a line.
+                    let meet = side.left * 0.75;
+                    let width = area.width() - meet;
+                    let place = rect(area.min.x + meet, area.min.y, width, area.height());
+                    let columns = (meet / area.width(), 1.0);
+                    let side = Feather {
+                        left: side.left * 0.5,
+                        ..side
+                    };
+                    extended(&mut painter, place, height, soft, columns, side, shown);
                 }
                 bottom = height * MELT_DOWN;
-            }
-            if area.min.x > 0.0 {
-                let place = rect(under.min.x, area.min.y, under.width(), height);
-                painter.with_mask(thin, |p| {
-                    let feather = Feather { bottom, ..fade };
-                    let mask = p.add_mask(place, Corner::Radius(0.0), false, feather);
-                    p.with_mask(mask, |p| {
-                        let uv = rect(mirrored.0, 0.0, -mirrored.0, 1.0);
-                        let tint = Color::white(shown);
-                        p.image(place, Corner::Radius(0.0), layer.image, uv, tint);
-                    });
-                });
             }
             let feather = Feather { bottom, ..side };
             let mask = painter.add_mask(place, Corner::Radius(0.0), false, feather);
@@ -656,21 +712,6 @@ impl GlassApp {
                     Color::white(shown),
                 );
             });
-        }
-        if area.min.x > 0.0 && !layers.is_empty() {
-            let place = rect(
-                area.min.x * 0.5,
-                area.min.y,
-                area.min.x * 0.5,
-                area.height(),
-            );
-            let feather = Feather {
-                left: UNDER_BLUR_IN,
-                right: UNDER_BLUR_IN * 0.6,
-                ..Feather::default()
-            };
-            let mask = painter.add_mask(place, Corner::Radius(0.0), false, feather);
-            painter.with_mask(mask, |p| p.blur(place, Corner::Radius(0.0), UNDER_BLUR));
         }
     }
 
@@ -1071,5 +1112,122 @@ mod direction_tests {
         let (parts, _, rtl) = prepare_words(&input);
         assert!(!rtl);
         assert_eq!(parts, input);
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+    use crate::glass::preview_tests::{preview_app, save_preview, services};
+    use crate::Screen;
+    use rust_glass::headless::Headless;
+    use rust_glass::App as _;
+
+    /// Covers that show at once a copy of themselves: `x` and `y` from 0 to 1.
+    fn cover(name: &str, tall: bool) -> image::DynamicImage {
+        let (width, height) = if tall { (600, 800) } else { (600, 600) };
+        let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
+            let t = t.clamp(0.0, 1.0);
+            std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+        };
+        let picture = image::RgbaImage::from_fn(width, height, |x, y| {
+            let (x, y) = (x as f32 / width as f32, y as f32 / width as f32);
+            let away = |cx: f32, cy: f32| (x - cx).hypot(y - cy);
+            let color: [f32; 3] = match name {
+                // A ring and a bar next to the left edge, on yellow.
+                "shape" => {
+                    let ring = (away(0.2, 0.32) - 0.12).abs() < 0.035;
+                    let bar = (0.03..0.3).contains(&x) && (0.6..0.68).contains(&y);
+                    let back = mix([250.0, 205.0, 60.0], [240.0, 120.0, 70.0], y);
+                    match (ring, bar) {
+                        (true, _) => [20.0, 40.0, 150.0],
+                        (_, true) => [200.0, 20.0, 50.0],
+                        _ => back,
+                    }
+                }
+                // A head in front of a warm light, black all around.
+                "dark" => {
+                    let glow = 1.0 - away(0.42, 0.4) / 0.4;
+                    let light = mix([3.0, 2.0, 2.0], [215.0, 140.0, 10.0], glow * 1.4);
+                    let body = away(0.45, 0.36) < 0.2 || away(0.35, 0.95) < 0.38;
+                    if body {
+                        [6.0, 4.0, 3.0]
+                    } else {
+                        light
+                    }
+                }
+                // Hills on a pale sky.
+                _ => {
+                    let sky = mix([236.0, 238.0, 242.0], [250.0, 226.0, 214.0], y * 1.3);
+                    let hill = 0.62 + 0.1 * (x * 9.0).sin();
+                    if y > hill {
+                        [168.0, 190.0, 186.0]
+                    } else {
+                        sky
+                    }
+                }
+            };
+            let [r, g, b] = color.map(|value| value as u8);
+            image::Rgba([r, g, b, 255])
+        });
+        image::DynamicImage::ImageRgba8(picture)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn render_what_goes_on_under_the_sidebar() {
+        for (name, tall, dark) in [
+            ("shape", false, true),
+            ("shape", true, false),
+            ("dark", false, true),
+            ("dark", true, false),
+            ("pale", false, false),
+            ("pale", true, true),
+        ] {
+            let mut app = preview_app(services().await);
+            {
+                let mut state = app.app.lock();
+                state.dark = dark;
+                state.screen = Screen::Lyrics;
+                let song = state.now.as_mut().expect("song");
+                if tall {
+                    song.album_id = Some(am_core::Id::new("1440857781"));
+                    let cover = am_applemusic::motion::TallCover {
+                        picture: song.artwork.clone(),
+                        extended: false,
+                        video: None,
+                    };
+                    state
+                        .tall_covers
+                        .insert("albums/1440857781".into(), Some(cover));
+                }
+                state.lyrics = ["A light upon the sea", "Under a sky of glass"]
+                    .iter()
+                    .map(|text| LyricLine {
+                        text: (*text).into(),
+                        ..Default::default()
+                    })
+                    .collect();
+            }
+            let mut headless = Headless::new(1280, 800, 1.0).expect("GPU headless renderer");
+            app.setup(&mut headless.ctx);
+            app.covers = Default::default();
+            let picture = cover(name, tall);
+            let soft = backdrop(&picture);
+            let (color, light) = crate::song_tone::analyse(&soft);
+            let (width, height) = (picture.width(), picture.height());
+            let picture = picture.into_rgba8().into_raw();
+            let picture = headless.ctx.add_image(width, height, picture);
+            let soft = headless.ctx.add_image(64, 64, soft.into_raw());
+            let url = "preview://cover/800/800";
+            app.covers.insert(url.into(), picture, Some(soft));
+            app.covers.set_tone(url, color, light);
+            for _ in 0..120 {
+                headless.step(&mut app, 1.0 / 60.0, &[]);
+            }
+            let shape = if tall { "tall" } else { "square" };
+            let name = format!("lyrics-under-{name}-{shape}");
+            save_preview(&headless, 1280, 800, &name);
+        }
     }
 }
