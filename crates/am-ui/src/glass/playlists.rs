@@ -18,6 +18,9 @@ const SIDE_BY_SIDE: f32 = 620.0;
 const BUTTONS: f32 = 44.0;
 /// Height of the search field and of the order.
 const TOOLS: f32 = 40.0;
+/// A folder in the overview, and how far each level moves to the right.
+const FOLDER_ROW: f32 = 44.0;
+const FOLDER_INDENT: f32 = 22.0;
 
 enum Card<'a> {
     New,
@@ -28,6 +31,11 @@ enum Card<'a> {
 impl GlassApp {
     pub(super) fn draw_my_playlists(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         widgets::page_title(ui, tr("My Playlists"), None, app.dark);
+        if app.account_mark() != 0
+            && widgets::plain_button(ui, tr("New Folder…"), Icon::Folder).clicked()
+        {
+            self.ask_new_folder(None, None);
+        }
         widgets::section_title(ui, tr("Created by You"), app.dark);
         let local: Vec<_> = std::iter::once(Card::New)
             .chain(app.local_playlists.iter().map(Card::Local))
@@ -49,20 +57,48 @@ impl GlassApp {
                 .collect();
             self.playlist_grid(ui, app, &apple, metrics);
         }
-        // Then each folder, under its path.
+        self.folder_tree(ui, app, None, 0, metrics);
+    }
+
+    /// The folders inside `parent`, each with its content under it when open.
+    fn folder_tree(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        parent: Option<&str>,
+        depth: usize,
+        metrics: Metrics,
+    ) {
         for folder in &app.playlist_folders {
+            if folder.parent.as_deref() != parent {
+                continue;
+            }
+            let open = self.open_folders.contains(&folder.id);
+            let row = folder_row(ui, folder, open, depth, app.dark);
+            self.folder_menu(ui, &row, app, &folder.id);
+            if row.clicked() {
+                if open {
+                    self.open_folders.remove(&folder.id);
+                } else {
+                    self.open_folders.insert(folder.id.clone());
+                }
+                ui.ctx.request_repaint();
+            }
+            ui.space(spacing::SM);
+            if !open {
+                continue;
+            }
+            self.folder_tree(ui, app, Some(&folder.id), depth + 1, metrics);
             let cards: Vec<_> = folder
                 .playlists
                 .iter()
                 .filter_map(|id| app.playlists.iter().find(|p| p.id.0 == *id))
                 .map(Card::Apple)
                 .collect();
-            if cards.is_empty() {
-                continue;
+            if !cards.is_empty() {
+                ui.space(spacing::SM);
+                self.playlist_grid(ui, app, &cards, metrics);
             }
-            ui.space(spacing::LG);
-            widgets::section_title(ui, &folder_path(&app.playlist_folders, folder), app.dark);
-            self.playlist_grid(ui, app, &cards, metrics);
         }
     }
 
@@ -110,6 +146,14 @@ impl GlassApp {
                 if response.clicked() {
                     self.send(Message::OpenPlaylist(playlist.id.0.clone()));
                 }
+                let menu = response.id.with("ctx");
+                context_menu(ui.ctx, &response, 240.0, |ui| {
+                    let entry = MenuItem::new(tr("Move to Folder…")).icon(Icon::Folder);
+                    if ui.add(entry).clicked() {
+                        self.ask_folder_of(&playlist.id.0, &playlist.name);
+                        ui.ctx.set_popup(menu, false);
+                    }
+                });
             }
         }
     }
@@ -646,20 +690,53 @@ fn new_playlist_card(ui: &mut Ui, dark: bool) -> Response {
     response
 }
 
-/// The name of a folder, after the names of the folders it is in.
-fn folder_path(folders: &[am_core::PlaylistFolder], folder: &am_core::PlaylistFolder) -> String {
-    let mut names = vec![folder.name.as_str()];
-    let mut above = folder.parent.as_deref();
-    while let Some(parent) = above.and_then(|id| folders.iter().find(|f| f.id == id)) {
-        // The list is a tree, but a loop must not hang the window.
-        if names.len() > folders.len() {
-            break;
-        }
-        names.push(&parent.name);
-        above = parent.parent.as_deref();
+/// The title of a folder, with the arrow that shows if it is open.
+fn folder_row(
+    ui: &mut Ui,
+    folder: &am_core::PlaylistFolder,
+    open: bool,
+    depth: usize,
+    dark: bool,
+) -> Response {
+    let width = ui.available_width();
+    let area = ui.allocate(vec2(width, FOLDER_ROW));
+    let id = ui.make_id(("playlist-folder", folder.id.as_str()));
+    let response = ui.interact(id, area, Sense::Click);
+    ui.ctx.focusable(response.id);
+    ui.ctx.access_label(response.id, folder.name.as_str());
+    if response.hovered {
+        ui.painter().fill(
+            area,
+            Corner::Radius(rounded::COVER),
+            colors::label(dark).alpha(0.06),
+        );
     }
-    names.reverse();
-    names.join(" / ")
+    // Deep folders stay in line, so that names remain readable in a small window.
+    let left = area.min.x + FOLDER_INDENT * depth.min(4) as f32;
+    let secondary = colors::label(dark).alpha(0.55);
+    let arrow = if open {
+        Icon::ChevronDown
+    } else {
+        Icon::ChevronRight
+    };
+    ui.painter()
+        .icon(vec2(left + 12.0, area.center().y), 14.0, arrow, secondary);
+    ui.painter().icon(
+        vec2(left + 36.0, area.center().y),
+        20.0,
+        Icon::Folder,
+        secondary,
+    );
+    widgets::text(
+        ui,
+        vec2(left + 56.0, area.center().y - 11.0),
+        &widgets::fitted(&folder.name, area.max.x - left - 64.0, 17.0),
+        17.0,
+        Weight::Semibold,
+        colors::label(dark),
+    );
+    ui.focus_ring(response.id, area, Corner::Radius(rounded::COVER));
+    response
 }
 
 #[cfg(test)]

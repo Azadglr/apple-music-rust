@@ -5,6 +5,8 @@ use crate::lang::tr;
 use rust_glass::prelude::*;
 
 use super::GlassApp;
+use crate::collection_menu::CollectionMessage;
+use crate::library_items::{LibraryMessage, Membership};
 use crate::playlist_edit::PlaylistEdit;
 use crate::theme::{colors, spacing, Metrics};
 use crate::track_menu::TrackMenuMessage;
@@ -158,27 +160,6 @@ impl GlassApp {
         }
     }
 
-    pub(super) fn draw_artists(&mut self, ui: &mut Ui, app: &App) {
-        widgets::page_title(ui, tr("Artists"), None, app.dark);
-        let wait = app.library_wait(app.account_songs_read);
-        if let (true, Some(wait)) = (app.library.artists.is_empty(), wait) {
-            widgets::empty_state(ui, wait, "", app.dark);
-        } else if app.library.artists.is_empty() {
-            widgets::empty_state(
-                ui,
-                tr("No Artists"),
-                tr("Import your music from Settings."),
-                app.dark,
-            );
-        }
-        for artist in &app.library.artists {
-            if widgets::plain_button(ui, &artist.name, Icon::User).clicked() {
-                self.send(Message::OpenArtist(artist.name.clone()));
-            }
-            widgets::divider(ui);
-        }
-    }
-
     /// Asks for the artists and the album of a song, unless they are known or
     /// on their way. After a failure they are asked for again, but not at once.
     pub(super) fn request_links(&mut self, app: &App, track: &am_core::Track) {
@@ -198,9 +179,9 @@ impl GlassApp {
 
     /// The Liquid Glass menu opened with the secondary button on a track.
     ///
-    /// It has four faces: the actions, the choice of a playlist (with the
+    /// Its faces show the actions, the choice of a playlist (with the
     /// place the song takes in it), the choice of where it joins the queue,
-    /// and the choice of one of its artists.
+    /// the choice of one of its artists, and Last.fm when connected.
     pub(super) fn track_menu(
         &mut self,
         ui: &mut Ui,
@@ -221,6 +202,7 @@ impl GlassApp {
             // Needed by "Show Artist" and "Show Album".
             self.request_links(app, track);
             self.send(Message::Video(VideoMsg::LookUp(Box::new(track.clone()))));
+            self.look_up_library("songs", &track.id.0);
         }
         let limit = (ui.ctx.screen.height() - 90.0).max(240.0);
         context_menu(ui.ctx, target, 340.0, |ui| {
@@ -229,6 +211,7 @@ impl GlassApp {
                 1 => self.playlist_choices(ui, menu, face_id, position, track, app),
                 2 => self.queue_choices(ui, menu, face_id, track),
                 3 => self.author_choices(ui, menu, face_id, track, app),
+                4 => self.lastfm_menu(ui, menu, face_id, track, app),
                 _ => ScrollArea::new()
                     .id("track-menu")
                     .max_height(limit.min(MAIN_MENU_HEIGHT))
@@ -268,6 +251,20 @@ impl GlassApp {
                     pin: !pinned,
                 }));
                 close(ui);
+            }
+        }
+        let membership = app.library_membership(&track.id.0);
+        if catalog_song && playable && app.connected() {
+            if let Some((label, icon, enabled)) = membership.adding() {
+                let clicked = ui.add_enabled(enabled, |ui| {
+                    ui.add(MenuItem::new(label).icon(icon)).clicked()
+                });
+                if clicked {
+                    self.send(Message::Collection(CollectionMessage::Library(
+                        LibraryMessage::AddSong(Box::new(track.clone())),
+                    )));
+                    close(ui);
+                }
             }
         }
         if app.can_share(&track.id.0)
@@ -405,6 +402,17 @@ impl GlassApp {
             ))));
             close(ui);
         }
+        if let Some(row) = local_row {
+            let label = match app.services.platform.os {
+                am_platform::Os::Windows => tr("Show in Explorer"),
+                am_platform::Os::MacOs => tr("Show in Finder"),
+                _ => tr("Open Folder"),
+            };
+            if ui.add(MenuItem::new(label).icon(Icon::Folder)).clicked() {
+                self.send(Message::TrackMenu(TrackMenuMessage::RevealFile(row)));
+                close(ui);
+            }
+        }
         // Show Artist: with several artists the user picks one.
         let artists = app.links_for(track).map_or(0, |links| links.artists.len());
         if artists > 1 {
@@ -437,6 +445,17 @@ impl GlassApp {
                 self.send(open);
                 close(ui);
             }
+        }
+        if !app.lastfm.sharing_paused
+            && !app.lastfm.storage_failed()
+            && app.lastfm.profile.as_ref().is_some_and(|p| p.connected())
+            && (current || app.lastfm.action_song(track, false).is_some())
+            && ui
+                .add(MenuItem::new("Last.fm").icon(Icon::Music).shortcut(">"))
+                .clicked()
+        {
+            ui.ctx.set(face_id, 4u8);
+            ui.ctx.request_repaint();
         }
         if catalog_song
             && ui
@@ -482,7 +501,7 @@ impl GlassApp {
             }
         }
         // The destructive action stays last.
-        if (local_row.is_some() || library_song)
+        if (local_row.is_some() || membership == Membership::In)
             && ui
                 .add(
                     MenuItem::new(tr("Delete from Library"))

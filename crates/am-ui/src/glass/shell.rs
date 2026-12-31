@@ -6,12 +6,12 @@ use std::collections::HashSet;
 
 use super::{logo, GlassApp, PlaylistDeletion};
 use crate::chrome::TITLE_BAR;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use crate::theme::Metrics;
 use crate::theme::{colors, SIDEBAR_WIDTH};
 use crate::widgets;
-use crate::{App, Message, Screen};
+use crate::{App, Message, Screen, SidebarSection};
 use am_config::{Corners, WindowButtons};
+use rust_glass::accessibility::Role;
+use rust_glass::input::Key;
 #[cfg(target_os = "linux")]
 use rust_glass::winit::window::ResizeDirection;
 
@@ -19,13 +19,14 @@ const ROW: f32 = 30.0;
 const HEADER: f32 = 34.0;
 const FOOTER: f32 = 80.0;
 const INSET: f32 = 10.0;
+const LOGO_INSET: f32 = 18.0;
 /// How far each level of folders moves its rows to the right.
 const INDENT: f32 = 14.0;
 /// Deeper folders are drawn in line with this level, so names stay readable.
 const DEEPEST: usize = 4;
 
 enum Entry {
-    Header(&'static str),
+    Header(SidebarSection, f32),
     Item {
         icon: Icon,
         label: String,
@@ -63,19 +64,46 @@ impl Entry {
 
     fn height(&self) -> f32 {
         match self {
-            Self::Header(_) => HEADER,
+            Self::Header(..) => HEADER,
             Self::Item { .. } | Self::Folder { .. } => ROW,
         }
     }
 }
 
-fn entries(app: &App, open: &HashSet<String>) -> Vec<Entry> {
+/// Reveal rows from the top. Scroll extent, highlight, painting and hit
+/// testing all use these heights, including the last partly visible row.
+fn layout(entries: &[Entry]) -> impl Iterator<Item = (&Entry, f32)> {
+    entries
+        .chunk_by(|_, next| !matches!(next, Entry::Header(..)))
+        .flat_map(|group| {
+            let mut remaining = match group[0] {
+                Entry::Header(_, fraction) => HEADER + ROW * (group.len() - 1) as f32 * fraction,
+                _ => ROW * group.len() as f32,
+            };
+            group.iter().map(move |entry| {
+                let height = remaining.min(entry.height());
+                remaining -= height;
+                (entry, height)
+            })
+        })
+}
+
+fn entries(ctx: &mut Context, app: &App, open: &HashSet<String>) -> Vec<Entry> {
+    let mut header = |section| {
+        let expanded = !app.collapsed_sections.contains(&section);
+        let fraction = if ctx.theme.reduce_motion {
+            f32::from(expanded)
+        } else {
+            ctx.animate_bool(Id::new(("sidebar-reveal", section)), expanded, Tuning::SNAP)
+        };
+        Entry::Header(section, fraction)
+    };
     let mut entries = vec![
         Entry::item(Icon::Home, tr("Home"), Screen::Home),
         Entry::item(Icon::Grid, tr("New"), Screen::Browse),
         Entry::item(Icon::Wifi, tr("Radio"), Screen::Radio),
         Entry::item(Icon::Search, tr("Search"), Screen::Search),
-        Entry::Header(tr("Library")),
+        header(SidebarSection::Library),
         Entry::item(Icon::Calendar, tr("Recently Added"), Screen::RecentlyAdded),
         Entry::item(Icon::Heart, tr("Favourites"), Screen::Favourites),
         Entry::item(Icon::Eye, tr("History"), Screen::History),
@@ -83,15 +111,21 @@ fn entries(app: &App, open: &HashSet<String>) -> Vec<Entry> {
         Entry::item(Icon::User, tr("Artists"), Screen::Artists),
         Entry::item(Icon::Music, tr("Songs"), Screen::Songs),
         Entry::item(Icon::Window, tr("Local Songs"), Screen::LocalSongs),
-        Entry::Header(tr("Downloads")),
+        header(SidebarSection::Downloads),
         Entry::item(Icon::Download, tr("Downloaded"), Screen::Downloaded),
         Entry::item(Icon::Plus, tr("Add Song"), Screen::ImportTrack),
-        Entry::Header(tr("Stations")),
+        header(SidebarSection::Stations),
         Entry::item(Icon::Flash, tr("My Stations"), Screen::Stations),
-        Entry::Header(tr("Playlists")),
+        header(SidebarSection::Playlists),
+    ];
+    // A closed section needn't sort playlists, walk folders or request covers.
+    if matches!(entries.last(), Some(Entry::Header(_, 0.0))) {
+        return entries;
+    }
+    entries.extend([
         Entry::item(Icon::Folder, tr("My Playlists"), Screen::Playlists),
         Entry::item(Icon::Plus, tr("Create Playlist"), Screen::NewPlaylist),
-    ];
+    ]);
     entries.extend(app.local_playlists.iter().map(|playlist| {
         Entry::item(
             Icon::Star,
@@ -180,6 +214,25 @@ fn push_folders(
     }
 }
 
+/// The rotating mark of a rust-glass submenu, sized for a sidebar label.
+fn disclosure(ui: &mut Ui, center: Vec2, fraction: f32, ink: Color) {
+    let mut painter = ui.painter();
+    if fraction == 0.0 || fraction == 1.0 {
+        let icon = if fraction == 0.0 {
+            Icon::ChevronRight
+        } else {
+            Icon::ChevronDown
+        };
+        painter.icon_with_stroke(center, 12.0, icon, ink, 3.2);
+    } else {
+        let (sin, cos) = (fraction * std::f32::consts::FRAC_PI_2).sin_cos();
+        let tip = vec2(cos, sin) * 1.75;
+        let side = vec2(-sin, cos) * 3.5;
+        painter.line(center - tip + side, center + tip, 1.6, ink);
+        painter.line(center + tip, center - tip - side, 1.6, ink);
+    }
+}
+
 impl GlassApp {
     pub(super) fn draw_sidebar(&mut self, ctx: &mut Context, app: &App, height: f32) {
         let (background, separator) = if app.dark {
@@ -209,15 +262,21 @@ impl GlassApp {
             colors::TEXT
         };
         let logo_color = crate::song_tone::text(logo_color);
-        let top = TITLE_BAR + 4.0;
+        // Windows puts the buttons on the other side. The wordmark can sit
+        // in the draggable strip, with the same inset above it as to its left.
+        let top = match self.window_buttons {
+            WindowButtons::Windows => LOGO_INSET,
+            _ => TITLE_BAR + 4.0,
+        };
         let place = rect(0.0, top, SIDEBAR_WIDTH, logo::HEIGHT + 8.0);
         // Above the picture of the lyrics page, which reaches under it.
         region(ctx, "sidebar-logo", place, |ui| {
-            logo::draw(ui, vec2(18.0, top), logo_color);
+            logo::draw(ui, vec2(LOGO_INSET, top), logo_color);
         });
 
-        let entries = entries(app, &self.open_folders);
-        let top = TITLE_BAR + logo::HEIGHT + 20.0;
+        let entries = entries(ctx, app, &self.open_folders);
+        // The native drag strip keeps its height even when the app scales down.
+        let top = (top + logo::HEIGHT + 16.0).max(TITLE_BAR / ctx.zoom);
         let list = rect(0.0, top, SIDEBAR_WIDTH, (height - top - FOOTER).max(ROW));
         region(ctx, "sidebar-list", list, |ui| {
             ui.spacing = 0.0;
@@ -241,8 +300,6 @@ impl GlassApp {
     /// selected one.
     fn draw_entries(&mut self, ui: &mut Ui, app: &App, entries: &[Entry]) {
         let width = ui.available_width();
-        let total: f32 = entries.iter().map(Entry::height).sum();
-        let area = ui.allocate(vec2(width, total));
         let (label, secondary, selection) = if app.dark {
             (
                 colors::LABEL_DARK,
@@ -258,35 +315,92 @@ impl GlassApp {
 
         let mut offset = 0.0;
         let mut target = None;
-        for entry in entries {
+        let mut moving = false;
+        for (entry, height) in layout(entries) {
+            moving |= matches!(entry, Entry::Header(_, t) if *t > 0.0 && *t < 1.0);
             // A pinned playlist is also in its folder: the first row wins.
-            if target.is_none()
+            if height > 0.0
+                && target.is_none()
                 && matches!(entry, Entry::Item { screen, .. } if *screen == app.screen)
             {
-                target = Some(offset);
+                target = Some((offset, height));
             }
-            offset += entry.height();
+            offset += height;
         }
-        if let Some(target) = target {
+        let area = ui.allocate(vec2(width, offset));
+        if let Some((target, height)) = target {
             let id = ui.make_id("sidebar-highlight");
-            let y = ui.ctx.animate(id, target, Tuning::SMOOTH);
-            let highlight = rect(area.min.x + INSET, area.min.y + y, width - INSET * 2.0, ROW);
+            // Keep the highlight attached to its row during disclosure.
+            let y = if moving || ui.ctx.theme.reduce_motion {
+                ui.ctx.set(id, Spring::new(target));
+                target
+            } else {
+                ui.ctx.animate(id, target, Tuning::SMOOTH)
+            };
+            let highlight = rect(
+                area.min.x + INSET,
+                area.min.y + y,
+                width - INSET * 2.0,
+                height,
+            );
             ui.painter().fill(highlight, Corner::Radius(8.0), selection);
         }
 
         let mut top = area.min.y;
-        for (index, entry) in entries.iter().enumerate() {
+        let clip = ui.clip;
+        for (index, (entry, height)) in layout(entries).enumerate() {
+            if height == 0.0 {
+                continue;
+            }
+            ui.clip = clip;
+            if height < entry.height() {
+                ui.clip.max.y = clip.max.y.min(top + height);
+            }
             let row = rect(area.min.x + INSET, top, width - INSET * 2.0, entry.height());
-            top += entry.height();
+            top += height;
             match entry {
-                Entry::Header(title) => widgets::text(
-                    ui,
-                    vec2(row.min.x + 8.0, row.min.y + 14.0),
-                    title,
-                    12.0,
-                    Weight::Semibold,
-                    secondary,
-                ),
+                Entry::Header(section, fraction) => {
+                    let title = match section {
+                        SidebarSection::Library => tr("Library"),
+                        SidebarSection::Downloads => tr("Downloads"),
+                        SidebarSection::Stations => tr("Stations"),
+                        SidebarSection::Playlists => tr("Playlists"),
+                    };
+                    let expanded = !app.collapsed_sections.contains(section);
+                    let id = ui.make_id(("sidebar-section", section));
+                    let response = ui.interact(id, row, Sense::Click);
+                    ui.focusable(id);
+                    if let Some(node) = ui.access(id, Role::Button, row) {
+                        node.label(title).expanded(expanded);
+                    }
+                    let ink = if response.hovered || ui.ctx.shows_focus(id) {
+                        label
+                    } else {
+                        secondary
+                    };
+                    widgets::text(
+                        ui,
+                        vec2(row.min.x + 8.0, row.min.y + 14.0),
+                        &widgets::fitted(title, row.width() - 34.0, 12.0),
+                        12.0,
+                        Weight::Semibold,
+                        ink,
+                    );
+                    disclosure(ui, vec2(row.max.x - 14.0, row.min.y + 21.0), *fraction, ink);
+                    let ring = rect(row.min.x, row.min.y + 8.0, row.width(), HEADER - 8.0);
+                    ui.focus_ring(id, ring, Corner::Radius(8.0));
+                    let mut toggle = response.clicked;
+                    if ui.ctx.shows_focus(id) {
+                        // A key click in rust-glass leaves the key available to playback.
+                        ui.ctx.input.take_key(Key::Space);
+                        ui.ctx.input.take_key(Key::Enter);
+                        toggle |= ui.ctx.input.take_key(Key::Left) && expanded;
+                        toggle |= ui.ctx.input.take_key(Key::Right) && !expanded;
+                    }
+                    if toggle {
+                        self.send(Message::ToggleSidebarSection(*section));
+                    }
+                }
                 Entry::Folder {
                     id: folder,
                     label: title,
@@ -328,6 +442,7 @@ impl GlassApp {
                         secondary,
                     );
                     ui.focus_ring(response.id, row, Corner::Radius(8.0));
+                    self.folder_menu(ui, &response, app, folder);
                     if response.clicked {
                         if !self.open_folders.remove(folder) {
                             self.open_folders.insert(folder.clone());
@@ -464,6 +579,12 @@ impl GlassApp {
                                     ui.ctx.set_popup(menu, false);
                                 }
                                 if account {
+                                    let entry =
+                                        MenuItem::new(tr("Move to Folder…")).icon(Icon::Folder);
+                                    if ui.add(entry).clicked() {
+                                        self.ask_folder_of(&pid, title);
+                                        ui.ctx.set_popup(menu, false);
+                                    }
                                     let label = if pinned {
                                         tr("Unpin")
                                     } else {
@@ -552,12 +673,13 @@ impl GlassApp {
                 }
             }
         }
+        ui.clip = clip;
     }
 
     /// Handles title-bar dragging and, on Linux, edge resizing without native
     /// decorations. The Mac window keeps its own frame, which resizes it.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    pub(super) fn handle_window_input(&mut self, ctx: &mut Context, metrics: Metrics) {
+    pub(super) fn handle_window_input(&mut self, ctx: &mut Context, taken: f32) {
         if !ctx.input.pressed {
             return;
         }
@@ -592,7 +714,8 @@ impl GlassApp {
         if pointer.y >= TITLE_BAR || self.window_buttons == WindowButtons::System {
             return;
         }
-        let (left, right) = title_insets(self.window_buttons, metrics.sidebar);
+        let (left, right) = title_insets(self.window_buttons);
+        let left = left.max(taken);
         let drag = rect(left, 0.0, (width - left - right).max(0.0), TITLE_BAR);
         let dots = rect(12.0, 10.0, 64.0, 20.0);
         if drag.contains(pointer)
@@ -682,7 +805,7 @@ impl GlassApp {
             Some(Pressed::Close) => ui.ctx.close_window(),
             Some(Pressed::Minimise) => ui.ctx.minimize_window(),
             Some(Pressed::Maximise) if self.big_player.fullscreen => {
-                self.big_player.immersive.windowed = true;
+                self.big_player.immersive.screen.set(false);
                 ui.ctx.request_repaint();
             }
             Some(Pressed::Maximise) => {
@@ -723,13 +846,12 @@ pub(super) fn corner_radius(corners: Corners) -> u32 {
 }
 
 /// Widths at the two ends of the title strip that do not drag the window: the
-/// window buttons and, in narrow windows, the account button.
-pub(super) fn title_insets(buttons: WindowButtons, sidebar: bool) -> (f32, f32) {
-    let account = if sidebar { 0.0 } else { 72.0 };
+/// window buttons.
+pub(super) fn title_insets(buttons: WindowButtons) -> (f32, f32) {
     match buttons {
-        WindowButtons::Mac => (84.0, account),
+        WindowButtons::Mac => (84.0, 0.0),
         WindowButtons::Windows => (0.0, 3.0 * CAPTION.x),
-        WindowButtons::System => (0.0, account),
+        WindowButtons::System => (0.0, 0.0),
     }
 }
 
@@ -857,4 +979,224 @@ fn caption_buttons(
         }
     }
     chosen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn folders_open_one_inside_the_other() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+        app.playlists = crate::glass::preview_tests::filed_playlists().0;
+        app.playlist_folders = crate::glass::preview_tests::filed_playlists().1;
+        let rows = |open: &[&str]| -> Vec<(String, usize)> {
+            let open = open.iter().map(|id| id.to_string()).collect();
+            entries(&mut Context::new(), &app, &open)
+                .into_iter()
+                .skip_while(|entry| {
+                    !matches!(entry, Entry::Item { screen, .. } if *screen == Screen::NewPlaylist)
+                })
+                .skip(1)
+                .filter_map(|entry| match entry {
+                    Entry::Item { label, depth, .. } | Entry::Folder { label, depth, .. } => {
+                        Some((label, depth))
+                    }
+                    Entry::Header(..) => None,
+                })
+                .collect()
+        };
+        let row = |name: &str, depth| (name.to_string(), depth);
+        assert_eq!(rows(&[]), [row("Decades", 0), row("Loose", 0)]);
+        // An open folder inside a closed one stays hidden.
+        assert_eq!(rows(&["p.2000"]), rows(&[]));
+        assert_eq!(
+            rows(&["p.decades", "p.2000"]),
+            [
+                row("Decades", 0),
+                row("2000", 1),
+                row("Mix", 2),
+                row("1990", 1),
+                row("Mix", 1),
+                row("Loose", 0),
+            ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod disclosure_tests {
+    use super::*;
+
+    #[test]
+    fn hidden_rows_take_no_space_and_only_one_row_is_partly_shown() {
+        let row = || Entry::item(Icon::Music, "Songs", Screen::Songs);
+        let rows = [
+            row(),
+            Entry::Header(SidebarSection::Library, 0.0),
+            row(),
+            Entry::Header(SidebarSection::Downloads, 0.75),
+            row(),
+            row(),
+            Entry::Header(SidebarSection::Stations, 1.0),
+            row(),
+            Entry::Header(SidebarSection::Playlists, 0.0),
+        ];
+        assert_eq!(
+            layout(&rows).map(|(_, height)| height).collect::<Vec<_>>(),
+            [
+                ROW,
+                HEADER,
+                0.0,
+                HEADER,
+                ROW,
+                ROW / 2.0,
+                HEADER,
+                ROW,
+                HEADER
+            ]
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes previews under target/ui-previews"]
+    async fn sidebar_disclosures() {
+        use super::super::preview_tests::{preview_app, services};
+        use rust_glass::{headless::Headless, input::Event, App as _};
+        use SidebarSection::*;
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        app.app.lock().screen = Screen::Songs;
+        app.app.lock().collapsed_sections.clear();
+        app.app
+            .lock()
+            .playlist_folders
+            .push(am_core::PlaylistFolder {
+                id: "one".into(),
+                name: "My folder".into(),
+                parent: None,
+                playlists: vec![],
+            });
+        app.open_folders.insert("one".into());
+        let (sender, mut messages) = tokio::sync::mpsc::unbounded_channel();
+        app.input = sender;
+        for (width, height) in [(390, 700), (1280, 900)] {
+            let mut h = Headless::new(width, height, 1.0).unwrap();
+            app.setup(&mut h.ctx);
+            h.ctx.set_accessibility(true);
+            let frame = 1.0 / 60.0;
+            let headers = |h: &Headless| {
+                h.ctx
+                    .access_nodes()
+                    .iter()
+                    .filter(|n| n.expanded.is_some() && n.rect.min.x < SIDEBAR_WIDTH && n.focusable)
+                    .map(|n| (n.id, n.rect, n.expanded.unwrap()))
+                    .collect::<Vec<_>>()
+            };
+            for _ in 0..5 {
+                h.step(&mut app, frame, &[]);
+            }
+            let save = |h: &Headless, name: &str| {
+                let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../target/ui-previews");
+                std::fs::create_dir_all(&out).unwrap();
+                image::save_buffer(
+                    out.join(format!("disclosure-{name}.png")),
+                    &h.pixels(),
+                    width,
+                    height,
+                    image::ColorType::Rgba8,
+                )
+                .unwrap();
+            };
+            if width == 390 {
+                assert!(headers(&h).is_empty());
+                save(&h, "compact");
+                continue;
+            }
+            assert_eq!(headers(&h).len(), 4);
+            save(&h, "expanded");
+            let mut apply = |app: &mut GlassApp, expected| {
+                let mut toggled = vec![];
+                while let Ok(message) = messages.try_recv() {
+                    match message {
+                        Message::ToggleSidebarSection(section) => {
+                            toggled.push(section);
+                            let _ = app.app.lock().update(message);
+                        }
+                        Message::KeysPressed(_) | Message::Navigate(_) => {
+                            panic!("shortcut or route leaked")
+                        }
+                        _ => {}
+                    }
+                }
+                assert_eq!(toggled, [expected]);
+            };
+            let start = headers(&h);
+            for event in [
+                Event::PointerMoved(start[0].1.center()),
+                Event::PointerDown,
+                Event::PointerUp,
+            ] {
+                h.step(&mut app, frame, &[event]);
+            }
+            apply(&mut app, Library);
+            h.step(&mut app, frame, &[]);
+            let middle = headers(&h)[1].1.min.y;
+            assert!(middle < start[1].1.min.y && middle > start[0].1.max.y);
+            for _ in 0..35 {
+                h.step(&mut app, frame, &[]);
+            }
+            assert_eq!(headers(&h)[1].1.min.y, start[0].1.max.y);
+            save(&h, "library-closed");
+            h.ctx.theme.reduce_motion = true;
+            app.app.lock().dark = true;
+            for (index, key, section) in [
+                (1, Key::Space, Downloads),
+                (2, Key::Enter, Stations),
+                (3, Key::Left, Playlists),
+                (3, Key::Right, Playlists),
+            ] {
+                h.ctx.move_focus_to(start[index].0);
+                h.step(&mut app, frame, &[Event::Key(key)]);
+                apply(&mut app, section);
+                h.step(&mut app, frame, &[]);
+                if key == Key::Left {
+                    assert!(headers(&h).iter().all(|n| !n.2));
+                    assert_eq!(headers(&h)[3].1.min.y, start[0].1.min.y + HEADER * 3.0);
+                    save(&h, "closed");
+                }
+            }
+            assert!(app.open_folders.contains("one"));
+            assert_eq!(app.app.lock().screen, Screen::Songs);
+            assert_eq!(
+                app.app.lock().session_state().collapsed_sections,
+                [Library, Downloads, Stations].into()
+            );
+            save(&h, "folders");
+            // A click below the shorter list must miss. Settings stays pinned.
+            for at in [
+                start[3].1.center() + vec2(0.0, HEADER + 2.0 * ROW),
+                vec2(40.0, height as f32 - FOOTER + 1.5 * ROW),
+            ] {
+                for event in [
+                    Event::PointerMoved(at),
+                    Event::PointerDown,
+                    Event::PointerUp,
+                ] {
+                    h.step(&mut app, frame, &[event]);
+                }
+            }
+            assert!(app.open_folders.contains("one"));
+            let routes: Vec<_> = std::iter::from_fn(|| messages.try_recv().ok())
+                .filter_map(|m| match m {
+                    Message::Navigate(screen) => Some(screen),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(routes, [Screen::Settings]);
+        }
+        services.engine.shutdown();
+    }
 }
