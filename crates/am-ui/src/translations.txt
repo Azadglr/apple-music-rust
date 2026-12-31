@@ -1410,6 +1410,30 @@ Download no longer available for {0}
 it Download non più disponibile per {0}
 ru Загрузка больше недоступна: {0}
 
+Apple Music is receiving too many requests. {0} will start by itself shortly.
+it Apple Music sta ricevendo troppe richieste. {0} partirà da solo tra poco.
+zh-Hans Apple Music 收到的请求过多。{0} 稍后会自动开始播放。
+zh-Hant Apple Music 收到的要求過多。{0} 稍後會自動開始播放。
+ja Apple Musicへのリクエストが多すぎます。{0}はまもなく自動的に再生されます。
+es Apple Music está recibiendo demasiadas solicitudes. {0} empezará sola en breve.
+fr Apple Music reçoit trop de requêtes. {0} démarrera tout seul dans un instant.
+de Apple Music erhält zu viele Anfragen. {0} startet in Kürze von selbst.
+ru Apple Music получает слишком много запросов. {0} скоро начнётся автоматически.
+pt O Apple Music está recebendo solicitações demais. {0} começará sozinha em breve.
+ko Apple Music에 요청이 너무 많습니다. {0}이(가) 잠시 후 자동으로 재생됩니다.
+
+Apple Music is receiving too many requests and can’t play {0} now. Try again in a few minutes.
+it Apple Music sta ricevendo troppe richieste e ora non può riprodurre {0}. Riprova tra qualche minuto.
+zh-Hans Apple Music 收到的请求过多，现在无法播放 {0}。请几分钟后再试。
+zh-Hant Apple Music 收到的要求過多，現在無法播放 {0}。請幾分鐘後再試。
+ja Apple Musicへのリクエストが多すぎるため、今は{0}を再生できません。数分後にもう一度お試しください。
+es Apple Music está recibiendo demasiadas solicitudes y ahora no puede reproducir {0}. Inténtalo de nuevo en unos minutos.
+fr Apple Music reçoit trop de requêtes et ne peut pas lire {0} pour le moment. Réessayez dans quelques minutes.
+de Apple Music erhält zu viele Anfragen und kann {0} gerade nicht abspielen. Versuche es in ein paar Minuten erneut.
+ru Apple Music получает слишком много запросов и сейчас не может воспроизвести {0}. Повторите попытку через несколько минут.
+pt O Apple Music está recebendo solicitações demais e não pode reproduzir {0} agora. Tente novamente em alguns minutos.
+ko Apple Music에 요청이 너무 많아 지금은 {0}을(를) 재생할 수 없습니다. 몇 분 후에 다시 시도하세요.
+
 Waiting for Apple Music to resume…
 it Ripristino in attesa di connessione Apple Music…
 ru Ожидание возобновления Apple Music…
