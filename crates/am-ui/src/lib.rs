@@ -659,6 +659,8 @@ pub enum Message {
         source: SourceSlot,
     },
     SetTransition(am_config::Transition),
+    ToggleGapless,
+    SetPreloadCount(u8),
     /// AutoMix listened to two songs and chose how to pass from the one to the
     /// other.
     MixChosen {
@@ -3829,6 +3831,8 @@ impl App {
             | Message::ToggleBitPerfect
             | Message::OutputsChanged { .. }
             | Message::SetTransition(_)
+            | Message::ToggleGapless
+            | Message::SetPreloadCount(_)
             | Message::SetFade(_)
             | Message::SetMixLength(_)
             | Message::ToggleResume

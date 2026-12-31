@@ -135,11 +135,13 @@ fn find(query: &str) -> Vec<Hit> {
             ],
             Playback => &[
                 "Transition Between Songs",
+                "Gapless Playback",
                 "Fade Length",
                 "Mix Length",
                 "Similar Songs",
                 "Restart with Previous",
                 "Slow Connection",
+                "Preload Next Songs",
                 "Sleep Timer",
             ],
             Quality => &["Song Format", "Audio Output", "Bit-perfect", "Volume Step"],
@@ -198,6 +200,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Audio Output" => "speakers devices dac headphones",
                 "Bit-perfect" => "exclusive wasapi",
                 "Transition Between Songs" => "automix crossfade fade",
+                "Gapless Playback" => "gapless seamless transition silence",
+                "Preload Next Songs" => "preload prefetch buffer cache next memory",
                 "Equalizer" => "eq bass equaliser filters",
                 "Language" => "english",
                 "Saved Covers" => "storage cache artwork",
@@ -613,6 +617,12 @@ mod tests {
         assert!(find("automix")
             .iter()
             .any(|hit| hit.key == Some("Transition Between Songs")));
+        assert!(find("gapless")
+            .iter()
+            .any(|hit| hit.page == Page::Playback && hit.key == Some("Gapless Playback")));
+        assert!(find("preload")
+            .iter()
+            .any(|hit| hit.page == Page::Playback && hit.key == Some("Preload Next Songs")));
         for (term, page, key) in [
             ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
             ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),

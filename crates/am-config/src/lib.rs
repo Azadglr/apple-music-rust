@@ -83,6 +83,9 @@ pub struct AudioConfig {
     /// it is not the default, for the versions that do not know it.
     #[serde(skip_serializing_if = "Transition::is_default")]
     pub transition: Transition,
+    /// Play consecutive songs without silence when `transition` is `none` (or in exclusive mode).
+    #[serde(default = "default_gapless", skip_serializing_if = "is_true")]
+    pub gapless: bool,
     /// Seconds two songs overlap when fading.
     #[serde(skip_serializing_if = "is_usual_fade")]
     pub fade_secs: f32,
@@ -122,6 +125,14 @@ fn is_zero(value: &f32) -> bool {
 
 fn is_off(on: &bool) -> bool {
     !on
+}
+
+fn default_gapless() -> bool {
+    true
+}
+
+fn is_true(on: &bool) -> bool {
+    *on
 }
 
 fn is_flat(gains: &[f32; 10]) -> bool {
@@ -185,6 +196,7 @@ impl Default for AudioConfig {
             restart_on_previous: false,
             autoplay: true,
             transition: Transition::None,
+            gapless: default_gapless(),
             fade_secs: FADE_SECS,
             mix_length: MixLength::Medium,
             equalizer_on: false,
@@ -888,9 +900,27 @@ mod tests {
         assert!(cfg.automix.enabled);
         assert_eq!(cfg.audio.output_mode, OutputMode::Shared);
         assert!(!cfg.apple_music.cache_track_in_ram);
+        assert!(cfg.audio.gapless);
         assert_eq!(cfg.apple_music.preload_count, 2);
         assert!(!cfg.apple_music.clone().normalized().1);
         assert_eq!(cfg.audio.volume_step, 0.05);
+    }
+
+    #[test]
+    fn gapless_defaults_true_and_omits_default_in_toml() {
+        let mut cfg: Config = toml::from_str("[audio]").expect("older config");
+        assert!(cfg.audio.gapless);
+        assert!(!toml::to_string(&cfg).expect("save").contains("gapless"));
+
+        cfg.audio.gapless = false;
+        let saved = toml::to_string(&cfg).expect("save disabled");
+        assert!(saved.contains("gapless = false"));
+        assert!(
+            !toml::from_str::<Config>(&saved)
+                .expect("reload disabled")
+                .audio
+                .gapless
+        );
     }
 
     #[test]

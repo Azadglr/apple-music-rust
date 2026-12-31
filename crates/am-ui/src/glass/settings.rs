@@ -172,10 +172,26 @@ pub(super) fn choice(
 }
 
 pub(super) fn switch(ui: &mut Ui, title: &str, text: &str, on: bool) -> bool {
-    row(ui, title, text, 60.0, |ui, _| {
+    switch_enabled(ui, title, text, on, true)
+}
+
+pub(super) fn switch_enabled(
+    ui: &mut Ui,
+    title: &str,
+    text: &str,
+    on: bool,
+    enabled: bool,
+) -> bool {
+    let opacity = ui.opacity;
+    if !enabled {
+        ui.opacity = opacity * 0.45;
+    }
+    let changed = row(ui, title, text, 60.0, |ui, _| {
         let mut value = on;
-        ui.add(Toggle::new(&mut value)).changed()
-    })
+        ui.add_enabled(enabled, |ui| ui.add(Toggle::new(&mut value)).changed())
+    });
+    ui.opacity = opacity;
+    enabled && changed
 }
 
 pub(super) fn button(ui: &mut Ui, title: &str, text: &str, label: &str) -> bool {
@@ -703,6 +719,18 @@ impl GlassApp {
                 Transition::Fade => self.fade_length(ui, config.audio.fade_secs),
                 Transition::AutoMix => self.mix_length(ui, config.audio.mix_length),
             }
+            let gapless_enabled =
+                config.audio.output_mode.is_exclusive() || chosen == Transition::None;
+            let text = tr("Plays consecutive songs without silence when Transition is None.");
+            if switch_enabled(
+                ui,
+                tr("Gapless Playback"),
+                text,
+                config.audio.gapless,
+                gapless_enabled,
+            ) {
+                self.send(Message::ToggleGapless);
+            }
             let text = tr("When the queue ends, it goes on with songs that resemble it.");
             if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {
                 self.send(Message::ToggleAutoplay);
@@ -723,6 +751,20 @@ impl GlassApp {
             let on = config.apple_music.cache_track_in_ram;
             if switch(ui, tr("Slow Connection"), text, on) {
                 self.send(Message::ToggleSlowNetwork);
+            }
+            let preload_labels = [tr("Off"), "1", "2", "3", "4", "5"];
+            let preload_on = usize::from(config.apple_music.preload_count.min(5));
+            let text = tr(
+                "Preloads upcoming tracks in memory to eliminate gaps on Lossless and Dolby Atmos.",
+            );
+            let picked = row(ui, tr("Preload Next Songs"), text, 280.0, |ui, width| {
+                let mut selected = preload_on;
+                let control = Segmented::new(&mut selected, &preload_labels).width(width);
+                ui.add(control);
+                (selected != preload_on).then_some(selected)
+            });
+            if let Some(index) = picked {
+                self.send(Message::SetPreloadCount(index as u8));
             }
             let timer = match app.sleeps_in() {
                 Some(left) => fill("Music stops in {0} minutes", &[&left]),

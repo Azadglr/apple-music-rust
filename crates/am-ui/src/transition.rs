@@ -245,10 +245,10 @@ impl App {
         // Exclusive mode never sums or fades two tracks; zero-fade gapless keeps
         // samples untouched when formats match.
         if audio.output_mode.is_exclusive() {
-            return Some(Passage::Gapless);
+            return audio.gapless.then_some(Passage::Gapless);
         }
         match audio.transition {
-            Transition::None => Some(Passage::Gapless),
+            Transition::None => audio.gapless.then_some(Passage::Gapless),
             Transition::Fade => Some(Passage::Fade(Duration::from_secs_f32(
                 audio.fade_secs.clamp(1.0, 12.0),
             ))),
@@ -905,6 +905,25 @@ mod tests {
         assert!(matches!(stage(&app), Stage::Listening));
         let passage = app.upcoming_song.as_ref().map(|song| song.passage);
         assert_eq!(passage, Some(Passage::AutoMix(MixLength::Long)));
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn gapless_toggle_gates_passage_and_preload_count_clamps() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        assert_eq!(app.passage(), Some(Passage::Gapless));
+        let _ = app.update_settings(Message::ToggleGapless);
+        assert_eq!(app.passage(), None);
+        app.services.config.lock().audio.output_mode = am_config::OutputMode::Exclusive;
+        assert_eq!(app.passage(), None);
+        let _ = app.update_settings(Message::ToggleGapless);
+        assert_eq!(app.passage(), Some(Passage::Gapless));
+
+        let _ = app.update_settings(Message::SetPreloadCount(9));
+        assert_eq!(app.config().apple_music.preload_count, 5);
+        let _ = app.update_settings(Message::SetPreloadCount(0));
+        assert_eq!(app.config().apple_music.preload_count, 0);
+        assert_eq!(app.preloader.stats().entries, 0);
         app.services.engine.shutdown();
     }
 }
