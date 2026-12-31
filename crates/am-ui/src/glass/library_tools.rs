@@ -5,7 +5,7 @@ use crate::lang::tr;
 use crate::theme::{colors, spacing, Metrics};
 use crate::{widgets, App, Message};
 use am_config::{AlbumKey, AlbumSort};
-use am_core::{Album, Track};
+use am_core::{Album, Artist, Track};
 use rust_glass::accessibility::Role;
 use rust_glass::prelude::*;
 use std::collections::HashMap;
@@ -90,6 +90,23 @@ fn sort_name(key: AlbumKey) -> &'static str {
     })
 }
 
+/// Artists whose name matches, by name or the other way round. Cheap enough
+/// for every frame, so the list is followed however it was put together.
+fn artists_shown<'a>(artists: &'a [Artist], query: &str, reversed: bool) -> Vec<&'a Artist> {
+    let words: Vec<String> = query.split_whitespace().map(fold).collect();
+    let mut shown: Vec<_> = artists
+        .iter()
+        .filter(|artist| {
+            let name = fold(&artist.name);
+            words.iter().all(|word| name.contains(word))
+        })
+        .collect();
+    if reversed {
+        shown.reverse();
+    }
+    shown
+}
+
 #[derive(Default)]
 pub(crate) struct LibraryTools {
     songs_query: String,
@@ -102,6 +119,8 @@ pub(crate) struct LibraryTools {
     albums_query: String,
     /// The library, search and order of the albums kept.
     albums: Option<(u64, String, AlbumSort, Arc<Vec<Album>>)>,
+    artists_query: String,
+    artists_reversed: bool,
 }
 
 impl LibraryTools {
@@ -247,6 +266,37 @@ fn overflow(ui: &mut Ui, labels: &[(&str, bool)], more: &str) -> Option<usize> {
 }
 
 impl GlassApp {
+    /// The search and order of the Artists page, and the artists to list.
+    pub(super) fn artist_tools<'a>(&mut self, ui: &mut Ui, app: &'a App) -> Vec<&'a Artist> {
+        let height = ui.ctx.theme.control_height;
+        let width = ui.available_width();
+        let area = ui.allocate(vec2(width, height));
+        let order = 110.0;
+        let search = (width - order - spacing::MD).clamp(height, 360.0);
+        let search = rect(area.min.x, area.min.y, search, height);
+        let query = &mut self.library_tools.artists_query;
+        self.text_editing |= ui.row_in_rect("artist-search", search, |ui| {
+            let field = TextEdit::new(query).hint(tr("Search in Artists")).search();
+            ui.add(field.width(search.width())).focused
+        });
+        let at = rect(area.max.x - order, area.min.y, order, height);
+        let reversed = self.library_tools.artists_reversed;
+        let label = if reversed { "Z–A" } else { "A–Z" };
+        let pressed = ui.row_in_rect("artist-order", at, |ui| {
+            ui.add(Button::new(label).width(order)).clicked()
+        });
+        if pressed {
+            self.library_tools.artists_reversed = !reversed;
+            ui.ctx.request_repaint();
+        }
+        ui.space(spacing::MD);
+        artists_shown(
+            &app.library.artists,
+            &self.library_tools.artists_query,
+            self.library_tools.artists_reversed,
+        )
+    }
+
     pub(super) fn album_list(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         let sort = app.services.config.lock().ui.album_sort;
         let height = ui.ctx.theme.control_height;
@@ -442,6 +492,22 @@ mod tests {
     }
 
     #[test]
+    fn artists_are_searched_and_reversed() {
+        let artists = ["Émile", "Nova", "Zed"].map(|name| Artist {
+            id: am_core::Id::new(name),
+            name: name.into(),
+        });
+        let names = |query, reversed| {
+            artists_shown(&artists, query, reversed)
+                .iter()
+                .map(|a| a.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("emile", false), ["Émile"]);
+        assert_eq!(names("", true), ["Zed", "Nova", "Émile"]);
+    }
+
+    #[test]
     fn genres_are_counted_and_music_is_left_out() {
         let tracks = [
             song(0, "Pop"),
@@ -507,6 +573,18 @@ mod tests {
         }
         host.settle(&mut app, 0.6);
         save_preview(&host, 1280, 800, "library-genres");
+        {
+            let mut state = app.app.lock();
+            state.screen = Screen::Artists;
+            state.library.artists = ["Nova", "Studio Aurora", "Zed"]
+                .map(|name| Artist {
+                    id: am_core::Id::new(name),
+                    name: name.into(),
+                })
+                .to_vec();
+        }
+        host.settle(&mut app, 0.6);
+        save_preview(&host, 1280, 800, "library-artists");
         app.app.lock().screen = Screen::Albums;
         host.settle(&mut app, 0.6);
         save_preview(&host, 1280, 800, "library-albums");

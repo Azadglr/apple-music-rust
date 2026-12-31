@@ -12741,3 +12741,15 @@ de Experimentell. Wählt eine Voreinstellung nach dem Genre jedes Titels. Titel 
 ru Экспериментально. Подбирает пресет по жанру песни. Песни со своим эквалайзером сохраняют его.
 pt Experimental. Escolhe uma predefinição pelo gênero de cada música. Músicas com equalizador próprio o mantêm.
 ko 실험 기능입니다. 노래의 장르에 맞는 프리셋을 고릅니다. 자체 설정이 있는 노래는 그대로 둡니다.
+
+Search in Artists
+it Cerca negli artisti
+zh-Hans 在艺人中搜索
+zh-Hant 在藝人中搜尋
+ja アーティスト内を検索
+es Buscar en los artistas
+fr Rechercher dans les artistes
+de In Künstlern suchen
+ru Поиск в исполнителях
+pt Buscar nos artistas
+ko 아티스트에서 검색
