@@ -827,6 +827,8 @@ pub enum Message {
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     SetSongSort(am_config::SongSort),
     SetAlbumSort(am_config::AlbumSort),
+    /// Hides a sidebar page, or brings it back.
+    ToggleSidebarPage(&'static str),
     SetRemainingTime(bool),
     SetSongButton(am_config::SongButton),
     SetPlayerButtons {
@@ -3738,6 +3740,12 @@ impl App {
             Message::SetPlaylistSort(id, sort) => self.set_playlist_sort(id, sort),
             Message::SetSongSort(sort) => self.set_song_sort(sort),
             Message::SetAlbumSort(sort) => self.services.config.lock().ui.album_sort = sort,
+            Message::ToggleSidebarPage(page) => {
+                let hidden = &mut self.services.config.lock().ui.hidden_sidebar;
+                if !hidden.remove(page) {
+                    hidden.insert(page.to_owned());
+                }
+            }
             Message::PlayQueued(index) => {
                 let Some(track) = self.queue.get(index).cloned() else {
                     return Task::none();

@@ -50,6 +50,7 @@ impl App {
                 Task::batch(tasks)
             }
             Page::Appearance => {
+                self.services.config.lock().ui.hidden_sidebar.clear();
                 let theme = if ui.follow_system_theme {
                     Appearance::System
                 } else if ui.dark {

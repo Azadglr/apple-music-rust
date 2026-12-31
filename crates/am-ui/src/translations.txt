@@ -12597,3 +12597,27 @@ de In Alben suchen
 ru Поиск в альбомах
 pt Buscar nos álbuns
 ko 앨범에서 검색
+
+Sidebar
+it Barra laterale
+zh-Hans 边栏
+zh-Hant 側邊欄
+ja サイドバー
+es Barra lateral
+fr Barre latérale
+de Seitenleiste
+ru Боковая панель
+pt Barra lateral
+ko 사이드바
+
+Press a page to hide it, or to bring it back.
+it Premi una pagina per nasconderla, o per rimetterla.
+zh-Hans 点按页面即可隐藏或恢复。
+zh-Hant 點一下頁面即可隱藏或還原。
+ja ページを押すと非表示、もう一度押すと再表示します。
+es Pulsa una página para ocultarla o recuperarla.
+fr Appuyez sur une page pour la masquer ou la rétablir.
+de Auf eine Seite klicken, um sie aus- oder wieder einzublenden.
+ru Нажмите на страницу, чтобы скрыть или вернуть её.
+pt Clique numa página para ocultá-la ou trazê-la de volta.
+ko 페이지를 눌러 숨기거나 다시 표시합니다.

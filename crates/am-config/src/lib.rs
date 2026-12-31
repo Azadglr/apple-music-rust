@@ -639,6 +639,9 @@ pub struct UiConfig {
     pub song_sort: SongSort,
     #[serde(skip_serializing_if = "is_default")]
     pub album_sort: AlbumSort,
+    /// Sidebar pages the listener doesn't use, by name.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub hidden_sidebar: std::collections::BTreeSet<String>,
     /// The large player had two looks. Files that still name one are read, and
     /// lose it when they are written.
     #[serde(skip_serializing, deserialize_with = "ignored")]
@@ -700,6 +703,7 @@ impl Default for UiConfig {
             playlist_sort: Default::default(),
             song_sort: SongSort::default(),
             album_sort: AlbumSort::default(),
+            hidden_sidebar: Default::default(),
             player_style: (),
             show_remaining_time: false,
             song_button: SongButton::default(),

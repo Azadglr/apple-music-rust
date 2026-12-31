@@ -171,6 +171,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Queue in 3D",
                 "Covers in the Middle",
                 "Lyrics in the Middle",
+                "Sidebar",
             ],
             Library => &[
                 "Music Folders",
@@ -225,6 +226,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Sleep Timer" => "sleep stop bedtime",
                 "Speed and pitch" => "slowed sped up",
                 "Theme" => "auto dark light",
+                "Sidebar" => "hide pages tabs menu",
                 "Mouse Side Buttons" => "back forward thumb navigation",
                 "Mouse Wheel Speed" => "scroll scrolling speed sensitivity wheel",
                 "Open in Full Screen" => "fullscreen window monitor",

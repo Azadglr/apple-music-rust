@@ -155,7 +155,12 @@ fn search_field(ui: &mut Ui, id: &str, query: &mut String, hint: &str) -> bool {
 }
 
 /// Chips in rows. Returns the chip pressed, by its place in `labels`.
-fn chips(ui: &mut Ui, dark: bool, labels: &[(&str, bool)], rows: usize) -> Option<usize> {
+pub(super) fn chips(
+    ui: &mut Ui,
+    dark: bool,
+    labels: &[(&str, bool)],
+    rows: usize,
+) -> Option<usize> {
     let width = ui.available_width();
     let mut places = Vec::new();
     let (mut x, mut row) = (0.0, 0);
