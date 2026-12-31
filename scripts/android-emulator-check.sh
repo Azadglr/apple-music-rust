@@ -7,6 +7,9 @@ package=dev.applemusicrust
 mkdir -p "$out"
 
 adb shell settings put global hide_error_dialogs 1
+# A full screen app gets a panel of the system about it the first time, which
+# takes the touches.
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb install dist/apple-music-rust-android-emulator.apk
 adb logcat -c
 # Followed as it comes: the emulator itself can die and take the log with it.
@@ -54,7 +57,10 @@ adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 
 shot 45 01-start
 # The greeting is left with a swipe, then a language is chosen (Italian) and the
 # theme confirmed, which leads to the sign in.
+# Which window gets the touches, for the log.
+adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
 swipe_up 10 02-language
+adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' || true
 tap 500 822 10 03-theme
 tap 500 630 12 04-sign-in
 # A tap on a field brings up the keyboard; then two of its letters are typed.
