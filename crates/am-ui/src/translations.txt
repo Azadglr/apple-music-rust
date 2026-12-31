@@ -7094,17 +7094,17 @@ ru Личные ключи API
 pt Chaves de API pessoais
 ko 개인 API 키
 
-Use a Last.fm application you own. The application owner needs Last.fm Pro.
-it Usa un’app Last.fm di tua proprietà. Il proprietario dell’app deve avere Last.fm Pro.
-zh-Hans 使用你自己的 Last.fm 应用。应用所有者需要订阅 Last.fm Pro。
-zh-Hant 使用你自己的 Last.fm App。App 擁有者需要訂閱 Last.fm Pro。
-ja 自分で登録したLast.fmアプリを使います。アプリの所有者にはLast.fm Proが必要です。
-es Usa una aplicación de Last.fm que te pertenezca. El propietario necesita Last.fm Pro.
-fr Utilisez votre propre application Last.fm. Son propriétaire doit avoir un abonnement Last.fm Pro.
-de Verwende deine eigene Last.fm-App. Der App-Inhaber benötigt Last.fm Pro.
-ru Используйте своё приложение Last.fm. Его владельцу нужна подписка Last.fm Pro.
-pt Use seu próprio aplicativo do Last.fm. O proprietário precisa do Last.fm Pro.
-ko 직접 등록한 Last.fm 앱을 사용합니다. 앱 소유자에게는 Last.fm Pro 구독이 필요합니다.
+Use your own Last.fm registration. Creating a new one requires Last.fm Pro.
+it Usa la tua registrazione Last.fm. Per crearne una nuova serve Last.fm Pro.
+zh-Hans 使用你自己的 Last.fm 应用注册信息。新注册应用需要 Last.fm Pro。
+zh-Hant 使用自己的 Last.fm App 註冊資料。註冊新 App 需要 Last.fm Pro。
+ja 登録済みのLast.fmアプリを使います。新規登録にはLast.fm Proが必要です。
+es Usa tu propio registro de Last.fm. Para crear uno nuevo necesitas Last.fm Pro.
+fr Utilisez votre propre application Last.fm. Last.fm Pro est requis pour en enregistrer une nouvelle.
+de Verwende deine eigene Last.fm-Registrierung. Für eine neue benötigst du Last.fm Pro.
+ru Используйте свою регистрацию Last.fm. Для создания новой нужна подписка Last.fm Pro.
+pt Use seu próprio cadastro do Last.fm. Para criar outro, é necessário o Last.fm Pro.
+ko 직접 등록한 Last.fm 앱을 사용하세요. 새로 등록하려면 Last.fm Pro가 필요합니다.
 
 Manual Finish
 it Conferma manuale

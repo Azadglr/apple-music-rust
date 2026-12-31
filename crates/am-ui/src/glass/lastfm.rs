@@ -141,7 +141,7 @@ impl GlassApp {
 
     fn lastfm_setup(&mut self, ui: &mut Ui, notice: Option<&str>) {
         let text =
-            tr("Use a Last.fm application you own. The application owner needs Last.fm Pro.");
+            tr("Use your own Last.fm registration. Creating a new one requires Last.fm Pro.");
         if button(ui, tr("Personal API Keys"), text, tr("Get API Key")) {
             self.send(Message::OpenLink(
                 "https://www.last.fm/api/account/create".into(),

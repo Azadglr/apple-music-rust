@@ -228,8 +228,10 @@ to a release build. The repository and default build include no shared registrat
 
 For a personal setup use **Set Up** with [your own registration](https://www.last.fm/api/accounts).
 Alternatively, supply `AM_LASTFM_API_KEY` and `AM_LASTFM_SHARED_SECRET` at launch. This pair
-takes precedence. Personal values stay out of source and build logs. The [application owner
-needs Last.fm Pro](https://www.last.fm/api/authentication).
+takes precedence. Personal values stay out of source and build logs.
+[Last.fm’s updated rules](https://support.last.fm/t/api-update-pro-will-not-be-required-to-use-scrobbling-methods/121188)
+allow existing registrations to sign in and scrobble without Pro. Creating a registration
+or using Love and Unlove requires Pro on the application owner’s account.
 
 **Manual Finish** retains the [older desktop flow](https://www.last.fm/api/desktopauth)
 for existing registrations. Last.fm has deprecated that flow. To revoke access on the

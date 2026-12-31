@@ -1,11 +1,11 @@
 //! Last.fm Web Auth for builds with an application registration. A single
 //! pending Connect action owns the listener. Dropping that action closes it.
 use super::api::Error;
+use reqwest::Url;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::time::timeout;
-use url::Url;
 
 pub(super) async fn approve_with(
     key: &str,
@@ -35,12 +35,12 @@ fn token(line: &str, path: &str) -> Option<String> {
     if version != "0" && version != "1" {
         return None;
     }
-    let (target, query) = request.split_once('?')?;
+    let (target, _) = request.split_once('?')?;
     if target.strip_suffix('/').unwrap_or(target) != path {
         return None;
     }
-    let mut tokens =
-        url::form_urlencoded::parse(query.as_bytes()).filter(|(name, _)| name == "token");
+    let url = Url::parse(&format!("http://127.0.0.1{request}")).ok()?;
+    let mut tokens = url.query_pairs().filter(|(name, _)| name == "token");
     let value = tokens.next()?.1;
     if tokens.next().is_some()
         || value.is_empty()

@@ -1450,10 +1450,10 @@ async fn web_approval_exchanges_once_without_manual_finish() {
     let simulate_browser = async {
         let address = opened.recv().await.unwrap();
         assert!(!address.contains(&keys().secret));
-        let auth = url::Url::parse(&address).unwrap();
+        let auth = reqwest::Url::parse(&address).unwrap();
         assert_eq!(auth.host_str(), Some("www.last.fm"));
         let callback = auth.query_pairs().find(|(k, _)| k == "cb").unwrap().1;
-        let callback = url::Url::parse(&callback).unwrap();
+        let callback = reqwest::Url::parse(&callback).unwrap();
         let addr = ("127.0.0.1", callback.port().unwrap());
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         let request = format!(
@@ -1502,9 +1502,9 @@ async fn cancelling_browser_approval_or_pausing_sharing_closes_the_return_port()
             .await
             .unwrap()
             .unwrap();
-        let auth = url::Url::parse(&address).unwrap();
+        let auth = reqwest::Url::parse(&address).unwrap();
         let cb = auth.query_pairs().find(|(k, _)| k == "cb").unwrap().1;
-        let port = url::Url::parse(&cb).unwrap().port().unwrap();
+        let port = reqwest::Url::parse(&cb).unwrap().port().unwrap();
         drop(service.update(action));
         assert!(!service.authorizing());
         let event = tokio::time::timeout(Duration::from_secs(3), rx.recv())
