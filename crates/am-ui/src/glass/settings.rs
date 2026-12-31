@@ -703,6 +703,22 @@ impl GlassApp {
                 Transition::Fade => self.fade_length(ui, config.audio.fade_secs),
                 Transition::AutoMix => self.mix_length(ui, config.audio.mix_length),
             }
+            let buttons = [
+                am_config::SongButton::Play,
+                am_config::SongButton::Next,
+                am_config::SongButton::Last,
+            ];
+            let index = buttons
+                .iter()
+                .position(|b| *b == config.ui.song_button)
+                .unwrap_or(0);
+            let text = tr(
+                "Choose what the button beside a song does during playback. Click the song itself to play it.",
+            );
+            let labels = [tr("Play"), tr("Play Next"), tr("Play Last")];
+            if let Some(picked) = choice(ui, tr("Song Row Button"), text, index, &labels) {
+                self.send(Message::SetSongButton(buttons[picked]));
+            }
             let text = tr("When the queue ends, it goes on with songs that resemble it.");
             if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {
                 self.send(Message::ToggleAutoplay);
