@@ -90,8 +90,9 @@ windows = { version = "=0.62.0", default-features = false }
 
 [profile.release]
 opt-level = 3
-lto = "fat"
-codegen-units = 1
+# "fat" with a single unit made each release build take twice as long or more.
+lto = "thin"
+codegen-units = 16
 strip = true
 
 # Tests use this one too. Most of the time goes into compiling, not running.
