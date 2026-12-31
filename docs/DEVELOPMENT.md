@@ -213,17 +213,30 @@ Those of `am-cloudsync` work only in a debug build.
 
 ### Last.fm
 
-The desktop player makes no Last.fm requests until the listener chooses **Connect**.
-The standard build includes no shared API credentials. Use **Settings → Last.fm → Set Up**
-with [your own API account](https://www.last.fm/api/accounts), or supply both
-`AM_LASTFM_API_KEY` and `AM_LASTFM_SHARED_SECRET` in the app’s environment at launch to go
-straight to **Connect**. Keep these values out of source, build logs and release packages.
-Last.fm [requires an active Pro subscription](https://www.last.fm/api/authentication).
+With a configured application, choose **Connect** in Settings → Integrations → Last.fm
+and approve the request on Last.fm. The player uses [Web Auth](https://www.last.fm/api/webauth).
+The listener does not need a developer account or a password field in the player.
 
-[Desktop authorization](https://www.last.fm/api/authspec) opens Last.fm in the system browser.
-Approve access there, then choose **Finish** in the player to exchange the single-use token for
-a session. The player never asks for a Last.fm password. To revoke access on the server, use
-[Last.fm’s application settings](https://www.last.fm/settings/applications).
+The temporary callback listens only on 127.0.0.1 during sign-in. The registration must
+accept a callback with a dynamically assigned port and path. The listener closes when
+approval arrives, after five minutes, or on cancellation. The return page confirms
+receipt. The player shows the account only once Last.fm accepts the exchange.
+
+A distributor who has explicit approval to include a registration in a desktop application
+can supply both `AM_LASTFM_APP_KEY` and `AM_LASTFM_APP_SECRET` at compile time. These values
+can be recovered from the executable and build artifacts. Never supply personal credentials
+to a release build. The repository and default build include no shared registration.
+
+For a personal setup use **Set Up** with [your own registration](https://www.last.fm/api/accounts).
+Alternatively, supply `AM_LASTFM_API_KEY` and `AM_LASTFM_SHARED_SECRET` at launch. This pair
+takes precedence. Personal values stay out of source and build logs.
+[Last.fm’s updated rules](https://support.last.fm/t/api-update-pro-will-not-be-required-to-use-scrobbling-methods/121188)
+allow existing registrations to sign in and scrobble without Pro. Creating a registration
+or using Love and Unlove requires Pro on the application owner’s account.
+
+**Manual Finish** retains the [older desktop flow](https://www.last.fm/api/desktopauth)
+for existing registrations. Last.fm has deprecated that flow. To revoke access on the
+server, use [Last.fm application settings](https://www.last.fm/settings/applications).
 
 #### Favourites and loved tracks
 

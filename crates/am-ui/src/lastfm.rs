@@ -10,6 +10,7 @@ mod sharing;
 mod store;
 #[cfg(test)]
 mod tests;
+mod web;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -36,6 +37,8 @@ pub(crate) struct Profile {
     keys: Keys,
     pub(crate) name: String,
     session: String,
+    #[serde(default)]
+    manual_finish: bool,
     pub(crate) history: bool,
     pub(crate) now_playing: bool,
     pub(crate) local: bool,
@@ -66,6 +69,7 @@ impl Profile {
             keys,
             name,
             session,
+            manual_finish: false,
             history: true,
             now_playing: true,
             local: false,
@@ -92,7 +96,11 @@ impl Profile {
     }
 
     pub(crate) fn reconnect(&self) -> Action {
-        Action::Connect(self.keys.clone())
+        if self.manual_finish {
+            Action::Connect(self.keys.clone())
+        } else {
+            Action::WebConnect(self.keys.clone())
+        }
     }
 
     pub(crate) fn waiting(&self) -> usize {
@@ -115,7 +123,9 @@ fn month() -> u32 {
 
 #[derive(Clone)]
 pub enum Action {
+    /// Compatibility with older personal registrations that require Finish.
     Connect(Keys),
+    WebConnect(Keys),
     Finish,
     Cancel,
     Disconnect,
@@ -151,6 +161,7 @@ impl std::fmt::Debug for Action {
 
 struct Authorization {
     keys: Keys,
+    web: bool,
     token: Option<String>,
 }
 
@@ -198,6 +209,8 @@ pub(crate) struct LastFm {
     feedback: Option<&'static str>,
     #[cfg(test)]
     endpoint: Option<String>,
+    #[cfg(test)]
+    browser: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 }
 
 impl LastFm {
@@ -226,6 +239,8 @@ impl LastFm {
             feedback: None,
             #[cfg(test)]
             endpoint: None,
+            #[cfg(test)]
+            browser: None,
         }
     }
 
@@ -298,8 +313,24 @@ impl LastFm {
         self.auth.is_some()
     }
 
+    pub(crate) fn waiting_for_browser(&self) -> bool {
+        self.auth.as_ref().is_some_and(|auth| auth.web)
+    }
+
+    /// A service-requested retry delay must not queue a browser launch minutes
+    /// after the listener pressed Connect. The normal one-second spacing is fine.
+    pub(crate) fn sign_in_wait(&self) -> Option<u64> {
+        if self.flight.is_some() || self.profile.as_ref().is_some_and(Profile::connected) {
+            return None;
+        }
+        let wait = self.next.saturating_duration_since(Instant::now());
+        (wait > Duration::from_secs(1)).then(|| wait.as_millis().div_ceil(1000) as u64)
+    }
+
     pub(crate) fn can_finish(&self) -> bool {
-        self.auth.as_ref().is_some_and(|a| a.token.is_some()) && self.flight.is_none()
+        self.auth.as_ref().is_some_and(|a| a.token.is_some())
+            && self.flight.is_none()
+            && self.sign_in_wait().is_none()
     }
 
     #[cfg(test)]
@@ -329,11 +360,15 @@ impl LastFm {
             }
             Error::Offline(_) => tr("Can’t reach Last.fm. Please try again later."),
             Error::Keys => tr("Check your Last.fm API key and shared secret."),
-            Error::Pro => tr("Last.fm requires an active Pro subscription for API access."),
+            Error::Pro => {
+                tr("The owner of this Last.fm application needs an active Pro subscription.")
+            }
             Error::Approval => tr("Approve access in your browser first."),
             Error::Expired | Error::Session => tr("Reconnect to Last.fm to continue."),
             Error::Rejected => tr("Last.fm didn’t accept the request."),
             Error::Browser => tr("Couldn’t open the browser. Try connecting again."),
+            Error::Callback => tr("Couldn’t start local approval. Try connecting again."),
+            Error::TimedOut => tr("Approval timed out. Connect again to open a new request."),
         })
     }
 
@@ -518,6 +553,9 @@ impl LastFm {
         });
         let start = self.next.max(Instant::now());
         self.next = start + Duration::from_secs(1);
+        let browser = matches!(request, Request::Token) && self.waiting_for_browser();
+        #[cfg(test)]
+        let opener = self.browser.clone();
         let endpoint = api::API.to_string();
         #[cfg(test)]
         let endpoint = self.endpoint.clone().unwrap_or(endpoint);
@@ -528,6 +566,17 @@ impl LastFm {
                     _ = cancelled => Err(Error::Rejected),
                     result = async {
                         tokio::time::sleep_until(start.into()).await;
+                        let request = if browser {
+                            let token = web::approve_with(&keys.key, |url| {
+                                #[cfg(not(test))]
+                                { am_platform::open_url(url).is_ok() }
+                                #[cfg(test)]
+                                { opener.is_some_and(|tx| tx.send(url.to_owned()).is_ok()) }
+                            }).await?;
+                            Request::Session(token)
+                        } else {
+                            request
+                        };
                         request.send(keys, session, &endpoint).await
                     } => result,
                 }
@@ -619,6 +668,8 @@ impl LastFm {
                 }
                 Ok(Reply::Session { name, key }) => {
                     let keys = auth.keys.clone();
+                    let manual_finish = !auth.web;
+                    let calls = if manual_finish { 2 } else { 1 };
                     self.auth = None;
                     self.forget_play();
                     self.failures = 0;
@@ -633,9 +684,12 @@ impl LastFm {
                         profile.love_unavailable = false;
                         profile.keys = keys;
                         profile.retry_at = 0;
-                        profile.calls = profile.calls.saturating_add(2);
+                        profile.manual_finish = manual_finish;
+                        profile.calls = profile.calls.saturating_add(calls);
                     } else {
                         let mut profile = Profile::new(keys, name, key);
+                        profile.manual_finish = manual_finish;
+                        profile.calls = calls;
                         profile.sync_favourites = self.love_on_connect;
                         self.profile = Some(profile);
                     }
@@ -713,11 +767,13 @@ impl LastFm {
         {
             return Task::none();
         }
+        let web = matches!(action, Action::WebConnect(_));
         match action {
-            Action::Connect(keys) => {
+            Action::Connect(keys) | Action::WebConnect(keys) => {
                 if self.storage_failed()
                     || self.auth.is_some()
                     || self.profile.as_ref().is_some_and(Profile::connected)
+                    || self.sign_in_wait().is_some()
                 {
                     return Task::none();
                 }
@@ -726,7 +782,11 @@ impl LastFm {
                     return Task::none();
                 }
                 self.error = None;
-                self.auth = Some(Authorization { keys, token: None });
+                self.auth = Some(Authorization {
+                    keys,
+                    web,
+                    token: None,
+                });
                 return self.request(Request::Token);
             }
             Action::Finish if self.can_finish() => {
