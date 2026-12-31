@@ -67,7 +67,7 @@ pub mod colors {
     }
 
     pub fn canvas(dark: bool) -> Color {
-        crate::song_tone::surface(if dark { CANVAS_DARK } else { CANVAS })
+        crate::song_tone::canvas(if dark { CANVAS_DARK } else { CANVAS }, dark)
     }
 
     pub fn grouped(dark: bool) -> Color {

@@ -24,9 +24,16 @@ fn bar_radius(area: Rect) -> f32 {
     }
 }
 
+// Fine type sits over a second translucent inset inside the player.
+fn caption(ui: &Ui) -> Color {
+    ui.surface
+        .secondary_color()
+        .lerp(ui.surface.text_color(), 0.36)
+}
+
 /// "LIVE" on a line that has no end, in place of the timeline.
 fn on_air(ui: &mut Ui, area: Rect) {
-    let color = ui.surface.secondary_color();
+    let color = caption(ui);
     let style = TextStyle::new(10.0).weight(Weight::Semibold);
     let layout = ui.layout_text(tr("LIVE"), &style);
     let middle = area.center();
@@ -64,7 +71,7 @@ impl GlassApp {
                 let control_height = ui.ctx.theme.control_height;
                 ui.ctx.theme.control_height = CONTROL;
                 ui.spacing = 4.0;
-                self.cover_wash(ui, app, area, 1.0 - clear);
+                self.cover_wash(ui, area, 1.0 - clear);
                 let inner = ui.available();
                 if inner.width() >= 600.0 {
                     self.player_wide(ui, app, inner);
@@ -77,12 +84,16 @@ impl GlassApp {
 
     /// The blurred cover the window takes its colors from, across the bar, so
     /// that it carries those colors as they run over the artwork.
-    fn cover_wash(&self, ui: &mut Ui, app: &App, area: Rect, amount: f32) {
-        let opacity = amount * crate::song_tone::strength() * if app.dark { 0.42 } else { 0.28 };
-        if opacity <= 0.003 {
+    fn cover_wash(&self, ui: &mut Ui, area: Rect, amount: f32) {
+        let strength = amount * crate::song_tone::strength();
+        if theme::solid() || strength <= 0.003 {
             return;
         }
-        for (backdrop, share) in self.leading_backdrops() {
+        // The glass has already measured its backdrop and chosen its ink.
+        // A second cover pass must respect that choice, including on lyrics.
+        let dark = ui.surface.darkness();
+        for (backdrop, share, light) in self.leading_backdrops() {
+            let opacity = strength * lerp(light.light, light.dark, dark) * 0.55;
             // A band across the middle of the cover, as wide as the bar is.
             ui.painter().image(
                 area,
@@ -132,7 +143,7 @@ impl GlassApp {
 
     /// The inset panel with the cover, the titles and the timeline.
     pub(super) fn now_playing(&mut self, ui: &mut Ui, app: &App, well: Rect) {
-        let fill = ui.surface.fill_color();
+        let fill = ui.surface.fill_color().fade(0.66);
         ui.painter().fill(well, Corner::Radius(10.0), fill);
 
         let side = well.height() - 8.0;
@@ -284,7 +295,7 @@ impl GlassApp {
         centred: bool,
     ) {
         let style = TextStyle::new(size);
-        let color = ui.surface.secondary_color();
+        let color = caption(ui);
         let Some(track) = app.now.as_ref() else {
             let segments = [marquee::Segment::plain(tr("Choose a song to start"))];
             marquee::line(ui, key, area, &segments, &style, color, centred);
@@ -451,7 +462,7 @@ impl GlassApp {
         let total = app.duration_ms();
         let duration = total.unwrap_or(1).max(1) as f32;
         let position = app.position_ms();
-        let secondary = ui.surface.secondary_color();
+        let secondary = caption(ui);
         let elapsed = am_platform::format_duration(app.now.as_ref().map(|_| position));
         let style = TextStyle::new(10.5);
         let layout = ui.layout_text(&elapsed, &style);
@@ -700,8 +711,8 @@ fn bar_material(dark: bool, clear: f32) -> Material {
         .tint
         .map(|tint| crate::song_tone::glass(tint, dark).lerp(Color::black(0.1), clear));
     let range = |from: (f32, f32)| (lerp(from.0, 0.03, clear), lerp(from.1, 0.85, clear));
-    material.light_range = range(material.light_range);
-    material.dark_range = range(material.dark_range);
+    material.light_range = range((0.74, material.light_range.1));
+    material.dark_range = range((material.dark_range.0, 0.36));
     material.saturation = lerp(material.saturation, 1.3, clear);
     material
 }
