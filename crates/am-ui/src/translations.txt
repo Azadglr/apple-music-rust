@@ -3334,6 +3334,42 @@ ru {0} секунд
 pt {0} segundos
 ko {0}초
 
+Pause Sharing
+it Sospendi la condivisione
+zh-Hans 暂停分享
+zh-Hant 暫停分享
+ja 共有を一時停止
+es Pausar el uso compartido
+fr Suspendre le partage
+de Teilen pausieren
+ru Приостановить передачу данных
+pt Pausar compartilhamento
+ko 공유 일시 정지
+
+Pause Discord and Last.fm without clearing pending scrobbles.
+it Sospendi la condivisione su Discord e Last.fm senza eliminare gli scrobble in attesa.
+zh-Hans 暂停向 Discord 和 Last.fm 分享，保留待提交的播放记录。
+zh-Hant 暫停向 Discord 和 Last.fm 分享，保留待提交的播放記錄。
+ja Discord と Last.fm での共有を一時停止します。保留中の Scrobble は削除されません。
+es Pausa el uso compartido en Discord y Last.fm sin borrar los scrobbles pendientes.
+fr Suspendez le partage sur Discord et Last.fm sans effacer les scrobbles en attente.
+de Pausiere das Teilen auf Discord und Last.fm, ohne ausstehende Scrobbles zu löschen.
+ru Приостановить передачу данных в Discord и Last.fm, сохранив неотправленные скробблы.
+pt Pause o compartilhamento no Discord e no Last.fm sem apagar os scrobbles pendentes.
+ko 대기 중인 스크로블을 삭제하지 않고 Discord 및 Last.fm 공유를 일시 정지합니다.
+
+Sharing is paused
+it Condivisione sospesa
+zh-Hans 分享已暂停
+zh-Hant 分享已暫停
+ja 共有を一時停止中
+es Uso compartido en pausa
+fr Partage suspendu
+de Teilen pausiert
+ru Передача данных приостановлена
+pt Compartilhamento em pausa
+ko 공유 일시 정지됨
+
 Paused
 it In pausa
 zh-Hans 已暂停
