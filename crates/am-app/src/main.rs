@@ -546,6 +546,7 @@ async fn login(
     let previous_store = store.load().and_then(|session| session.store);
     let mut session = am_applemusic::Session::new(cookie, client.credentials().developer_token);
     session.storefront = Some(info.storefront.clone());
+    session.web_only = previous_store.is_none();
     session.store = previous_store;
     store.save(&session)?;
 

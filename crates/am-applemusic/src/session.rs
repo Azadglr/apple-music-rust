@@ -32,6 +32,11 @@ pub struct Session {
     /// MZFinance requests of `buy.itunes.apple.com` (cloud library and uploads) need it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub store_windows: Option<am_auth::store::StoreSession>,
+    /// Signed in on the web only, the temporary way in: there are no Store
+    /// sessions, songs play as the web player's AAC and the library is read
+    /// from the web API.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub web_only: bool,
 }
 
 impl Session {
@@ -48,6 +53,7 @@ impl Session {
             storefront: None,
             store: None,
             store_windows: None,
+            web_only: false,
         }
     }
 
