@@ -287,6 +287,7 @@ impl GlassApp {
             self.output_settings(ui, app, &config);
             self.lastfm_settings(ui, app);
             self.local_settings(ui, app);
+            self.discord_settings(ui, app, &config.discord, app.discord_status);
             self.storage_settings(ui, app);
             group(ui, tr("Info"), |ui| {
                 row(ui, tr("Version"), "", 130.0, |ui, width| {

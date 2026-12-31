@@ -21,6 +21,7 @@ mod chrome;
 mod collection_menu;
 mod collections;
 mod data_move;
+mod discord;
 mod download_groups;
 mod downloads;
 mod fonts;
@@ -371,6 +372,8 @@ pub enum Repeat {
 #[derive(Debug, Clone)]
 pub enum Message {
     Navigate(Screen),
+    SetDiscord(am_config::DiscordConfig),
+    DiscordStatus(String, discord::Status),
 
     Update(UpdateMessage),
     LastFm(lastfm::Action),
@@ -1364,6 +1367,7 @@ pub struct App {
     pub(crate) listening: Option<[Listening; 3]>,
     /// What `config.toml` last received, to write it only when a setting changes.
     saved_config: Config,
+    discord_status: discord::Status,
     updater: update::Updater,
     lastfm: lastfm::LastFm,
     /// Asked after the program was moved to another disk.
@@ -1623,6 +1627,7 @@ impl App {
             listening: None,
             updater: Default::default(),
             data_move: None,
+            discord_status: discord::Status::default(),
             saved_config: config,
         };
         let saved = app.load_song_sound();
@@ -2423,6 +2428,21 @@ impl App {
             Message::TogglePlay | Message::Next | Message::Previous
                 if self.library_link.blocked() => {}
             Message::Navigate(screen) => return self.navigate(screen),
+            Message::SetDiscord(settings) => {
+                let mut config = self.services.config.lock();
+                if config.discord.enabled != settings.enabled
+                    || config.discord.application_id != settings.application_id
+                {
+                    self.discord_status = discord::Status::Waiting;
+                }
+                config.discord = settings;
+            }
+            Message::DiscordStatus(id, status) => {
+                let config = self.services.config.lock();
+                if config.discord.enabled && discord::application_id(&config.discord) == id {
+                    self.discord_status = status;
+                }
+            }
             Message::Back => return self.back(),
             Message::Editor(message) => return self.update_local_editor(message),
             Message::RemoveTrackFromLibrary(track) => {

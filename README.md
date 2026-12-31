@@ -221,6 +221,11 @@ From the first start to the last page, in order.
 
 ### Make it yours
 
+**Discord Rich Presence** is optional. Preview the text, artwork, progress and links
+in Settings before sharing. Choose what to hide and how long to show a paused song.
+[Setup](docs/DEVELOPMENT.md#discord) uses the Discord desktop app and a public
+application ID.
+
 <table>
 <tr>
 <td width="50%"><img src="docs/media/21-settings.webp" alt="Settings and languages"/><br/><b>Settings.</b> Theme, size of the app from 80% to 225%, font and emoji, song format, transitions, sound, output and language, all in one page.</td>

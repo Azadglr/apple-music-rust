@@ -8,6 +8,7 @@
 //! The file is optional. A missing or corrupt file yields defaults plus a warning;
 //! the app is always startable.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 pub mod location;
@@ -511,6 +512,81 @@ impl Default for UiConfig {
     }
 }
 
+/// Discord's compact status can show the registered app, song or artist.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordDisplay {
+    App,
+    #[default]
+    Song,
+    Artist,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordPause {
+    #[default]
+    Hide,
+    Brief,
+    Extended,
+}
+
+/// The text on the two lines of a Discord listening activity.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordFormat {
+    #[default]
+    Song,
+    Album,
+    Custom,
+}
+
+/// Public application ID only. Discord sign-in stays in its desktop client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DiscordConfig {
+    pub enabled: bool,
+    pub application_id: String,
+    pub display: DiscordDisplay,
+    pub paused: DiscordPause,
+    pub format: DiscordFormat,
+    // Defaults stay borrowed when the player snapshots its settings.
+    pub first_line: Cow<'static, str>,
+    pub second_line: Cow<'static, str>,
+    pub quality: bool,
+    pub album_link: bool,
+    pub public_only: bool,
+    pub hide_explicit: bool,
+    pub excluded_songs: String,
+    pub excluded_artists: String,
+    pub artwork: bool,
+    pub progress: bool,
+    pub link: bool,
+}
+
+impl Default for DiscordConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            application_id: String::new(),
+            display: DiscordDisplay::default(),
+            paused: DiscordPause::default(),
+            format: DiscordFormat::default(),
+            first_line: "{song}".into(),
+            second_line: "{artist}".into(),
+            quality: false,
+            album_link: false,
+            public_only: false,
+            hide_explicit: false,
+            excluded_songs: String::new(),
+            excluded_artists: String::new(),
+            artwork: true,
+            progress: true,
+            link: true,
+        }
+    }
+}
+
 /// Whole configuration document.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -520,6 +596,8 @@ pub struct Config {
     pub automix: AutomixConfig,
     pub library: LibraryConfig,
     pub ui: UiConfig,
+    #[serde(skip_serializing_if = "is_default")]
+    pub discord: DiscordConfig,
     /// Paths that were unknown in the loaded file.
     #[serde(skip)]
     pub warnings: Vec<String>,
@@ -764,6 +842,25 @@ mod tests {
             token_cache: PathBuf::from("tokens"),
         };
         assert_eq!(paths.downloads_dir(), PathBuf::from("data/downloads"));
+    }
+
+    #[test]
+    fn discord_is_opt_in_and_keeps_the_selected_preferences() {
+        let mut config: Config = toml::from_str("[ui]").unwrap();
+        assert!(!config.discord.enabled);
+        assert!(!toml::to_string(&config).unwrap().contains("discord"));
+        config.discord.application_id = "123456789012345678".into();
+        config.discord.enabled = true;
+        config.discord.display = DiscordDisplay::Artist;
+        config.discord.paused = DiscordPause::Brief;
+        config.discord.artwork = false;
+        config.discord.format = DiscordFormat::Custom;
+        config.discord.first_line = "{song} · {quality}".into();
+        config.discord.album_link = true;
+        config.discord.excluded_songs = "Demo; Test".into();
+        config.discord.excluded_artists = "An artist".into();
+        let loaded: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(loaded.discord, config.discord);
     }
 
     #[test]
