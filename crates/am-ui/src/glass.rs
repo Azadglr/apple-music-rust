@@ -2141,6 +2141,7 @@ pub(crate) mod preview_tests {
     mod narrow_player;
     mod preferences;
     mod side_buttons;
+    mod square_covers;
     use super::*;
     use rust_glass::headless::Headless;
 

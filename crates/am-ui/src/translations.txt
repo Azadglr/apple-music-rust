@@ -10780,6 +10780,30 @@ ru «Системные» — это заголовок окна и кнопки
 pt “Sistema” usa a barra de título e os botões do seu computador.
 ko ‘시스템’은 컴퓨터의 제목 표시줄과 버튼을 사용합니다.
 
+Square Covers
+it Copertine quadrate
+zh-Hans 方形封面
+zh-Hant 方形封面
+ja 正方形のアートワーク
+es Portadas cuadradas
+fr Pochettes carrées
+de Quadratische Cover
+ru Квадратные обложки
+pt Capas quadradas
+ko 정사각형 앨범 표지
+
+Show artwork beside the album or playlist title in wide windows.
+it Nelle finestre larghe, mostra la copertina accanto al titolo dell’album o della playlist.
+zh-Hans 在较宽的窗口中，将封面显示在专辑或播放列表标题旁。
+zh-Hant 在較寬的視窗中，將封面顯示在專輯或播放列表標題旁。
+ja ウインドウが広いときは、アルバムやプレイリストのタイトルの横にアートワークを表示します。
+es En ventanas anchas, muestra la portada junto al título del álbum o de la playlist.
+fr Dans les fenêtres larges, affichez la pochette à côté du titre de l’album ou de la playlist.
+de Zeige das Cover in breiten Fenstern neben dem Titel des Albums oder der Playlist an.
+ru В широком окне обложка отображается рядом с названием альбома или плейлиста.
+pt Em janelas largas, mostre a capa ao lado do título do álbum ou da playlist.
+ko 넓은 창에서 앨범 또는 플레이리스트 제목 옆에 표지를 표시합니다.
+
 Window Corners
 it Angoli della finestra
 zh-Hans 窗口圆角

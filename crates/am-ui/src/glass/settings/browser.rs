@@ -130,6 +130,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Transparency",
                 "Window Buttons",
                 "Window Corners",
+                "Square Covers",
                 "Font",
                 "Emoji",
             ],
@@ -205,6 +206,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Open Settings" => "keyboard shortcuts ctrl command",
                 "App Size" => "scale zoom dpi",
                 "Design" => "glass frosted solid",
+                "Square Covers" => "album playlist artwork cover art wide header",
                 "Sleep Timer" => "sleep stop bedtime",
                 "Speed and pitch" => "slowed sped up",
                 "Theme" => "auto dark light",
@@ -619,6 +621,7 @@ mod tests {
             ("scorciatoie", Page::Shortcuts, "Keyboard Shortcuts"),
             ("schermo intero", Page::Immersive, "Open in Full Screen"),
             ("fullscreen", Page::Immersive, "Open in Full Screen"),
+            ("album artwork", Page::Appearance, "Square Covers"),
             ("tray", Page::General, "Keep Running When Closed"),
             ("minimize tray", Page::General, "Hide When Minimised"),
         ] {

@@ -486,6 +486,9 @@ pub struct UiConfig {
     pub window_buttons: WindowButtons,
     #[serde(skip_serializing_if = "is_default")]
     pub corners: Corners,
+    /// Show artwork beside album and playlist titles in wide windows.
+    #[serde(skip_serializing_if = "is_default")]
+    pub square_covers: bool,
     #[serde(skip_serializing_if = "is_default")]
     pub mouse_buttons: MouseButtons,
     /// The window hides behind an icon next to the clock when it is closed, and
@@ -522,6 +525,7 @@ impl Default for UiConfig {
             glass: GlassClarity::default(),
             window_buttons: WindowButtons::default(),
             corners: Corners::default(),
+            square_covers: false,
             mouse_buttons: MouseButtons::default(),
             close_to_tray: false,
             minimise_to_tray: false,
@@ -1002,9 +1006,12 @@ mod tests {
         assert!(!text.contains("fullscreen"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         config.ui.immersive.fullscreen = true;
+        assert!(!text.contains("square_covers"));
+        config.ui.square_covers = true;
         config.ui.mouse_buttons = MouseButtons::Song;
         let text = toml::to_string(&config).unwrap();
         assert!(text.contains("fullscreen = true"));
+        assert!(text.contains("square_covers = true"));
         assert!(text.contains("mouse_buttons = \"song\""));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
     }

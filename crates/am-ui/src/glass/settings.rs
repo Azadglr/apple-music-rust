@@ -486,6 +486,10 @@ impl GlassApp {
             }
             self.size_setting(ui, config);
             self.style_settings(ui, config);
+            let text = tr("Show artwork beside the album or playlist title in wide windows.");
+            if switch(ui, tr("Square Covers"), text, config.ui.square_covers) {
+                self.send(Message::SetSquareCovers(!config.ui.square_covers));
+            }
             self.font_settings(ui, config);
         });
     }
