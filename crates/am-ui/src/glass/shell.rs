@@ -17,6 +17,7 @@ const ROW: f32 = 30.0;
 const HEADER: f32 = 34.0;
 const FOOTER: f32 = 80.0;
 const INSET: f32 = 10.0;
+const LOGO_INSET: f32 = 18.0;
 /// How far each level of folders moves its rows to the right.
 const INDENT: f32 = 14.0;
 /// Deeper folders are drawn in line with this level, so names stay readable.
@@ -207,15 +208,21 @@ impl GlassApp {
             colors::TEXT
         };
         let logo_color = crate::song_tone::text(logo_color);
-        let top = TITLE_BAR + 4.0;
+        // Windows puts the buttons on the other side. The wordmark can sit
+        // in the draggable strip, with the same inset above it as to its left.
+        let top = match self.window_buttons {
+            WindowButtons::Windows => LOGO_INSET,
+            _ => TITLE_BAR + 4.0,
+        };
         let place = rect(0.0, top, SIDEBAR_WIDTH, logo::HEIGHT + 8.0);
         // Above the picture of the lyrics page, which reaches under it.
         region(ctx, "sidebar-logo", place, |ui| {
-            logo::draw(ui, vec2(18.0, top), logo_color);
+            logo::draw(ui, vec2(LOGO_INSET, top), logo_color);
         });
 
         let entries = entries(app, &self.open_folders);
-        let top = TITLE_BAR + logo::HEIGHT + 20.0;
+        // The native drag strip keeps its height even when the app scales down.
+        let top = (top + logo::HEIGHT + 16.0).max(TITLE_BAR / ctx.zoom);
         let list = rect(0.0, top, SIDEBAR_WIDTH, (height - top - FOOTER).max(ROW));
         region(ctx, "sidebar-list", list, |ui| {
             ui.spacing = 0.0;
