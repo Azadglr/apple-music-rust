@@ -455,6 +455,16 @@ pub enum MouseButtons {
     Off,
 }
 
+/// Action of the button at the end of a song row.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SongButton {
+    #[default]
+    Play,
+    Next,
+    Last,
+}
+
 /// What moves behind the immersive player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -542,6 +552,8 @@ pub struct UiConfig {
     /// Show the time left instead of the duration beside the scrubber.
     #[serde(skip_serializing_if = "is_default")]
     pub show_remaining_time: bool,
+    #[serde(skip_serializing_if = "is_default")]
+    pub song_button: SongButton,
     #[serde(skip_serializing_if = "ImmersiveConfig::is_default")]
     pub immersive: ImmersiveConfig,
     /// The next five are written only when they are not the default, so that
@@ -590,6 +602,7 @@ impl Default for UiConfig {
             playlist_sort: Default::default(),
             player_style: (),
             show_remaining_time: false,
+            song_button: SongButton::default(),
             immersive: ImmersiveConfig::default(),
             design: DesignStyle::default(),
             glass: GlassClarity::default(),
@@ -1136,11 +1149,14 @@ mod tests {
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         assert!(!text.contains("format =") && !text.contains("mix_length"));
         config.apple_music.format = AudioFormat::Dolby;
+        assert!(!text.contains("song_button"));
+        config.ui.song_button = SongButton::Next;
         config.ui.show_remaining_time = true;
         config.ui.immersive.clock = false;
         config.ui.immersive.backdrop = Backdrop::Cover;
         config.audio.mix_length = MixLength::Short;
         let text = toml::to_string(&config).unwrap();
+        assert!(text.contains("song_button = \"next\""));
         assert!(text.contains("show_remaining_time = true"));
         assert!(text.contains("mix_length = \"short\""));
         assert!(text.contains("clock = false") && text.contains("backdrop = \"cover\""));

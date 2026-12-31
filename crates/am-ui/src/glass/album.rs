@@ -630,6 +630,7 @@ impl GlassApp {
         let discs = tracks.iter().any(|t| t.disc_number.unwrap_or(1) > 1);
         let reveal = super::locate::target(ui.ctx, app, tracks);
         let mut disc = None;
+        let button = app.song_button();
         let spacing = std::mem::replace(&mut ui.spacing, 0.0);
         line(ui, page, 0.0);
         for (index, track) in tracks.iter().enumerate() {
@@ -648,6 +649,7 @@ impl GlassApp {
                 index,
                 height,
                 named,
+                button,
                 reveal == Some(index),
             );
             if index + 1 < tracks.len() {
@@ -667,6 +669,7 @@ impl GlassApp {
         index: usize,
         height: f32,
         named: bool,
+        button: am_config::SongButton,
         reveal: bool,
     ) {
         let track = &tracks[index];
@@ -741,6 +744,12 @@ impl GlassApp {
         ui.painter()
             .icon(dots.center(), 19.0, Icon::Ellipsis, page.ink.alpha(0.8));
         let mut right = dots.min.x - 10.0;
+        if super::queue_button::available(button, track) {
+            let side = 40.0_f32.min(row.rect.height());
+            let area = rect(dots.min.x - side - 2.0, center - side * 0.5, side, side);
+            self.queue_button(ui, &mut row, track, button, area, page.ink);
+            right -= side + 2.0;
+        }
         if let Some(upload) = app.upload_badge(&track.id.0) {
             widgets::draw_upload_badge(ui, vec2(right - 10.0, center), upload);
             right -= 30.0;

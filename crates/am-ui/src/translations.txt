@@ -3490,6 +3490,42 @@ ru Воспроизвести вперемешку
 pt Reproduzir em ordem aleatória
 ko 임의 재생
 
+Song Row Button
+it Pulsante accanto ai brani
+zh-Hans 歌曲行按钮
+zh-Hant 歌曲列按鈕
+ja 曲の横のボタン
+es Botón junto a las canciones
+fr Bouton à côté des morceaux
+de Taste neben Titeln
+ru Кнопка рядом с песней
+pt Botão ao lado da música
+ko 곡 옆 버튼
+
+Choose what the button beside a song does during playback. Click the song itself to play it.
+it Scegli la funzione del pulsante accanto al brano durante la riproduzione. Fai clic sul brano per ascoltarlo.
+zh-Hans 选择播放时歌曲旁按钮的功能。点按歌曲本身即可播放。
+zh-Hant 選擇播放時歌曲旁按鈕的功能。按一下歌曲本身即可播放。
+ja 再生中に曲の横にあるボタンの動作を選びます。曲をクリックすると再生できます。
+es Elige la función del botón junto a las canciones durante la reproducción. Haz clic en la canción para escucharla.
+fr Choisissez l’action du bouton à côté des morceaux pendant la lecture. Cliquez sur un morceau pour l’écouter.
+de Wähle die Funktion der Taste neben einem Titel während der Wiedergabe. Klicke zum Abspielen auf den Titel.
+ru Выберите действие кнопки рядом с песней во время воспроизведения. Чтобы включить песню, нажмите на неё.
+pt Escolha o que o botão ao lado da música faz durante a reprodução. Clique na música para ouvi-la.
+ko 재생 중 곡 옆에 표시되는 버튼의 동작을 선택합니다. 곡을 클릭하면 재생됩니다.
+
+Play Last
+it Riproduci per ultimo
+zh-Hans 最后播放
+zh-Hant 最後播放
+ja 最後に再生
+es Reproducir al final
+fr Lire en dernier
+de Zuletzt spielen
+ru В конец очереди
+pt Reproduzir por último
+ko 마지막에 재생
+
 Play Next
 it Riproduci dopo
 zh-Hans 接下来播放

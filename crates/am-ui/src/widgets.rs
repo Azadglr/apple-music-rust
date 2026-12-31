@@ -183,6 +183,7 @@ pub struct TrackRow<'a> {
     pub downloaded: bool,
     /// Whether this is the current track and it is actually playing.
     pub playing: bool,
+    pub show_play: bool,
 }
 
 /// The upload state of a local track, drawn where the duration sits.
@@ -338,7 +339,7 @@ pub fn track_row(
         }
     }
 
-    if !active && !unavailable {
+    if row.show_play && !active && !unavailable {
         ui.painter().icon(
             vec2(response.rect.max.x - 22.0, response.rect.center().y),
             20.0,

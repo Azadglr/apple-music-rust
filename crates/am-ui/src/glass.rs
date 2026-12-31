@@ -126,6 +126,7 @@ mod playlist_folders;
 mod playlists;
 mod properties;
 mod queue;
+mod queue_button;
 #[cfg(test)]
 mod readme;
 mod search;
@@ -976,6 +977,7 @@ impl GlassApp {
         smart: Option<(&[usize], usize)>,
     ) {
         let count = tracks.len().min(limit);
+        let button = app.song_button();
         let reveal = locate::target(ui.ctx, app, &tracks[..count]);
         let reorderable = self.drag_reorder.is_some();
         if reorderable {
@@ -1032,7 +1034,9 @@ impl GlassApp {
                 false => am_platform::format_duration(track.duration_ms),
             };
             let audio = self.track_audio(app, track);
+            let quick = queue_button::available(button, track);
             let row = widgets::TrackRow {
+                show_play: !quick,
                 title: &track.title,
                 artist: &track.artist,
                 duration: &duration,
@@ -1051,7 +1055,20 @@ impl GlassApp {
             if carried {
                 ui.opacity = opacity * 0.3;
             }
-            let (response, artist_clicked) = widgets::track_row(ui, &row, image, active, app.dark);
+            let (mut response, artist_clicked) =
+                widgets::track_row(ui, &row, image, active, app.dark);
+            if quick && !carried && (response.rect.intersects(&ui.clip) || ui.ctx.accessibility()) {
+                let at = vec2(response.rect.max.x - 22., response.rect.center().y);
+                let area = Rect::from_center_size(at, vec2(42., 42.));
+                self.queue_button(
+                    ui,
+                    &mut response,
+                    track,
+                    button,
+                    area,
+                    colors::label(app.dark),
+                );
+            }
             if reveal == Some(index) {
                 locate::found(ui.ctx, response.id);
             }
@@ -1270,6 +1287,7 @@ impl GlassApp {
         };
         let audio = self.track_audio(app, track);
         let view = widgets::TrackRow {
+            show_play: true,
             title: &track.title,
             artist: &track.artist,
             duration: &duration,
