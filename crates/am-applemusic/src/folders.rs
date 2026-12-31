@@ -1,6 +1,6 @@
 //! The folders the account keeps its playlists in.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use am_core::PlaylistFolder;
 use reqwest::Method;
@@ -30,7 +30,7 @@ struct ChildAttributes {
 impl AppleClient {
     /// Every playlist folder of the signed-in account, a folder always before
     /// the ones inside it. Playlists at the top are not listed: they are the
-    /// ones no folder has.
+    /// ones no folder has. Copies of a folder are joined (see [`tidy`]).
     pub async fn library_playlist_folders(&self) -> Result<Vec<PlaylistFolder>> {
         let mut folders: Vec<PlaylistFolder> = Vec::new();
         let mut seen = HashSet::from([ROOT.to_string()]);
@@ -57,6 +57,9 @@ impl AppleClient {
                 }
             }
         }
+        let read = folders.len();
+        let folders = tidy(folders);
+        tracing::info!(read, shown = folders.len(), "playlist folders read");
         Ok(folders)
     }
 
@@ -81,9 +84,91 @@ impl AppleClient {
     }
 }
 
+/// Makes a clean tree of `folders`, a folder always before the ones inside it.
+///
+/// Apple keeps several copies of the same folder for some accounts, each with an
+/// id of its own, that its own apps show as one: folders with the same name in
+/// the same place become one with the content of all. No playlist is lost, and
+/// each is listed once. A folder whose parent is missing, or that is inside
+/// itself, goes to the top.
+fn tidy(folders: Vec<PlaylistFolder>) -> Vec<PlaylistFolder> {
+    let mut known: HashMap<String, usize> = HashMap::new();
+    let mut unique: Vec<PlaylistFolder> = Vec::new();
+    for folder in folders {
+        if let Some(&index) = known.get(&folder.id) {
+            unique[index].playlists.extend(folder.playlists);
+        } else {
+            known.insert(folder.id.clone(), unique.len());
+            unique.push(folder);
+        }
+    }
+    let mut parents: Vec<Option<usize>> = unique
+        .iter()
+        .map(|folder| known.get(folder.parent.as_ref()?).copied())
+        .collect();
+    for index in 0..parents.len() {
+        let mut above = parents[index];
+        for _ in 0..parents.len() {
+            match above {
+                Some(folder) if folder == index => {
+                    parents[index] = None;
+                    break;
+                }
+                Some(folder) => above = parents[folder],
+                None => break,
+            }
+        }
+    }
+    let mut inside: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
+    for (index, parent) in parents.into_iter().enumerate() {
+        inside.entry(parent).or_default().push(index);
+    }
+
+    let mut tree: Vec<PlaylistFolder> = Vec::new();
+    let mut listed = HashSet::new();
+    // The places still to fill: the id of the folder, and all its copies.
+    let mut queue = VecDeque::from([(None, vec![None])]);
+    while let Some((parent, copies)) = queue.pop_front() {
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        let mut by_name: HashMap<&str, usize> = HashMap::new();
+        for index in copies.iter().filter_map(|copy| inside.get(copy)).flatten() {
+            let name = unique[*index].name.trim();
+            // Folders without a name say nothing about being the same.
+            match by_name.get(name).filter(|_| !name.is_empty()) {
+                Some(&group) => groups[group].push(*index),
+                None => {
+                    by_name.insert(name, groups.len());
+                    groups.push(vec![*index]);
+                }
+            }
+        }
+        for group in groups {
+            // The smallest id, so that it stays the same when Apple's order changes.
+            let id = group.iter().map(|&index| &unique[index].id).min();
+            let id = id.cloned().unwrap_or_default();
+            let playlists = group
+                .iter()
+                .flat_map(|&index| &unique[index].playlists)
+                .filter(|playlist| listed.insert(playlist.as_str()))
+                .cloned()
+                .collect();
+            tree.push(PlaylistFolder {
+                id: id.clone(),
+                name: unique[group[0]].name.clone(),
+                parent: parent.clone(),
+                playlists,
+            });
+            queue.push_back((Some(id), group.into_iter().map(Some).collect()));
+        }
+    }
+    tree
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
+
+    use am_core::PlaylistFolder;
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -157,5 +242,81 @@ mod tests {
         assert!(requests[0]
             .starts_with("GET /v1/me/library/playlist-folders/p.playlistsroot/children?"));
         assert!(requests[3].starts_with("GET /v1/me/library/playlist-folders/p.old/children?"));
+    }
+
+    fn folder(id: &str, name: &str, parent: Option<&str>, playlists: &[&str]) -> PlaylistFolder {
+        PlaylistFolder {
+            id: id.into(),
+            name: name.into(),
+            parent: parent.map(Into::into),
+            playlists: playlists.iter().map(|id| id.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn copies_of_a_folder_become_one_at_every_level() {
+        let tree = super::tidy(vec![
+            folder("p.b", "Decades", None, &["p.1"]),
+            folder("p.live", "Live", None, &[]),
+            folder("p.a", "Decades", None, &["p.1", "p.2"]),
+            folder("p.c", "Decades", None, &[]),
+            folder("p.b2000", "2000", Some("p.b"), &["p.3"]),
+            folder("p.a1990", "1990", Some("p.a"), &["p.5"]),
+            folder("p.a2000", "2000", Some("p.a"), &["p.3", "p.4"]),
+            folder("p.a2000live", "Live", Some("p.a2000"), &["p.6"]),
+        ]);
+        let expected = [
+            folder("p.a", "Decades", None, &["p.1", "p.2"]),
+            // The same name in another place is another folder.
+            folder("p.live", "Live", None, &[]),
+            folder("p.a2000", "2000", Some("p.a"), &["p.3", "p.4"]),
+            folder("p.a1990", "1990", Some("p.a"), &["p.5"]),
+            folder("p.a2000live", "Live", Some("p.a2000"), &["p.6"]),
+        ];
+        assert_eq!(tree, expected);
+        // Reading the same again, or in another order, changes nothing.
+        assert_eq!(super::tidy(tree.clone()), expected);
+    }
+
+    #[test]
+    fn folders_that_lead_nowhere_are_still_shown() {
+        let tree = super::tidy(vec![
+            folder("p.lost", "Lost", Some("p.gone"), &["p.1"]),
+            folder("p.self", "Self", Some("p.self"), &["p.2"]),
+            folder("p.x", "X", Some("p.y"), &["p.3"]),
+            folder("p.y", "Y", Some("p.x"), &["p.4"]),
+            folder("p.in", "In", Some("p.y"), &["p.5"]),
+            folder("p.n1", "", None, &["p.6"]),
+            folder("p.n2", "", None, &["p.7"]),
+        ]);
+        let place = |id: &str| {
+            let folder = tree.iter().find(|folder| folder.id == id).expect(id);
+            assert_eq!(folder.playlists.len(), 1);
+            folder.parent.as_deref()
+        };
+        assert_eq!(tree.len(), 7);
+        assert_eq!(place("p.lost"), None);
+        assert_eq!(place("p.self"), None);
+        assert_eq!(place("p.x"), None);
+        assert_eq!(place("p.y"), Some("p.x"));
+        assert_eq!(place("p.in"), Some("p.y"));
+        assert_eq!((place("p.n1"), place("p.n2")), (None, None));
+    }
+
+    #[tokio::test]
+    async fn a_playlist_sent_twice_is_listed_once() {
+        let first = r#"{"data": [
+            {"id": "p.a", "attributes": {"name": "Mix"}},
+            {"id": "p.a", "attributes": {"name": "Mix"}}
+        ], "next": "/v1/me/library/playlists?offset=2"}"#;
+        // Another playlist with the same name stays.
+        let second = r#"{"data": [
+            {"id": "p.a", "attributes": {"name": "Mix"}},
+            {"id": "p.b", "attributes": {"name": "Mix"}}
+        ], "next": "/v1/me/library/playlists?offset=2"}"#;
+        let (client, _) = server(vec![("200 OK", first.into()), ("200 OK", second.into())]).await;
+        let playlists = client.library_playlists(100).await.expect("playlists");
+        let ids: Vec<_> = playlists.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["p.a", "p.b"]);
     }
 }
