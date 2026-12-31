@@ -401,6 +401,7 @@ pub(crate) const LANGUAGES: &[Language] = &[
         web_open: "music.apple.com에서 로그인",
         web_paste: "브라우저에서 music.apple.com에 로그인한 다음 F12를 눌러 media-user-token 쿠키를 찾아 값을 여기에 붙여 넣으세요.",
     },
+    // Turkish translation: Azad Güler
     Language {
         name: "Türkçe",
         tag: "tr-TR",
@@ -408,7 +409,7 @@ pub(crate) const LANGUAGES: &[Language] = &[
         subtitle: "Apple Music dinlemek ve arşivinize ulaşmak için e-posta adresinizle giriş yapın.",
         email: "E-posta",
         password: "Parola",
-        help: "Parolanızı mı unuttunuz veya hesabınız yok mu?",
+        help: "Parolanızı mı unuttunuz? Hesabınız mı yok?",
         privacy: "E-posta adresiniz ve parolanız yalnızca giriş yapmak için Apple'a gönderilir. Uygulama, oluşturulan oturumu bu bilgisayarda saklar.",
         proceed: "Devam Et",
         expired: "Arşivinizle bağlantınızın süresi doldu. Devam etmek için tekrar giriş yapın.",
@@ -421,7 +422,7 @@ pub(crate) const LANGUAGES: &[Language] = &[
         sms_text: "SMS ile gönderilen doğrulama kodunu girin.",
         sms_button: "Kod gelmedi mi? SMS gönder",
         theme_title: "Açık veya Koyu Görünüm",
-        theme_text: "Açık veya koyu görünümü seçip uygulamanın nasıl değiştiğini görün. Otomatik, Windows ayarlarını izler.",
+        theme_text: "Açık veya koyu görünümü seçin. Otomatik görünüm Windows ayarlarına göre değişir.",
         light: "Açık",
         dark: "Koyu",
         auto: "Otomatik",

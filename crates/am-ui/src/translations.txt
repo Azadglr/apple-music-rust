@@ -61,7 +61,7 @@ tr “{0}” çalma listesi bulutla eşzamanlandı
 Playlist saved here, but not synced with the cloud: {0}
 it Playlist locale salvata, ma sincronizzazione cloud non riuscita: {0}
 ru Плейлист сохранен здесь, но не синхронизирован с облаком: {0}
-tr Çalma listesi buraya kaydedildi, ancak bulutla eşzamanlanamadı: {0}
+tr Çalma listesi bu bilgisayara kaydedildi ancak bulutla eşzamanlanamadı: {0}
 
 Added to favourites: {0}
 it Aggiunto ai preferiti: {0}
@@ -641,7 +641,7 @@ de Verbinde Apple Music, um empfohlene Playlists und Charts zu sehen.
 ru Подключите Apple Music, чтобы видеть рекомендации и чарты.
 pt Conecte o Apple Music para ver playlists recomendadas e paradas.
 ko 추천 플레이리스트와 차트를 보려면 Apple Music에 연결하세요.
-tr Önerilen çalma listelerini ve listeleri görmek için Apple Music'e bağlanın.
+tr Önerilen çalma listelerini ve müzik listelerini görmek için Apple Music'e bağlanın.
 
 Connect Apple Music
 it Collega Apple Music
@@ -719,7 +719,7 @@ de Verbinde Apple Music, um Neuheiten und Charts zu sehen.
 ru Подключите Apple Music, чтобы видеть новинки и чарты.
 pt Conecte o Apple Music para ver novidades e paradas.
 ko 새로운 음악과 차트를 보려면 Apple Music에 연결하세요.
-tr Yeni çıkanları ve listeleri görmek için Apple Music'e bağlanın.
+tr Yeni çıkanları ve müzik listelerini görmek için Apple Music'e bağlanın.
 
 Browse by Genre
 it Sfoglia per genere
@@ -797,7 +797,7 @@ de Hier ist Platz für deine Musik
 ru Здесь есть место для вашей музыки
 pt Aqui há espaço para sua música
 ko 음악을 담을 공간이 있어요
-tr Müziğiniz İçin Burada Yer Var
+tr Müziğinizi burada toplayın
 
 Add a folder from Settings or connect Apple Music.
 it Aggiungi una cartella locale dalle impostazioni o collega Apple Music.
@@ -940,7 +940,7 @@ de Die auf diesem PC gezählten Wiedergaben werden entfernt. Das kann nicht rüc
 ru Счетчики прослушиваний на этом ПК исчезнут. Отменить это нельзя.
 pt As reproduções contadas neste PC desaparecem. Não é possível desfazer.
 ko 이 PC에서 집계한 재생 횟수가 사라집니다. 되돌릴 수 없습니다.
-tr Bu bilgisayarda sayılan çalmalar silinir. Bu işlem geri alınamaz.
+tr Bu bilgisayardaki dinleme sayıları silinir. Bu işlem geri alınamaz.
 
 Clear
 it Cancella
@@ -1399,7 +1399,7 @@ de Titel ans Ende der Warteliste gesetzt
 ru Песня добавлена в конец очереди
 pt Música adicionada ao fim da fila
 ko 대기 목록 끝에 노래를 추가함
-tr Şarkı sıranın sonuna eklendi
+tr Şarkı çalma sırasının sonuna eklendi
 
 {0} songs added to the end of the queue
 it {0} brani aggiunti come ultimi alla coda
@@ -1412,7 +1412,7 @@ de {0} Titel ans Ende der Warteliste gesetzt
 ru Добавлено в конец очереди: {0}
 pt {0} músicas adicionadas ao fim da fila
 ko 대기 목록 끝에 {0}곡을 추가함
-tr {0} şarkı sıranın sonuna eklendi
+tr {0} şarkı çalma sırasının sonuna eklendi
 
 “{0}” will play next
 it «{0}» sarà il prossimo nella coda
@@ -1464,7 +1464,7 @@ de Warteliste gelöscht
 ru Очередь очищена
 pt Fila limpa
 ko 대기 목록을 지움
-tr Sıra temizlendi
+tr Çalma sırası temizlendi
 
 signing in…
 it accesso in corso…
@@ -2183,7 +2183,7 @@ tr “{0}” gibi şarkıları daha az önereceğiz
 Suggest Less failed: {0}
 it Suggerisci meno non riuscito: {0}
 ru Не удалось выбрать «Предлагать реже»: {0}
-tr Daha az öner isteği başarısız: {0}
+tr Daha az öner isteği gönderilemedi: {0}
 
 Electronic
 it Elettronica
@@ -2688,7 +2688,7 @@ de Hier gehört
 ru Прослушано здесь
 pt Reproduções aqui
 ko 여기서 재생
-tr Buradaki Çalmalar
+tr Bu Bilgisayardaki Dinlemeler
 
 Updating…
 it Aggiornamento in corso…
@@ -2753,7 +2753,7 @@ de Abo, Verlängerung und Zahlungen auf der Apple-Website.
 ru Тариф, продление и платежи на сайте Apple.
 pt Plano, renovação e pagamentos, no site da Apple.
 ko 요금제, 갱신 및 결제(Apple 웹사이트).
-tr Apple'ın web sitesinde plan, yenileme ve ödemeler.
+tr Abonelik planınızı, yenileme ve ödemelerinizi Apple'ın web sitesinden yönetin.
 
 Subscription
 it Abbonamento
@@ -2948,7 +2948,7 @@ de 1 Wiedergabe
 ru 1 прослушивание
 pt 1 reprodução
 ko 1회 재생
-tr 1 çalma
+tr 1 dinleme
 
 {0} plays
 it {0} ascolti
@@ -2961,7 +2961,7 @@ de {0} Wiedergaben
 ru Прослушиваний: {0}
 pt {0} reproduções
 ko {0}회 재생
-tr {0} çalma
+tr {0} dinleme
 
 Loading songs…
 it Caricamento brani…
@@ -3520,7 +3520,7 @@ de Erstelle eine Discord-Anwendung und kopiere ihre öffentliche ID. Du brauchst
 ru Создайте приложение Discord и скопируйте его публичный ID. Токен и пароль не нужны.
 pt Crie um aplicativo do Discord e copie o ID público. Não é preciso usar token ou senha.
 ko Discord 애플리케이션을 만들고 공개 ID를 복사하세요. 토큰이나 비밀번호는 필요하지 않습니다.
-tr Bir Discord uygulaması oluşturup herkese açık kimliğini kopyalayın. Anahtar veya parola gerekmez.
+tr Bir Discord uygulaması oluşturup herkese açık kimliğini kopyalayın. Erişim belirteci veya parola gerekmez.
 
 Show the song and artist on your Discord profile. Local files and live radio stay private.
 it Mostra brano e artista sul profilo Discord. I file locali e la radio in diretta restano privati.
@@ -3871,7 +3871,7 @@ de Als Nächstes spielen
 ru Воспроизвести далее
 pt Reproduzir a seguir
 ko 다음에 재생
-tr Sonraki Olarak Çal
+tr Sıradaki Olarak Çal
 
 Add to Queue
 it Aggiungi alla coda
@@ -4226,7 +4226,7 @@ ru Слушайте, добавляйте в избранное или импо�
 pt Ouça, adicione favoritos ou importe músicas para preencher esta página.
 ko 음악을 듣거나 즐겨찾기에 추가하거나 가져와서 이 페이지를 채우세요.
 en-US Listen, add favorites or import music to fill this page.
-tr Bu sayfayı doldurmak için dinleyin, favori ekleyin veya müzik içe aktarın.
+tr Bu sayfayı doldurmak için müzik dinleyin, favorilerinize ekleyin veya içe aktarın.
 
 Apple Music isn’t answering. Trying again shortly.
 it Apple Music non risponde. Nuovo tentativo tra poco.
@@ -4642,7 +4642,7 @@ de   Playlists deines Accounts (♥) laden ihn zu Apple hoch.
 ru   Плейлисты аккаунта (♥) отправят ее в Apple.
 pt   As da sua conta (♥) enviam a música à Apple.
 ko   계정 플레이리스트(♥)는 Apple에 업로드합니다.
-tr   Hesabınızdakiler (♥) Apple'a yükler.
+tr   Hesabınıza ait olanlar (♥) Apple'a yüklenir.
 
 New Playlist…
 it Nuova playlist…
@@ -4967,7 +4967,7 @@ de {0} von {1}
 ru {0} из {1}
 pt {0} de {1}
 ko {0}/{1}
-tr {1} içinden {0}
+tr {0}/{1}
 
 Change Cover
 it Cambia copertina
@@ -5227,7 +5227,7 @@ de Als Nächstes in Apple Music
 ru Далее в Apple Music
 pt A seguir no Apple Music
 ko Apple Music 다음 재생
-tr Apple Music'te Sıradaki
+tr Apple Music'te Sıradaki Şarkılar
 
 Mar
 it mar
@@ -5396,7 +5396,7 @@ de Prüfe die Angaben und füge ihn hinzu. Du kannst später alles ändern.
 ru Проверьте данные и добавьте песню: все можно изменить позже.
 pt Confira os dados e adicione: dá para mudar tudo depois.
 ko 정보를 확인하고 추가하세요. 나중에 모두 변경할 수 있습니다.
-tr Bilgileri kontrol edip ekleyin; daha sonra her şeyi değiştirebilirsiniz.
+tr Bilgileri kontrol edip ekleyin; daha sonra hepsini değiştirebilirsiniz.
 
 From the songs on your computer to your library.
 it Dalle canzoni del tuo computer alla tua libreria.
@@ -5409,7 +5409,7 @@ de Von deinem Computer in deine Mediathek.
 ru Из файлов на компьютере в вашу медиатеку.
 pt Das músicas do computador para sua biblioteca.
 ko 컴퓨터의 노래를 보관함으로 가져옵니다.
-tr Bilgisayarınızdaki şarkılardan arşivinize.
+tr Bilgisayarınızdaki şarkıları arşivinize ekleyin.
 
 Drop a song here
 it Trascina qui una canzone
@@ -5565,7 +5565,7 @@ de Kommentar
 ru Комментарий
 pt Comentário
 ko 설명
-tr Yorum
+tr Açıklama
 
 It stays on this PC. Signed in to Apple Music, you can have it everywhere.
 it Resta su questo PC. Con l'accesso ad Apple Music puoi averla ovunque.
@@ -5656,7 +5656,7 @@ de Kein Liedtext für diesen Titel verfügbar
 ru Текст этой песни недоступен
 pt Letra não disponível para esta música
 ko 이 노래의 가사를 사용할 수 없음
-tr Bu şarkının sözleri kullanılamıyor
+tr Bu şarkının sözleri bulunmuyor
 
 Create Playlist
 it Crea playlist
@@ -5747,7 +5747,7 @@ de Keine Titel in deiner Musik gefunden.
 ru В вашей музыке песен не найдено.
 pt Nenhuma música encontrada na sua biblioteca.
 ko 내 음악에서 노래를 찾을 수 없습니다.
-tr Müziklerinizde şarkı bulunamadı.
+tr Arşivinizde şarkı bulunamadı.
 
 LIVE
 it IN DIRETTA
@@ -6020,7 +6020,7 @@ de {0}, {1}: umkehren
 ru {0}, {1}: изменить порядок
 pt {0}, ordem {1}: inverter
 ko {0}, {1}: 반대로
-tr {0}, {1} sıra: tersine çevir
+tr {0}, {1} sıralama: tersine çevir
 
 Library Order
 it Ordine libreria
@@ -6619,7 +6619,7 @@ de Sortieren nach
 ru Сортировать по
 pt Ordenar por
 ko 정렬 기준
-tr Sıralama Ölçütü
+tr Sırala
 
 As in Songs
 it Come in Brani
@@ -6645,7 +6645,7 @@ de Kürzeste zuerst
 ru Сначала короткие
 pt Mais curtas primeiro
 ko 짧은 순
-tr En Kısa Önce
+tr En Kısa İlk
 
 Longest First
 it Prima i più lunghi
@@ -6658,7 +6658,7 @@ de Längste zuerst
 ru Сначала длинные
 pt Mais longas primeiro
 ko 긴 순
-tr En Uzun Önce
+tr En Uzun İlk
 
 Song Limit
 it Limite di brani
@@ -6788,7 +6788,7 @@ de Die Korrektur bleibt auf diesem Computer. Andere Geräte zeigen den animierte
 ru Исправление останется на этом компьютере: на других устройствах будет анимированный текст Apple Music.
 pt A correção fica neste computador: os outros dispositivos mostram a letra animada do Apple Music.
 ko 수정 내용은 이 컴퓨터에만 남습니다. 다른 기기에는 Apple Music의 움직이는 가사가 표시됩니다.
-tr Düzeltme bu bilgisayarda kalır; diğer aygıtlar Apple Music'in hareketli sözlerini gösterir.
+tr Düzeltme bu bilgisayarda kalır; diğer aygıtlar Apple Music'in hareketli şarkı sözlerini gösterir.
 
 Save
 it Salva
@@ -6866,7 +6866,7 @@ de Original wiederherstellen
 ru Вернуть исходную
 pt Restaurar original
 ko 원본 복원
-tr Özgün Olana Dön
+tr Özgün Sürümü Geri Yükle
 
 Changes reach all your devices.
 it Le modifiche arrivano su tutti i tuoi dispositivi.
@@ -6944,7 +6944,7 @@ de Dein Text: Das Timing der Zeilen ist geschätzt.
 ru Ваш текст: время строк рассчитано примерно.
 pt Sua letra: o tempo das linhas é estimado.
 ko 내 가사: 줄의 타이밍은 추정치입니다.
-tr Sizin sözleriniz: satırların zamanlaması tahmin edilir.
+tr Eklediğiniz sözlerin satır zamanlaması tahmini olarak hesaplanır.
 
 The Apple Music lyrics. Correct them here, one line per verse.
 it Il testo di Apple Music. Correggilo qui, una riga per verso.
@@ -7048,7 +7048,7 @@ de Die Warteliste ist leer
 ru Очередь пуста
 pt A fila está vazia
 ko 대기 목록이 비어 있음
-tr Sıra Boş
+tr Çalma Sırası Boş
 
 Open an album and press Play, or add it with the + button.
 it Apri un album e premi Play oppure aggiungilo con il pulsante +.
@@ -7087,7 +7087,7 @@ de Aus {0}
 ru Из: {0}
 pt De {0}
 ko {0}에서
-tr {0} albümünden
+tr Kaynak: {0}
 
 They go on by themselves when the queue ends
 it Continuano da soli quando la coda finisce
@@ -7503,7 +7503,7 @@ de Verlustfrei bis 192 kHz: das Beste jedes Titels.
 ru Без потерь, до 192 кГц: максимум для каждой песни.
 pt Sem perdas, até 192 kHz: o melhor de cada música.
 ko 무손실, 최대 192kHz: 각 노래의 최고 음질입니다.
-tr Kayıpsız, 192 kHz'e kadar: her şarkının en yüksek kalitesi.
+tr Kayıpsız, 192 kHz'e kadar: her şarkının sunulan en yüksek kalitesi.
 
 The Dolby Atmos mix that Apple prepares for headphones.
 it Il mix Dolby Atmos preparato da Apple per le cuffie.
@@ -7711,7 +7711,7 @@ de „Automatisch“ folgt Windows.
 ru «Авто» следует настройке Windows.
 pt Automático segue o Windows.
 ko ‘자동’은 Windows 설정을 따릅니다.
-tr Otomatik, Windows ayarlarını izler.
+tr Otomatik tema Windows ayarlarına göre değişir.
 
 Theme
 it Tema
@@ -7789,7 +7789,7 @@ de Beim Überblenden wird ein Titel leiser, während der nächste beginnt.
 ru С затуханием одна песня стихает, пока начинается следующая.
 pt Com o fade, uma música some enquanto a próxima começa.
 ko 페이드를 사용하면 노래가 작아지는 동안 다음 노래가 시작됩니다.
-tr Geçişte, bir şarkının sesi azalırken sonraki başlar.
+tr Yumuşak geçişte bir şarkının sesi azalırken sonraki şarkı başlar.
 
 None|transition
 it Nessuna
@@ -7854,7 +7854,7 @@ de Mit „Zurück“ neu starten
 ru Начинать песню заново кнопкой «Назад»
 pt Recomeçar com Anterior
 ko 이전 버튼으로 처음부터 재생
-tr Önceki ile Baştan Başlat
+tr Önceki Düğmesiyle Baştan Başlat
 
 After 3 seconds, press Previous to restart the song. Press again to go back a song.
 it Dopo 3 secondi, premi Precedente per ricominciare il brano. Premi di nuovo per tornare al brano precedente.
@@ -7880,7 +7880,7 @@ de Beim Start findest du Warteliste und Titel vom letzten Mal.
 ru При запуске вернутся прежняя очередь и песня.
 pt Ao abrir, você encontra a fila e a música de antes.
 ko 시작할 때 이전 대기 목록과 노래를 복원합니다.
-tr Başlangıçta önceki sırayı ve şarkıyı bulursunuz.
+tr Uygulama açıldığında önceki çalma sırası ve şarkı geri yüklenir.
 
 Resume Where You Left Off
 it Riprendi da dove eri rimasto
@@ -7932,7 +7932,7 @@ de Wie lange beide Titel zusammen spielen. Gilt, wenn ein Titel von selbst endet
 ru Сколько две песни звучат вместе. Действует, когда песня заканчивается сама, а не при пропуске.
 pt Por quanto tempo as duas músicas tocam juntas. Vale quando a música termina sozinha, não quando você a pula.
 ko 두 노래가 함께 재생되는 시간입니다. 노래가 끝까지 재생될 때 적용되며 건너뛸 때는 적용되지 않습니다.
-tr İki şarkının birlikte ne kadar çalacağı. Şarkı kendiliğinden bittiğinde uygulanır, atlandığında değil.
+tr İki şarkının aynı anda ne kadar çalacağını belirler. Yalnızca şarkı doğal olarak bittiğinde uygulanır.
 
 Fade Length
 it Durata della dissolvenza
@@ -7984,7 +7984,7 @@ de Wie stark sie sich mit dem Mausrad und den Tasten + und − ändert.
 ru Насколько меняется колесиком и клавишами + и −.
 pt Quanto muda com a roda do mouse e com as teclas + e −.
 ko 휠과 + 및 − 키로 바뀌는 정도입니다.
-tr Tekerlek ve +/− tuşlarıyla ne kadar değişeceği.
+tr Fare tekerleği veya +/− tuşlarıyla ses düzeyinin ne kadar değişeceğini belirler.
 
 Volume Step
 it Passo del volume
@@ -8127,7 +8127,7 @@ de Künftige Wiedergaben ausblenden und passende ausstehende Scrobbles entfernen
 ru Скрыть будущие прослушивания и удалить соответствующие скробблы из очереди.
 pt Oculte as próximas reproduções e remova os scrobbles pendentes correspondentes.
 ko 앞으로의 재생을 숨기고 해당하는 전송 대기 중인 스크로블을 삭제합니다.
-tr Gelecekteki çalmaları gizle ve eşleşen bekleyen scrobble kayıtlarını kaldır.
+tr Gelecekteki dinlemeleri gizle ve eşleşen bekleyen scrobble kayıtlarını kaldır.
 
 Love
 it Mi piace
@@ -8258,7 +8258,7 @@ de Warte, bis dieser Anteil des Titels gespielt wurde. Der Titel muss länger al
 ru Дождаться прослушивания этой доли трека. Трек должен длиться более 30 секунд.
 pt Aguarde até ouvir esta porcentagem. A música precisa ter mais de 30 segundos.
 ko 이 비율만큼 들은 후 전송합니다. 30초가 넘는 노래만 해당합니다.
-tr Şarkının bu kadarını bekleyin. Şarkılar 30 saniyeden uzun olmalıdır.
+tr Dinlemenin kaydedilmesi için şarkının bu kadarını dinleyin. Şarkılar 30 saniyeden uzun olmalıdır.
 
 Omit remaster, edition and featured artist tags on Last.fm only.
 it Ometti le indicazioni di rimasterizzazione, edizione e collaborazioni solo su Last.fm.
@@ -8636,7 +8636,7 @@ de Für diese Wiedergabe übersprungen
 ru Этот раз пропущен
 pt Esta reprodução foi ignorada
 ko 이번 재생은 건너뜀
-tr Bu çalma için atlandı
+tr Bu dinleme için atlandı
 
 Scrobbles in {0} of listening time.
 it Ancora {0} di ascolto per lo scrobble.
@@ -9312,7 +9312,7 @@ de Die auf diesem PC gezählten Wiedergaben.
 ru Прослушивания, посчитанные на этом ПК.
 pt As reproduções contadas neste PC.
 ko 이 PC에서 집계한 재생 횟수입니다.
-tr Bu bilgisayarda sayılan çalmalar.
+tr Bu bilgisayardaki dinleme sayıları.
 
 Details updated by the playback engine.
 it Dettagli aggiornati dal motore di riproduzione.
@@ -9613,7 +9613,7 @@ de Unterstützte Dateien
 ru Поддерживаемые файлы
 pt Arquivos compatíveis
 ko 지원되는 파일
-tr Desteklenen dosyalar
+tr Desteklenen dosya türleri
 
 Language
 it Lingua
@@ -10081,7 +10081,7 @@ de AutoMix findet die passenden Stellen beider Titel und verbindet sie wie ein D
 ru AutoMix находит нужные места двух песен и сводит их, как диджей: бас, фильтры, лупы и реверберация, с учетом темпа и тональности. Альбомы по порядку остаются без изменений.
 pt O AutoMix encontra os pontos certos das duas músicas e une-as como um DJ, com graves, filtros, loops e reverberação, seguindo o andamento e o tom. Álbuns em ordem ficam como são.
 ko AutoMix가 두 곡의 알맞은 지점을 찾아 저음 전환, 필터, 루프, 리버브로 DJ처럼 이어 주고 템포와 조성도 맞춥니다. 순서대로 듣는 앨범은 그대로 둡니다.
-tr AutoMix, iki şarkıda doğru noktaları bulur ve tempolarıyla tonlarını eşleştirip bas geçişleri, filtreler, döngüler ve yankıyla DJ gibi karıştırır. Sırayla çalınan albümler olduğu gibi kalır.
+tr AutoMix, iki şarkıda uygun geçiş noktalarını bulur; tempo ve tonlarını eşleştirerek bas geçişleri, filtreler, döngüler ve yankıyla DJ tarzı bir miks oluşturur. Sıralı çalınan albümlere uygulanmaz.
 
 Mix Length
 it Durata del mix
@@ -10159,7 +10159,7 @@ de Etwa 20 Sekunden: genug Zeit, beide Titel gut zu hören.
 ru Около 20 секунд: хватает, чтобы хорошо расслышать обе песни.
 pt Cerca de 20 segundos: o tempo de ouvir bem as duas músicas.
 ko 약 20초: 두 곡을 모두 충분히 들을 수 있습니다.
-tr Yaklaşık 20 saniye: iki şarkıyı da iyi duyma süresi.
+tr Yaklaşık 20 saniye: iki şarkıyı da rahatça duymak için.
 
 About 30 seconds: the two songs stay together longer.
 it Circa 30 secondi: le due canzoni restano insieme a lungo.
@@ -10367,7 +10367,7 @@ de Gleichmäßige Lautstärke
 ru Ровная громкость
 pt Volume uniforme
 ko 균일한 음량
-tr Eşit ses düzeyi
+tr Ses Düzeyini Eşitle
 
 Loud songs are turned down and quiet ones up, so you can leave the volume alone. It uses Apple's own measure of each song.
 it Le canzoni forti si abbassano e quelle piano si alzano, così non devi toccare il volume. Usa la misura fatta da Apple per ogni canzone.
@@ -10393,7 +10393,7 @@ de Sofort hörbar. Titel mit eigenem Equalizer behalten ihren.
 ru Слышно сразу. Песни со своим эквалайзером сохраняют его.
 pt O efeito é imediato. As músicas com equalizador próprio mantêm o seu.
 ko 바로 적용됩니다. 자체 이퀄라이저가 있는 노래는 그대로 유지됩니다.
-tr Hemen duyulur. Kendi ekolayzeri olan şarkılar bunu korur.
+tr Ayarlar hemen duyulur. Şarkıya özel ekolayzer ayarları korunur.
 
 Preset
 it Preimpostazione
@@ -10718,7 +10718,7 @@ de Loudness
 ru Тонкомпенсация
 pt Loudness
 ko 라우드니스
-tr Ses yüksekliği
+tr Ses Yüksekliği
 
 Small speakers
 it Altoparlanti piccoli
@@ -10887,7 +10887,7 @@ de Die Bänder sind einfach. Professionell hat freie Filter wie im Studio.
 ru Полосы проще. В профессиональном режиме фильтры настраиваются свободно, как в студии.
 pt As bandas são simples. O profissional tem filtros livres, como nos estúdios.
 ko 밴드는 간단합니다. 프로는 스튜디오처럼 필터를 자유롭게 설정합니다.
-tr Bantlar basittir. Profesyonel seçenek, stüdyolardaki gibi serbest filtrelere sahiptir.
+tr Bantlı ekolayzer basit ayarlar sunar. Profesyonel modda stüdyolardaki gibi serbest filtreler kullanabilirsiniz.
 
 10 bands
 it 10 bande
@@ -10952,7 +10952,7 @@ de Tiefen-Shelf
 ru Полка НЧ
 pt Prateleira de graves
 ko 로우 셸프
-tr Alçak raf
+tr Alçak raf filtresi
 
 High shelf
 it Scaffale alti
@@ -10965,7 +10965,7 @@ de Höhen-Shelf
 ru Полка ВЧ
 pt Prateleira de agudos
 ko 하이 셸프
-tr Yüksek raf
+tr Yüksek raf filtresi
 
 Low pass
 it Taglia alti
@@ -11004,7 +11004,7 @@ de Kerbfilter
 ru Режекторный
 pt Remover uma frequência
 ko 노치
-tr Çentik
+tr Çentik filtresi
 
 Filter {0}
 it Filtro {0}
@@ -11095,7 +11095,7 @@ de Platz für Spitzen lassen
 ru Запас для пиков
 pt Dar espaço aos picos
 ko 피크 여유 확보
-tr Ses tepeleri için pay bırak
+tr Ses Tepeleri İçin Pay Bırak
 
 Lowers all the music by as much as the equalizer raises it. When off, the music stays loud and a limiter holds only the peaks that go too far.
 it Abbassa tutta la musica quanto l'equalizzatore la alza. Spento, la musica resta forte e un limitatore ferma solo i picchi di troppo.
@@ -11537,7 +11537,7 @@ de Der Text der ganzen App.
 ru Текст всего приложения.
 pt O texto de toda a app.
 ko 앱 전체의 글자입니다.
-tr Uygulamanın tüm metni.
+tr Uygulamanın arayüz dili.
 
 Font
 it Font
@@ -11862,7 +11862,7 @@ de Die Soundkarte erhält die genauen Samples des Titels in seiner eigenen Abtas
 ru Звуковая карта получает точные сэмплы песни на ее собственной частоте. Эквалайзер, эффекты, ровная громкость и переходы пропускаются, системная громкость может не действовать, а другие приложения молчат, пока играет музыка.
 pt A placa de som recebe as amostras exatas da música, à sua própria frequência. O equalizador, os efeitos, o volume uniforme e as transições são ignorados, o volume do sistema pode não contar e as outras apps ficam mudas enquanto há música.
 ko 사운드 카드가 노래의 원본 샘플을 원래 샘플레이트로 받습니다. 이퀄라이저, 효과, 균일한 음량, 전환은 건너뛰고, 시스템 음량이 적용되지 않을 수 있으며, 음악이 재생되는 동안 다른 앱은 소리가 나지 않습니다.
-tr Ses kartı şarkının özgün örneklerini kendi hızında alır. Ekolayzer, efektler, eşit ses düzeyi ve geçişler kullanılmaz; sistemin ses düzeyi etkisiz kalabilir ve müzik çalarken diğer uygulamalar sessizdir.
+tr Ses kartı, şarkının özgün örneklerini kendi örnekleme hızında alır. Ekolayzer, efektler, ses düzeyi eşitleme ve geçişler devre dışı kalır; sistem ses ayarı etkisiz olabilir ve müzik çalarken diğer uygulamalardan ses gelmez.
 
 You see here whether the song arrives intact, while it plays.
 it Qui vedi se la canzone arriva intatta, mentre suona.
@@ -11914,7 +11914,7 @@ de Unterwegs wird nichts verändert, aber dieser Titel ist komprimiert. Für die
 ru По пути ничего не меняется, но эта песня сжата с потерями. Чтобы слышать исходные сэмплы, выберите формат песен Lossless или Hi-Res.
 pt Nada a altera pelo caminho, mas esta música está comprimida. Para as amostras originais, escolha Lossless ou Hi-Res como formato das músicas.
 ko 전달 중에 바뀌는 것은 없지만 이 노래는 압축되어 있습니다. 원본 샘플을 들으려면 노래 포맷에서 무손실 또는 Hi-Res를 선택하세요.
-tr Yolda hiçbir şey değiştirilmiyor, ancak bu şarkı sıkıştırılmış. Özgün örnekler için Şarkı Biçimi'nde Lossless veya Hi-Res'i seçin.
+tr Ses yolunda hiçbir şey değiştirilmez, ancak bu şarkı sıkıştırılmıştır. Özgün ses örnekleri için Şarkı Biçimi ayarından Lossless veya Hi-Res'i seçin.
 
 Intact
 it Intatta
@@ -11979,7 +11979,7 @@ de Der Titel hat mehr Bits, als dieses Gerät empfangen kann.
 ru В песне больше бит, чем может принять это устройство.
 pt A música tem mais bits do que este dispositivo pode receber.
 ko 노래의 비트 수가 이 기기가 받을 수 있는 것보다 많습니다.
-tr Şarkı, bu aygıtın alabileceğinden daha fazla bite sahip.
+tr Şarkının bit derinliği bu aygıtın desteklediğinden daha yüksek.
 
 This song was already converted when it was opened. The next one won't be.
 it Questa canzone era già stata convertita all'apertura. La prossima non lo sarà.
@@ -12226,7 +12226,7 @@ de Erscheint am {0}. {1}
 ru Выйдет {0} {1}
 pt Disponível em {0} de {1}
 ko {1} {0}일 출시
-tr {0} {1} sonra
+tr {0} {1} tarihinde çıkıyor
 
 days|countdown
 it giorni
@@ -12304,7 +12304,7 @@ de Für die Wiedergabeleiste, Menüs und Tasten.
 ru Для панели плеера, меню и кнопок.
 pt Da barra do player, dos menus e dos botões.
 ko 재생 막대, 메뉴, 버튼의 모양입니다.
-tr Oynatıcı çubuğunun, menülerin ve düğmelerin.
+tr Oynatıcı çubuğunun, menülerin ve düğmelerin görünümü.
 
 Frosted
 it Vetro satinato
@@ -12538,7 +12538,7 @@ de Kein Lossless, keine Live-Synchronisierung, keine Uploads.
 ru Без lossless, мгновенной синхронизации и загрузки.
 pt Sem lossless, sincronização imediata ou envios.
 ko 무손실, 실시간 동기화, 업로드를 사용할 수 없습니다.
-tr Kayıpsız ses, aygıtlar arasında canlı eşzamanlama ve yükleme yoktur.
+tr Kayıpsız ses, aygıtlar arası gerçek zamanlı eşzamanlama ve yükleme desteklenmez.
 
 Sign in with your Apple Account
 it Accedi con il tuo Apple Account
@@ -12707,7 +12707,7 @@ de Immersiver Player
 ru Иммерсивный плеер
 pt Player imersivo
 ko 몰입형 플레이어
-tr Sarmalayıcı Oynatıcı
+tr Sürükleyici Oynatıcı
 
 Library & Downloads
 it Libreria e download
@@ -12876,7 +12876,7 @@ de Einstellungen des immersiven Players öffnen
 ru Открыть настройки иммерсивного плеера
 pt Abrir ajustes do player imersivo
 ko 몰입형 플레이어 설정 열기
-tr Sarmalayıcı Oynatıcı Ayarlarını Aç
+tr Sürükleyici Oynatıcı Ayarlarını Aç
 
 Sleep Timer
 it Timer di spegnimento
@@ -12980,7 +12980,7 @@ de Immersiven Player öffnen
 ru Открыть иммерсивный плеер
 pt Abrir o player imersivo
 ko 몰입형 플레이어 열기
-tr Sarmalayıcı Oynatıcıyı Aç
+tr Sürükleyici Oynatıcıyı Aç
 
 Open in Full Screen
 it Apri a schermo intero
@@ -13724,7 +13724,7 @@ de In Sendern wieder zulassen
 ru Снова разрешить на станциях
 pt Permitir novamente nas estações
 ko 스테이션에서 다시 허용
-tr İstasyonlarda Yeniden İzin Ver
+tr İstasyonlardaki Engeli Kaldır
 
 Block from Stations
 it Blocca dalle stazioni
@@ -13750,7 +13750,7 @@ de {0} blockieren
 ru Заблокировать: {0}
 pt Bloquear {0}
 ko {0} 차단
-tr {0} engellensin
+tr {0} öğesini engelle
 
 Unblock {0}
 it Sblocca {0}
@@ -13763,7 +13763,7 @@ de {0} freigeben
 ru Разблокировать: {0}
 pt Desbloquear {0}
 ko {0} 차단 해제
-tr {0} engeli kaldırılsın
+tr {0} engelini kaldır
 
 Unblock
 it Sblocca
@@ -13815,7 +13815,7 @@ de Titel oder Künstler im Menü eines Titels blockieren. Sender und ähnliche T
 ru Заблокируйте песню или исполнителя в меню песни. Станции и похожие песни их пропускают, только на этом компьютере.
 pt Bloqueie uma música ou um artista no menu de uma música. Estações e músicas parecidas os ignoram, apenas neste computador.
 ko 노래 메뉴에서 노래나 아티스트를 차단하세요. 이 컴퓨터에서만 스테이션과 비슷한 노래에서 제외됩니다.
-tr Bir şarkının menüsünden şarkıyı veya sanatçıyı engelleyin. İstasyonlar ve benzer şarkılar bunları yalnızca bu bilgisayarda dışarıda bırakır.
+tr Bir şarkının menüsünden şarkıyı veya sanatçıyı engelleyin. İstasyonlar ve benzer şarkı önerileri, yalnızca bu bilgisayarda engellenenleri atlar.
 
 Equalizer by Genre
 it Equalizzatore per genere

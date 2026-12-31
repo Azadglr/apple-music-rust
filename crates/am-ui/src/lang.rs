@@ -98,6 +98,21 @@ pub(crate) fn current() -> usize {
     CURRENT.load(Ordering::Relaxed)
 }
 
+/// Settings searches accept both keyboard variants of Turkish i, including
+/// English help-page terms. Other languages retain their existing case folding.
+pub(crate) fn search_fold(text: &str) -> String {
+    if TAGS.get(current()) == Some(&"tr-TR") {
+        text.chars()
+            .flat_map(|c| match c {
+                'I' | 'İ' | 'ı' => 'i'.to_lowercase(),
+                _ => c.to_lowercase(),
+            })
+            .collect()
+    } else {
+        text.to_lowercase()
+    }
+}
+
 /// [`tr`] for a text that comes from elsewhere, unchanged if it is not known.
 pub(crate) fn known(text: String) -> String {
     let found = table().get_key_value(text.as_str());
@@ -241,6 +256,10 @@ pub(crate) mod tests {
         assert_eq!(
             fill("Playlist “{0}” created", &[&"My Playlist"]),
             "“My Playlist” çalma listesi oluşturuldu"
+        );
+        assert_eq!(
+            fill("Coming {0} {1}", &[&5, &tr("January")]),
+            "5 Ocak tarihinde çıkıyor"
         );
         only_here(DEFAULT);
         assert_eq!(tr("Settings"), "Settings");
