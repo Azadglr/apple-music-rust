@@ -3,6 +3,8 @@
 
 use am_applemusic::home::HomeItem;
 use am_config::WindowButtons;
+use rust_glass::accessibility::Action;
+use rust_glass::input::Key;
 use rust_glass::prelude::*;
 use rust_glass::widgets::scroll::{scroll_offset, scroll_to};
 use rust_glass::widgets::tab_bar::TabBar;
@@ -94,7 +96,19 @@ impl GlassApp {
         let center = vec2(ctx.screen.center().x, metrics.tab_y + 33.0);
         let items = TABS.map(|(icon, name, _)| (icon, tr(name)));
         let bar = TabBar::new(&mut selected, &items).max_width(metrics.player_width);
-        if bar.show_at(ctx, Id::new("liquid-tabs"), center) {
+        let id = Id::new("liquid-tabs");
+        let changed = bar.show_at(ctx, id, center);
+        // Another tap on the open tab goes back to its first page.
+        let tapped = ctx.is_active(id)
+            && ctx.input.released
+            && ctx
+                .input
+                .pointer
+                .is_some_and(|p| (p - ctx.input.press_origin).length() < 6.0);
+        let asked = ctx.access_requested(id.with(("tab", selected)), &Action::Click)
+            || (ctx.shows_focus(id)
+                && (ctx.input.take_key(Key::Enter) || ctx.input.take_key(Key::Space)));
+        if changed || tapped || asked {
             self.nav_index = selected;
             self.send(Message::Navigate(TABS[selected].2.clone()));
             ctx.request_relayout();
@@ -384,6 +398,43 @@ mod tests {
         assert!(back_area(WindowButtons::Mac).min.x >= 84.0);
         for buttons in [WindowButtons::Mac, WindowButtons::Windows] {
             assert!(back_area(buttons).max.y <= TITLE_BAR);
+        }
+    }
+
+    /// Every tab stays inside the window, and a tap opens its page even when the
+    /// tab is the open one already.
+    #[tokio::test]
+    async fn the_tabs_fit_and_each_one_opens_its_page() {
+        let mut app =
+            crate::glass::preview_tests::preview_app(crate::glass::preview_tests::services().await);
+        let (input, mut messages) = tokio::sync::mpsc::unbounded_channel();
+        app.input = input;
+        let mut ctx = Context::new();
+        ctx.set_accessibility(true);
+        let mut time = 0.0;
+        for width in [320.0, 360.0, 390.0, 430.0, 500.0, 899.0] {
+            let metrics = Metrics::new(width, 844.0);
+            let mut frame = |ctx: &mut Context, events: &[rust_glass::input::Event]| {
+                time += 1.0 / 60.0;
+                ctx.begin_frame(vec2(width, 844.0), 1.0, time, events);
+                app.draw_compact_tabs(ctx, metrics);
+                ctx.end_frame();
+            };
+            frame(&mut ctx, &[]);
+            let tabs = ctx.access_nodes().to_vec();
+            assert_eq!(tabs.len(), TABS.len());
+            for (index, tab) in tabs.iter().enumerate().rev() {
+                use rust_glass::input::Event;
+                assert_eq!(tab.label, tr(TABS[index].1));
+                assert!(tab.rect.min.x >= 0.0 && tab.rect.max.x <= width);
+                for _ in 0..2 {
+                    frame(&mut ctx, &[Event::PointerMoved(tab.rect.center())]);
+                    frame(&mut ctx, &[Event::PointerDown]);
+                    frame(&mut ctx, &[Event::PointerUp]);
+                    let sent = messages.try_recv();
+                    assert!(matches!(sent, Ok(Message::Navigate(page)) if page == TABS[index].2));
+                }
+            }
         }
     }
 }
