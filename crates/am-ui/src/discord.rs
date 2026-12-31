@@ -25,11 +25,16 @@ pub enum Status {
     Rejected,
 }
 
+/// The public ID of this player's own Discord application.
+const APPLICATION_ID: &str = "1588044532501577780";
+
 pub(crate) fn application_id(config: &DiscordConfig) -> &str {
     if config.application_id.is_empty() {
+        // A build may name another one. An empty variable is not a choice.
         option_env!("AM_DISCORD_APPLICATION_ID")
-            .unwrap_or_default()
-            .trim()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .unwrap_or(APPLICATION_ID)
     } else {
         config.application_id.trim()
     }

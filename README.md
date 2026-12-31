@@ -222,8 +222,7 @@ From the first start to the last page, in order.
 
 **Discord Rich Presence** is optional. Preview the text, artwork, progress and links
 in Settings before sharing. Choose what to hide and how long to show a paused song.
-[Setup](docs/DEVELOPMENT.md#discord) uses the Discord desktop app and a public
-application ID.
+[Setup](docs/DEVELOPMENT.md#discord) needs only the Discord desktop app.
 
 <table>
 <tr>
