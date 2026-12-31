@@ -97,6 +97,7 @@ mod album;
 mod artist;
 mod artists;
 mod artwork;
+mod artwork_inbox;
 mod big_player;
 mod card_motion;
 mod clock;
@@ -137,7 +138,7 @@ mod welcome;
 
 type SharedApp = Arc<Mutex<App>>;
 type SharedWaker = Arc<Mutex<Option<Waker>>>;
-type PendingArtwork = Arc<Mutex<Vec<DecodedArtwork>>>;
+type PendingArtwork = Arc<Mutex<artwork_inbox::Inbox>>;
 
 /// A cover ready for the renderer.
 struct DecodedArtwork {
@@ -172,13 +173,22 @@ fn decode_artwork(url: String, bytes: &[u8]) -> Option<DecodedArtwork> {
 }
 
 /// Decodes away from the interface thread, then asks for a frame.
-fn spawn_decode(url: String, bytes: Vec<u8>, pending: &PendingArtwork, waker: &SharedWaker) {
+fn spawn_decode(url: &str, bytes: &[u8], pending: &PendingArtwork, waker: &SharedWaker) {
+    if pending.lock().defer(url) || bytes.is_empty() {
+        return;
+    }
+    let (url, bytes) = (url.to_owned(), bytes.to_vec());
     let (pending, waker) = (pending.clone(), waker.clone());
     tokio::task::spawn_blocking(move || {
+        if pending.lock().defer(&url) {
+            return;
+        }
         let Some(artwork) = decode_artwork(url, &bytes) else {
             return;
         };
-        pending.lock().push(artwork);
+        if !pending.lock().push(artwork) {
+            return;
+        }
         if let Some(waker) = waker.lock().clone() {
             waker.wake();
         }
@@ -229,11 +239,11 @@ fn dispatch_message(
 ) {
     match &message {
         Message::ArtworkLoaded { url, bytes } => {
-            spawn_decode(url.clone(), bytes.clone(), pending_artwork, waker);
+            spawn_decode(url, bytes, pending_artwork, waker);
         }
         Message::ArtworksLoaded(artworks) => {
             for (url, bytes) in artworks {
-                spawn_decode(url.clone(), bytes.clone(), pending_artwork, waker);
+                spawn_decode(url, bytes, pending_artwork, waker);
             }
         }
         _ => {}
@@ -620,15 +630,11 @@ impl GlassApp {
                 if let Some(backdrop) = cover.backdrop {
                     ctx.remove_image(backdrop);
                 }
-                self.artwork_requested.get_mut().remove(&url);
-                self.artwork_requested
-                    .get_mut()
-                    .remove(&format!("{}{url}", crate::library_cache::DISK_ART));
                 urls.push(url);
             }
-            self.send(Message::ArtworksEvicted(urls));
+            self.forget_artwork_requests(urls);
         }
-        let pending = std::mem::take(&mut *self.pending_artwork.lock());
+        let pending = std::mem::take(&mut self.pending_artwork.lock().ready);
         for artwork in pending {
             if self.covers.contains(&artwork.url) {
                 continue;
@@ -1695,6 +1701,7 @@ impl AppTrait for GlassApp {
     }
 
     fn window_visibility_changed(&mut self, ctx: &mut Context, visible: bool) {
+        self.artwork_visibility(visible);
         if !visible {
             self.suspend_motion();
             self.card_motion.stop_all(ctx);
@@ -2016,7 +2023,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
     let shared_app = Arc::new(Mutex::new(app));
     let (input, receiver) = tokio::sync::mpsc::unbounded_channel();
     let waker = Arc::new(Mutex::new(None));
-    let pending_artwork = Arc::new(Mutex::new(Vec::new()));
+    let pending_artwork = PendingArtwork::default();
     let initial_task = Task::batch([
         initial_task,
         Task::done(Message::LoadPlaylists),
@@ -2439,7 +2446,7 @@ pub(crate) mod preview_tests {
             video: Default::default(),
             sound: Default::default(),
             turn: Default::default(),
-            pending_artwork: Arc::new(Mutex::new(Vec::new())),
+            pending_artwork: PendingArtwork::default(),
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
@@ -3973,7 +3980,7 @@ pub(crate) mod preview_tests {
             video: Default::default(),
             sound: Default::default(),
             turn: Default::default(),
-            pending_artwork: Arc::new(Mutex::new(Vec::new())),
+            pending_artwork: PendingArtwork::default(),
             lyrics_view: Default::default(),
             glow: Default::default(),
             covers: Default::default(),
