@@ -22,14 +22,27 @@ use rust_glass::Waker;
 #[cfg(test)]
 pub(crate) use welcome::LANGUAGES;
 
-const NAV_ITEMS: [(Icon, &str); 7] = [
-    (Icon::Home, "Home"),
-    (Icon::Grid, "Discover"),
-    (Icon::Music, "Library"),
-    (Icon::Flash, "Stations"),
-    (Icon::Layers, "Queue"),
-    (Icon::Search, "Search"),
-    (Icon::Download, "Downloaded|songs"),
+const NAV_ITEMS: [(Icon, &str, Screen); 5] = [
+    (Icon::Home, "Home", Screen::Home),
+    (Icon::Grid, "New", Screen::Browse),
+    (Icon::Wifi, "Radio", Screen::Radio),
+    (Icon::Music, "Library", Screen::Library),
+    (Icon::Search, "Search", Screen::Search),
+];
+
+const LIBRARY_LINKS: [(Icon, &str, Screen); 12] = [
+    (Icon::Folder, "Playlists", Screen::Playlists),
+    (Icon::User, "Artists", Screen::Artists),
+    (Icon::Layers, "Albums", Screen::Albums),
+    (Icon::Music, "Songs", Screen::Songs),
+    (Icon::Heart, "Favourites", Screen::Favourites),
+    (Icon::Download, "Downloaded", Screen::Downloaded),
+    (Icon::Layers, "Queue", Screen::Queue),
+    (Icon::Calendar, "Recently Added", Screen::RecentlyAdded),
+    (Icon::Clock, "History", Screen::History),
+    (Icon::Window, "Local Songs", Screen::LocalSongs),
+    (Icon::Plus, "Add Song", Screen::ImportTrack),
+    (Icon::Plus, "Create Playlist", Screen::NewPlaylist),
 ];
 
 struct Genre {
@@ -624,59 +637,47 @@ impl GlassApp {
         }
     }
 
-    fn destination(index: usize) -> Screen {
-        match index {
-            0 => Screen::Home,
-            1 => Screen::Browse,
-            2 => Screen::Library,
-            3 => Screen::Stations,
-            4 => Screen::Queue,
-            6 => Screen::Downloaded,
-            _ => Screen::Search,
-        }
-    }
-
-    fn sync_nav(&mut self, screen: &Screen) {
-        let index = match screen {
-            Screen::Home => Some(0),
-            Screen::Browse => Some(1),
-            Screen::Library => Some(2),
-            Screen::Stations => Some(3),
-            Screen::Queue => Some(4),
-            Screen::Search => Some(5),
-            Screen::Downloaded => Some(6),
-            _ => None,
-        };
-        if let Some(index) = index {
-            self.nav_index = index;
-        }
+    fn sync_nav(&mut self, app: &App) {
+        // A detail opened from a shelf keeps that shelf's tab selected.
+        let mut pages = std::iter::once(&app.screen).chain(app.history.iter().rev());
+        self.nav_index = pages
+            .find_map(|screen| {
+                let parent = match screen {
+                    Screen::Stations => &Screen::Radio,
+                    Screen::DownloadedGroup(_) => &Screen::Library,
+                    page if LIBRARY_LINKS.iter().any(|(_, _, route)| page == route) => {
+                        &Screen::Library
+                    }
+                    _ => screen,
+                };
+                NAV_ITEMS.iter().position(|(_, _, route)| parent == route)
+            })
+            .unwrap_or(0);
     }
 
     fn draw_compact_tabs(&mut self, ctx: &mut Context, metrics: Metrics) {
+        use rust_glass::accessibility::Action;
+        use rust_glass::input::Key;
         let mut selected = self.nav_index;
         let center = vec2(ctx.screen.center().x, metrics.tab_y + 33.0);
         let id = Id::new("liquid-tabs");
-        // Leave room for the lifted selection at either end, even as the bar grows 4% on press.
-        let width = (ctx.screen.width() - 2.0 * spacing::XL) / 1.04;
-        let mut items = NAV_ITEMS.map(|(icon, name)| (icon, tr(name)));
-        // Use shorter captions when the tabs are closer together.
-        if width < 420.0 {
-            items[1].1 = tr("New");
-        }
-        if width < 520.0 {
-            items[6].1 = tr("Offline");
-        }
+        let items = NAV_ITEMS.map(|(icon, name, _)| (icon, tr(name)));
         let changed = TabBar::new(&mut selected, &items)
-            .max_width(width)
+            .max_width(theme::compact_bar_width(ctx.screen.width()))
             .show_at(ctx, id, center);
-        if ctx.accessibility() {
-            for i in [1usize, 6] {
-                ctx.access_label(id.with(("tab", i)), tr(NAV_ITEMS[i].1));
-            }
-        }
-        if changed {
+        // A second tap takes a subpage back to the root of its tab.
+        let tapped = ctx.is_active(id)
+            && ctx.input.released
+            && ctx
+                .input
+                .pointer
+                .is_some_and(|p| (p - ctx.input.press_origin).length() < 6.0);
+        let activate = ctx.access_requested(id.with(("tab", selected)), &Action::Click)
+            || (ctx.shows_focus(id)
+                && (ctx.input.take_key(Key::Enter) || ctx.input.take_key(Key::Space)));
+        if changed || tapped || activate {
             self.nav_index = selected;
-            self.send(Message::Navigate(Self::destination(selected)));
+            self.send(Message::Navigate(NAV_ITEMS[selected].2.clone()));
             ctx.request_relayout();
         }
     }
@@ -842,6 +843,53 @@ impl GlassApp {
         self.draw_genres(ui, metrics, usize::MAX);
     }
 
+    fn compact_link(&self, ui: &mut Ui, icon: Icon, label: &str, screen: Screen) {
+        let area = ui.allocate(vec2(ui.available_width(), 48.0));
+        let id = ui.make_id(("compact-link", label));
+        let response = ui.interact(id, area, Sense::Click);
+        ui.focusable(id);
+        if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
+            node.label(label);
+        }
+        let corner = Corner::Radius(8.0);
+        if response.hovered {
+            ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
+            let fill = ui.surface.fill_color();
+            ui.painter().fill(area, corner, fill);
+        }
+        let text = ui.layout_text(
+            label,
+            &TextStyle::new(typography::SUBTITLE).truncate(area.width() - 72.0),
+        );
+        let ink = colors::label(ui.ctx.theme.dark);
+        let secondary = colors::secondary(ui.ctx.theme.dark);
+        let accent = ui.ctx.theme.accent;
+        let y = area.center().y;
+        let mut p = ui.painter();
+        p.icon(vec2(area.min.x + 16.0, y), 24.0, icon, accent);
+        p.text(vec2(area.min.x + 40.0, y - text.size.y * 0.5), &text, ink);
+        p.icon(
+            vec2(area.max.x - 12.0, y),
+            16.0,
+            Icon::ChevronRight,
+            secondary,
+        );
+        p.fill(
+            rect(
+                area.min.x + 40.0,
+                area.max.y - 1.0,
+                (area.width() - 40.0).max(0.0),
+                1.0,
+            ),
+            0.0,
+            colors::GLASS_DIVIDER,
+        );
+        ui.focus_ring(id, area, corner);
+        if response.clicked() {
+            self.send(Message::Navigate(screen));
+        }
+    }
+
     fn draw_library(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         widgets::page_title(
             ui,
@@ -856,6 +904,19 @@ impl GlassApp {
             )),
             app.dark,
         );
+        if metrics.compact {
+            let spacing = ui.spacing;
+            ui.spacing = 0.0;
+            for (icon, label, screen) in LIBRARY_LINKS {
+                self.compact_link(ui, icon, tr(label), screen);
+            }
+            ui.spacing = spacing;
+            if widgets::plain_button(ui, tr("Update"), Icon::Download).clicked() {
+                self.send(Message::RefreshLibrary);
+                self.send(Message::SyncAccount);
+            }
+            return;
+        }
         ui.horizontal(|ui| {
             ui.segmented(
                 &mut self.library_tab,
@@ -1865,7 +1926,6 @@ impl AppTrait for GlassApp {
         let playing = app.transport == am_audio::Transport::Playing;
         widgets::follow_music(ctx, playing.then(|| app.services.engine.levels()));
         self.prepare_pictures(&app);
-        self.sync_nav(&app.screen);
         let width = ctx.screen.width();
         let height = ctx.screen.height();
         let window_size = (self.window_points.x, self.window_points.y);
@@ -1959,6 +2019,7 @@ impl AppTrait for GlassApp {
         } else if metrics.sidebar {
             self.draw_sidebar(ctx, &app, height);
         } else if !full_player {
+            self.sync_nav(&app);
             self.draw_compact_tabs(ctx, metrics);
         }
         if !full_player {
@@ -2477,6 +2538,8 @@ pub(crate) mod preview_tests {
     async fn compact_tabs_fit_and_every_destination_is_reachable() {
         use rust_glass::input::Event;
         let mut app = preview_app(services().await);
+        let (input, mut messages) = tokio::sync::mpsc::unbounded_channel();
+        app.input = input;
         let mut ctx = Context::new();
         ctx.set_accessibility(true);
         let mut time = 0.0;
@@ -2498,8 +2561,41 @@ pub(crate) mod preview_tests {
                 frame(&mut ctx, &[Event::PointerMoved(tab.rect.center())]);
                 frame(&mut ctx, &[Event::PointerDown]);
                 assert_eq!(frame(&mut ctx, &[Event::PointerUp]), index);
+                assert!(
+                    matches!(messages.try_recv(), Ok(Message::Navigate(page)) if page == NAV_ITEMS[index].2)
+                );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn compact_subpages_keep_their_parent_tab() {
+        let mut app = preview_app(services().await);
+        let state = app.app.clone();
+        let mut state = state.lock();
+        let mut selected = |page, history| {
+            state.screen = page;
+            state.history = history;
+            app.sync_nav(&state);
+            NAV_ITEMS[app.nav_index].2.clone()
+        };
+        for (_, _, page) in LIBRARY_LINKS {
+            assert_eq!(selected(page, vec![]), Screen::Library);
+        }
+        assert_eq!(
+            selected(Screen::DownloadedGroup("album".into()), vec![]),
+            Screen::Library
+        );
+        assert_eq!(selected(Screen::Stations, vec![]), Screen::Radio);
+        let detail = Screen::Album("album".into());
+        assert_eq!(
+            selected(detail.clone(), vec![Screen::Search]),
+            Screen::Search
+        );
+        assert_eq!(
+            selected(detail, vec![Screen::Browse, Screen::Albums]),
+            Screen::Library
+        );
     }
 
     fn render(app: &mut GlassApp, width: u32, height: u32, name: &str) {

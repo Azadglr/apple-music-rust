@@ -350,8 +350,7 @@ impl<'a> TabBar<'a> {
         let (widest, over) = (86.0, 17.0);
         let room = self.max_width - beside - pad * 2.0;
         let squeezed = ((room - widest) / (n - 1).max(1) as f32).max((room - over) / n as f32);
-        // Keep at least one icon width even when the requested width cannot fit 44-point targets.
-        let pitch = squeezed.clamp(32.0, 77.0);
+        let pitch = 77.0f32.min(squeezed.max(44.0));
         let pill = vec2((pitch + over).min(widest), 54.0);
         let size = vec2(pitch * (n - 1) as f32, 0.0) + pill + Vec2::splat(pad * 2.0);
         let width = if beside > 0.0 { (size.x + beside).max(ROW.min(self.max_width)) } else { size.x };
@@ -599,8 +598,8 @@ impl<'a> TabBar<'a> {
         let milk = Color::WHITE.lerp(Color::gray(0.30), a.darkness).alpha(0.85 * veil * lift);
         let mut small = TextStyle::new(10.5).weight(Weight::Semibold);
         if self.max_width.is_finite() {
-            // The lifted label grows by 18%, half of it toward each neighbour.
-            small = small.truncate((pitch - 3.0) / 1.09);
+            // Keep long translations inside their tab when the bar is squeezed.
+            small = small.truncate(pitch - 4.0);
         }
         let labels: Vec<_> = self.tabs.iter().map(|t| ctx.text.layout(t.1, &small)).collect();
 

@@ -45,6 +45,10 @@ impl GlassApp {
 
     pub(super) fn draw_radio(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         widgets::page_title(ui, tr("Radio"), None, app.dark);
+        if metrics.compact {
+            self.compact_link(ui, Icon::Flash, tr("My Stations"), Screen::Stations);
+            ui.space(spacing::LG);
+        }
         if self.draw_blocks(ui, app, metrics, &app.home.radio, RADIO_PAGES) {
             return;
         }

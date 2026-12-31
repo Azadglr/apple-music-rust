@@ -261,6 +261,11 @@ pub fn lens() -> Material {
     })
 }
 
+/// The five-tab capsule with the page margins, up to its natural width.
+pub(crate) fn compact_bar_width(window_width: f32) -> f32 {
+    (window_width - 2.0 * spacing::XL).clamp(0.0, 402.0)
+}
+
 /// Width of the sidebar; its separator sits right after it.
 pub const SIDEBAR_WIDTH: f32 = 240.0;
 
