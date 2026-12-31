@@ -12,7 +12,6 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 const MIB: usize = 1024 * 1024;
 const MAX_PACKED: usize = 16 * MIB;
@@ -129,9 +128,9 @@ pub(super) struct Store {
 impl Store {
     #[cfg(test)]
     pub(super) async fn idle(&self) {
-        tokio::time::timeout(Duration::from_secs(6), async {
+        tokio::time::timeout(std::time::Duration::from_secs(6), async {
             while self.writes.lock().running {
-                tokio::time::sleep(Duration::from_millis(5)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
         })
         .await

@@ -304,7 +304,7 @@ async fn measure_the_pages() {
             if launch == "first launch" {
                 run.settle().await;
             }
-            let requests = library.requests.lock();
+            let requests = library.requests.lock().clone();
             let distinct: HashSet<_> = requests.iter().collect();
             println!(
                 "{name}, {launch}: shown after {shown:.2?}, fresh after {fresh:.2?}; \
@@ -313,7 +313,6 @@ async fn measure_the_pages() {
                 distinct.len(),
                 library.peak.load(Ordering::SeqCst)
             );
-            drop(requests);
             run.end().await;
         }
     }
