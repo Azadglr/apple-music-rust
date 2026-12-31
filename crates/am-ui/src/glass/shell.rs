@@ -856,3 +856,48 @@ fn caption_buttons(
     }
     chosen
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn folders_open_one_inside_the_other() {
+        let services = crate::glass::preview_tests::services().await;
+        let (mut app, _) = App::new(services.clone());
+        app.playlists = crate::glass::preview_tests::filed_playlists().0;
+        app.playlist_folders = crate::glass::preview_tests::filed_playlists().1;
+        let rows = |open: &[&str]| -> Vec<(String, usize)> {
+            let open = open.iter().map(|id| id.to_string()).collect();
+            entries(&app, &open)
+                .into_iter()
+                .skip_while(|entry| {
+                    !matches!(entry, Entry::Item { screen, .. } if *screen == Screen::NewPlaylist)
+                })
+                .skip(1)
+                .filter_map(|entry| match entry {
+                    Entry::Item { label, depth, .. } | Entry::Folder { label, depth, .. } => {
+                        Some((label, depth))
+                    }
+                    Entry::Header(_) => None,
+                })
+                .collect()
+        };
+        let row = |name: &str, depth| (name.to_string(), depth);
+        assert_eq!(rows(&[]), [row("Decades", 0), row("Loose", 0)]);
+        // An open folder inside a closed one stays hidden.
+        assert_eq!(rows(&["p.2000"]), rows(&[]));
+        assert_eq!(
+            rows(&["p.decades", "p.2000"]),
+            [
+                row("Decades", 0),
+                row("2000", 1),
+                row("Mix", 2),
+                row("1990", 1),
+                row("Mix", 1),
+                row("Loose", 0),
+            ]
+        );
+        services.engine.shutdown();
+    }
+}

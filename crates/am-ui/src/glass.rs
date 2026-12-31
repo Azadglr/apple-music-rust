@@ -4867,6 +4867,57 @@ pub(crate) mod preview_tests {
         services.engine.shutdown();
     }
 
+    /// Playlists of the account in folders, two of them with the same name.
+    pub(crate) fn filed_playlists() -> (Vec<am_core::Playlist>, Vec<am_core::PlaylistFolder>) {
+        let playlist = |id: &str, name: &str| am_core::Playlist {
+            id: am_core::Id::new(id),
+            name: name.into(),
+            description: None,
+            artwork: None,
+            track_count: Some(12),
+            curator: None,
+            modified: None,
+            copyright: None,
+            editable: true,
+        };
+        let folder =
+            |id: &str, name: &str, parent: Option<&str>, inside: &[&str]| am_core::PlaylistFolder {
+                id: id.into(),
+                name: name.into(),
+                parent: parent.map(Into::into),
+                playlists: inside.iter().map(|id| id.to_string()).collect(),
+            };
+        (
+            vec![
+                playlist("p.1", "Mix"),
+                playlist("p.2", "Mix"),
+                playlist("p.3", "Loose"),
+            ],
+            vec![
+                folder("p.decades", "Decades", None, &["p.1"]),
+                folder("p.2000", "2000", Some("p.decades"), &["p.2"]),
+                folder("p.1990", "1990", Some("p.decades"), &[]),
+            ],
+        )
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
+    async fn render_playlist_folder_previews() {
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        {
+            let mut state = app.app.lock();
+            (state.playlists, state.playlist_folders) = filed_playlists();
+            state.dark = true;
+            state.screen = Screen::Playlists;
+        }
+        render(&mut app, 1280, 1100, "playlist-folders-closed");
+        app.open_folders = ["p.decades", "p.2000"].map(String::from).into();
+        render(&mut app, 1280, 1400, "playlist-folders-open");
+        services.engine.shutdown();
+    }
+
     #[tokio::test]
     #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
     async fn render_account_library_previews() {

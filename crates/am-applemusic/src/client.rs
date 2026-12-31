@@ -514,6 +514,21 @@ impl AppleClient {
             let Some(next) = list.next else { break };
             path = next;
         }
+        // Apple can send the same playlist more than once.
+        let read = playlists.len();
+        let mut known = HashSet::new();
+        playlists.retain(|playlist: &PlaylistResource| known.insert(playlist.id.clone()));
+        // Copies with ids of their own are counted, not hidden: they can be edited apart.
+        let names: HashSet<&str> = playlists
+            .iter()
+            .map(|playlist| playlist.attributes.name.as_str())
+            .collect();
+        tracing::info!(
+            read,
+            shown = playlists.len(),
+            names = names.len(),
+            "account playlists read"
+        );
         Ok(playlists)
     }
 

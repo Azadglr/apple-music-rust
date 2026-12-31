@@ -37,6 +37,7 @@ mod media_session;
 mod pictures;
 mod playlist_cover;
 mod playlist_edit;
+mod playlist_load;
 mod playlist_refresh;
 mod playlist_view;
 mod preferences;
@@ -498,10 +499,9 @@ pub enum Message {
         generation: u64,
         result: Result<am_applemusic::home::StationPage, String>,
     },
-    /// The account's playlists and, alongside, the ids of the pinned ones
-    /// in pin order, as saved on Apple's servers.
-    /// `None` pins means that both pin readers failed; keep the old pins.
-    PlaylistsLoaded(Result<LoadedPlaylists, String>),
+    PlaylistsLoaded(Result<Vec<am_core::Playlist>, String>),
+    /// The pins or the folders of those playlists, read after them.
+    PlaylistExtrasLoaded(playlist_load::PlaylistExtras),
     SyncAccount,
     /// One step of the DAAP change listener has finished.
     DaapWatchStep {
@@ -1041,8 +1041,6 @@ type Watched = (
 /// Ids of the pinned playlists in pin order, as Apple's servers save them.
 type Pins = Vec<(String, Option<String>)>;
 type Folders = Vec<am_core::PlaylistFolder>;
-/// The account playlists, with their pins and folders when those were read.
-type LoadedPlaylists = (Vec<am_core::Playlist>, Option<Pins>, Option<Folders>);
 
 impl std::fmt::Debug for WatchHandoff {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -2815,63 +2813,9 @@ impl App {
                     }
                 };
             }
-            Message::LoadPlaylists => {
-                let catalog = self.services.catalog.clone_refs();
-                let data_dir = self.services.paths.data_dir.clone();
-                return Task::perform(
-                    async move {
-                        let playlists = catalog
-                            .library_playlists(100)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        // Prefer the native DAAP pin list used by iOS and the
-                        // desktop clients. REST remains only a read fallback.
-                        let pins = match catalog.apple_pins_native(&data_dir).await {
-                            Ok(pins) => Some(pins),
-                            Err(error) => {
-                                tracing::warn!(%error, "DAAP pin list failed; using REST fallback");
-                                match catalog.apple_pins().await {
-                                    Ok(pins) => Some(pins),
-                                    Err(fallback) => {
-                                        tracing::warn!(%fallback, "both pin readers failed");
-                                        None
-                                    }
-                                }
-                            }
-                        };
-                        let folders = load_playlist_folders(&catalog).await;
-                        Ok((playlists, pins, folders))
-                    },
-                    Message::PlaylistsLoaded,
-                );
-            }
-            Message::PlaylistsLoaded(result) => match result {
-                Ok((playlists, pins, folders)) => {
-                    tracing::info!(
-                        count = playlists.len(),
-                        pins = pins.as_ref().map_or(0, Vec::len),
-                        "account playlists loaded"
-                    );
-                    let artworks: Vec<Artwork> = playlists
-                        .iter()
-                        .filter_map(|playlist| playlist.artwork.clone())
-                        .collect();
-                    self.playlists = playlists;
-                    if let Some(folders) = folders {
-                        self.playlist_folders = folders;
-                    }
-                    if let Some(pins) = pins {
-                        if self.pin_pending.is_empty() {
-                            self.pinned_playlists = pins;
-                        }
-                    }
-                    return Task::batch([self.prefetch_artworks(artworks), self.load_song_pins()]);
-                }
-                Err(error) => {
-                    tracing::error!(%error, "loading the account playlists failed");
-                    self.error = Some(error);
-                }
-            },
+            Message::LoadPlaylists => return self.load_playlists(),
+            Message::PlaylistsLoaded(result) => return self.playlists_loaded(result),
+            Message::PlaylistExtrasLoaded(extras) => self.playlist_extras_loaded(extras),
             Message::SearchChanged(value) => {
                 self.search = value;
                 return self.suggest();
