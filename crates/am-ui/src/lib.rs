@@ -4356,7 +4356,7 @@ impl App {
                 }
                 self.account_busy = true;
                 self.error = None;
-                tracing::info!(email = %email, "signing in");
+                tracing::info!("signing in");
                 let data_dir = self.services.paths.data_dir.clone();
                 let storefront = self.services.storefront.lock().clone();
                 let language = self.config().apple_music.language;
