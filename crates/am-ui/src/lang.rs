@@ -63,11 +63,16 @@ pub(crate) fn set(tag: &str) {
 /// The English `text` in the language chosen by the user. What follows a `|`
 /// is never shown: it tells apart words that are the same only in English.
 pub(crate) fn tr(text: &'static str) -> &'static str {
+    translated(text, current())
+}
+
+/// Identifies the language of cached, already translated text.
+pub(crate) fn current() -> usize {
     #[cfg(test)]
     if let Some(language) = tests::LANGUAGE.get() {
-        return translated(text, language);
+        return language;
     }
-    translated(text, CURRENT.load(Ordering::Relaxed))
+    CURRENT.load(Ordering::Relaxed)
 }
 
 /// [`tr`] for a text that comes from elsewhere, unchanged if it is not known.

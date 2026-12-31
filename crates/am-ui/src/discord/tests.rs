@@ -104,8 +104,11 @@ fn library_identifiers_and_nonpublic_images_never_leave_the_player() {
         "file:C:/Music/cover.jpg",
         "https://example.org/image/thumb/1.jpg",
         "https://is1.mzstatic.com.example.org/image/thumb/1.jpg",
-        "https://is1.mzstatic.com/image/thumb/a.jpg?signature=private",
-        "https://is1.mzstatic.com/image/thumb/a.jpg#private",
+        "https://is1.mzstatic.com/image/thumb/Music123/a.jpg?signature=private",
+        "https://is1.mzstatic.com/image/thumb/Music123/a.jpg#private",
+        "https://is1.mzstatic.com:8080/image/thumb/Music123/a.jpg",
+        "https://private@is1.mzstatic.com/image/thumb/Music123/a.jpg",
+        "https://is1.mzstatic.com.example.org/image/thumb/Music123/a.jpg",
         "https://store-023.blobstore.apple.com/picture",
         "https://is1.mzstatic.com/image/thumb/PersonalData/private.jpg",
         "http://is1.mzstatic.com/image/thumb/1.jpg",
@@ -312,6 +315,13 @@ async fn preview_matches_sending_and_private_changes_clear_once() {
     assert!(paused.get("timestamps").is_none());
     assert!(paused["state"].as_str().unwrap().contains("1:02 / 3:00"));
     assert_eq!(paused["state"], preview(&app, &settings).content.state);
+    lang::tests::only_here("it");
+    presence.sync(&app, &tx);
+    assert!(updates.has_changed().unwrap());
+    let localized = updates.borrow_and_update().clone().unwrap();
+    assert!(localized["state"].as_str().unwrap().starts_with("In pausa"));
+    assert_eq!(localized["buttons"][0]["label"], "Ascolta su Apple Music");
+    lang::tests::only_here(lang::DEFAULT);
     settings.progress = false;
     services.config.lock().discord = settings.clone();
     presence.sync(&app, &tx);
@@ -330,6 +340,18 @@ async fn preview_matches_sending_and_private_changes_clear_once() {
     services.config.lock().discord.excluded_artists.clear();
     presence.sync(&app, &tx);
     assert!(updates.borrow_and_update().is_some());
+    for stopped in [Transport::Idle, Transport::Ended] {
+        app.transport = stopped;
+        presence.sync(&app, &tx);
+        assert!(updates.borrow_and_update().is_none());
+        // A stale paused cursor cannot restore a stopped activity.
+        app.transport = Transport::Paused;
+        presence.sync(&app, &tx);
+        assert!(!updates.has_changed().unwrap());
+        app.transport = Transport::Playing;
+        presence.sync(&app, &tx);
+        assert!(updates.borrow_and_update().is_some());
+    }
     services.config.lock().discord.enabled = false;
     presence.sync(&app, &tx);
     assert!(presence.worker.is_none());

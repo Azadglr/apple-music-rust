@@ -130,13 +130,21 @@ async fn connect() -> io::Result<tokio::net::UnixStream> {
 async fn send(writer: &mut (impl AsyncWrite + Unpin), op: u32, data: &Value) -> io::Result<()> {
     // Keep the header with its body, including on message-mode pipes.
     let mut frame = Vec::with_capacity(512);
-    frame.extend_from_slice(&op.to_le_bytes());
-    frame.extend_from_slice(&[0; 4]);
+    frame.resize(8, 0);
     serde_json::to_writer(&mut frame, data)?;
+    send_frame(writer, op, frame).await
+}
+
+async fn send_frame(
+    writer: &mut (impl AsyncWrite + Unpin),
+    op: u32,
+    mut frame: Vec<u8>,
+) -> io::Result<()> {
     let size = frame.len() - 8;
     if size > MAX_FRAME {
         return Err(io::ErrorKind::InvalidData.into());
     }
+    frame[..4].copy_from_slice(&op.to_le_bytes());
     frame[4..8].copy_from_slice(&(size as u32).to_le_bytes());
     timeout(WAIT, async {
         writer.write_all(&frame).await?;
@@ -145,15 +153,17 @@ async fn send(writer: &mut (impl AsyncWrite + Unpin), op: u32, data: &Value) -> 
     .await?
 }
 
-async fn receive(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<(u32, Value)> {
+/// Leave space for the header so a PING, including an empty one, can be
+/// echoed byte for byte without parsing or reserializing it as JSON.
+async fn read_frame(reader: &mut (impl AsyncRead + Unpin)) -> io::Result<(u32, Vec<u8>)> {
     let op = reader.read_u32_le().await?;
     let size = reader.read_u32_le().await? as usize;
     if size > MAX_FRAME {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    let mut bytes = vec![0; size];
-    reader.read_exact(&mut bytes).await?;
-    Ok((op, serde_json::from_slice(&bytes)?))
+    let mut bytes = vec![0; 8 + size];
+    reader.read_exact(&mut bytes[8..]).await?;
+    Ok((op, bytes))
 }
 
 fn command(nonce: u64, activity: &Option<Value>) -> Value {
@@ -167,10 +177,23 @@ async fn session(
     mut status: impl FnMut(Status),
 ) -> io::Result<()> {
     send(&mut stream, HANDSHAKE, &json!({"v":1,"client_id":id})).await?;
-    let (op, hello) = timeout(WAIT, receive(&mut stream)).await??;
-    if op != FRAME || hello["cmd"] != "DISPATCH" || hello["evt"] != "READY" {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
+    timeout(WAIT, async {
+        loop {
+            let (op, frame) = read_frame(&mut stream).await?;
+            if op == PING {
+                send_frame(&mut stream, PONG, frame).await?;
+                continue;
+            }
+            if op == FRAME {
+                let hello: Value = serde_json::from_slice(&frame[8..])?;
+                if hello["cmd"] == "DISPATCH" && hello["evt"] == "READY" {
+                    return Ok(());
+                }
+            }
+            return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        }
+    })
+    .await??;
     if rx.has_changed().is_err() {
         return Ok(());
     }
@@ -186,7 +209,7 @@ async fn session(
     loop {
         // Keep the read future across watch updates. Dropping a partially
         // read frame would lose the boundary between two responses.
-        let incoming = receive(&mut reader);
+        let incoming = read_frame(&mut reader);
         tokio::pin!(incoming);
         loop {
             let clear = desired.is_none();
@@ -202,11 +225,15 @@ async fn session(
                     desired = rx.borrow_and_update().clone();
                 }
                 result = &mut incoming => {
-                    let (op, data) = result?;
+                    let (op, frame) = result?;
                     match op {
-                        PING => send(&mut writer, PONG, &data).await?,
+                        PING => send_frame(&mut writer, PONG, frame).await?,
                         CLOSE => return Err(io::ErrorKind::ConnectionAborted.into()),
-                        FRAME if pending && data["nonce"].as_str().and_then(|n| n.parse::<u64>().ok()) == Some(nonce) => {
+                        FRAME if pending => {
+                            let data: Value = serde_json::from_slice(&frame[8..])?;
+                            if data["nonce"].as_str().and_then(|n| n.parse::<u64>().ok()) != Some(nonce) {
+                                break;
+                            }
                             if data["evt"] == "ERROR" || data["cmd"] != "SET_ACTIVITY" {
                                 return Err(io::ErrorKind::PermissionDenied.into());
                             }

@@ -12,7 +12,7 @@ use am_config::{DiscordConfig, DiscordPause};
 use am_core::{SourceQuality, Track};
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::{App, Message};
+use crate::{lang, App, Message};
 pub(crate) use content::valid_template;
 use content::{elapsed, excluded, Content, Progress};
 
@@ -101,6 +101,7 @@ struct Displayed {
     source: SourceQuality,
     settings: DiscordConfig,
     country: String,
+    language: usize,
 }
 
 #[derive(Default)]
@@ -186,8 +187,12 @@ impl Presence {
         let settings = &config.discord;
         // Only match the filters once per song or preferences change. This
         // includes excluded songs while they continue to play.
+        let language = lang::current();
         let previous = self.sent.as_ref().filter(|last| {
-            &last.track == track && &last.settings == settings && &last.source == source
+            last.language == language
+                && &last.track == track
+                && &last.settings == settings
+                && &last.source == source
         });
         if previous.is_some_and(|last| last.progress.is_none()) {
             return;
@@ -207,6 +212,7 @@ impl Presence {
                 source: *source,
                 progress: None,
                 country: String::new(),
+                language,
             });
             return;
         }
@@ -256,6 +262,7 @@ impl Presence {
             settings,
             progress: Some(progress),
             country,
+            language,
         });
     }
 
@@ -268,7 +275,7 @@ impl Presence {
 
 /// Do not send restored cursors, local files, broadcast streams or video
 /// metadata. A selected song is not proof of playback until the deck opens.
-fn eligible(app: &App) -> Option<(&Track, &SourceQuality)> {
+pub(crate) fn eligible(app: &App) -> Option<(&Track, &SourceQuality)> {
     let track = app.now.as_ref()?;
     if app.library_link.blocked()
         || app.services.apple.read().is_none()

@@ -1,13 +1,17 @@
 //! Rich Presence preferences use the same rows and switches as playback.
+use std::rc::Rc;
+
 use am_config::{DiscordConfig, DiscordDisplay, DiscordFormat, DiscordPause};
 use rust_glass::accessibility::Role;
 use rust_glass::prelude::*;
 
 use super::settings::{button, choice, group, row, switch};
 use super::GlassApp;
-use crate::discord::{application_id, preview, valid_id, valid_template, Status};
+use crate::discord::{application_id, eligible, preview, valid_id, valid_template, Status};
 use crate::lang::{fill, tr};
-use crate::{widgets, App, Message};
+use crate::{
+    artwork_cache_key, lang, widgets, App, Message, ARTWORK_DETAIL_SIZE, ARTWORK_THUMBNAIL_SIZE,
+};
 
 fn actions(ui: &mut Ui, title: &str, notice: &str, ready: bool) -> Option<bool> {
     row(ui, title, notice, 230.0, |ui, width| {
@@ -285,35 +289,14 @@ impl GlassApp {
     }
 
     fn discord_preview(&self, ui: &mut Ui, app: &App, config: &DiscordConfig) {
-        let view = preview(app, config);
-        let data = &view.content;
-        let caption = if view.hidden {
-            tr("Song hidden · Sample preview")
-        } else if view.sample {
-            tr("Sample Preview")
-        } else {
-            tr("Preview")
-        };
-        let image = data
-            .image
-            .as_ref()
-            .and_then(|_| app.now.as_ref()?.artwork.as_ref())
-            .and_then(|artwork| self.cover(artwork))
-            .map(|cover| cover.image);
-        let show_cover = data.image.is_some() || (view.sample && config.artwork);
-        let status = format!("{}  ·  {}", caption, data.status());
-        let buttons = data
-            .buttons
-            .iter()
-            .map(|(label, _, _)| *label)
-            .collect::<Vec<_>>()
-            .join("  ·  ");
-        let info = [&data.album[..], view.time.as_deref().unwrap_or("")]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("  ·  ");
-        let lines = [status.as_str(), &data.details, &data.state, &info, &buttons];
+        let id = ui.make_id("discord-preview");
+        let cached = PreviewText::get(ui, id, app, config);
+        let lines = cached.lines.each_ref().map(String::as_str);
+        let show_cover = cached.show_cover;
+        let image = cached.cover_keys.as_ref().and_then(|keys| {
+            keys.iter()
+                .find_map(|key| self.covers.get(key).map(|cover| cover.image))
+        });
         let (ink, soft) = (ui.surface.text_color(), ui.surface.secondary_color());
         let width = ui.available_width();
         let inset = if show_cover { 80.0 } else { 0.0 };
@@ -339,9 +322,148 @@ impl GlassApp {
             ui.painter().text(pos, &layout, color);
             pos.y += 19.0;
         }
-        let id = ui.make_id("discord-preview");
         if let Some(node) = ui.access(id, Role::Label, area) {
             node.label(lines.join("\n"));
         }
+    }
+}
+
+/// Keep only the latest rendered text in this group. While a song advances,
+/// rebuild once a second at most. A late cover can still appear immediately.
+struct PreviewText {
+    config: DiscordConfig,
+    track: Option<am_core::Track>,
+    source: Option<am_core::SourceQuality>,
+    paused: bool,
+    time: Option<(u64, Option<u64>)>,
+    language: usize,
+    lines: [String; 5],
+    show_cover: bool,
+    cover_keys: Option<[String; 2]>,
+}
+
+impl PreviewText {
+    fn get(ui: &mut Ui, id: Id, app: &App, config: &DiscordConfig) -> Rc<Self> {
+        let song = eligible(app);
+        let track = song.map(|(track, _)| track);
+        let source = song.map(|(_, source)| *source);
+        let paused = app.transport == am_audio::Transport::Paused;
+        let time = (song.is_some() && config.progress)
+            .then(|| (app.position_ms / 1000, app.duration_ms()));
+        let language = lang::current();
+        if let Some(cached) = ui.ctx.try_get::<Rc<Self>>(id) {
+            if cached.language == language
+                && cached.paused == paused
+                && cached.time == time
+                && cached.source == source
+                && cached.track.as_ref() == track
+                && &cached.config == config
+            {
+                return cached;
+            }
+        }
+        let view = preview(app, config);
+        let data = &view.content;
+        let caption = if view.hidden {
+            tr("Song hidden · Sample preview")
+        } else if view.sample {
+            tr("Sample Preview")
+        } else {
+            tr("Preview")
+        };
+        let cover_keys = data
+            .image
+            .as_ref()
+            .and_then(|_| track?.artwork.as_ref())
+            .map(|art| {
+                [ARTWORK_DETAIL_SIZE, ARTWORK_THUMBNAIL_SIZE]
+                    .map(|size| artwork_cache_key(&art.sized(size)))
+            });
+        let show_cover = data.image.is_some() || (view.sample && config.artwork);
+        let status = format!("{}  ·  {}", caption, data.status());
+        let buttons = data
+            .buttons
+            .iter()
+            .map(|(label, _, _)| *label)
+            .collect::<Vec<_>>()
+            .join("  ·  ");
+        let info = [&data.album[..], view.time.as_deref().unwrap_or("")]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("  ·  ");
+        let lines = [
+            status,
+            view.content.details,
+            view.content.state,
+            info,
+            buttons,
+        ];
+        let cached = Rc::new(Self {
+            config: config.clone(),
+            track: track.cloned(),
+            source,
+            paused,
+            time,
+            language,
+            lines,
+            show_cover,
+            cover_keys,
+        });
+        ui.ctx.set(id, cached.clone());
+        cached
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn preview_reuses_unchanged_text_and_drops_private_artwork() {
+        let services = crate::glass::preview_tests::services().await;
+        let preview = crate::glass::preview_tests::preview_app(services.clone());
+        *services.apple.write() = Some(std::sync::Arc::new(
+            am_applemusic::AppleClient::new(Default::default()).unwrap(),
+        ));
+        let mut app = preview.app.lock();
+        app.trust_library();
+        app.now
+            .as_mut()
+            .unwrap()
+            .artwork
+            .as_mut()
+            .unwrap()
+            .url_template =
+            "https://is1-ssl.mzstatic.com/image/thumb/Music123/title/{w}x{h}bb.jpg".into();
+        app.transport = am_audio::Transport::Playing;
+        app.path.source = Some(am_core::SourceQuality::new(
+            am_core::Codec::Alac,
+            am_core::SampleKind::S16,
+            44_100,
+            am_core::ChannelLayout::Stereo,
+        ));
+        let mut ctx = Context::new();
+        let id = Id::new("discord-preview");
+        let mut ui = Ui::new(&mut ctx, 0, id, rect(0.0, 0.0, 390.0, 920.0));
+        let mut config = DiscordConfig::default();
+        let shown = PreviewText::get(&mut ui, id, &app, &config);
+        assert!(shown.cover_keys.is_some());
+        for _ in 0..60 {
+            app.position_ms += 10;
+            let next = PreviewText::get(&mut ui, id, &app, &config);
+            assert!(Rc::ptr_eq(&shown, &next));
+        }
+        app.position_ms += 500;
+        let next = PreviewText::get(&mut ui, id, &app, &config);
+        assert_ne!(shown.lines[3], next.lines[3]);
+        config
+            .excluded_songs
+            .clone_from(&app.now.as_ref().unwrap().title);
+        let hidden = PreviewText::get(&mut ui, id, &app, &config);
+        assert!(hidden.cover_keys.is_none());
+        assert_ne!(shown.lines[1], hidden.lines[1]);
+        drop(app);
+        services.engine.shutdown();
     }
 }

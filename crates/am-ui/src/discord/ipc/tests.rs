@@ -4,6 +4,11 @@ use tokio::io::{duplex, DuplexStream};
 
 const ID: &str = "123456789012345678";
 
+async fn receive(peer: &mut DuplexStream) -> io::Result<(u32, Value)> {
+    let (op, frame) = read_frame(peer).await?;
+    Ok((op, serde_json::from_slice(&frame[8..])?))
+}
+
 async fn ready(peer: &mut DuplexStream) {
     let (op, hello) = receive(peer).await.unwrap();
     assert_eq!(op, HANDSHAKE);
@@ -110,4 +115,66 @@ async fn invalid_frames_are_bounded() {
         receive(&mut local).await.unwrap_err().kind(),
         io::ErrorKind::InvalidData
     );
+}
+
+#[tokio::test]
+async fn reconnect_takes_the_latest_value_and_echoes_empty_and_opaque_pings() {
+    let (tx, mut rx) = watch::channel(Some(json!({"details":"old"})));
+    for (index, title) in ["old", "current"].iter().enumerate() {
+        let (local, mut peer) = duplex(4096);
+        let client = session(local, ID, &mut rx, |_| {});
+        let mock = async {
+            assert_eq!(receive(&mut peer).await.unwrap().0, HANDSHAKE);
+            send_frame(&mut peer, PING, vec![0; 8]).await.unwrap();
+            let (op, frame) = read_frame(&mut peer).await.unwrap();
+            assert_eq!((op, frame.len()), (PONG, 8));
+            if index == 1 {
+                tx.send_replace(Some(json!({"details":"current"})));
+            }
+            send(&mut peer, FRAME, &json!({"cmd":"DISPATCH","evt":"READY"}))
+                .await
+                .unwrap();
+            let (_, value) = receive(&mut peer).await.unwrap();
+            assert_eq!(value["args"]["activity"]["details"], *title);
+            let mut frame = vec![0; 8];
+            frame.extend_from_slice(b"opaque ping");
+            send_frame(&mut peer, PING, frame).await.unwrap();
+            let (op, frame) = read_frame(&mut peer).await.unwrap();
+            assert_eq!(op, PONG);
+            assert_eq!(&frame[8..], b"opaque ping");
+            send_frame(&mut peer, CLOSE, vec![0; 8]).await.unwrap();
+        };
+        let (result, ()) = tokio::join!(client, mock);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ConnectionAborted);
+        tx.send_replace(None);
+    }
+    // A reconnect after clearing the song must not replay either earlier title.
+    let (local, mut peer) = duplex(4096);
+    let client = session(local, ID, &mut rx, |_| {});
+    let mock = async {
+        ready(&mut peer).await;
+        send(&mut peer, PING, &json!(1)).await.unwrap();
+        assert_eq!(receive(&mut peer).await.unwrap(), (PONG, json!(1)));
+        drop(tx);
+        assert!(peer.read_u8().await.is_err());
+    };
+    let (result, ()) = tokio::join!(client, mock);
+    result.unwrap();
+}
+
+#[tokio::test]
+async fn disabling_during_handshake_cannot_send_the_selected_song() {
+    let (tx, mut rx) = watch::channel(Some(json!({"details":"private"})));
+    let (local, mut peer) = duplex(4096);
+    let client = session(local, ID, &mut rx, |_| panic!("already disabled"));
+    let mock = async {
+        assert_eq!(receive(&mut peer).await.unwrap().0, HANDSHAKE);
+        drop(tx);
+        send(&mut peer, FRAME, &json!({"cmd":"DISPATCH","evt":"READY"}))
+            .await
+            .unwrap();
+        assert!(peer.read_u8().await.is_err());
+    };
+    let (result, ()) = tokio::join!(client, mock);
+    result.unwrap();
 }
