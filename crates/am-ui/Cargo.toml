@@ -40,6 +40,7 @@ tempfile.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 unicode-bidi.workspace = true
+zeroize.workspace = true
 # The rasterizer rust-glass draws its icons with, for the sidebar logo.
 zeno = "0.3"
 
@@ -93,9 +94,12 @@ windows = { workspace = true, features = [
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_System_Com",
     "Win32_UI_Controls_Dialogs",
     "Win32_System_Registry",
+    "Win32_System_Threading",
     "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_Shell_Common",
