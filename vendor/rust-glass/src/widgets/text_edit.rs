@@ -140,6 +140,17 @@ fn next_word(s: &str, i: usize) -> usize {
 }
 
 impl<'a> TextEdit<'a> {
+    /// Gives keyboard focus to the field `id` with all its text selected, so that
+    /// typing takes its place.
+    pub fn select_all(ctx: &mut crate::context::Context, id: crate::Id) {
+        let mut edit: Edit = ctx.get(id);
+        edit.anchor = 0;
+        // Brought back to the end of the text when the field is drawn.
+        edit.cursor = usize::MAX;
+        ctx.set(id, edit);
+        ctx.set_focus(Some(id));
+    }
+
     /// Creates a one line field that edits `text`.
     pub fn new(text: &'a mut String) -> Self {
         Self {

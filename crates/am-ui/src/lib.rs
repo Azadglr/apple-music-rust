@@ -1819,7 +1819,10 @@ impl App {
                 Task::done(Message::LoadCollections),
                 Task::done(Message::LoadListening),
             ]),
-            Screen::NewPlaylist => Task::done(Message::LoadCollections),
+            Screen::NewPlaylist => {
+                self.new_playlist.folder = None;
+                Task::done(Message::LoadCollections)
+            }
             Screen::Search if !self.account_songs_read => Task::batch([
                 Task::done(Message::Search(search::SearchMsg::LoadCategories)),
                 Task::done(Message::SyncAccount),

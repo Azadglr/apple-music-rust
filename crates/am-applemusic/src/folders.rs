@@ -1,6 +1,7 @@
 //! The folders the account keeps its playlists in.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Duration;
 
 use am_core::PlaylistFolder;
 use reqwest::Method;
@@ -33,6 +34,15 @@ impl AppleClient {
     /// the ones inside it. Playlists at the top are not listed: they are the
     /// ones no folder has. Copies of a folder are joined (see [`tidy`]).
     pub async fn library_playlist_folders(&self) -> Result<Vec<PlaylistFolder>> {
+        let folders = self.every_folder().await?;
+        let read = folders.len();
+        let folders = tidy(folders);
+        tracing::info!(read, shown = folders.len(), "playlist folders read");
+        Ok(folders)
+    }
+
+    /// The folders as Apple has them, with the copies.
+    async fn every_folder(&self) -> Result<Vec<PlaylistFolder>> {
         let mut folders: Vec<PlaylistFolder> = Vec::new();
         let mut seen = HashSet::from([ROOT.to_string()]);
         // The folders still to open, by their place in `folders`; `None` is the root.
@@ -58,10 +68,144 @@ impl AppleClient {
                 }
             }
         }
-        let read = folders.len();
-        let folders = tidy(folders);
-        tracing::info!(read, shown = folders.len(), "playlist folders read");
         Ok(folders)
+    }
+
+    /// The ids of a folder that is shown as one: its own and those of its copies.
+    /// None when it is not there any more.
+    pub async fn playlist_folder_copies(&self, id: &str) -> Result<Vec<String>> {
+        let (_, copies) = join(self.every_folder().await?);
+        let has = |group: &Vec<String>| group.iter().any(|copy| copy == id);
+        match copies.into_iter().find(has) {
+            Some(group) => Ok(group),
+            // Just made: Apple may not list it yet.
+            None if self.folder_name(id).await?.is_some() => Ok(vec![id.to_string()]),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Takes everything out of a folder, into the one above it, and returns the ids
+    /// of the folder and of its copies once Apple lists them as empty.
+    ///
+    /// Apple's list may be late, so what the app knows to be inside is `known`, and
+    /// goes out too; `above` is where, for a folder that is not in the list yet.
+    pub async fn empty_playlist_folder(
+        &self,
+        id: &str,
+        known: &[String],
+        above: Option<&str>,
+    ) -> Result<Vec<String>> {
+        let every = self.every_folder().await?;
+        let (tree, mut groups) = join(every.clone());
+        let place = groups
+            .iter()
+            .position(|group| group.iter().any(|copy| copy == id));
+        let (copies, listed, above) = match place {
+            Some(index) => {
+                let shown = &tree[index];
+                let above = shown.parent.as_deref();
+                (groups.swap_remove(index), shown.playlists.as_slice(), above)
+            }
+            None if self.folder_name(id).await?.is_some() => {
+                (vec![id.to_string()], Default::default(), above)
+            }
+            None => return Ok(Vec::new()),
+        };
+        let folders = every
+            .iter()
+            .filter(|folder| folder.parent.as_ref().is_some_and(|up| copies.contains(up)))
+            .map(|folder| &folder.id);
+        let mut moved = HashSet::new();
+        for item in folders.chain(listed).chain(known) {
+            if !copies.contains(item) && moved.insert(item) {
+                self.move_playlist_to_folder(item, above).await?;
+            }
+        }
+        for copy in &copies {
+            let mut waits = self.waits().into_iter();
+            while !self.playlist_folder_is_empty(copy).await? {
+                let wait = waits.next().ok_or(AppleError::FolderNotEmpty)?;
+                tokio::time::sleep(wait).await;
+            }
+        }
+        Ok(copies)
+    }
+
+    /// Whether Apple lists nothing in a folder.
+    pub async fn playlist_folder_is_empty(&self, id: &str) -> Result<bool> {
+        Ok(self.folder_children(id).await?.is_empty())
+    }
+
+    /// Removes one folder, already empty. Apple documents no request for it: this is
+    /// how the web player deletes the rest of the library, so whether it worked has
+    /// to be asked with [`Self::playlist_folder_name`].
+    pub async fn delete_playlist_folder(&self, id: &str) -> Result<()> {
+        self.change_folder(Method::DELETE, id, None).await
+    }
+
+    /// Gives one folder another name, like the web player does with a playlist. Not
+    /// documented for folders either.
+    pub async fn rename_playlist_folder(&self, id: &str, name: &str) -> Result<()> {
+        let body = serde_json::json!({ "attributes": { "name": name } });
+        self.change_folder(Method::PATCH, id, Some(body)).await
+    }
+
+    /// Asks for the folder as a folder and, if Apple doesn't know the request, as a
+    /// playlist: the web player moves folders that way.
+    async fn change_folder(
+        &self,
+        method: Method,
+        id: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<()> {
+        let path = format!("/v1/me/library/playlist-folders/{id}");
+        let first: Result<serde_json::Value> = self
+            .request(method.clone(), &path, &[], true, body.clone())
+            .await;
+        match first {
+            Err(AppleError::Rejected { status, .. }) if (400..500).contains(&status) => {
+                let path = format!("/v1/me/library/playlists/{id}");
+                let _: serde_json::Value = self.request(method, &path, &[], true, body).await?;
+                Ok(())
+            }
+            other => other.map(|_| ()),
+        }
+    }
+
+    /// The name of a folder in the account, `None` when it is not there. Asked again
+    /// for a while until it is `wanted`, because Apple may be late to show a change.
+    pub async fn playlist_folder_name(
+        &self,
+        id: &str,
+        wanted: Option<&str>,
+    ) -> Result<Option<String>> {
+        let mut waits = self.waits().into_iter();
+        loop {
+            let name = self.folder_name(id).await?;
+            if name.as_deref() == wanted {
+                return Ok(name);
+            }
+            let Some(wait) = waits.next() else {
+                return Ok(name);
+            };
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    async fn folder_name(&self, id: &str) -> Result<Option<String>> {
+        let path = format!("/v1/me/library/playlist-folders/{id}");
+        let list: Result<ResourceList<Child>> =
+            self.request(Method::GET, &path, &[], true, None).await;
+        match list {
+            Ok(list) => Ok(list.data.into_iter().next().map(|it| it.attributes.name)),
+            Err(AppleError::Rejected { status: 404, .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// How long to wait before each new look at a change.
+    fn waits(&self) -> [Duration; 4] {
+        [1, 2, 4, 8].map(|times| self.config().base_backoff * times)
     }
 
     /// Makes a folder in the account's library, inside `parent` or at the top, and
@@ -107,8 +251,8 @@ impl AppleClient {
         Ok(children.into_iter().find(same).map(|child| child.id))
     }
 
-    /// Puts a playlist of the library in `folder`, or out of every folder, the way
-    /// the web player does.
+    /// Puts a playlist of the library, or a folder, in `folder`, or out of every
+    /// folder, the way the web player does.
     pub async fn move_playlist_to_folder(
         &self,
         playlist: &str,
@@ -157,6 +301,11 @@ impl AppleClient {
 /// the folders above too. A folder whose parent is missing, or that is inside
 /// itself, goes to the top.
 fn tidy(folders: Vec<PlaylistFolder>) -> Vec<PlaylistFolder> {
+    join(folders).0
+}
+
+/// The tree of [`tidy`], with the ids of the copies that each folder stands for.
+fn join(folders: Vec<PlaylistFolder>) -> (Vec<PlaylistFolder>, Vec<Vec<String>>) {
     let mut known: HashMap<String, usize> = HashMap::new();
     let mut unique: Vec<PlaylistFolder> = Vec::new();
     for folder in folders {
@@ -190,6 +339,7 @@ fn tidy(folders: Vec<PlaylistFolder>) -> Vec<PlaylistFolder> {
     }
 
     let mut tree: Vec<PlaylistFolder> = Vec::new();
+    let mut same: Vec<Vec<String>> = Vec::new();
     // How deep each folder of the tree is.
     let mut depths: Vec<usize> = Vec::new();
     // The places still to fill: the id of the folder, all its copies, and the depth.
@@ -224,6 +374,8 @@ fn tidy(folders: Vec<PlaylistFolder>) -> Vec<PlaylistFolder> {
                 playlists,
             });
             depths.push(depth);
+            let ids = group.iter().map(|&index| unique[index].id.clone());
+            same.push(ids.collect());
             queue.push_back((Some(id), group.into_iter().map(Some).collect(), depth + 1));
         }
     }
@@ -243,7 +395,7 @@ fn tidy(folders: Vec<PlaylistFolder>) -> Vec<PlaylistFolder> {
         };
         folder.playlists.retain(kept);
     }
-    tree
+    (tree, same)
 }
 
 #[cfg(test)]
@@ -284,6 +436,7 @@ mod tests {
         let client = AppleClient::new(ClientConfig {
             host: format!("http://{address}"),
             timeout: Duration::from_secs(2),
+            base_backoff: Duration::from_millis(2),
             ..ClientConfig::default()
         })
         .expect("client");
@@ -366,6 +519,100 @@ mod tests {
         let id = client.create_playlist_folder("Trip ", None).await;
         assert_eq!(id.expect("folder"), "p.new");
         assert_eq!(posts(&handle.await.expect("server")), 0);
+    }
+
+    /// Nothing is removed before everything inside is out, and the copies go too.
+    #[tokio::test]
+    async fn a_folder_is_emptied_with_its_copies_before_it_is_removed() {
+        let ok = |body: &str| ("200 OK", body.to_string());
+        let folder = |id: &str, name: &str| {
+            format!(
+                r#"{{"id":"{id}","type":"library-playlist-folders","attributes":{{"name":"{name}"}}}}"#
+            )
+        };
+        let list = |items: &[String]| format!(r#"{{"data":[{}]}}"#, items.join(","));
+        let song_list = r#"{"id":"p.1","type":"library-playlists"}"#.to_string();
+        let none = || ("404 Not Found", String::new());
+        let done = || ("204 No Content", String::new());
+        let (client, handle) = server(vec![
+            ok(&list(&[folder("p.a", "Trip"), folder("p.b", "Trip")])),
+            ok(&list(&[folder("p.in", "Day")])),
+            ok(&list(std::slice::from_ref(&song_list))),
+            none(),
+            // The folder and the playlist go to the top.
+            done(),
+            done(),
+            // One that only the app knows about yet.
+            done(),
+            // Apple is late to show the first one as empty.
+            ok(&list(&[folder("p.in", "Day")])),
+            none(),
+            none(),
+        ])
+        .await;
+        let known = ["p.1".to_string(), "p.late".to_string()];
+        let copies = client.empty_playlist_folder("p.a", &known, None).await;
+        let copies = copies.expect("emptied");
+        assert_eq!(copies, ["p.a", "p.b"]);
+        let requests = handle.await.expect("server");
+        assert!(requests[4].starts_with("PUT /v1/me/library/playlists/p.in/parent "));
+        assert!(requests[5].starts_with("PUT /v1/me/library/playlists/p.1/parent "));
+        assert!(requests[6].starts_with("PUT /v1/me/library/playlists/p.late/parent "));
+        for moved in &requests[4..7] {
+            assert!(moved.contains(super::ROOT));
+        }
+    }
+
+    /// A folder that was just made is not in the list yet, but it is there.
+    #[tokio::test]
+    async fn a_folder_apple_does_not_list_yet_is_found_by_its_id() {
+        let none = || ("404 Not Found", String::new());
+        let named = r#"{"data":[{"id":"p.a","type":"library-playlist-folders","attributes":{"name":"A"}}]}"#;
+        let there = || ("200 OK", named.to_string());
+        let done = || ("204 No Content", String::new());
+        let (client, handle) = server(vec![none(), there(), done(), none(), none(), none()]).await;
+        let known = ["p.1".to_string()];
+        let copies = client
+            .empty_playlist_folder("p.a", &known, Some("p.up"))
+            .await;
+        assert_eq!(copies.unwrap(), ["p.a"]);
+        // Gone for good.
+        assert!(client
+            .playlist_folder_copies("p.a")
+            .await
+            .unwrap()
+            .is_empty());
+        let requests = handle.await.expect("server");
+        assert!(requests[2].starts_with("PUT /v1/me/library/playlists/p.1/parent "));
+        assert!(requests[2].contains("p.up"));
+    }
+
+    #[tokio::test]
+    async fn a_folder_is_changed_as_a_playlist_when_apple_wants_it_so() {
+        let none = || ("404 Not Found", String::new());
+        let done = || ("204 No Content", String::new());
+        let named = |name: &str| {
+            let body = format!(
+                r#"{{"data":[{{"id":"p.a","type":"library-playlist-folders","attributes":{{"name":"{name}"}}}}]}}"#
+            );
+            ("200 OK", body)
+        };
+        let (client, handle) = server(vec![none(), done(), named("Old"), named("New")]).await;
+        client.rename_playlist_folder("p.a", "New").await.unwrap();
+        let name = client.playlist_folder_name("p.a", Some("New")).await;
+        assert_eq!(name.unwrap().as_deref(), Some("New"));
+        let requests = handle.await.expect("server");
+        assert!(requests[0].starts_with("PATCH /v1/me/library/playlist-folders/p.a "));
+        assert!(requests[1].starts_with("PATCH /v1/me/library/playlists/p.a "));
+
+        let (client, handle) = server(vec![done(), named("Old"), none()]).await;
+        client.delete_playlist_folder("p.a").await.unwrap();
+        assert_eq!(
+            client.playlist_folder_name("p.a", None).await.unwrap(),
+            None
+        );
+        let requests = handle.await.expect("server");
+        assert!(requests[0].starts_with("DELETE /v1/me/library/playlist-folders/p.a "));
     }
 
     #[tokio::test]

@@ -39,10 +39,13 @@ pub struct NewPlaylist {
     /// What the list of songs to choose from is narrowed to.
     pub search: String,
     pub songs: Vec<Track>,
+    /// The folder of the account it goes in.
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub enum NewPlaylistMessage {
+    Folder(Option<String>),
     Name(String),
     Description(String),
     OnlyHere(bool),
@@ -54,6 +57,7 @@ pub enum NewPlaylistMessage {
 impl NewPlaylist {
     fn change(&mut self, change: NewPlaylistMessage) {
         match change {
+            NewPlaylistMessage::Folder(folder) => self.folder = folder,
             NewPlaylistMessage::Name(name) => self.name = name,
             NewPlaylistMessage::Description(text) => self.description = text,
             NewPlaylistMessage::OnlyHere(only) => self.only_here = only,
@@ -85,6 +89,8 @@ pub struct CreatedPlaylist {
     pub apple: Option<Result<bool, String>>,
     /// Its id on the account and the picture to send there.
     pub cover: Option<(String, String)>,
+    /// Its id on the account and the folder to put it in.
+    pub folder: Option<(String, String)>,
 }
 
 /// The playlist id used by the interface for a local playlist row.
@@ -570,6 +576,8 @@ impl App {
                     .collect();
                 let description = form.description.trim().to_string();
                 let cover = form.cover;
+                let known = |id: &String| self.playlist_folders.iter().any(|it| it.id == *id);
+                let folder = form.folder.filter(known);
                 let db = self.db();
                 let catalog = self.services.catalog.clone_refs();
                 return Task::perform(
@@ -586,6 +594,7 @@ impl App {
                                 name,
                                 apple: None,
                                 cover: None,
+                                folder: None,
                             });
                         }
                         // The local playlist is safe: creating it on Apple's
@@ -612,12 +621,14 @@ impl App {
                             .ok()
                             .filter(|_| !cover.is_empty())
                             .map(|id| (id.clone(), cover));
+                        let folder = apple.as_ref().ok().cloned().zip(folder);
                         let apple = Some(apple.map(|_| !songs.is_empty()));
                         Ok(CreatedPlaylist {
                             row,
                             name,
                             apple,
                             cover,
+                            folder,
                         })
                     },
                     Message::PlaylistCreated,
@@ -628,12 +639,18 @@ impl App {
                 name,
                 apple,
                 cover,
+                folder,
             })) => {
                 let mut tasks = vec![
                     Task::done(Message::LoadCollections),
                     Task::done(Message::OpenPlaylist(local_playlist_id(row))),
                     Task::done(Message::LoadPlaylists),
                 ];
+                if let Some((playlist, folder)) = folder {
+                    let folder = Some(folder);
+                    let into = crate::playlist_folders::FolderMessage::Move { playlist, folder };
+                    tasks.push(Task::done(Message::PlaylistFolder(into)));
+                }
                 if let Some((id, picture)) = cover {
                     tasks.push(self.send_playlist_cover(id, name.clone(), picture, None));
                 }

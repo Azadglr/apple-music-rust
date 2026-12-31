@@ -31,6 +31,9 @@ pub enum AppleError {
         to: usize,
         count: usize,
     },
+    /// The folder stays: something in it could be lost.
+    #[error("the folder still has something in it")]
+    FolderNotEmpty,
     #[error("manifest: {0}")]
     Manifest(String),
     #[error("station: {0}")]

@@ -1621,6 +1621,95 @@ impl Catalog {
         Ok(apple.move_playlist_to_folder(playlist, folder).await?)
     }
 
+    /// Removes a playlist folder from the account. What is inside goes to the folder
+    /// above first, together with what the app knows to be there (`inside`). An error
+    /// when Apple still has the folder afterwards.
+    pub async fn delete_playlist_folder(
+        &self,
+        data_dir: &std::path::Path,
+        folder: &str,
+        inside: &[String],
+        above: Option<&str>,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let full = || CatalogError::Apple(am_applemusic::AppleError::FolderNotEmpty);
+        for id in apple.empty_playlist_folder(folder, inside, above).await? {
+            // Something may have come in from another device.
+            if !apple.playlist_folder_is_empty(&id).await? {
+                return Err(full());
+            }
+            let deleted = apple.delete_playlist_folder(&id).await;
+            // Asked also after an error: a request sent again finds it gone.
+            if apple.playlist_folder_name(&id, None).await?.is_none() {
+                continue;
+            }
+            // The way the desktop apps delete what is in the list of playlists.
+            let native = async {
+                let (client, snapshot) = native_snapshot(data_dir).await?;
+                let known = snapshot
+                    .playlist(&id)
+                    .ok_or_else(|| CatalogError::NotFound(format!("folder {id}")))?;
+                let mut edit = am_cloudsync::daap::DeletePlaylistsEdit::new(known.cloud_id);
+                edit.revision = snapshot.revision;
+                if !apple.playlist_folder_is_empty(&id).await? {
+                    return Err(full());
+                }
+                client.write_delete_playlists_edit(1, &edit).await?;
+                Ok::<_, CatalogError>(())
+            };
+            if let Err(error) = native.await {
+                tracing::warn!(%error, "playlist folder not deleted by the native client");
+                deleted?;
+            }
+            if apple.playlist_folder_name(&id, None).await?.is_some() {
+                return Err(CatalogError::NotSynced("folder".into()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Gives a playlist folder, and its copies, another name. An error when Apple
+    /// still has the old one afterwards.
+    pub async fn rename_playlist_folder(
+        &self,
+        folder: &str,
+        name: &str,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let copies = apple.playlist_folder_copies(folder).await?;
+        if copies.is_empty() {
+            return Err(CatalogError::NotFound("folder".into()));
+        }
+        // All of them first: with two names they would be two folders.
+        for id in &copies {
+            apple.rename_playlist_folder(id, name).await?;
+        }
+        for id in copies {
+            let now = apple.playlist_folder_name(&id, Some(name)).await?;
+            if now.as_deref() != Some(name) {
+                return Err(CatalogError::NotSynced("name".into()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts a playlist folder, and its copies, in another one or at the top.
+    pub async fn move_playlist_folder(
+        &self,
+        folder: &str,
+        into: Option<&str>,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let copies = apple.playlist_folder_copies(folder).await?;
+        if copies.is_empty() {
+            return Err(CatalogError::NotFound("folder".into()));
+        }
+        for id in copies {
+            apple.move_playlist_to_folder(&id, into).await?;
+        }
+        Ok(())
+    }
+
     async fn apple_library_song_resources(
         &self,
     ) -> Result<Vec<am_applemusic::SongResource>, CatalogError> {

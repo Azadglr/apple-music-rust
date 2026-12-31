@@ -11610,3 +11610,147 @@ ru На этом рабочем столе нет места для значка
 pt Esta área de trabalho não tem lugar para o ícone ao lado do relógio, então a janela fecha e é minimizada como de costume.
 ko 이 데스크탑에는 시계 옆에 아이콘을 표시할 곳이 없어 윈도우가 평소처럼 닫히고 최소화됩니다.
 en-US This desktop has no place for the icon next to the clock, so the window closes and is minimized as usual.
+
+New Playlist Inside…
+it Nuova playlist qui dentro…
+zh-Hans 在其中新建歌单…
+zh-Hant 在其中新增播放列表…
+ja この中に新規プレイリスト…
+es Nueva playlist aquí dentro…
+fr Nouvelle playlist à l’intérieur…
+de Neue Playlist darin …
+ru Новый плейлист внутри…
+pt Nova playlist aqui dentro…
+ko 이 안에 새로운 플레이리스트…
+
+Rename…
+it Rinomina…
+zh-Hans 重新命名…
+zh-Hant 重新命名…
+ja 名称を変更…
+es Cambiar nombre…
+fr Renommer…
+de Umbenennen …
+ru Переименовать…
+pt Renomear…
+ko 이름 변경…
+
+Rename
+it Rinomina
+zh-Hans 重新命名
+zh-Hant 重新命名
+ja 名称を変更
+es Cambiar nombre
+fr Renommer
+de Umbenennen
+ru Переименовать
+pt Renomear
+ko 이름 변경
+
+Rename Folder
+it Rinomina cartella
+zh-Hans 重新命名文件夹
+zh-Hant 重新命名檔案夾
+ja フォルダの名称を変更
+es Cambiar nombre de la carpeta
+fr Renommer le dossier
+de Ordner umbenennen
+ru Переименовать папку
+pt Renomear pasta
+ko 폴더 이름 변경
+
+Delete Folder…
+it Elimina cartella…
+zh-Hans 删除文件夹…
+zh-Hant 刪除檔案夾…
+ja フォルダを削除…
+es Eliminar carpeta…
+fr Supprimer le dossier…
+de Ordner löschen …
+ru Удалить папку…
+pt Apagar pasta…
+ko 폴더 삭제…
+
+Delete Folder?
+it Eliminare la cartella?
+zh-Hans 删除文件夹？
+zh-Hant 刪除檔案夾？
+ja フォルダを削除しますか?
+es ¿Eliminar la carpeta?
+fr Supprimer le dossier ?
+de Ordner löschen?
+ru Удалить папку?
+pt Apagar a pasta?
+ko 폴더를 삭제할까요?
+
+“{0}” is deleted on all your devices. The playlists inside are kept, out of the folder.
+it “{0}” viene eliminata su tutti i tuoi dispositivi. Le playlist che contiene restano, fuori dalla cartella.
+zh-Hans “{0}”将从你的所有设备上删除。其中的歌单会保留并移出文件夹。
+zh-Hant 「{0}」會從你的所有裝置上刪除。其中的播放列表會保留並移出檔案夾。
+ja “{0}”はすべてのデバイスから削除されます。中のプレイリストはフォルダの外に残ります。
+es “{0}” se elimina en todos tus dispositivos. Las playlists que contiene se conservan, fuera de la carpeta.
+fr « {0} » est supprimé sur tous vos appareils. Les playlists qu’il contient sont conservées, hors du dossier.
+de „{0}“ wird auf all deinen Geräten gelöscht. Die Playlists darin bleiben außerhalb des Ordners erhalten.
+ru Папка «{0}» удаляется на всех ваших устройствах. Плейлисты из неё сохраняются вне папки.
+pt “{0}” é apagada em todos os seus dispositivos. As playlists que contém são mantidas, fora da pasta.
+ko ‘{0}’ 폴더가 모든 기기에서 삭제됩니다. 안에 있는 플레이리스트는 폴더 밖에 유지됩니다.
+
+Changing the folder…
+it Modifica della cartella…
+zh-Hans 正在更改文件夹…
+zh-Hant 正在更改檔案夾…
+ja フォルダを変更中…
+es Cambiando la carpeta…
+fr Modification du dossier…
+de Ordner wird geändert …
+ru Изменение папки…
+pt A alterar a pasta…
+ko 폴더 변경 중…
+
+Folder changed on all your devices
+it Cartella modificata su tutti i tuoi dispositivi
+zh-Hans 已在你的所有设备上更改文件夹
+zh-Hant 已在你的所有裝置上更改檔案夾
+ja すべてのデバイスでフォルダを変更しました
+es Carpeta cambiada en todos tus dispositivos
+fr Dossier modifié sur tous vos appareils
+de Ordner auf all deinen Geräten geändert
+ru Папка изменена на всех ваших устройствах
+pt Pasta alterada em todos os seus dispositivos
+ko 모든 기기에서 폴더를 변경함
+
+Folder deleted on all your devices
+it Cartella eliminata su tutti i tuoi dispositivi
+zh-Hans 已在你的所有设备上删除文件夹
+zh-Hant 已在你的所有裝置上刪除檔案夾
+ja すべてのデバイスでフォルダを削除しました
+es Carpeta eliminada en todos tus dispositivos
+fr Dossier supprimé sur tous vos appareils
+de Ordner auf all deinen Geräten gelöscht
+ru Папка удалена на всех ваших устройствах
+pt Pasta apagada em todos os seus dispositivos
+ko 모든 기기에서 폴더를 삭제함
+
+Folder not changed: {0}
+it Cartella non modificata: {0}
+zh-Hans 未更改文件夹：{0}
+zh-Hant 未更改檔案夾：{0}
+ja フォルダを変更できませんでした: {0}
+es Carpeta no cambiada: {0}
+fr Dossier non modifié : {0}
+de Ordner nicht geändert: {0}
+ru Папка не изменена: {0}
+pt Pasta não alterada: {0}
+ko 폴더를 변경하지 못함: {0}
+
+Another change of your folders is not finished yet.
+it Un’altra modifica delle cartelle non è ancora finita.
+zh-Hans 对文件夹的另一项更改尚未完成。
+zh-Hant 檔案夾的另一項更改尚未完成。
+ja フォルダに対する別の変更がまだ終わっていません。
+es Otro cambio en tus carpetas aún no ha terminado.
+fr Une autre modification de vos dossiers n’est pas encore terminée.
+de Eine andere Änderung an deinen Ordnern ist noch nicht abgeschlossen.
+ru Другое изменение папок ещё не завершено.
+pt Outra alteração das suas pastas ainda não terminou.
+ko 폴더에 대한 다른 변경이 아직 끝나지 않았습니다.

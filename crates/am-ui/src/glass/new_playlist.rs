@@ -114,6 +114,16 @@ impl GlassApp {
             });
         }
         let shared = connected && !form.only_here;
+        let folder = app
+            .playlist_folders
+            .iter()
+            .find(|folder| shared && form.folder.as_ref() == Some(&folder.id));
+        if let Some(folder) = folder {
+            ui.secondary(&fill("Inside “{0}”", &[&folder.name]));
+            if form::link(ui, tr("No Folder")) {
+                self.send(Message::NewPlaylist(Change::Folder(None)));
+            }
+        }
         let count = if shared {
             form.songs
                 .iter()
