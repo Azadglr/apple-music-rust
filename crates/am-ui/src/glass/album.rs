@@ -153,13 +153,6 @@ impl GlassApp {
         let album = app.detail_album.as_ref();
         // Only an album of the catalog has an animation or enters the library.
         let catalog = id.bytes().all(|b| b.is_ascii_digit());
-        // What the buttons and the menu of the page act on.
-        let playable: Vec<am_core::Track> = app
-            .detail_tracks
-            .iter()
-            .filter(|track| crate::queue::playable(track))
-            .cloned()
-            .collect();
         let head = Head {
             id,
             title: &app.detail_title,
@@ -168,7 +161,7 @@ impl GlassApp {
             subtitle: album.map_or("", |album| album.artist.as_str()),
             artist: album_artist_track(app),
             facts: album_facts(app, album, &app.detail_tracks),
-            tracks: &playable,
+            tracks: &app.detail_tracks,
             addable: (catalog && app.connected()).then_some("albums"),
             download: None,
         };
@@ -523,11 +516,25 @@ impl GlassApp {
         let row = rect(middle - width * 0.5, y, width, BUTTON);
         ui.row_in_rect("album-actions", row, |ui| {
             ui.spacing = spacing::MD;
-            ui.add_enabled(!head.tracks.is_empty(), |ui| {
+            // Keep tracks borrowed until a user action needs the whole list.
+            let album = matches!(app.screen, crate::Screen::Album(_));
+            let ready = if album {
+                head.tracks.iter().any(crate::queue::playable)
+            } else {
+                !head.tracks.is_empty()
+            };
+            let songs = || {
+                if album {
+                    album_songs(head.tracks).into_owned()
+                } else {
+                    head.tracks.to_vec()
+                }
+            };
+            ui.add_enabled(ready, |ui| {
                 let shuffle = round(ui, page, tr("Shuffle"));
                 icons::SHUFFLE.draw(ui, shuffle.rect.center(), page.ink);
                 if shuffle.clicked() {
-                    self.send(Message::PlayShuffled(head.tracks.to_vec()));
+                    self.send(Message::PlayShuffled(songs()));
                 }
                 if play_button(ui, page).clicked() {
                     // "Play" plays in order; the other button shuffles.
@@ -535,7 +542,7 @@ impl GlassApp {
                         self.send(Message::ToggleShuffle);
                     }
                     self.send(Message::PlayTracks {
-                        tracks: head.tracks.to_vec(),
+                        tracks: songs(),
                         start: 0,
                     });
                 }
@@ -769,6 +776,18 @@ impl GlassApp {
         // The dots open the same menu as the secondary button.
         row.secondary_clicked |= more.clicked() || more.secondary_clicked;
         self.track_menu(ui, &row, track, app);
+    }
+}
+
+pub(super) fn album_songs(tracks: &[am_core::Track]) -> std::borrow::Cow<'_, [am_core::Track]> {
+    if tracks.iter().all(crate::queue::playable) {
+        std::borrow::Cow::Borrowed(tracks)
+    } else {
+        tracks
+            .iter()
+            .filter(|t| crate::queue::playable(t))
+            .cloned()
+            .collect()
     }
 }
 
@@ -1078,5 +1097,21 @@ mod tests {
         assert_eq!(seconds_left(day, &now), Some(left));
         let out = zone.with_ymd_and_hms(2027, 1, 14, 0, 0, 0).unwrap();
         assert_eq!(seconds_left(day, &out), None);
+    }
+
+    #[test]
+    fn the_album_menu_borrows_complete_lists_and_keeps_each_playable_copy() {
+        use crate::glass::preview_tests::track;
+        let mut songs = [track(2), track(1), track(2), track(3)];
+        let std::borrow::Cow::Borrowed(all) = album_songs(&songs) else {
+            panic!("copied all the songs");
+        };
+        assert_eq!(all.as_ptr(), songs.as_ptr());
+        songs[1].info.unavailable = true;
+        assert_eq!(&*album_songs(&songs), &[track(2), track(2), track(3)]);
+        for song in &mut songs {
+            song.info.unavailable = true;
+        }
+        assert!(album_songs(&songs).is_empty());
     }
 }

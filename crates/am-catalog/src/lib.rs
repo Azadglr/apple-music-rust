@@ -2828,7 +2828,8 @@ mod tests {
 
     #[tokio::test]
     async fn linked_local_playlist_is_reconciled_with_apple() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use serde_json::{json, Value};
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
         fn playlist(ids: &[&str]) -> String {
             let tracks = ids
@@ -2849,9 +2850,25 @@ mod tests {
             let mut requests = Vec::new();
             for index in 0..4 {
                 let (mut socket, _) = listener.accept().await.expect("connection");
-                let mut buffer = [0u8; 8192];
-                let read = socket.read(&mut buffer).await.expect("request");
-                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                // Read the whole body even if it arrives after the headers.
+                // The random port in Host can contain a song ID.
+                let mut input = BufReader::new(&mut socket);
+                let mut headers = String::new();
+                while !headers.ends_with("\r\n\r\n") {
+                    assert_ne!(input.read_line(&mut headers).await.unwrap(), 0);
+                }
+                let size = headers
+                    .lines()
+                    .filter_map(|h| h.split_once(':'))
+                    .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                    .map_or(0, |(_, value)| value.trim().parse().unwrap());
+                let mut bytes = vec![0; size];
+                input.read_exact(&mut bytes).await.expect("request body");
+                let payload = if bytes.is_empty() {
+                    Value::Null
+                } else {
+                    serde_json::from_slice(&bytes).expect("playlist JSON")
+                };
                 let body = match index {
                     0 => playlist(&["101"]),
                     2 => playlist(&["101", "102"]),
@@ -2866,7 +2883,7 @@ mod tests {
                     .write_all(response.as_bytes())
                     .await
                     .expect("response");
-                requests.push(request);
+                requests.push((headers, payload));
             }
             requests
         });
@@ -2903,15 +2920,21 @@ mod tests {
             .await
             .expect("server timeout")
             .expect("server task");
-        assert!(requests[0].starts_with("GET /v1/me/library/playlists/p.1?"));
-        assert!(requests[1].starts_with("POST /v1/me/library/playlists/p.1/tracks"));
-        assert!(requests[1].contains("102"));
-        assert!(requests[2].starts_with("GET /v1/me/library/playlists/p.1?"));
-        assert!(requests[3].starts_with("PUT /v1/me/library/playlists/p.1/tracks"));
-        assert!(
-            requests[3].find("101").expect("first song")
-                < requests[3].find("102").expect("second song")
-        );
+        assert!(requests[0]
+            .0
+            .starts_with("GET /v1/me/library/playlists/p.1?"));
+        assert!(requests[1]
+            .0
+            .starts_with("POST /v1/me/library/playlists/p.1/tracks"));
+        let song = |id: &str| json!({"id":id, "type":"songs"});
+        assert_eq!(requests[1].1["data"], json!([song("102")]));
+        assert!(requests[2]
+            .0
+            .starts_with("GET /v1/me/library/playlists/p.1?"));
+        assert!(requests[3]
+            .0
+            .starts_with("PUT /v1/me/library/playlists/p.1/tracks"));
+        assert_eq!(requests[3].1["data"], json!([song("101"), song("102")]));
     }
 
     /// What follows a few searched songs, with the saved session.
