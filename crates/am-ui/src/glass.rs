@@ -113,6 +113,7 @@ mod icons;
 mod immersive;
 mod lastfm;
 mod local_editor;
+mod locate;
 mod logo;
 mod lyrics;
 mod marquee;
@@ -944,6 +945,7 @@ impl GlassApp {
 
     fn draw_tracks(&mut self, ui: &mut Ui, tracks: &[am_core::Track], limit: usize, app: &App) {
         let count = tracks.len().min(limit);
+        let reveal = locate::target(ui.ctx, app, &tracks[..count]);
         let reorderable = self.drag_reorder.is_some();
         if reorderable {
             self.drag_rows.clear();
@@ -975,6 +977,12 @@ impl GlassApp {
             }
             if !row.expand(192.0).intersects(&ui.clip) && !ui.ctx.accessibility() {
                 let response = ui.allocate_response(row.size(), Sense::Hover);
+                if reveal == Some(index) {
+                    locate::found(ui.ctx, response.id);
+                }
+                if response.focused {
+                    ui.focusable(response.id);
+                }
                 if ui.ctx.popup_open(response.id.with("ctx")) {
                     self.track_menu(ui, &response, track, app);
                 }
@@ -1013,6 +1021,9 @@ impl GlassApp {
                 ui.opacity = opacity * 0.3;
             }
             let (response, artist_clicked) = widgets::track_row(ui, &row, image, active, app.dark);
+            if reveal == Some(index) {
+                locate::found(ui.ctx, response.id);
+            }
             if carried {
                 ui.opacity = opacity;
             }
@@ -1576,6 +1587,7 @@ impl GlassApp {
     }
 
     fn handle_keyboard(&self, ctx: &mut Context) {
+        self.reveal_playing(ctx);
         use rust_glass::input::Key;
         if take_command(&mut ctx.input, Key::Char(',')) {
             self.send(Message::Navigate(Screen::Settings));
@@ -1902,6 +1914,7 @@ impl AppTrait for GlassApp {
                     // itself: it moves the page this frame is drawn with.
                     self.scroll_for_drag(ui, &app, height, metrics);
                     self.start_page(ui, &app);
+                    locate::queue_top(ui, &app);
                     if app.screen == Screen::Settings {
                         self.settings_page(ui, &app, metrics.bottom_inset);
                         return;

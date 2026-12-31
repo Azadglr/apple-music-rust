@@ -249,6 +249,7 @@ fn keyboard_shortcuts(ui: &mut Ui) {
         shortcut(ui, tr("Repeat"), "R");
     });
     group(ui, tr("General"), |ui| {
+        shortcut(ui, tr("Show Current Song"), &format!("{command} + L"));
         shortcut(ui, tr("Search"), &format!("{command} + F"));
         shortcut(ui, tr("Open Settings"), &format!("{command} + ,"));
         shortcut(ui, tr("Back"), "Esc");

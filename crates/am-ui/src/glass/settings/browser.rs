@@ -185,6 +185,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Mute",
                 "Shuffle",
                 "Repeat",
+                "Show Current Song",
                 "Search",
                 "Open Settings",
                 "Back",
