@@ -11151,3 +11151,63 @@ de Im Vollbild öffnen
 ru Открывать во весь экран
 pt Abrir em tela cheia
 ko 전체 화면으로 열기
+
+Keyboard & Mouse
+it Tastiera e mouse
+zh-Hans 键盘与鼠标
+zh-Hant 鍵盤與滑鼠
+ja キーボードとマウス
+es Teclado y ratón
+fr Clavier et souris
+de Tastatur und Maus
+ru Клавиатура и мышь
+pt Teclado e mouse
+ko 키보드 및 마우스
+
+Mouse Side Buttons
+it Tasti laterali del mouse
+zh-Hans 鼠标侧键
+zh-Hant 滑鼠側鍵
+ja マウスのサイドボタン
+es Botones laterales del ratón
+fr Boutons latéraux de la souris
+de Seitentasten der Maus
+ru Боковые кнопки мыши
+pt Botões laterais do mouse
+ko 마우스 옆면 버튼
+
+The buttons on the side of the mouse, for back and forward.
+it I pulsanti sul lato del mouse, per andare indietro e avanti.
+zh-Hans 鼠标侧面的后退和前进按键。
+zh-Hant 滑鼠側面的上一頁和下一頁按鍵。
+ja マウスの側面にある「戻る」と「進む」のボタンです。
+es Los botones del lateral del ratón, para ir atrás y adelante.
+fr Les boutons sur le côté de la souris, pour revenir en arrière et avancer.
+de Die Tasten an der Seite der Maus, für zurück und vor.
+ru Кнопки «назад» и «вперёд» сбоку мыши.
+pt Os botões na lateral do mouse, para voltar e avançar.
+ko 마우스 옆면의 뒤로 및 앞으로 버튼입니다.
+
+Change Page
+it Pagina
+zh-Hans 切换页面
+zh-Hant 切換頁面
+ja ページを移動
+es Página
+fr Page
+de Seite
+ru Страницы
+pt Página
+ko 페이지 이동
+
+Change Song
+it Brano
+zh-Hans 切换歌曲
+zh-Hant 切換歌曲
+ja 曲を変更
+es Canción
+fr Morceau
+de Titel
+ru Песни
+pt Música
+ko 노래 변경

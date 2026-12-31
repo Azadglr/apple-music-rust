@@ -447,7 +447,10 @@ impl GlassApp {
                 self.lastfm_settings(ui, app);
                 self.discord_settings(ui, app, &app.config().discord, app.discord_status);
             }
-            Page::Shortcuts => keyboard_shortcuts(ui),
+            Page::Shortcuts => {
+                self.mouse_settings(ui, app.config().ui.mouse_buttons);
+                keyboard_shortcuts(ui);
+            }
             Page::Advanced => group(ui, "", |ui| {
                 let text = tr("What the audio engine is doing, in real time.");
                 if button(ui, tr("Audio Diagnostics"), text, tr("Open")) {

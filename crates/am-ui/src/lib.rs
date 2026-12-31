@@ -34,6 +34,7 @@ pub mod link_handler;
 mod links;
 mod local_editor;
 mod media_session;
+mod navigation;
 mod pictures;
 mod playlist_cover;
 mod playlist_edit;
@@ -391,6 +392,8 @@ pub enum Message {
         result: Result<String, String>,
     },
     Back,
+    /// The page left with `Back`.
+    Forward,
     SearchChanged(String),
     SearchSubmitted,
     /// The searched term and what was found.
@@ -791,6 +794,7 @@ pub enum Message {
     SetDesign(am_config::DesignStyle),
     SetGlassClarity(am_config::GlassClarity),
     SetWindowButtons(am_config::WindowButtons),
+    SetMouseButtons(am_config::MouseButtons),
     SetCorners(am_config::Corners),
     SetImmersive(am_config::ImmersiveConfig),
     /// Jumps to a place of the queue, which stays as it is.
@@ -1176,6 +1180,10 @@ pub struct App {
     playlist_download_generation: u64,
     screen: Screen,
     history: Vec<Screen>,
+    /// The pages left with Back, the nearest last.
+    ahead: Vec<navigation::Ahead>,
+    /// The page on screen was reached with Forward.
+    forwarded: bool,
     search: String,
     results: Option<SearchResults>,
     search_state: search::SearchState,
@@ -1480,6 +1488,8 @@ impl App {
             playlist_download_generation: 0,
             screen: session.screen.clone(),
             history: Vec::new(),
+            ahead: Vec::new(),
+            forwarded: false,
             search: String::new(),
             results: None,
             search_state: Default::default(),
@@ -1744,11 +1754,9 @@ impl App {
         if Self::is_detail_screen(&self.screen) && !Self::is_detail_screen(&screen) {
             self.invalidate_detail();
         }
-        self.history.push(self.screen.clone());
-        if self.history.len() > MAX_HISTORY {
-            let excess = self.history.len() - MAX_HISTORY;
-            self.history.drain(..excess);
-        }
+        self.ahead.clear();
+        self.forwarded = false;
+        self.remember_page();
         self.screen = screen.clone();
         self.load_screen(&screen)
     }
@@ -1811,25 +1819,6 @@ impl App {
             Screen::Search => self.load_screen(&Screen::Search),
             Screen::Downloaded | Screen::DownloadedGroup(_) => Task::done(Message::LoadDownloads),
             _ => Task::none(),
-        }
-    }
-
-    fn back(&mut self) -> Task<Message> {
-        if self.screen == Screen::Settings && self.preferences.page.is_some() {
-            return self.open_settings(None, None);
-        }
-        let Some(previous) = self.history.pop() else {
-            return Task::none();
-        };
-        if Self::is_detail_screen(&self.screen) && !Self::is_detail_screen(&previous) {
-            self.invalidate_detail();
-        }
-        self.screen = previous.clone();
-        match &previous {
-            Screen::Album(id) => Task::done(Message::OpenAlbum(id.clone())),
-            Screen::Playlist(id) => Task::done(Message::OpenPlaylist(id.clone())),
-            Screen::Artist(name) => self.open_artist_route(name.clone()),
-            _ => self.load_screen(&previous),
         }
     }
 
@@ -2450,6 +2439,7 @@ impl App {
                 }
             }
             Message::Back => return self.back(),
+            Message::Forward => return self.forward(),
             Message::Editor(message) => return self.update_local_editor(message),
             Message::RemoveTrackFromLibrary(track) => {
                 let id = track.id.0.clone();
@@ -3705,6 +3695,9 @@ impl App {
             Message::SetGlassClarity(glass) => self.services.config.lock().ui.glass = glass,
             Message::SetWindowButtons(buttons) => {
                 self.services.config.lock().ui.window_buttons = buttons;
+            }
+            Message::SetMouseButtons(buttons) => {
+                self.services.config.lock().ui.mouse_buttons = buttons;
             }
             Message::SetCorners(corners) => self.services.config.lock().ui.corners = corners,
             Message::SetImmersive(shown) => self.services.config.lock().ui.immersive = shown,

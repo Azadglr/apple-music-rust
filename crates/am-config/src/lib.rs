@@ -371,6 +371,18 @@ pub enum Corners {
     Square,
 }
 
+/// What the back and forward buttons on the side of the mouse do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MouseButtons {
+    /// The previous page, and the one that was left with it.
+    #[default]
+    Page,
+    /// The previous and the next song.
+    Song,
+    Off,
+}
+
 /// What moves behind the immersive player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -460,7 +472,7 @@ pub struct UiConfig {
     pub show_remaining_time: bool,
     #[serde(skip_serializing_if = "ImmersiveConfig::is_default")]
     pub immersive: ImmersiveConfig,
-    /// The next four are written only when they are not the default, so that
+    /// The next five are written only when they are not the default, so that
     /// versions without them can still read the file.
     #[serde(skip_serializing_if = "is_default")]
     pub design: DesignStyle,
@@ -470,6 +482,8 @@ pub struct UiConfig {
     pub window_buttons: WindowButtons,
     #[serde(skip_serializing_if = "is_default")]
     pub corners: Corners,
+    #[serde(skip_serializing_if = "is_default")]
+    pub mouse_buttons: MouseButtons,
     /// Explicit interface language. Until then the UI picks an English variant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -498,6 +512,7 @@ impl Default for UiConfig {
             glass: GlassClarity::default(),
             window_buttons: WindowButtons::default(),
             corners: Corners::default(),
+            mouse_buttons: MouseButtons::default(),
             language: None,
             font: None,
             emoji: None,
@@ -949,7 +964,7 @@ mod tests {
         let mut config = Config::default();
         let text = toml::to_string(&config).unwrap();
         assert!(!text.contains("immersive"));
-        assert!(!text.contains("show_remaining_time"));
+        assert!(!text.contains("show_remaining_time") && !text.contains("mouse_buttons"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         assert!(!text.contains("format =") && !text.contains("mix_length"));
         config.apple_music.format = AudioFormat::Dolby;
@@ -964,8 +979,10 @@ mod tests {
         assert!(!text.contains("fullscreen"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         config.ui.immersive.fullscreen = true;
+        config.ui.mouse_buttons = MouseButtons::Song;
         let text = toml::to_string(&config).unwrap();
         assert!(text.contains("fullscreen = true"));
+        assert!(text.contains("mouse_buttons = \"song\""));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
     }
 }

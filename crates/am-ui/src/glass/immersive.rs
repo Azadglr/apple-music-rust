@@ -420,19 +420,24 @@ impl GlassApp {
         let mut glass = theme::regular(true);
         glass.tint = glass.tint.map(|tint| song_tone::glass(tint, true));
         let usual = std::mem::replace(&mut ctx.theme.thick, glass);
+        // In a low window it scrolls.
+        let room = (options.y - 60.0).max(200.0);
         popup(ctx, options_id(), round_area(options), width, |ui| {
-            self.immersive_settings(ui, parts);
-            if ui
-                .add(Button::new(tr("Open Immersive Settings")).plain())
-                .clicked()
-            {
-                ui.ctx.set_popup(options_id(), false);
-                self.big_player.open = false;
-                self.send(Message::OpenSettings(
-                    crate::preferences::Page::Immersive,
-                    None,
-                ));
-            }
+            let list = ScrollArea::new().id("immersive-options").max_height(room);
+            list.show(ui, |ui| {
+                self.immersive_settings(ui, parts);
+                if ui
+                    .add(Button::new(tr("Open Immersive Settings")).plain())
+                    .clicked()
+                {
+                    ui.ctx.set_popup(options_id(), false);
+                    self.big_player.open = false;
+                    self.send(Message::OpenSettings(
+                        crate::preferences::Page::Immersive,
+                        None,
+                    ));
+                }
+            });
         });
         ctx.theme.thick = usual;
         song_tone::set_dark(dark);

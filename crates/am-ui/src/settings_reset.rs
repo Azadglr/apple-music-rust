@@ -18,6 +18,7 @@ impl Page {
                 | Self::Effects
                 | Self::Immersive
                 | Self::Library
+                | Self::Shortcuts
         )
     }
 }
@@ -124,6 +125,7 @@ impl App {
                 self.update_sound(SoundMsg::Points(audio.equalizer_points))
             }
             Page::Immersive => self.update(Message::SetImmersive(ui.immersive)),
+            Page::Shortcuts => self.update(Message::SetMouseButtons(ui.mouse_buttons)),
             Page::Library => {
                 let only_here = SessionState::default().add_only_here;
                 self.update(Message::Editor(EditorMessage::OnlyHere(only_here)))
@@ -155,7 +157,7 @@ mod tests {
         app.add_only_here = true;
         app.services.config.lock().ui.scale = 1.25;
         let before = app.config();
-        for page in [Page::Shortcuts, Page::Advanced, Page::About] {
+        for page in [Page::Integrations, Page::Advanced, Page::About] {
             assert!(!page.resettable());
             let _ = app.reset_settings(page);
             assert_eq!(app.config(), before);
@@ -269,6 +271,8 @@ mod tests {
             config.apple_music.language = "it".into();
             config.audio.resume_last_queue = false;
             config.ui.immersive.clock = false;
+            config.ui.immersive.fullscreen = true;
+            config.ui.mouse_buttons = am_config::MouseButtons::Song;
             config.ui.font = Some("Example".into());
             config.ui.scale = 1.25;
             config.ui.design = DesignStyle::Solid;
@@ -287,6 +291,8 @@ mod tests {
         assert_eq!(ui.language.as_deref(), Some("it"));
         let _ = app.reset_settings(Page::General);
         let _ = app.reset_settings(Page::Immersive);
+        assert_eq!(app.config().ui.mouse_buttons, am_config::MouseButtons::Song);
+        let _ = app.reset_settings(Page::Shortcuts);
         let mut expected = Config::default();
         expected
             .ui

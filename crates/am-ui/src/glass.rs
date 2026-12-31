@@ -136,6 +136,7 @@ mod readme;
 mod search;
 mod settings;
 mod shell;
+mod side_buttons;
 mod sound;
 mod video;
 mod welcome;
@@ -1107,7 +1108,7 @@ impl GlassApp {
     }
 
     /// All the pages share one scrolled area: a page opened now starts from its
-    /// top, one reached by going back from where it was left.
+    /// top, one reached by going back or forward from where it was left.
     fn start_page(&mut self, ui: &mut Ui, app: &App) {
         let behind = app.history.len();
         let before = self.on_screen.replace((app.screen.clone(), behind));
@@ -1123,7 +1124,7 @@ impl GlassApp {
         let known = self
             .left_at
             .iter()
-            .find(|(screen, _)| behind < depth && *screen == app.screen);
+            .find(|(screen, _)| (behind < depth || app.forwarded) && *screen == app.screen);
         let at = known.map_or(0.0, |(_, at)| *at);
         set_scroll_offset(ui, "apple-music-page", vec2(0.0, at));
     }
@@ -1847,6 +1848,7 @@ impl AppTrait for GlassApp {
                 self.draw_window_buttons(ctx, true);
             }
             video::title_insets(self.window_buttons);
+            self.follow_side_buttons(ctx, side_buttons::Scene::Video);
             self.handle_keyboard(ctx);
             return;
         }
@@ -1986,6 +1988,12 @@ impl AppTrait for GlassApp {
             && !showing_update
             && !asking_about_data
         {
+            let scene = if self.big_player.open {
+                side_buttons::Scene::Player
+            } else {
+                side_buttons::Scene::Page
+            };
+            self.follow_side_buttons(ctx, scene);
             self.handle_keyboard(ctx);
         }
     }
@@ -2142,6 +2150,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
 #[cfg(test)]
 pub(crate) mod preview_tests {
     mod preferences;
+    mod side_buttons;
     use super::*;
     use rust_glass::headless::Headless;
 

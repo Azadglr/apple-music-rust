@@ -20,7 +20,7 @@ use crate::context::{Context, Cursor, HostCommand, Waker};
 use crate::geometry::{Rect, Vec2, vec2};
 pub use crate::gpu::{FrameStats, Quality};
 use crate::gpu::{Gpu, Renderer};
-use crate::input::{Event, Key, Modifiers};
+use crate::input::{Event, Key, Modifiers, SideButton};
 
 /// Timings of recent frames, passed to [`App::update`].
 ///
@@ -922,6 +922,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 (ElementState::Pressed, MouseButton::Left) => self.events.push(Event::PointerDown),
                 (ElementState::Released, MouseButton::Left) => self.events.push(Event::PointerUp),
                 (ElementState::Pressed, MouseButton::Right) => self.events.push(Event::SecondaryDown),
+                (ElementState::Pressed, MouseButton::Back) => {
+                    self.events.push(Event::SideDown(SideButton::Back));
+                }
+                (ElementState::Pressed, MouseButton::Forward) => {
+                    self.events.push(Event::SideDown(SideButton::Forward));
+                }
                 _ => dirty = false,
             },
             WindowEvent::Touch(t) => {
