@@ -484,6 +484,12 @@ pub struct UiConfig {
     pub corners: Corners,
     #[serde(skip_serializing_if = "is_default")]
     pub mouse_buttons: MouseButtons,
+    /// The window hides behind an icon next to the clock when it is closed, and
+    /// when it is minimised. Written only when on, for the same reason.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub close_to_tray: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub minimise_to_tray: bool,
     /// Explicit interface language. Until then the UI picks an English variant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
@@ -513,6 +519,8 @@ impl Default for UiConfig {
             window_buttons: WindowButtons::default(),
             corners: Corners::default(),
             mouse_buttons: MouseButtons::default(),
+            close_to_tray: false,
+            minimise_to_tray: false,
             language: None,
             font: None,
             emoji: None,
@@ -896,6 +904,17 @@ mod tests {
         let saved = toml::to_string(&cfg).expect("save setting");
         let loaded = toml::from_str::<Config>(&saved).expect("read setting");
         assert!(loaded.audio.restart_on_previous);
+    }
+
+    #[test]
+    fn the_tray_is_off_and_only_saved_when_enabled() {
+        let mut cfg = toml::from_str::<Config>("[ui]").expect("older config");
+        assert!(!cfg.ui.close_to_tray && !cfg.ui.minimise_to_tray);
+        assert!(!toml::to_string(&cfg).expect("save").contains("tray"));
+        cfg.ui.close_to_tray = true;
+        let saved = toml::to_string(&cfg).expect("save setting");
+        assert!(!saved.contains("minimise_to_tray"));
+        assert_eq!(toml::from_str::<Config>(&saved).expect("read"), cfg);
     }
 
     #[test]

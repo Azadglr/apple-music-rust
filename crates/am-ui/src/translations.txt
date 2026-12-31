@@ -11283,3 +11283,114 @@ de Titel
 ru Песни
 pt Música
 ko 노래 변경
+
+Window
+it Finestra
+zh-Hans 窗口
+zh-Hant 視窗
+ja ウインドウ
+es Ventana
+fr Fenêtre
+de Fenster
+ru Окно
+pt Janela
+ko 윈도우
+
+Show Window
+it Mostra finestra
+zh-Hans 显示窗口
+zh-Hant 顯示視窗
+ja ウインドウを表示
+es Mostrar ventana
+fr Afficher la fenêtre
+de Fenster einblenden
+ru Показать окно
+pt Mostrar janela
+ko 윈도우 표시
+
+Hide Window
+it Nascondi finestra
+zh-Hans 隐藏窗口
+zh-Hant 隱藏視窗
+ja ウインドウを隠す
+es Ocultar ventana
+fr Masquer la fenêtre
+de Fenster ausblenden
+ru Скрыть окно
+pt Ocultar janela
+ko 윈도우 숨기기
+
+Quit
+it Esci
+zh-Hans 退出
+zh-Hant 結束
+ja 終了
+es Salir
+fr Quitter
+de Beenden
+ru Выйти
+pt Sair
+ko 종료
+
+Keep Running When Closed
+it Resta aperta quando chiudi la finestra
+zh-Hans 关闭窗口后继续运行
+zh-Hant 關閉視窗後繼續執行
+ja 閉じても実行を続ける
+es Seguir abierta al cerrar la ventana
+fr Rester ouverte après la fermeture
+de Nach dem Schließen weiterlaufen
+ru Работать после закрытия окна
+pt Continuar aberto ao fechar a janela
+ko 닫아도 계속 실행
+
+The music goes on, and the icon next to the clock brings the window back.
+it La musica continua, e l’icona accanto all’orologio riapre la finestra.
+zh-Hans 音乐会继续播放，点按时钟旁的图标可重新显示窗口。
+zh-Hant 音樂會繼續播放，點按時鐘旁的圖像可重新顯示視窗。
+ja 音楽は再生を続け、時計の横のアイコンからウインドウを再表示できます。
+es La música continúa y el icono junto al reloj vuelve a mostrar la ventana.
+fr La musique continue et l’icône à côté de l’horloge rouvre la fenêtre.
+de Die Musik läuft weiter, und das Symbol neben der Uhr holt das Fenster zurück.
+ru Музыка продолжает играть, а значок рядом с часами возвращает окно.
+pt A música continua, e o ícone ao lado do relógio traz a janela de volta.
+ko 음악은 계속 재생되며, 시계 옆의 아이콘으로 윈도우를 다시 열 수 있습니다.
+
+Hide When Minimised
+it Nascondi quando la riduci a icona
+zh-Hans 最小化时隐藏
+zh-Hant 縮到最小時隱藏
+ja しまうときに隠す
+es Ocultar al minimizar
+fr Masquer lors de la réduction
+de Beim Minimieren ausblenden
+ru Скрывать при сворачивании
+pt Ocultar ao minimizar
+ko 최소화할 때 숨기기
+en-US Hide When Minimized
+
+Only the icon next to the clock stays when the window is minimised.
+it Quando riduci a icona la finestra resta solo l’icona accanto all’orologio.
+zh-Hans 窗口最小化后，只保留时钟旁的图标。
+zh-Hant 視窗縮到最小後，只保留時鐘旁的圖像。
+ja ウインドウを最小化すると、時計の横のアイコンだけが残ります。
+es Al minimizar la ventana solo queda el icono junto al reloj.
+fr Quand la fenêtre est réduite, seule l’icône à côté de l’horloge reste.
+de Wird das Fenster minimiert, bleibt nur das Symbol neben der Uhr.
+ru Когда окно свёрнуто, остаётся только значок рядом с часами.
+pt Ao minimizar a janela, só o ícone ao lado do relógio permanece.
+ko 윈도우를 최소화하면 시계 옆의 아이콘만 남습니다.
+en-US Only the icon next to the clock stays when the window is minimized.
+
+This desktop has no place for the icon next to the clock, so the window closes and is minimised as usual.
+it Questo desktop non ha posto per l’icona accanto all’orologio: la finestra si chiude e si riduce come al solito.
+zh-Hans 此桌面无法在时钟旁显示图标，因此窗口会照常关闭和最小化。
+zh-Hant 此桌面無法在時鐘旁顯示圖像，因此視窗會照常關閉和縮到最小。
+ja このデスクトップでは時計の横にアイコンを表示できないため、ウインドウは通常どおり閉じるか最小化されます。
+es Este escritorio no puede mostrar el icono junto al reloj, así que la ventana se cierra y se minimiza como siempre.
+fr Ce bureau ne peut pas afficher l’icône à côté de l’horloge : la fenêtre se ferme et se réduit comme d’habitude.
+de Dieser Desktop kann neben der Uhr kein Symbol anzeigen, daher wird das Fenster wie gewohnt geschlossen und minimiert.
+ru На этом рабочем столе нет места для значка рядом с часами, поэтому окно закрывается и сворачивается как обычно.
+pt Esta área de trabalho não tem lugar para o ícone ao lado do relógio, então a janela fecha e é minimizada como de costume.
+ko 이 데스크탑에는 시계 옆에 아이콘을 표시할 곳이 없어 윈도우가 평소처럼 닫히고 최소화됩니다.
+en-US This desktop has no place for the icon next to the clock, so the window closes and is minimized as usual.

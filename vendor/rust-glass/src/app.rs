@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize, PhysicalSize};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WKey, NamedKey};
@@ -114,6 +114,12 @@ pub trait App {
     /// Called when the window becomes hidden, minimized, occluded, or visible
     /// again. Apps can stop decoders and other work that does not need a frame.
     fn window_visibility_changed(&mut self, _ctx: &mut Context, _visible: bool) {}
+    /// Called when the window was minimized, by the app or by the system.
+    /// [`Context::hide_window`] takes it out of the task bar too.
+    fn window_minimized(&mut self, _ctx: &mut Context) {}
+    /// Called on the thread of the window after each [`Waker::wake`], also
+    /// while the window is hidden and no frame is drawn.
+    fn woken(&mut self, _ctx: &mut Context) {}
 }
 
 /// An image for the window and the task bar, in RGBA order with 8 bits per
@@ -289,12 +295,7 @@ impl Graphics {
             // Wayland asks for each frame when the monitor is ready for it (see
             // `pre_present_notify`), so nothing has to wait. X11 doesn't: there the
             // wait is what keeps frames at the refresh rate.
-            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            let paced = window
-                .window_handle()
-                .is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)));
-            if paced && caps.present_modes.contains(&wgpu::PresentMode::Mailbox)
-            {
+            if on_wayland(window) && caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
                 wgpu::PresentMode::Mailbox
             } else {
                 wgpu::PresentMode::AutoVsync
@@ -334,6 +335,10 @@ struct Host<A: App> {
     occluded: bool,
     hidden: bool,
     minimized: bool,
+    /// The app already knows that the window is minimized.
+    minimized_told: bool,
+    /// What the desktop forgets about a hidden window. Linux only.
+    placed: Option<Placed>,
     suspended: bool,
     /// Native size before the asynchronous initial resize and its requested target.
     initial_window_size: Option<(PhysicalSize<u32>, PhysicalSize<u32>)>,
@@ -343,6 +348,14 @@ struct Host<A: App> {
     show_deadline: Option<Instant>,
     /// The minimum size last given to the window, from the content.
     min_applied: Option<Vec2>,
+}
+
+/// How a hidden window was on screen.
+struct Placed {
+    /// Not on Wayland, which doesn't tell.
+    position: Option<PhysicalPosition<i32>>,
+    maximized: bool,
+    fullscreen: bool,
 }
 
 /// Opens a window and runs `app` until the window closes.
@@ -375,6 +388,8 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
         occluded: false,
         hidden: false,
         minimized: false,
+        minimized_told: false,
+        placed: None,
         suspended: false,
         initial_window_size: None,
         show_pending: false,
@@ -389,16 +404,21 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
 }
 
 impl<A: App> Host<A> {
+    fn is_minimized(&self) -> bool {
+        self.minimized
+            || self.live.as_ref().is_some_and(|live| live.window.is_minimized().unwrap_or(false))
+    }
+
     fn suspension_requested(&self) -> bool {
-        self.hidden
-            || self.minimized
-            || self.occluded
-            || self.live.as_ref().is_some_and(|live| {
-                live.window.is_minimized().unwrap_or(false)
-            })
+        self.hidden || self.occluded || self.is_minimized()
     }
 
     fn update_suspension(&mut self) {
+        let minimized = self.is_minimized();
+        if minimized && !self.minimized_told && !self.hidden {
+            self.app.window_minimized(&mut self.ctx);
+        }
+        self.minimized_told = minimized;
         let suspended = self.suspension_requested();
         if suspended != self.suspended {
             self.suspended = suspended;
@@ -440,6 +460,80 @@ impl<A: App> Host<A> {
             }
         }
         self.redraw = true;
+    }
+
+    fn hide(&mut self) {
+        self.hidden = true;
+        self.suspend_frame();
+        let Some(live) = &self.live else { return };
+        if cfg!(target_os = "linux") {
+            let fullscreen = live.window.fullscreen().is_some();
+            let maximized = live.window.is_maximized();
+            let normal = !fullscreen && !maximized;
+            self.placed = Some(Placed {
+                position: live.window.outer_position().ok().filter(|_| normal),
+                maximized,
+                fullscreen,
+            });
+            if normal {
+                let size = live.window.inner_size().to_logical::<f32>(live.window.scale_factor());
+                self.options.size = (size.width, size.height);
+            }
+        }
+        if on_wayland(&live.window) {
+            // There a window can't be hidden, only closed: showing it makes
+            // another.
+            self.live = None;
+            return;
+        }
+        if live.window.is_minimized() == Some(true) {
+            // Windows: winit has to know it, or it loses the way to restore.
+            live.window.set_minimized(true);
+        }
+        live.window.set_visible(false);
+    }
+
+    fn show(&mut self, el: &ActiveEventLoop) {
+        self.hidden = false;
+        self.minimized = false;
+        self.occluded = false;
+        self.next_frame = None;
+        self.redraw = true;
+        let placed = self.placed.take();
+        if self.live.is_none() && placed.is_some() {
+            self.options.visible = true;
+            self.min_applied = None;
+            self.window_dark = None;
+            match self.create(el) {
+                Ok(live) => {
+                    self.live = Some(live);
+                    self.ctx.graphics_lost();
+                    self.app.images_lost(&mut self.ctx);
+                }
+                Err(e) => {
+                    self.error = Some(e);
+                    return;
+                }
+            }
+        }
+        let Some(live) = &self.live else { return };
+        if !on_wayland(&live.window) {
+            live.window.set_visible(true);
+            live.window.set_minimized(false);
+        }
+        if let Some(placed) = placed {
+            if let Some(position) = placed.position {
+                live.window.set_outer_position(position);
+            }
+            if placed.maximized {
+                live.window.set_maximized(true);
+            }
+            if placed.fullscreen {
+                let whole = winit::window::Fullscreen::Borderless(None);
+                live.window.set_fullscreen(Some(whole));
+            }
+        }
+        live.window.focus_window();
     }
 
     fn suspend_frame(&mut self) {
@@ -728,6 +822,13 @@ impl<A: App> Host<A> {
     }
 
     fn run_commands(&mut self, el: &ActiveEventLoop) {
+        // One command can lead to another: closing the window may hide it.
+        while !self.ctx.host_commands.is_empty() {
+            self.run_waiting_commands(el);
+        }
+    }
+
+    fn run_waiting_commands(&mut self, el: &ActiveEventLoop) {
         for c in std::mem::take(&mut self.ctx.host_commands) {
             match c {
                 HostCommand::Copy(s) => {
@@ -781,25 +882,8 @@ impl<A: App> Host<A> {
                         let _ = l.window.drag_resize_window(direction);
                     }
                 }
-                HostCommand::Hide => {
-                    self.hidden = true;
-                    self.suspend_frame();
-                    if let Some(l) = &self.live {
-                        l.window.set_visible(false);
-                    }
-                }
-                HostCommand::Show => {
-                    self.hidden = false;
-                    self.minimized = false;
-                    self.occluded = false;
-                    self.next_frame = None;
-                    if let Some(l) = &self.live {
-                        l.window.set_visible(true);
-                        l.window.set_minimized(false);
-                        l.window.focus_window();
-                    }
-                    self.redraw = true;
-                }
+                HostCommand::Hide => self.hide(),
+                HostCommand::Show => self.show(el),
             }
         }
     }
@@ -830,12 +914,15 @@ impl<A: App> Host<A> {
 }
 
 impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
-    fn user_event(&mut self, _: &ActiveEventLoop, ev: HostEvent) {
+    fn user_event(&mut self, el: &ActiveEventLoop, ev: HostEvent) {
         self.update_suspension();
         use accesskit_winit::WindowEvent as W;
         let ev = match ev {
             HostEvent::Access(ev) => ev,
             HostEvent::Wake => {
+                self.app.woken(&mut self.ctx);
+                self.run_commands(el);
+                self.update_suspension();
                 if !self.is_suspended() {
                     self.redraw = true;
                 }
@@ -1046,6 +1133,8 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             return;
         }
         self.update_suspension();
+        // The app may have answered to a minimized window.
+        self.run_commands(el);
         if self.is_suspended() {
             self.suspend_frame();
             el.set_control_flow(ControlFlow::Wait);
@@ -1093,6 +1182,12 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             None => ControlFlow::Wait,
         });
     }
+}
+
+/// Whether `window` belongs to Wayland, where some things can't be done.
+fn on_wayland(window: &Window) -> bool {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    window.window_handle().is_ok_and(|handle| matches!(handle.as_raw(), RawWindowHandle::Wayland(_)))
 }
 
 /// Center the window on its monitor, optionally reducing it to fit.

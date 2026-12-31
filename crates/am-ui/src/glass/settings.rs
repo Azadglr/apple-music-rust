@@ -328,6 +328,7 @@ impl GlassApp {
                     }
                     self.update_setting(ui, app);
                 });
+                self.tray_settings(ui, &app.config());
                 #[cfg(windows)]
                 group(ui, tr("Apple Music links"), |ui| {
                     let (text, label) = if crate::link_handler::chosen() {

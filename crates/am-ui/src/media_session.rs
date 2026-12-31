@@ -271,7 +271,7 @@ pub(crate) fn sync(app: &App) {
 #[cfg(target_os = "linux")]
 mod mpris;
 #[cfg(target_os = "linux")]
-pub(crate) use mpris::{install, sync};
+pub(crate) use mpris::{bring_back, install, sync};
 
 #[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) fn install(_window: &Window, _send: impl Fn(Message) + Send + Sync + 'static) {}
