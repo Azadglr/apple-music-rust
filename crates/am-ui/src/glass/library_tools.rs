@@ -107,6 +107,9 @@ fn artists_shown<'a>(artists: &'a [Artist], query: &str, reversed: bool) -> Vec<
     shown
 }
 
+/// The library, search and genre of the song rows kept.
+type SongRows = (u64, String, Option<String>, Arc<Vec<Track>>);
+
 #[derive(Default)]
 pub(crate) struct LibraryTools {
     songs_query: String,
@@ -114,8 +117,7 @@ pub(crate) struct LibraryTools {
     all_genres: bool,
     /// The library the genres were read from.
     genres: Option<(u64, Arc<Vec<String>>)>,
-    /// The library, search and genre of the rows kept.
-    songs: Option<(u64, String, Option<String>, Arc<Vec<Track>>)>,
+    songs: Option<SongRows>,
     albums_query: String,
     /// The library, search and order of the albums kept.
     albums: Option<(u64, String, AlbumSort, Arc<Vec<Album>>)>,
