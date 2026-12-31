@@ -6,6 +6,7 @@ use rust_glass::prelude::*;
 use super::GlassApp;
 use crate::artist_pictures::ArtistPicturesMessage;
 use crate::lang::tr;
+use crate::library_artists::CreditsMessage;
 use crate::theme::colors;
 use crate::{widgets, App, Message};
 
@@ -17,6 +18,9 @@ const NAME: f32 = 64.0;
 impl GlassApp {
     pub(super) fn draw_artists(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(ui, tr("Artists"), None, app.dark);
+        if app.credits.wants() {
+            self.send(Message::ArtistCredits(CreditsMessage::Wanted));
+        }
         let artists = &app.library.artists;
         if artists.is_empty() {
             let wait = app.library_wait(app.account_songs_read);

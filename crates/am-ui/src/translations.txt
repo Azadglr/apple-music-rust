@@ -12753,3 +12753,15 @@ de In Künstlern suchen
 ru Поиск в исполнителях
 pt Buscar nos artistas
 ko 아티스트에서 검색
+
+Collaborations
+it Collaborazioni
+zh-Hans 合作艺人
+zh-Hant 合作藝人
+ja コラボレーション
+es Colaboraciones
+fr Collaborations
+de Kollaborationen
+ru Совместные треки
+pt Colaborações
+ko 협업

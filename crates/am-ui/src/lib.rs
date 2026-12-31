@@ -32,6 +32,7 @@ mod glyphs;
 mod home;
 mod lang;
 mod lastfm;
+mod library_artists;
 mod library_cache;
 mod library_items;
 mod library_lists;
@@ -898,6 +899,7 @@ pub enum Message {
     PlaylistEdit(playlist_edit::PlaylistEdit),
     PlaylistFolder(playlist_folders::FolderMessage),
     ArtistPictures(artist_pictures::ArtistPicturesMessage),
+    ArtistCredits(library_artists::CreditsMessage),
 }
 
 /// Payload of a successful sign-in.
@@ -1326,6 +1328,7 @@ pub struct App {
     /// What is known to be in the library of the account.
     library_items: library_items::LibraryItems,
     artist_pictures: artist_pictures::ArtistPictures,
+    credits: library_artists::Credits,
     /// Catalog ids behind the names of the current track.
     track_links: HashMap<String, am_applemusic::client::SongLinks>,
     /// The picture of the account; the outer `None` until Apple has answered.
@@ -1627,6 +1630,7 @@ impl App {
             detail_album: None,
             library_items: Default::default(),
             artist_pictures: Default::default(),
+            credits: Default::default(),
             track_links: HashMap::new(),
             profile: None,
             detail_loading: false,
@@ -2038,8 +2042,7 @@ impl App {
         (self.library.tracks, self.shared_songs) =
             merge_library_tracks(&self.library.local_tracks, &self.library.account_tracks);
         self.order_songs();
-        self.library.artists = artists_of(&self.library.tracks);
-        self.artist_pictures.follow(&self.library.account_tracks);
+        self.rebuild_library_artists();
         self.refresh_search_library();
     }
 
@@ -2673,6 +2676,7 @@ impl App {
             Message::PlaylistEdit(message) => return self.update_playlist_edit(message),
             Message::PlaylistFolder(message) => return self.update_playlist_folders(message),
             Message::ArtistPictures(message) => return self.update_artist_pictures(message),
+            Message::ArtistCredits(message) => return self.update_artist_credits(message),
             Message::TrackMenu(message) => return self.update_track_menu(message),
             Message::Collection(message) => return self.update_collection_menu(message),
             Message::PlayPlaylist { id, shuffle } => {
@@ -5134,21 +5138,6 @@ fn merge_library_albums(
     }
     albums.sort_by_cached_key(|album| (album.artist.to_lowercase(), album.title.to_lowercase()));
     albums
-}
-
-/// Every artist of `tracks`, by name.
-fn artists_of(tracks: &[Track]) -> Vec<am_core::Artist> {
-    let mut seen = HashSet::new();
-    let mut artists: Vec<am_core::Artist> = tracks
-        .iter()
-        .filter(|track| !track.artist.is_empty() && seen.insert(track.artist.as_str()))
-        .map(|track| am_core::Artist {
-            id: Id::new(format!("local:{}", track.artist)),
-            name: track.artist.clone(),
-        })
-        .collect();
-    artists.sort_by_cached_key(|artist| artist.name.to_lowercase());
-    artists
 }
 
 /// Rounds a float millisecond value into `u64`.
