@@ -54,6 +54,7 @@ mod session;
 mod settings;
 mod settings_reset;
 mod sign_in_error;
+mod smart_playlists;
 mod song_sound;
 mod song_tone;
 mod stations;
@@ -368,6 +369,8 @@ pub enum Screen {
     DownloadedGroup(String),
     Playlists,
     NewPlaylist,
+    /// The local rule editor (None) or a saved Smart Playlist.
+    SmartPlaylist(Option<u64>),
     Playlist(String),
     Queue,
     Lyrics,
@@ -811,6 +814,7 @@ pub enum Message {
     OpenTrackAlbum(String),
     AlbumNotFound(Option<String>),
     NewPlaylist(NewPlaylistMessage),
+    SmartPlaylist(smart_playlists::Change),
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     SetRemainingTime(bool),
@@ -957,6 +961,7 @@ impl SyncScope {
             Screen::Albums | Screen::RecentlyAdded => (false, true, false),
             Screen::Library => (true, true, false),
             Screen::Favourites => (false, false, true),
+            Screen::SmartPlaylist(_) => (true, false, true),
             // Its button updates the whole library.
             Screen::Account => (true, true, true),
             _ => (false, false, false),
@@ -1377,6 +1382,7 @@ pub struct App {
     /// Recently played tracks, newest first.
     played: Vec<Track>,
     local_playlists: Vec<am_db::Playlist>,
+    smart: smart_playlists::Playlists,
     /// Local tracks on their way to (or just arrived in) the cloud library.
     uploads: std::collections::HashMap<String, UploadPhase>,
     /// ID of tracks whose removal from the library is still running.
@@ -1409,6 +1415,7 @@ impl App {
             !config.library.disable_snapshots,
         );
         let restore_library = library_cache.restore();
+        let smart = smart_playlists::Playlists::load(&services, account.as_ref());
         drop(account);
         let library_link = if web_only {
             LibraryLink::Ready
@@ -1654,6 +1661,7 @@ impl App {
             favourite_ids: HashSet::new(),
             played: Vec::new(),
             local_playlists: Vec::new(),
+            smart,
             removal_pending: HashSet::new(),
             uploads: std::collections::HashMap::new(),
             local_covers: HashMap::new(),
@@ -1803,6 +1811,11 @@ impl App {
                 Task::done(Message::RefreshLibrary),
                 Task::done(Message::OpenLibraryPage),
             ]),
+            Screen::SmartPlaylist(_) => Task::batch([
+                Task::done(Message::RefreshLibrary),
+                Task::done(Message::LoadCollections),
+                Task::done(Message::OpenLibraryPage),
+            ]),
             Screen::Favourites => Task::batch([
                 Task::done(Message::LoadCollections),
                 Task::done(Message::OpenLibraryPage),
@@ -1910,6 +1923,7 @@ impl App {
     /// Rebuilds the visible library without discarding either local or cloud
     /// rows. This is called after either source changes.
     fn rebuild_library_tracks(&mut self) {
+        self.smart.library_changed();
         (self.library.tracks, self.shared_songs) =
             merge_library_tracks(&self.library.local_tracks, &self.library.account_tracks);
         self.library.artists = artists_of(&self.library.tracks);
@@ -1978,6 +1992,7 @@ impl App {
     /// ids of equivalent local/cloud twins are marked too, so the heart is
     /// consistent whichever row is being drawn.
     fn rebuild_favourites(&mut self) {
+        self.smart.library_changed();
         let mut favourites = self.local_favourites.clone();
         if let Some(account) = &self.account_favourites {
             for track in account {
@@ -2530,6 +2545,7 @@ impl App {
                     }
                 }
             }
+            Message::SmartPlaylist(change) => return self.update_smart_playlist(change),
             Message::PlaylistEdit(message) => return self.update_playlist_edit(message),
             Message::PlaylistFolder(message) => return self.update_playlist_folders(message),
             Message::ArtistPictures(message) => return self.update_artist_pictures(message),
@@ -4104,6 +4120,7 @@ impl App {
                         // A fresh sign-in may belong to a different listener.
                         self.lastfm.account_changed();
                         *self.services.apple.write() = payload.client.clone();
+                        self.switch_smart_playlists();
                         // Its credentials are new: the library is tried at once.
                         self.reset_library_link();
                         *self.services.storefront.lock() =
@@ -4162,6 +4179,7 @@ impl App {
                 drop(self.reset_library_cache(false, true));
                 self.home = Default::default();
                 *self.services.apple.write() = None;
+                self.switch_smart_playlists();
                 self.reset_library_link();
                 // Drop every trace, otherwise the field would offer the old token back.
                 self.cookie_input.clear();

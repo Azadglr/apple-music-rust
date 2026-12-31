@@ -142,7 +142,7 @@ impl PlaylistView {
 }
 
 /// Lower case without the accents of Latin letters, so that "E" finds "È".
-fn fold(value: &str) -> String {
+pub(crate) fn fold(value: &str) -> String {
     value
         .chars()
         .flat_map(char::to_lowercase)

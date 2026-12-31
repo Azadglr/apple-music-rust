@@ -48,6 +48,9 @@ const BACK: f32 = 32.0;
 
 /// The tab a page belongs to. The others keep the tab they were opened from.
 pub(super) fn tab_of(screen: &Screen) -> Option<usize> {
+    if matches!(screen, Screen::SmartPlaylist(_)) {
+        return Some(3);
+    }
     TABS.iter()
         .position(|(_, _, page)| page == screen)
         .or_else(|| {

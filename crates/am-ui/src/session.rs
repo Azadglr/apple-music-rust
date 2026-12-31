@@ -52,6 +52,15 @@ pub enum SidebarSection {
     Playlists,
 }
 
+// The last page may belong to another login when the player next starts.
+// Keep the session readable by builds without Smart Playlists, too.
+fn saved_screen<S: serde::Serializer>(screen: &Screen, serializer: S) -> Result<S::Ok, S::Error> {
+    match screen {
+        Screen::SmartPlaylist(_) => Screen::Playlists.serialize(serializer),
+        _ => screen.serialize(serializer),
+    }
+}
+
 /// What the interface restores on the next start.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -59,6 +68,7 @@ pub struct SessionState {
     /// Logical client size, in the same units used by rust-glass `Options`.
     pub window_size: Option<(f32, f32)>,
     /// Last visible page, restored together with the player.
+    #[serde(serialize_with = "saved_screen")]
     pub screen: Screen,
     pub queue: Vec<Track>,
     pub queue_index: usize,
