@@ -268,51 +268,55 @@ async fn settings_selection_stays_with_the_detail_on_neutral_artwork() {
     services.engine.shutdown();
 }
 
+/// Run the layout itself so CI also checks headers without a graphics device.
 #[tokio::test]
-#[ignore = "requires a GPU; renders the Settings title beside Back"]
 async fn compact_settings_headings_use_the_space_beside_back() {
     use crate::preferences::Page;
     use rust_glass::accessibility::Role;
     let services = services().await;
     let mut app = preview_app(services.clone());
-    for width in [320, 390] {
-        let mut host = Headless::new(width, 620, 1.0).unwrap();
-        host.ctx.set_accessibility(true);
-        app.setup(&mut host.ctx);
-        for (tag, page) in [
-            ("en-US", Page::Library),
-            ("de-DE", Page::Library),
-            ("fr-FR", Page::Shortcuts),
-        ] {
-            crate::lang::tests::only_here(tag);
-            {
-                let mut state = app.app.lock();
-                state.screen = Screen::Settings;
-                state.dark = true;
-                drop(state.open_settings(Some(page), None));
+    for width in [320.0, 390.0] {
+        let mut ctx = Context::new();
+        ctx.set_accessibility(true);
+        app.setup(&mut ctx);
+        ctx.theme.reduce_motion = true;
+        let mut time = 0.0;
+        for language in crate::glass::LANGUAGES {
+            crate::lang::tests::only_here(language.tag);
+            for page in Page::CATEGORIES {
+                {
+                    let mut state = app.app.lock();
+                    state.screen = Screen::Settings;
+                    drop(state.open_settings(Some(page), None));
+                }
+                time += 1.0 / 60.0;
+                ctx.begin_frame(vec2(width, 620.0), 1.0, time, &[]);
+                app.update(&mut ctx, &rust_glass::FrameInfo::default());
+                ctx.end_frame();
+                let nodes = ctx.access_nodes();
+                let back = nodes.iter().find(|n| n.label == tr("Back")).unwrap().rect;
+                let title = nodes
+                    .iter()
+                    .find(|n| n.role == Role::Heading && n.label == page.title())
+                    .unwrap()
+                    .rect;
+                let edge = width - spacing::XL;
+                assert!(
+                    title.min.x >= back.max.x && title.max.x <= edge + 0.5,
+                    "{} at {width}: {title:?}",
+                    page.title()
+                );
+                assert!(title.max.y <= back.min.y + 70.0);
+                let style = TextStyle::new(23.0)
+                    .weight(Weight::Bold)
+                    .wrap(edge - title.min.x);
+                let uncut = ctx.text.layout(page.title(), &style).size;
+                assert!(
+                    (title.size() - uncut).length() < 0.5,
+                    "{} at {width}",
+                    page.title()
+                );
             }
-            host.settle(&mut app, 0.7);
-            save_preview(&host, width, 620, &format!("settings-title-{tag}-{width}"));
-            let nodes = host.ctx.access_nodes();
-            let back = nodes.iter().find(|n| n.label == tr("Back")).unwrap().rect;
-            let title = nodes
-                .iter()
-                .find(|n| n.role == Role::Heading && n.label == page.title())
-                .unwrap()
-                .rect;
-            assert!(
-                title.min.x >= back.max.x && title.max.x <= width as f32 - 19.5,
-                "{tag}: {title:?}"
-            );
-            assert!(title.max.y <= back.min.y + 70.0);
-            let style = TextStyle::new(23.0).weight(Weight::Bold);
-            let available = width as f32 - 20.0 - title.min.x;
-            let uncut = host
-                .ctx
-                .text
-                .layout(page.title(), &style.wrap(available))
-                .size;
-            assert!((title.size() - uncut).length() < 0.5, "{tag} at {width}");
         }
     }
     services.engine.shutdown();
