@@ -155,7 +155,6 @@ fn find(query: &str) -> Vec<Hit> {
                 "Only for this song",
             ],
             Immersive => &[
-                "Large Player",
                 "Background",
                 "Clock",
                 "Moving Light on the Edges",

@@ -198,6 +198,15 @@ mod tests {
     }
 
     #[test]
+    fn pages_that_no_longer_exist_open_another_one() {
+        for (old, page) in [("full_player", Screen::Home), ("devices", Screen::Settings)] {
+            let text = format!(r#"{{"screen":"{old}","position_ms":42000}}"#);
+            let state: SessionState = serde_json::from_str(&text).expect("old state");
+            assert_eq!((state.screen, state.position_ms), (page, 42_000));
+        }
+    }
+
+    #[test]
     fn transport_conversion_preserves_paused_state() {
         assert_eq!(Transport::from(SessionTransport::Paused), Transport::Paused);
         assert_eq!(

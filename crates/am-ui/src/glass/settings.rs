@@ -8,8 +8,8 @@ use crate::preferences::Page;
 use crate::update::{Status, UpdateMessage};
 use am_audio::{Limitation, PathReport, Transport};
 use am_config::{
-    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, MixLength, PlayerStyle,
-    Transition, WindowButtons,
+    Backdrop, Corners, DesignStyle, GlassClarity, ImmersiveConfig, MixLength, Transition,
+    WindowButtons,
 };
 use am_core::AudioFormat;
 use rust_glass::prelude::*;
@@ -436,13 +436,6 @@ impl GlassApp {
             Page::Immersive => {
                 let config = app.config();
                 group(ui, "", |ui| {
-                    let styles = [PlayerStyle::Classic, PlayerStyle::Immersive];
-                    let on = usize::from(config.ui.player_style == PlayerStyle::Immersive);
-                    let text = tr("It opens from the cover in the bar below.");
-                    let labels = [tr("Classic"), tr("Immersive")];
-                    if let Some(index) = choice(ui, tr("Large Player"), text, on, &labels) {
-                        self.send(Message::SetPlayerStyle(styles[index]));
-                    }
                     self.immersive_settings(ui, config.ui.immersive);
                 });
             }

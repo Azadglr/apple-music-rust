@@ -330,6 +330,8 @@ const THEME_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 pub enum Screen {
     /// The form of a local track.
     ImportTrack,
+    /// A larger player used to be a page.
+    #[serde(alias = "full_player")]
     Home,
     Stations,
     Browse,
@@ -360,7 +362,6 @@ pub enum Screen {
     Settings,
     Diagnostics,
     Account,
-    FullPlayer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -737,9 +738,8 @@ pub enum Message {
     ArtworksLoaded(Vec<(String, Vec<u8>)>),
     /// The interface freed these images; they can be loaded again.
     ArtworksEvicted(Vec<String>),
-    /// Downloads the animated cover of a song into the slot.
-    LoadMotion(String, MotionSlot),
-    /// The music video of a song, or its animated cover when it has none.
+    /// Downloads into the slot the music video of a song, or its animated cover
+    /// when it has none.
     LoadClip(String, MotionSlot),
     /// The animated cover of a card: its key and the width wanted.
     LoadCardMotion(String, u32, MotionSlot),
@@ -787,7 +787,6 @@ pub enum Message {
     NewPlaylist(NewPlaylistMessage),
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
-    SetPlayerStyle(am_config::PlayerStyle),
     SetRemainingTime(bool),
     SetDesign(am_config::DesignStyle),
     SetGlassClarity(am_config::GlassClarity),
@@ -3699,9 +3698,6 @@ impl App {
                 }
                 return self.play(track);
             }
-            Message::SetPlayerStyle(style) => {
-                self.services.config.lock().ui.player_style = style;
-            }
             Message::SetRemainingTime(on) => {
                 self.services.config.lock().ui.show_remaining_time = on;
             }
@@ -3961,31 +3957,20 @@ impl App {
                     }
                 }
             }
-            message @ (Message::LoadMotion(..) | Message::LoadClip(..)) => {
-                let (song, slot, clip) = match message {
-                    Message::LoadMotion(song, slot) => (song, slot, false),
-                    Message::LoadClip(song, slot) => (song, slot, true),
-                    _ => return Task::none(),
-                };
+            Message::LoadClip(song, slot) => {
                 let apple = self.services.apple.clone();
                 let download = keep_trying(apple, move |client| {
                     let song = song.clone();
                     async move {
-                        if clip {
-                            match client.video_preview(&song).await {
-                                Ok(Some(video)) => return Ok(Some(video)),
-                                Ok(None) => {}
-                                Err(error) => tracing::warn!(%error, %song, "no music video"),
-                            }
+                        match client.video_preview(&song).await {
+                            Ok(Some(video)) => return Ok(Some(video)),
+                            Ok(None) => {}
+                            Err(error) => tracing::warn!(%error, %song, "no music video"),
                         }
                         // Behind the immersive player it fills the screen.
-                        if clip {
-                            client
-                                .cover_motion(&format!("songs/{song}"), BACKDROP_WIDTH)
-                                .await
-                        } else {
-                            client.motion_video(&song).await
-                        }
+                        client
+                            .cover_motion(&format!("songs/{song}"), BACKDROP_WIDTH)
+                            .await
                     }
                 });
                 let cancel_slot = slot.clone();

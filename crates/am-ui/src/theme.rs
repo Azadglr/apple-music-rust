@@ -96,7 +96,6 @@ pub mod rounded {
 
 pub mod typography {
     pub const TITLE_LARGE: f32 = 34.0;
-    pub const TITLE_ALBUM: f32 = 28.0;
     pub const SUBTITLE: f32 = 22.0;
     pub const TILE_LABEL: f32 = 20.0;
     pub const META: f32 = 14.0;

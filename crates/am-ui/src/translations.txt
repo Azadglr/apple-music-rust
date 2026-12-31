@@ -719,54 +719,6 @@ ru Пауза
 pt Pausar
 ko 일시 정지
 
-Play|button
-it Play
-zh-Hans 播放
-zh-Hant 播放
-ja 再生
-es Reproducir
-fr Lecture
-de Wiedergabe
-ru Слушать
-pt Reproduzir
-ko 재생
-
-Show Lyrics
-it Mostra testo
-zh-Hans 显示歌词
-zh-Hant 顯示歌詞
-ja 歌詞を表示
-es Mostrar letra
-fr Afficher les paroles
-de Liedtext anzeigen
-ru Показать текст
-pt Mostrar letra
-ko 가사 보기
-
-Nothing Playing
-it Nessun brano in riproduzione
-zh-Hans 未在播放
-zh-Hant 未在播放
-ja 再生中の曲はありません
-es No hay nada en reproducción
-fr Aucune lecture en cours
-de Keine Wiedergabe
-ru Ничего не играет
-pt Nada em reprodução
-ko 재생 중인 노래 없음
-
-Choose a song from the library or from search.
-it Scegli un brano dalla libreria o dalla ricerca.
-zh-Hans 从资料库或搜索中选择一首歌曲。
-zh-Hant 從資料庫或搜尋中選擇一首歌曲。
-ja ライブラリまたは検索から曲を選んでください。
-es Elige una canción de la biblioteca o de la búsqueda.
-fr Choisissez un morceau dans la bibliothèque ou la recherche.
-de Wähle einen Titel aus der Mediathek oder der Suche.
-ru Выберите песню в медиатеке или через поиск.
-pt Escolha uma música da biblioteca ou da busca.
-ko 보관함이나 검색에서 노래를 선택하세요.
-
 Delete “{0}” from this PC?
 it Eliminare «{0}» da questo PC?
 zh-Hans 要从这台电脑删除“{0}”吗？
@@ -3492,42 +3444,6 @@ ru Жанр
 pt Gênero
 ko 장르
 
-Close the Large Player
-it Chiudi il player grande
-zh-Hans 关闭大播放器
-zh-Hant 關閉大型播放器
-ja 大きいプレーヤーを閉じる
-es Cerrar el reproductor grande
-fr Fermer le grand lecteur
-de Großen Player schließen
-ru Закрыть большой плеер
-pt Fechar o player grande
-ko 큰 플레이어 닫기
-
-Open the Large Player
-it Apri il player grande
-zh-Hans 打开大播放器
-zh-Hant 打開大型播放器
-ja 大きいプレーヤーを開く
-es Abrir el reproductor grande
-fr Ouvrir le grand lecteur
-de Großen Player öffnen
-ru Открыть большой плеер
-pt Abrir o player grande
-ko 큰 플레이어 열기
-
-Switch to the Immersive Player
-it Passa al player immersivo
-zh-Hans 切换到沉浸式播放器
-zh-Hant 切換到沉浸式播放器
-ja 没入型プレーヤーに切り替え
-es Cambiar al reproductor inmersivo
-fr Passer au lecteur immersif
-de Zum immersiven Player wechseln
-ru Перейти к иммерсивному плееру
-pt Mudar para o player imersivo
-ko 몰입형 플레이어로 전환
-
 No Imported Songs
 it Nessun brano importato
 zh-Hans 没有导入的歌曲
@@ -4549,18 +4465,6 @@ de Player schließen
 ru Закрыть плеер
 pt Fechar o player
 ko 플레이어 닫기
-
-Switch to the Classic Player
-it Passa al player classico
-zh-Hans 切换到经典播放器
-zh-Hant 切換到經典播放器
-ja クラシックプレーヤーに切り替え
-es Cambiar al reproductor clásico
-fr Passer au lecteur classique
-de Zum klassischen Player wechseln
-ru Перейти к классическому плееру
-pt Mudar para o player clássico
-ko 클래식 플레이어로 전환
 
 Show Queue
 it Mostra la coda
@@ -6506,42 +6410,6 @@ ru Тема
 pt Tema
 ko 테마
 
-It opens from the cover in the bar below.
-it Si apre dalla copertina nella barra in basso.
-zh-Hans 点按底部栏中的封面打开。
-zh-Hant 點按底部列中的封面打開。
-ja 下のバーのカバーから開きます。
-es Se abre desde la portada de la barra inferior.
-fr S’ouvre depuis la pochette dans la barre du bas.
-de Öffnet sich über das Cover in der unteren Leiste.
-ru Открывается по обложке на нижней панели.
-pt Abre pela capa na barra inferior.
-ko 아래 막대의 커버를 눌러 엽니다.
-
-Classic
-it Classico
-zh-Hans 经典
-zh-Hant 經典
-ja クラシック
-es Clásico
-fr Classique
-de Klassisch
-ru Классический
-pt Clássico
-ko 클래식
-
-Immersive
-it Immersivo
-zh-Hans 沉浸式
-zh-Hant 沉浸式
-ja 没入型
-es Inmersivo
-fr Immersif
-de Immersiv
-ru Иммерсивный
-pt Imersivo
-ko 몰입형
-
 App Size
 it Dimensione dell’app
 zh-Hans App 大小
@@ -6565,18 +6433,6 @@ de Macht Texte, Tasten und Cover größer oder kleiner.
 ru Увеличивает или уменьшает текст, кнопки и обложки.
 pt Aumenta ou diminui textos, botões e capas.
 ko 텍스트, 버튼, 커버를 크게 하거나 작게 합니다.
-
-Large Player
-it Player grande
-zh-Hans 大播放器
-zh-Hant 大型播放器
-ja 大きいプレーヤー
-es Reproductor grande
-fr Grand lecteur
-de Großer Player
-ru Большой плеер
-pt Player grande
-ko 큰 플레이어
 
 Playback
 it Riproduzione
@@ -11271,3 +11127,15 @@ de Integrationen
 ru Интеграции
 pt Integrações
 ko 연동
+
+Open the Immersive Player
+it Apri il player immersivo
+zh-Hans 打开沉浸式播放器
+zh-Hant 打開沉浸式播放器
+ja 没入型プレーヤーを開く
+es Abrir el reproductor inmersivo
+fr Ouvrir le lecteur immersif
+de Immersiven Player öffnen
+ru Открыть иммерсивный плеер
+pt Abrir o player imersivo
+ko 몰입형 플레이어 열기

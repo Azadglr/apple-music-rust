@@ -123,10 +123,7 @@ impl App {
                 self.follow_effect();
                 self.update_sound(SoundMsg::Points(audio.equalizer_points))
             }
-            Page::Immersive => Task::batch([
-                self.update(Message::SetPlayerStyle(ui.player_style)),
-                self.update(Message::SetImmersive(ui.immersive)),
-            ]),
+            Page::Immersive => self.update(Message::SetImmersive(ui.immersive)),
             Page::Library => {
                 let only_here = SessionState::default().add_only_here;
                 self.update(Message::Editor(EditorMessage::OnlyHere(only_here)))
@@ -141,7 +138,7 @@ mod tests {
     use super::*;
     use crate::glass::preview_tests::services;
     use crate::song_sound::Sleep;
-    use am_config::{AudioConfig, DesignStyle, MixLength, OutputMode, PlayerStyle, Transition};
+    use am_config::{AudioConfig, DesignStyle, MixLength, OutputMode, Transition};
     use am_core::effect::{Effect, SavedEffect};
 
     fn song(id: &str) -> am_core::Track {
@@ -271,7 +268,6 @@ mod tests {
             config.ui.language = Some("it".into());
             config.apple_music.language = "it".into();
             config.audio.resume_last_queue = false;
-            config.ui.player_style = PlayerStyle::Immersive;
             config.ui.immersive.clock = false;
             config.ui.font = Some("Example".into());
             config.ui.scale = 1.25;
@@ -287,7 +283,7 @@ mod tests {
             (ui.scale, ui.font, ui.design),
             (1.0, None, DesignStyle::default())
         );
-        assert!(!ui.immersive.clock && ui.player_style == PlayerStyle::Immersive);
+        assert!(!ui.immersive.clock);
         assert_eq!(ui.language.as_deref(), Some("it"));
         let _ = app.reset_settings(Page::General);
         let _ = app.reset_settings(Page::Immersive);

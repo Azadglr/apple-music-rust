@@ -12,7 +12,7 @@ use tokio::sync::oneshot;
 
 use crate::chrome::{self, WindowHandle, TITLE_BAR};
 use crate::collections::local_playlist_row;
-use crate::theme::{self, colors, rounded, spacing, typography, Metrics};
+use crate::theme::{self, colors, spacing, typography, Metrics};
 use crate::widgets;
 use crate::{
     artwork_cache_key, App, CoverMessage, Message, Screen, Services, Task, ARTWORK_DETAIL_SIZE,
@@ -710,12 +710,6 @@ impl GlassApp {
         );
     }
 
-    fn draw_art(&self, ui: &mut Ui, artwork: Option<&am_core::Artwork>, size: f32) {
-        let area = ui.allocate(vec2(size, size));
-        let image = self.artwork(artwork);
-        widgets::cover(ui, area, image, rounded::SMALL_COVER, ui.ctx.theme.dark);
-    }
-
     fn draw_page(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         match &app.screen {
             Screen::Home => self.draw_home(ui, app, metrics),
@@ -751,7 +745,6 @@ impl GlassApp {
             Screen::Playlists => self.draw_my_playlists(ui, app, metrics),
             Screen::NewPlaylist => self.draw_new_playlist(ui, app),
             Screen::ImportTrack => self.draw_local_editor(ui, app),
-            Screen::FullPlayer => self.draw_full_player(ui, app),
         }
         // Keep playlist progress visible while the listener moves to another
         // page. The downloaded and playlist pages draw it in their own layout.
@@ -883,100 +876,6 @@ impl GlassApp {
                 ),
             };
             widgets::empty_state(ui, title, text, app.dark);
-        }
-    }
-
-    fn draw_full_player(&mut self, ui: &mut Ui, app: &App) {
-        if ui
-            .add(Button::icon_only(Icon::ChevronLeft).clear())
-            .clicked()
-        {
-            self.send(Message::Back);
-        }
-        ui.space(spacing::LG);
-        if let Some(track) = app.now.as_ref() {
-            ui.align = Align::Center;
-            let size = ui.available_width().min(330.0);
-            self.draw_art(ui, track.artwork.as_ref(), size);
-            ui.space(spacing::XL);
-            ui.styled_text(
-                &track.title,
-                TextStyle::new(typography::TITLE_ALBUM)
-                    .weight(Weight::Bold)
-                    .wrap(ui.available_width())
-                    .align(rust_glass::text::TextAlign::Center),
-                colors::label(app.dark),
-            );
-            let width = ui.available_width().min(560.0);
-            let row = ui.allocate(vec2(width, 22.0));
-            self.credits_line(ui, app, "full-credits", row, typography::SUBTITLE, true);
-            if let Some(tier) = track.tier().badge() {
-                ui.caption(tier);
-            }
-            ui.space(spacing::XL);
-            let duration = app.duration_ms().unwrap_or(1).max(1) as f32;
-            let mut position = app.position_ms() as f32;
-            if app.on_air() {
-                position = 0.0;
-                ui.caption(tr("Live"));
-            }
-            let scrubber = ui.add_enabled(!app.on_air(), |ui| {
-                ui.add(
-                    Slider::new(&mut position, 0.0..=duration)
-                        .width(ui.available_width().min(560.0))
-                        .tint(crate::song_tone::accent(colors::SYSTEM_BLUE)),
-                )
-            });
-            if app.on_air() {
-                self.seeking = false;
-            } else if scrubber.changed() {
-                self.seeking = true;
-                self.send(Message::ScrubberMoved(position));
-            } else if self.seeking && !scrubber.held {
-                self.seeking = false;
-                self.send(Message::SeekReleased);
-            }
-            ui.horizontal_centered(|ui| {
-                self.shuffle_button(ui, app);
-                if widgets::plain_icon(ui, Icon::Backward).clicked() {
-                    self.send(Message::Previous);
-                }
-                let playing = app.transport == am_audio::Transport::Playing;
-                if widgets::solid_button(
-                    ui,
-                    if playing {
-                        tr("Pause")
-                    } else {
-                        tr("Play|button")
-                    },
-                    if playing { Icon::Pause } else { Icon::Play },
-                    190.0,
-                )
-                .clicked()
-                {
-                    self.send(Message::TogglePlay);
-                }
-                if widgets::plain_icon(ui, Icon::Forward).clicked() {
-                    self.send(Message::Next);
-                }
-                self.repeat_button(ui, app);
-            });
-            ui.space(spacing::LG);
-            let show_lyrics = ui.add_enabled(app.lyrics_available(), |ui| {
-                ui.add(Button::new(tr("Show Lyrics")).icon(Icon::Music))
-                    .clicked()
-            });
-            if show_lyrics {
-                self.send(Message::Navigate(Screen::Lyrics));
-                self.send(Message::LoadLyrics(track.id.0.clone()));
-            }
-        } else {
-            widgets::empty_state(
-                ui,
-                tr("Nothing Playing"),
-                tr("Choose a song from the library or from search."),
-                app.dark,
-            );
         }
     }
 
@@ -1998,9 +1897,8 @@ impl AppTrait for GlassApp {
             return;
         }
 
-        let full_player = matches!(app.screen, Screen::FullPlayer);
         // Nothing of the page shows below the immersive player.
-        let covered = self.big_player.covers && !full_player;
+        let covered = self.big_player.covers;
         if covered {
         } else if matches!(app.screen, Screen::Lyrics) {
             self.draw_lyrics(ctx, &app, metrics);
@@ -2028,14 +1926,7 @@ impl AppTrait for GlassApp {
                     ScrollArea::new()
                         .id("apple-music-page")
                         .content_width(content_width)
-                        .insets(
-                            spacing::SM,
-                            if full_player {
-                                spacing::XL
-                            } else {
-                                metrics.bottom_inset
-                            },
-                        )
+                        .insets(spacing::SM, metrics.bottom_inset)
                         // These covers run behind the title bar.
                         .fade(
                             if matches!(
@@ -2056,20 +1947,18 @@ impl AppTrait for GlassApp {
         if covered {
         } else if metrics.sidebar {
             self.draw_sidebar(ctx, &app, height);
-        } else if !full_player {
+        } else {
             self.draw_compact_tabs(ctx, metrics);
         }
-        if !full_player {
-            // The sidebar already has an account entry.
-            if !metrics.sidebar && !covered {
-                self.draw_account_fab(ctx, &app);
-            }
-            if !covered {
-                self.draw_player(ctx, &app, metrics);
-            }
-            self.draw_big_player(ctx, &app);
+        // The sidebar already has an account entry.
+        if !metrics.sidebar && !covered {
+            self.draw_account_fab(ctx, &app);
         }
-        self.follow_fullscreen(ctx, !full_player);
+        if !covered {
+            self.draw_player(ctx, &app, metrics);
+        }
+        self.draw_big_player(ctx, &app);
+        self.follow_fullscreen(ctx, true);
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.handle_window_input(ctx, metrics);
         let lyrics = matches!(app.screen, Screen::Lyrics);
@@ -3472,18 +3361,12 @@ pub(crate) mod preview_tests {
 
     #[tokio::test]
     #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
-    async fn render_big_player_previews() {
+    async fn render_cover_arrow_previews() {
         use rust_glass::input::Event;
         let services = services().await;
         let mut app = preview_app(services.clone());
         for dark in [false, true] {
             app.app.lock().dark = dark;
-            app.app.lock().path.source = Some(am_core::SourceQuality::new(
-                am_core::Codec::Alac,
-                am_core::SampleKind::S24,
-                96_000,
-                am_core::ChannelLayout::Stereo,
-            ));
             app.big_player = Default::default();
             let mut headless = Headless::new(1280, 800, 1.0).expect("GPU headless renderer");
             app.setup(&mut headless.ctx);
@@ -3528,8 +3411,8 @@ pub(crate) mod preview_tests {
                 "player-arrow",
             );
             step(&mut app, &[Event::PointerDown], 1);
-            save(step(&mut app, &[Event::PointerUp], 12), "big-player-glow");
-            save(step(&mut app, &[], 150), "big-player");
+            step(&mut app, &[Event::PointerUp], 150);
+            assert!(app.big_player.open && app.big_player.covers);
         }
         services.engine.shutdown();
     }
@@ -3615,7 +3498,6 @@ pub(crate) mod preview_tests {
     #[ignore = "requires a GPU; writes visual previews under target/ui-previews"]
     async fn render_immersive_previews() {
         let services = services().await;
-        services.config.lock().ui.player_style = am_config::PlayerStyle::Immersive;
         let mut app = preview_app(services.clone());
         {
             let mut state = app.app.lock();

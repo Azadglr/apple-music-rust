@@ -245,7 +245,7 @@ struct Film {
     moving: Vec<(String, usize)>,
     /// The same of a real account, and the picture each one shows.
     reels: Vec<(String, Reel, Option<ImageId>)>,
-    /// The film of the large player.
+    /// The film of the immersive player.
     large: Option<Reel>,
 }
 
@@ -392,7 +392,7 @@ impl Film {
                     }
                 }
             }
-            Message::LoadMotion(song, _slot) | Message::LoadClip(song, _slot) => {
+            Message::LoadClip(song, _slot) => {
                 self.large = live().and_then(|live| live.motion(&format!("songs/{song}"), 480));
             }
             Message::LoadTallCover(key) => {
@@ -458,7 +458,6 @@ impl Film {
             | Message::SetMixLength(_)
             | Message::SetFade(_)
             | Message::SetFormat(_)
-            | Message::SetPlayerStyle(_)
             | Message::SetImmersive(_)
             | Message::MoveQueued { .. }
             | Message::Editor(_)
@@ -1176,19 +1175,6 @@ async fn mini_player() {
     film.cut();
 }
 
-async fn big_player() {
-    let mut film = Film::new("12-big-player").await;
-    film.state(|state| state.home.sections = home());
-    film.play(6);
-    film.roll();
-    film.wait(0.6);
-    film.glide(vec2(505.0, 698.0), 0.6);
-    film.wait(0.3);
-    film.press();
-    film.wait(2.6);
-    film.cut();
-}
-
 /// Words of our own, sung one by one. Those of the songs belong to their
 /// authors: the clips never show them.
 fn verses() -> Vec<am_applemusic::lyrics::LyricLine> {
@@ -1232,7 +1218,6 @@ async fn immersive() {
     film.play(if live().is_some() { 1 } else { 3 });
     film.state(|state| {
         state.lyrics = verses();
-        state.services.config.lock().ui.player_style = am_config::PlayerStyle::Immersive;
     });
     film.app.big_player.open = true;
     film.shown = false;
@@ -1578,7 +1563,6 @@ async fn record_readme() {
         "09" library,
         "10" context_menu,
         "11" mini_player,
-        "12" big_player,
         "13" immersive,
         "14" lyrics_page,
         "15" queue,

@@ -325,23 +325,6 @@ impl Default for LibraryConfig {
     }
 }
 
-/// Look of the large player opened from the cover.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum PlayerStyle {
-    /// A panel on the right with the cover, the titles and the controls.
-    #[default]
-    Classic,
-    /// The whole window: moving backdrop, clock, queue and large lyrics.
-    Immersive,
-}
-
-impl PlayerStyle {
-    fn is_default(&self) -> bool {
-        *self == Self::default()
-    }
-}
-
 /// How the bars, menus and buttons over the content are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -439,6 +422,11 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
+/// Reads the value of a setting that no longer exists.
+fn ignored<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<(), D::Error> {
+    serde::de::IgnoredAny::deserialize(value).map(|_| ())
+}
+
 /// Interface section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -458,10 +446,10 @@ pub struct UiConfig {
     pub row_height: f32,
     /// Order chosen for each playlist, by playlist id, as `key:direction`.
     pub playlist_sort: std::collections::BTreeMap<String, String>,
-    /// Look of the large player. Written only when it is not the default, so
-    /// that versions without this setting can still read the file.
-    #[serde(skip_serializing_if = "PlayerStyle::is_default")]
-    pub player_style: PlayerStyle,
+    /// The large player had two looks. Files that still name one are read, and
+    /// lose it when they are written.
+    #[serde(skip_serializing, deserialize_with = "ignored")]
+    pub player_style: (),
     /// Show the time left instead of the duration beside the scrubber.
     #[serde(skip_serializing_if = "is_default")]
     pub show_remaining_time: bool,
@@ -498,7 +486,7 @@ impl Default for UiConfig {
             debug: false,
             row_height: 36.0,
             playlist_sort: Default::default(),
-            player_style: PlayerStyle::default(),
+            player_style: (),
             show_remaining_time: false,
             immersive: ImmersiveConfig::default(),
             design: DesignStyle::default(),
@@ -923,6 +911,16 @@ mod tests {
     }
 
     #[test]
+    fn the_look_of_the_old_large_player_is_read_but_not_written() {
+        for style in ["immersive", "classic"] {
+            let text = format!("[ui]\nplayer_style = \"{style}\"\nscale = 1.25\n");
+            let config: Config = toml::from_str(&text).expect("old config loads");
+            assert_eq!(config.ui.scale, 1.25);
+            assert!(!toml::to_string(&config).unwrap().contains("player_style"));
+        }
+    }
+
+    #[test]
     fn playlist_order_survives_a_restart() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
@@ -945,18 +943,16 @@ mod tests {
     fn what_is_new_is_written_only_when_chosen() {
         let mut config = Config::default();
         let text = toml::to_string(&config).unwrap();
-        assert!(!text.contains("player_style") && !text.contains("immersive"));
+        assert!(!text.contains("immersive"));
         assert!(!text.contains("show_remaining_time"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         assert!(!text.contains("format =") && !text.contains("mix_length"));
         config.apple_music.format = AudioFormat::Dolby;
-        config.ui.player_style = PlayerStyle::Immersive;
         config.ui.show_remaining_time = true;
         config.ui.immersive.clock = false;
         config.ui.immersive.backdrop = Backdrop::Cover;
         config.audio.mix_length = MixLength::Short;
         let text = toml::to_string(&config).unwrap();
-        assert!(text.contains("player_style = \"immersive\""));
         assert!(text.contains("show_remaining_time = true"));
         assert!(text.contains("mix_length = \"short\""));
         assert!(text.contains("clock = false") && text.contains("backdrop = \"cover\""));

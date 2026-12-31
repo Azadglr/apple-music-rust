@@ -1,4 +1,4 @@
-//! The immersive look of the large player: it takes the whole window, with the
+//! The immersive player: it takes the whole window, with the
 //! music video behind a tall clock, the queue, the words being sung and a thin
 //! glass bar.
 
@@ -363,17 +363,13 @@ impl GlassApp {
         if round_button(ui, buttons, Icon::ChevronDown, tr("Close the Player")) {
             self.big_player.open = false;
         }
-        let at = buttons - vec2(40.0, 0.0);
-        if round_button(ui, at, Icon::Window, tr("Switch to the Classic Player")) {
-            self.send(Message::SetPlayerStyle(am_config::PlayerStyle::Classic));
-        }
         if !narrow {
             let name = if parts.queue {
                 tr("Hide Queue")
             } else {
                 tr("Show Queue")
             };
-            if round_button(ui, at - vec2(80.0, 0.0), Icon::Layers, name) {
+            if round_button(ui, buttons - vec2(80.0, 0.0), Icon::Layers, name) {
                 self.send(Message::SetImmersive(ImmersiveConfig {
                     queue: !parts.queue,
                     ..parts
@@ -385,11 +381,11 @@ impl GlassApp {
         } else {
             tr("Full Screen")
         };
-        if round_button(ui, at - vec2(40.0, 0.0), Icon::ChevronsUpDown, name) {
+        if round_button(ui, buttons - vec2(40.0, 0.0), Icon::ChevronsUpDown, name) {
             self.big_player.immersive.windowed = self.big_player.fullscreen;
             ui.ctx.request_repaint();
         }
-        let options = at - vec2(if narrow { 80.0 } else { 120.0 }, 0.0);
+        let options = buttons - vec2(if narrow { 80.0 } else { 120.0 }, 0.0);
         if round_button(ui, options, Icon::Sliders, tr("Customize the Player")) {
             ui.ctx.toggle_popup(options_id());
         }
