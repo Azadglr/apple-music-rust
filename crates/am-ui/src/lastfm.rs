@@ -48,6 +48,9 @@ pub(crate) struct Profile {
     pub(crate) cleanup: bool,
     #[serde(default)]
     pub(crate) sync_favourites: bool,
+    // Some application registrations can scrobble but cannot rate tracks.
+    #[serde(default)]
+    pub(crate) love_unavailable: bool,
     #[serde(default)]
     pub(crate) timing: Timing,
     #[serde(default)]
@@ -73,6 +76,7 @@ impl Profile {
             private: false,
             cleanup: false,
             sync_favourites: false,
+            love_unavailable: false,
             timing: Timing::default(),
             exclusions: Vec::new(),
             accepted: 0,
@@ -81,6 +85,10 @@ impl Profile {
             calls: 2,
             retry_at: 0,
         }
+    }
+
+    fn sync_loves(&self) -> bool {
+        self.sync_favourites && !self.love_unavailable
     }
 
     pub(crate) fn connected(&self) -> bool {
@@ -128,6 +136,7 @@ pub enum Action {
     SharingPaused(bool),
     Cleanup,
     SyncFavourites,
+    RetryLove,
     Timing(Timing),
     Exclude(Exclusion),
     RemoveExclusion(Exclusion),
@@ -456,7 +465,7 @@ impl LastFm {
             || self.storage.is_some()
             || !(profile.history
                 || profile.now_playing
-                || profile.sync_favourites
+                || profile.sync_loves()
                 || local && profile.local)
             || (local && !profile.local)
             || am_applemusic::radio::is_radio(track.id.as_str())
@@ -672,6 +681,7 @@ impl LastFm {
                         .filter(|p| p.name.eq_ignore_ascii_case(&name));
                     if let Some(profile) = same {
                         profile.session = key;
+                        profile.love_unavailable = false;
                         profile.keys = keys;
                         profile.retry_at = 0;
                         profile.manual_finish = manual_finish;
@@ -691,6 +701,10 @@ impl LastFm {
             return;
         }
         if let Kind::Rating(id) = flight.kind {
+            if matches!(result, Err(Error::Pro)) {
+                self.pause_love();
+                return;
+            }
             self.rating_answer(id, matches!(result, Ok(Reply::Rated)));
         }
         let Some(profile) = &mut self.profile else {
@@ -787,7 +801,9 @@ impl LastFm {
             }
             Action::Privacy => self.toggle_privacy(),
             Action::SharingPaused(paused) => self.set_sharing_paused(paused),
-            Action::Cleanup | Action::Timing(_) | Action::SyncFavourites => self.settings(action),
+            Action::Cleanup | Action::Timing(_) | Action::SyncFavourites | Action::RetryLove => {
+                self.settings(action)
+            }
             Action::Exclude(rule) => self.exclude(rule),
             Action::RemoveExclusion(rule) => self.remove_exclusion(&rule),
             Action::Love(generation, track, song, love) if generation == self.generation => {
@@ -866,7 +882,7 @@ impl App {
             return;
         };
         if !self.lastfm.sharing()
-            || !(profile.history || profile.now_playing || profile.local || profile.sync_favourites)
+            || !(profile.history || profile.now_playing || profile.local || profile.sync_loves())
             || self.transport != am_audio::Transport::Playing
             || self.library_link.blocked()
             || self.video.open.is_some()
@@ -921,7 +937,7 @@ impl App {
             }
         }
         if playing
-            && profile.sync_favourites
+            && profile.sync_loves()
             && !service.play.love_checked
             && !service.play.excluded
             && service.play.start.is_some()
