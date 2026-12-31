@@ -59,15 +59,14 @@ impl App {
             .iter()
             .filter_map(|playlist| playlist.artwork.clone())
             .collect();
-        let changed = self.playlists != playlists;
+        let changed = crate::playlist_refresh::playlists_changed(&mut self.playlists, &playlists);
         self.playlists = playlists;
-        let sidebar = self.remember_sidebar(changed, changed);
+        self.remember_sidebar(changed, changed);
         let account = self.account_mark();
         if account == 0 {
             return Task::none();
         }
         Task::batch([
-            sidebar,
             self.prefetch_artworks(artworks),
             self.load_song_pins(),
             self.load_playlist_pins(account),
@@ -118,9 +117,9 @@ impl App {
         )
     }
 
-    pub(crate) fn playlist_extras_loaded(&mut self, extras: PlaylistExtras) -> Task<Message> {
+    pub(crate) fn playlist_extras_loaded(&mut self, extras: PlaylistExtras) {
         if extras.account != self.account_mark() {
-            return Task::none();
+            return;
         }
         let before = (self.playlist_folders.clone(), self.pinned_playlists.clone());
         if let Some(folders) = extras.folders {
@@ -130,7 +129,7 @@ impl App {
             self.pinned_playlists = pins;
         }
         let changed = before.0 != self.playlist_folders || before.1 != self.pinned_playlists;
-        self.remember_sidebar(changed, false)
+        self.remember_sidebar(changed, false);
     }
 }
 
@@ -175,18 +174,18 @@ mod tests {
             pins: None,
             folders: Some(vec![folder]),
         };
-        drop(app.playlist_extras_loaded(extras.clone()));
+        app.playlist_extras_loaded(extras.clone());
         assert_eq!(app.playlist_folders.len(), 1);
         // Pins that come later leave the folders alone.
         extras.folders = None;
         extras.pins = Some(vec![("p.2".into(), None)]);
-        drop(app.playlist_extras_loaded(extras.clone()));
+        app.playlist_extras_loaded(extras.clone());
         assert_eq!(app.playlist_folders.len(), 1);
         assert_eq!(app.pinned_playlists.len(), 1);
         // The answer for an account that is gone is dropped.
         *services.apple.write() = None;
         app.pinned_playlists.clear();
-        drop(app.playlist_extras_loaded(extras));
+        app.playlist_extras_loaded(extras);
         assert!(app.pinned_playlists.is_empty());
         services.engine.shutdown();
     }

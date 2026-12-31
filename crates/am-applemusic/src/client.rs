@@ -71,6 +71,8 @@ pub struct AppleClient {
     creds: Arc<RwLock<Credentials>>,
     config: ClientConfig,
     language: RwLock<String>,
+    /// See [`crate::library_pages`].
+    pub(crate) library_places: tokio::sync::Semaphore,
 }
 
 impl std::fmt::Debug for AppleClient {
@@ -96,6 +98,7 @@ impl AppleClient {
             http,
             creds: Arc::new(RwLock::new(Credentials::new(""))),
             language: RwLock::new(config.language.clone()),
+            library_places: tokio::sync::Semaphore::new(crate::library_pages::AT_ONCE),
             config,
         })
     }
@@ -587,7 +590,7 @@ impl AppleClient {
         self.with_all_playlist_tracks(resource, true).await
     }
 
-    async fn library_playlist_first_page(&self, id: &str) -> Result<PlaylistResource> {
+    pub(crate) async fn library_playlist_first_page(&self, id: &str) -> Result<PlaylistResource> {
         let mut list: crate::model::ResourceList<PlaylistResource> = self
             .request(
                 Method::GET,
@@ -802,22 +805,6 @@ impl AppleClient {
         self.request(
             Method::GET,
             "/v1/me/library/songs",
-            &[("limit", limit.to_string()), ("offset", offset.to_string())],
-            true,
-            None,
-        )
-        .await
-    }
-
-    /// Library albums, page by page.
-    pub async fn library_albums(
-        &self,
-        limit: u32,
-        offset: u32,
-    ) -> Result<crate::model::ResourceList<AlbumResource>> {
-        self.request(
-            Method::GET,
-            "/v1/me/library/albums",
             &[("limit", limit.to_string()), ("offset", offset.to_string())],
             true,
             None,

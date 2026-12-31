@@ -3,7 +3,6 @@
 //! freshly synced, starts playback on its own, or makes a library edit.
 
 mod disk;
-mod warm;
 
 use crate::{is_generated_station_title, App, Folders, Message, Pins, Screen, Services, Task};
 use am_catalog::{Catalog, LibraryAlbum};
@@ -12,7 +11,6 @@ use disk::{Record, Store};
 use futures_util::{stream, StreamExt};
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::Duration;
 use tokio::sync::oneshot;
 
 pub(crate) const DISK_ART: &str = "cached-cover:";
@@ -43,10 +41,8 @@ pub(crate) struct LibraryCache {
     favourites_live: bool,
     pins_live: bool,
     pub(crate) opening: Option<oneshot::Sender<()>>,
-    warmer: warm::Warmer,
     pub(crate) login: u64,
     restored_sidebar: bool,
-    pub(crate) plan: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -64,7 +60,6 @@ pub enum Update {
         previewed: bool,
         result: Result<Page, String>,
     },
-    Warm(u64, warm::Work),
 }
 
 fn message(update: Update) -> Message {
@@ -89,12 +84,10 @@ impl LibraryCache {
     }
 
     pub(crate) fn leave(&mut self) {
-        self.warmer = warm::Warmer::default();
         self.opening = None;
         self.account = self.account.wrapping_add(1);
         self.login = self.login.wrapping_add(1);
         self.sidebar_request = self.sidebar_request.wrapping_add(1);
-        self.plan = self.plan.wrapping_add(1);
     }
 
     pub(crate) fn restore(&self) -> Task<Message> {
@@ -103,7 +96,7 @@ impl LibraryCache {
         };
         let account = self.account;
         // Publish the lightweight sidebar before decoding the song library.
-        let entries = stream::iter(["sidebar", "home", "pins", "songs", "albums", "favourites"]);
+        let entries = stream::iter(["sidebar", "home", "pins", "songs", "albums"]);
         Task::stream(
             entries
                 .then(move |key| {
@@ -117,6 +110,28 @@ impl LibraryCache {
                 })
                 .filter_map(std::future::ready),
         )
+    }
+
+    /// The saved favourites wait for a page that also asks Apple for them:
+    /// until then a heart taken off on another device would stay all along.
+    pub(crate) fn restore_favourites(&self) -> Task<Message> {
+        let Some(store) = self.store.clone() else {
+            return Task::none();
+        };
+        let account = self.account;
+        Task::stream(
+            stream::once(async move { store.read("favourites").await })
+                .filter_map(std::future::ready)
+                .map(move |record| message(Update::Restore(account, record))),
+        )
+    }
+
+    /// Waits for what is being saved.
+    #[cfg(test)]
+    pub(crate) async fn saved(&self) {
+        if let Some(store) = &self.store {
+            store.idle().await;
+        }
     }
 
     pub(crate) fn remember_home(&mut self, sections: &[am_applemusic::home::HomeSection]) {
@@ -185,7 +200,6 @@ impl App {
         self.library_cache.login = old.login;
         self.library_cache.account = old.account.wrapping_add(1);
         self.library_cache.sidebar_request = old.sidebar_request.wrapping_add(1);
-        self.library_cache.plan = old.plan.wrapping_add(1);
         if erase {
             if let Some(store) = old.store {
                 store.retire();
@@ -194,15 +208,11 @@ impl App {
         self.library_cache.restore()
     }
 
-    pub(crate) fn remember_sidebar(
-        &mut self,
-        changed: bool,
-        playlists_changed: bool,
-    ) -> Task<Message> {
+    pub(crate) fn remember_sidebar(&mut self, changed: bool, playlists_changed: bool) {
         let cache = &mut self.library_cache;
         let first = !std::mem::replace(&mut cache.sidebar_live, true);
         let Some(store) = &cache.store else {
-            return Task::none();
+            return;
         };
         if (first && !cache.restored_sidebar) || changed {
             store.save(Record::Sidebar {
@@ -211,7 +221,9 @@ impl App {
                 pins: self.pinned_playlists.clone(),
             });
         }
-        self.plan_warmup(first || playlists_changed)
+        if first || playlists_changed {
+            store.keep_only(&self.playlists);
+        }
     }
 
     pub(crate) fn remember_open_playlist(&self) {
@@ -232,7 +244,6 @@ impl App {
     }
 
     pub(crate) fn load_playlist_rows(&mut self, id: String) -> Task<Message> {
-        self.library_cache.warmer.foreground(&id);
         let catalog = self.services.catalog.clone_refs();
         let store = self.library_cache.store.clone().filter(|_| {
             self.detail_playlist.as_ref().is_none_or(eligible)
@@ -257,7 +268,7 @@ impl App {
             });
             stream::iter(first).chain(stream::once(async move {
                 let result = if previewed {
-                    fetch_complete(&catalog, &id, false)
+                    fetch_complete(&catalog, &id)
                         .await
                         .map(|(p, t)| (p, t, None))
                 } else {
@@ -296,7 +307,7 @@ impl App {
                     } if !self.library_cache.sidebar_live && self.playlist_edit_generation == 0 => {
                         self.library_cache.restored_sidebar = true;
                         self.playlists = playlists;
-                        self.playlist_folders = folders;
+                        self.show_playlist_folders(folders);
                         if self.pin_pending.is_empty() {
                             self.pinned_playlists = pins;
                         }
@@ -398,7 +409,6 @@ impl App {
                 }
                 return self.update(Message::PlaylistLoaded { id, result });
             }
-            Update::Warm(plan, work) => return self.warmup(plan, work),
         }
         Task::none()
     }
@@ -422,8 +432,8 @@ impl App {
 }
 
 // Never publish a partially refreshed playlist. Existing first loads remain
-// progressive; this path runs behind a saved list or an unopened sidebar item.
-async fn fetch_complete(catalog: &Catalog, id: &str, background: bool) -> Result<Rows, String> {
+// progressive; this path runs behind a saved list.
+async fn fetch_complete(catalog: &Catalog, id: &str) -> Result<Rows, String> {
     let (mut p, mut tracks, mut next) = catalog
         .apple_playlist_first_page(id)
         .await
@@ -436,15 +446,8 @@ async fn fetch_complete(catalog: &Catalog, id: &str, background: bool) -> Result
         if !seen.insert(cursor.clone()) || seen.len() > 1000 || tracks.len() > 100_000 {
             return Err("incomplete playlist".into());
         }
-        if background {
-            tokio::time::sleep(Duration::from_millis(350)).await;
-        }
         let (rows, more) = catalog
-            .apple_playlist_track_block(
-                &cursor,
-                if background { None } else { p.track_count },
-                id.starts_with("p."),
-            )
+            .apple_playlist_track_block(&cursor, p.track_count, id.starts_with("p."))
             .await
             .map_err(|e| e.to_string())?;
         tracks.extend(rows);

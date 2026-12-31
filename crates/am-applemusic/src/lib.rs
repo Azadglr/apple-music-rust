@@ -44,6 +44,7 @@ mod folders;
 pub mod home;
 pub mod key_source;
 mod library_items;
+mod library_pages;
 pub mod link;
 pub mod lyrics;
 pub mod manifest;

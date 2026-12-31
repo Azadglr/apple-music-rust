@@ -11,7 +11,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,7 +18,6 @@ const MIB: usize = 1024 * 1024;
 const MAX_PACKED: usize = 16 * MIB;
 const MAX_JSON: usize = 64 * MIB;
 const LIST_BUDGET: u64 = 128 * MIB as u64;
-const RECHECK: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Record {
@@ -114,15 +112,6 @@ impl Record {
     }
 }
 
-// A fixed header lets a warm startup check an entire collection without
-// deserialising its playlists. It contains no track data or credentials.
-fn revision(p: &Playlist) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash.update(p.modified.as_deref().unwrap_or_default());
-    hash.update(p.track_count.unwrap_or(u32::MAX).to_le_bytes());
-    hash.finalize().into()
-}
-
 #[derive(Default)]
 struct Writes {
     running: bool,
@@ -135,7 +124,6 @@ pub(super) struct Store {
     writes: Mutex<Writes>,
     // Byte accounting is only locked on the background I/O threads.
     used: Mutex<Option<u64>>,
-    full: AtomicBool,
 }
 
 impl Store {
@@ -165,7 +153,6 @@ impl Store {
             dir: root.join("library-v1").join(name),
             writes: Mutex::default(),
             used: Mutex::default(),
-            full: AtomicBool::new(false),
         }))
     }
 
@@ -188,14 +175,12 @@ impl Store {
     }
 
     fn read_file(&self, key: &str) -> Option<Record> {
-        let mut file = fs::File::open(self.dir.join(key)).ok()?;
+        let file = fs::File::open(self.dir.join(key)).ok()?;
         let size = file.metadata().ok()?.len();
-        if !(33..=(MAX_PACKED + 32) as u64).contains(&size) {
+        if size > MAX_PACKED as u64 {
             return None;
         }
-        let mut header = [0; 32];
-        file.read_exact(&mut header).ok()?;
-        let mut packed = Vec::with_capacity(size as usize - 32);
+        let mut packed = Vec::with_capacity(size as usize);
         file.take(MAX_PACKED as u64 + 1)
             .read_to_end(&mut packed)
             .ok()?;
@@ -246,11 +231,9 @@ impl Store {
     }
 
     fn write_file(&self, key: &str, value: &Record) -> std::io::Result<()> {
-        let header = match value {
-            Record::Playlist(p, tracks) if super::complete(p, tracks) => revision(p),
-            Record::Playlist(..) => return Ok(()),
-            _ => [0; 32],
-        };
+        if matches!(value, Record::Playlist(p, tracks) if !super::complete(p, tracks)) {
+            return Ok(());
+        }
         let json = serde_json::to_vec(value)?;
         if json.len() > MAX_JSON {
             return Ok(());
@@ -277,23 +260,20 @@ impl Store {
             fs::create_dir_all(&self.dir)?;
             options.open(&tmp)?
         };
-        let result = file
-            .write_all(&header)
-            .and_then(|_| file.write_all(&packed));
+        let result = file.write_all(&packed);
         drop(file);
         let mut usage = self.used.lock();
         let dest = self.dir.join(key);
         let projected = if key.starts_with("list-") && result.is_ok() {
             let current = *usage.get_or_insert_with(|| self.trim(None, None, LIST_BUDGET));
             let old = fs::metadata(&dest).map_or(0, |m| m.len());
-            let bytes = packed.len() as u64 + 32;
+            let bytes = packed.len() as u64;
             let mut remaining = current.saturating_sub(old);
             if remaining + bytes > LIST_BUDGET {
                 remaining = self.trim(None, Some(key), LIST_BUDGET.saturating_sub(bytes));
                 *usage = Some(remaining + old);
             }
             if remaining + bytes > LIST_BUDGET {
-                self.full.store(true, Ordering::Relaxed);
                 let _ = fs::remove_file(tmp);
                 return Ok(());
             }
@@ -312,52 +292,23 @@ impl Store {
         }
         if let Some(total) = projected {
             *usage = Some(total);
-            self.full
-                .store(total >= LIST_BUDGET - MAX_PACKED as u64, Ordering::Relaxed);
         }
         Ok(())
     }
 
-    fn needs_update(&self, p: &Playlist) -> bool {
-        let Ok(mut file) = fs::File::open(self.dir.join(playlist_key(p.id.as_str()))) else {
-            return true;
+    /// Deletes the playlists that are no longer among `lists`, in the background.
+    pub(super) fn keep_only(self: &Arc<Self>, lists: &[Playlist]) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
         };
-        let mut header = [0; 32];
-        if file.read_exact(&mut header).is_err() || header != revision(p) {
-            return true;
-        }
-        // The service can return a creation date instead of a change
-        // date. Refresh even those entries eventually.
-        file.metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|when| when.elapsed().ok())
-            .is_none_or(|age| age >= RECHECK)
-    }
-
-    pub(super) fn plan(&self, lists: Vec<Playlist>) -> Vec<Playlist> {
-        let mut ids = HashSet::new();
-        let lists: Vec<_> = lists
-            .into_iter()
-            .filter(super::eligible)
-            .filter(|p| ids.insert(playlist_key(p.id.as_str())))
-            .collect();
-        let mut used = self.used.lock();
-        if self.writes.lock().retired {
-            return Vec::new();
-        }
-        let total = self.trim(Some(&ids), None, LIST_BUDGET);
-        *used = Some(total);
-        self.full
-            .store(total >= LIST_BUDGET - MAX_PACKED as u64, Ordering::Relaxed);
-        drop(used);
-        lists.into_iter().filter(|p| self.needs_update(p)).collect()
-    }
-
-    // Stop speculative requests before reaching the budget. A deliberately
-    // opened list can still displace an older one.
-    pub(super) fn full(&self) -> bool {
-        self.full.load(Ordering::Relaxed)
+        let keys = lists.iter().map(|p| playlist_key(p.id.as_str())).collect();
+        let store = self.clone();
+        runtime.spawn_blocking(move || {
+            let mut used = store.used.lock();
+            if !store.writes.lock().retired {
+                *used = Some(store.trim(Some(&keys), None, LIST_BUDGET));
+            }
+        });
     }
 
     fn trim(&self, current: Option<&HashSet<String>>, replacing: Option<&str>, limit: u64) -> u64 {

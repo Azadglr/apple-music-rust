@@ -2,6 +2,7 @@ use super::*;
 use am_applemusic::{AppleClient, ClientConfig, Session, SessionStore};
 use am_core::{Id, PlaylistFolder};
 use std::path::Path;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
@@ -147,13 +148,10 @@ async fn a_saved_sidebar_wins_the_race_with_offline_service_but_never_with_a_fre
         playlists: vec![p.id.0.clone()],
     };
     let pins = vec![(p.id.0.clone(), None)];
-    drop(first.update(Message::PlaylistsLoaded(
-        0,
-        Ok(vec![p.clone()]),
-    )));
+    drop(first.update(Message::PlaylistsLoaded(0, Ok(vec![p.clone()]))));
     first.playlist_folders = vec![folder.clone()];
     first.pinned_playlists = pins.clone();
-    drop(first.remember_sidebar(true, false));
+    first.remember_sidebar(true, false);
     first.library_cache.remember_songs(&songs(2), true);
     first.library_cache.remember_favourites(&songs(1), true);
     first
@@ -162,8 +160,14 @@ async fn a_saved_sidebar_wins_the_race_with_offline_service_but_never_with_a_fre
     first.library_cache.store.as_ref().unwrap().idle().await;
     let (mut app, _) = App::new(first.services.clone());
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    app.library_cache.restore().spawn(tx);
-    drop(app.update(rx.recv().await.unwrap()));
+    Task::batch([
+        app.library_cache.restore(),
+        app.library_cache.restore_favourites(),
+    ])
+    .spawn(tx);
+    while app.playlists.is_empty() {
+        drop(app.update(rx.recv().await.unwrap()));
+    }
     assert_eq!(app.playlists, std::slice::from_ref(&p));
     assert_eq!(app.playlist_folders, [folder]);
     assert_eq!(app.pinned_playlists, pins);
@@ -174,7 +178,7 @@ async fn a_saved_sidebar_wins_the_race_with_offline_service_but_never_with_a_fre
     assert!(app.account_songs_read);
     assert!(app.pinned_songs.contains("i.0"));
     assert!(app.favourite_ids.contains("i.0"));
-    assert!(app.last_library_sync.is_none());
+    assert!(!app.library_lists.songs_are_fresh());
     drop(app.update(Message::PlaylistsLoaded(0, Ok(vec![]))));
     drop(app.update_library_cache(Update::Restore(
         0,
@@ -267,37 +271,30 @@ async fn no_library_crosses_accounts_or_returns_after_sign_out() {
 }
 
 #[tokio::test]
-async fn background_plan_is_incremental_and_never_downloads_a_station() {
+async fn saved_playlists_leave_with_the_account_playlist_and_are_never_cut_short() {
     let dir = tempfile::tempdir().unwrap();
     let app = fixture(dir.path(), "http://127.0.0.1:0".into()).await;
     let store = app.library_cache.store.clone().unwrap();
     let p = list(3);
-    let mut station = list(3);
-    station.id = Id::new("p.station");
-    station.name = "Station of Sample".into();
-    let mut local = list(3);
-    local.id = Id::new("db:123");
-    assert_eq!(
-        store.plan(vec![p.clone(), station, local, p.clone()]),
-        std::slice::from_ref(&p)
-    );
     store.save(Record::Playlist(p.clone(), songs(3)));
     store.idle().await;
-    assert!(store.plan(vec![p.clone()]).is_empty());
-    assert_eq!(store.plan(vec![list(4)]), [list(4)]);
-    let mut edited = p.clone();
-    edited.modified = Some("2026-07-01".into());
-    assert_eq!(store.plan(vec![edited.clone()]), [edited]);
     store.save(Record::Playlist(p.clone(), songs(2)));
     store.idle().await;
     assert_eq!(store.playlist(p.id.as_str()).await.unwrap().1.len(), 3);
-    assert!(store.plan(vec![]).is_empty());
+    store.keep_only(std::slice::from_ref(&p));
+    store.keep_only(&[]);
+    for _ in 0..200 {
+        if store.playlist(p.id.as_str()).await.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert!(store.playlist(p.id.as_str()).await.is_none());
     app.services.engine.shutdown();
 }
 
 #[tokio::test]
-async fn disabled_cache_forgets_disk_details_and_ignores_stale_background_results() {
+async fn disabled_cache_forgets_disk_details() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = fixture(dir.path(), "http://127.0.0.1:0".into()).await;
     let store = app.library_cache.store.as_ref().unwrap().clone();
@@ -310,7 +307,6 @@ async fn disabled_cache_forgets_disk_details_and_ignores_stale_background_result
     let downloads = app.services.paths.data_dir.join("downloads");
     std::fs::create_dir_all(&downloads).unwrap();
     std::fs::write(downloads.join("keep"), "existing").unwrap();
-    let plan = app.library_cache.plan;
     drop(app.update(Message::SetLibraryCache(false)));
     assert!(app.library_cache.store.is_none());
     assert!(app.config().library.disable_snapshots);
@@ -319,14 +315,6 @@ async fn disabled_cache_forgets_disk_details_and_ignores_stale_background_result
     assert!(downloads.join("keep").exists());
     drop(app.update(Message::SetLibraryCache(true)));
     let current = app.library_cache.store.as_ref().unwrap().clone();
-    let old = warm::Work::Finished {
-        id: p.id.0.clone(),
-        retry: false,
-        edits: 0,
-        rows: Some(Ok(Box::new((p.clone(), tunes)))),
-    };
-    drop(app.update_library_cache(Update::Warm(plan, old)));
-    current.idle().await;
     assert!(current.playlist(p.id.as_str()).await.is_none());
     app.services.engine.shutdown();
 }
@@ -377,76 +365,6 @@ async fn saved_cover_has_no_signature_and_uses_the_existing_size_specific_artwor
         assert_eq!(id, live);
         assert_eq!(bytes, b"existing artwork");
     }
-}
-
-#[tokio::test]
-async fn sidebar_can_fill_an_unopened_playlist_one_page_at_a_time() {
-    use serde_json::json;
-    let dir = tempfile::tempdir().unwrap();
-    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut app = fixture(
-        dir.path(),
-        format!("http://{}", server.local_addr().unwrap()),
-    )
-    .await;
-    let p = list(4);
-    app.playlists = vec![p.clone()];
-    app.playlist_edit_generation = 7;
-    let plan = app.library_cache.plan;
-    let work = warm::Work::Planned(vec![p.id.0.clone()]);
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    app.update_library_cache(Update::Warm(plan, work)).spawn(tx);
-    let first = json!({"data":[{"id":"p.example","attributes":{"name":"Night Drive","trackCount":4},
-        "relationships":{"tracks":{"data":[{"id":"i.1"}],"next":"/v1/playlists/tracks?cursor=second"}}}]});
-    mock_reply(&server, "/v1/me/library/playlists/p.example", first).await;
-    mock_reply(
-        &server,
-        "/v1/playlists/tracks",
-        json!({"data":[{"id":"i.2"},{"id":"i.3"}]}),
-    )
-    .await;
-    drop(app.update(rx.recv().await.unwrap()));
-    let store = app.library_cache.store.as_ref().unwrap();
-    store.idle().await;
-    let (saved, rows) = store.playlist(p.id.as_str()).await.unwrap();
-    // The last page is authoritative even if the reported total included
-    // a song that is no longer available.
-    assert_eq!(saved.track_count, Some(3));
-    assert_eq!(rows.len(), 3);
-    assert!(app.detail_tracks.is_empty());
-    assert!(app.now.is_none());
-    app.services.engine.shutdown();
-}
-
-#[tokio::test]
-async fn the_foreground_cancels_a_scheduled_download_for_the_same_list() {
-    let dir = tempfile::tempdir().unwrap();
-    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let mut app = fixture(
-        dir.path(),
-        format!("http://{}", server.local_addr().unwrap()),
-    )
-    .await;
-    let p = list(1);
-    let plan = app.library_cache.plan;
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    app.update_library_cache(Update::Warm(
-        plan,
-        warm::Work::Planned(vec![p.id.0.clone()]),
-    ))
-    .spawn(tx);
-    let _open = app.open_playlist(p.id.0.clone(), false);
-    let update = tokio::time::timeout(Duration::from_secs(1), rx.recv())
-        .await
-        .unwrap()
-        .unwrap();
-    drop(app.update(update));
-    assert!(
-        tokio::time::timeout(Duration::from_millis(30), server.accept())
-            .await
-            .is_err()
-    );
-    app.services.engine.shutdown();
 }
 
 #[tokio::test]
