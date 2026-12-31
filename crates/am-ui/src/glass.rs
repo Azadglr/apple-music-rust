@@ -101,6 +101,7 @@ mod artwork_inbox;
 mod big_player;
 mod card_motion;
 mod clock;
+mod collaborators;
 mod collection_menu;
 mod collections;
 mod discord;

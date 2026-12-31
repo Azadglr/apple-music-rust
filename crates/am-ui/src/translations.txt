@@ -12549,3 +12549,15 @@ de Spätabends
 ru Ночной режим
 pt Madrugada
 ko 심야 모드
+
+Collaborations
+it Collaborazioni
+zh-Hans 合作艺人
+zh-Hant 合作藝人
+ja コラボレーション
+es Colaboraciones
+fr Collaborations
+de Kollaborationen
+ru Совместные треки
+pt Colaborações
+ko 협업
