@@ -655,14 +655,26 @@ impl GlassApp {
     fn draw_compact_tabs(&mut self, ctx: &mut Context, metrics: Metrics) {
         let mut selected = self.nav_index;
         let center = vec2(ctx.screen.center().x, metrics.tab_y + 33.0);
-        let items = NAV_ITEMS.map(|(icon, name)| (icon, tr(name)));
+        let id = Id::new("liquid-tabs");
         // Leave room for the lifted selection at either end, even as the bar grows 4% on press.
         let width = (ctx.screen.width() - 2.0 * spacing::XL) / 1.04;
-        if TabBar::new(&mut selected, &items).max_width(width).show_at(
-            ctx,
-            Id::new("liquid-tabs"),
-            center,
-        ) {
+        let mut items = NAV_ITEMS.map(|(icon, name)| (icon, tr(name)));
+        // Use shorter captions when the tabs are closer together.
+        if width < 420.0 {
+            items[1].1 = tr("New");
+        }
+        if width < 520.0 {
+            items[6].1 = tr("Offline");
+        }
+        let changed = TabBar::new(&mut selected, &items)
+            .max_width(width)
+            .show_at(ctx, id, center);
+        if ctx.accessibility() {
+            for i in [1usize, 6] {
+                ctx.access_label(id.with(("tab", i)), tr(NAV_ITEMS[i].1));
+            }
+        }
+        if changed {
             self.nav_index = selected;
             self.send(Message::Navigate(Self::destination(selected)));
             ctx.request_relayout();

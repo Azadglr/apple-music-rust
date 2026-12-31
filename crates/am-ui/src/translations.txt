@@ -414,6 +414,18 @@ ru Поиск
 pt Buscar
 ko 검색
 
+Offline
+it Offline
+zh-Hans 离线
+zh-Hant 離線
+ja オフライン
+es Sin conexión
+fr Hors ligne
+de Offline
+ru Офлайн
+pt Offline
+ko 오프라인
+
 Downloaded|songs
 it Scaricate
 zh-Hans 已下载
