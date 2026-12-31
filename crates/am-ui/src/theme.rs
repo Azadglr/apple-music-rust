@@ -288,24 +288,24 @@ impl Metrics {
         };
         let right = spacing::XL;
         let content_width = (width - content_x - right).max(0.0);
-        let player_height = if compact { 64.0 } else { 72.0 };
+        let player_height = if compact { 54.0 } else { 72.0 };
         let player_width = if compact {
-            (width - 16.0).max(0.0)
+            (width - 40.0).clamp(0.0, 640.0)
         } else {
             content_width.min(1040.0)
         };
         let player_x = if compact {
-            spacing::SM
+            (width - player_width) * 0.5
         } else {
             content_x + (content_width - player_width) * 0.5
         };
         let player_y = if compact {
-            (height - 148.0).max(80.0)
+            (height - 137.0).max(80.0)
         } else {
             (height - player_height - spacing::LG).max(80.0)
         };
         let tab_y = (height - 76.0).max(0.0);
-        let bottom_inset = if compact { 166.0 } else { 120.0 };
+        let bottom_inset = if compact { 156.0 } else { 120.0 };
         Self {
             compact,
             sidebar,
@@ -353,7 +353,7 @@ mod tests {
         assert!(metrics.compact);
         assert_eq!(metrics.genre_columns(), 2);
         assert!(metrics.player_y + metrics.player_height <= metrics.tab_y);
-        assert_eq!(metrics.player_x, 8.0);
+        assert_eq!(metrics.player_x, 20.0);
     }
 
     #[test]

@@ -338,6 +338,7 @@ async fn the_first_check_ends_in_the_app_or_in_the_sign_in() {
 #[tokio::test]
 #[ignore = "requires a GPU"]
 async fn who_cannot_sign_in_is_offered_the_web_access() {
+    crate::lang::tests::only_here("it");
     let mut stage = Stage::new(1200, 800, 1.0).await;
     stage.app.welcome.language = 10;
     stage.app.welcome.step = Step::Account;
@@ -357,7 +358,9 @@ async fn who_cannot_sign_in_is_offered_the_web_access() {
     };
     assert!(!offered(&stage));
     stage.app.welcome.attempted = true;
-    stage.app.app.lock().error = Some("accesso non riuscito".into());
+    stage.app.app.lock().error = Some(crate::sign_in_error::of_the_device(
+        am_auth::AuthError::Unavailable(503),
+    ));
     stage.wait(1.0);
     stage.save("web-offer");
     stage.click(offer);
@@ -366,6 +369,7 @@ async fn who_cannot_sign_in_is_offered_the_web_access() {
     stage.save("web-access");
 
     // Where Apple's page can't be shown, the token is pasted.
+    stage.app.welcome.no_browser = true;
     stage.app.welcome.token = " token ".into();
     stage.wait(0.2);
     assert_eq!(stage.step(&[Event::Key(Key::Enter)]), ["web"]);

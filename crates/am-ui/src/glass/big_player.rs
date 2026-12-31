@@ -73,9 +73,10 @@ impl GlassApp {
         }
         let id = ui.make_id("player-expand");
         let response = ui.interact(id, area, Sense::Click);
+        if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
+            node.label(tr("Open the Immersive Player"));
+        }
         ui.ctx.focusable(response.id);
-        ui.ctx
-            .access_label(response.id, tr("Open the Immersive Player"));
         let shown = ui
             .ctx
             .animate_bool(id.with("arrow"), response.hovered, Tuning::PRESS);

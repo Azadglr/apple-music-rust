@@ -247,8 +247,10 @@ fn round_area(centre: Vec2) -> Rect {
 fn round_button(ui: &mut Ui, centre: Vec2, icon: Icon, name: &str) -> bool {
     let area = round_area(centre);
     let response = ui.interact(ui.make_id(("immersive", name)), area, Sense::Click);
+    if let Some(node) = ui.access(response.id, rust_glass::accessibility::Role::Button, area) {
+        node.label(name);
+    }
     ui.ctx.focusable(response.id);
-    ui.ctx.access_label(response.id, name);
     if response.hovered {
         tooltip(ui.ctx, response.id, area, name);
     }

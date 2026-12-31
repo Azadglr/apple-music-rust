@@ -32,12 +32,14 @@ mod lang;
 mod lastfm;
 pub mod link_handler;
 mod links;
+mod loading;
 mod local_editor;
 mod media_session;
 mod navigation;
 mod pictures;
 mod playlist_cover;
 mod playlist_edit;
+mod playlist_load;
 mod playlist_refresh;
 mod playlist_view;
 mod preferences;
@@ -46,6 +48,7 @@ mod search;
 mod session;
 mod settings;
 mod settings_reset;
+mod sign_in_error;
 mod song_sound;
 mod song_tone;
 mod stations;
@@ -502,10 +505,9 @@ pub enum Message {
         generation: u64,
         result: Result<am_applemusic::home::StationPage, String>,
     },
-    /// The account's playlists and, alongside, the ids of the pinned ones
-    /// in pin order, as saved on Apple's servers.
-    /// `None` pins means that both pin readers failed; keep the old pins.
-    PlaylistsLoaded(Result<LoadedPlaylists, String>),
+    PlaylistsLoaded(Result<Vec<am_core::Playlist>, String>),
+    /// The pins or the folders of those playlists, read after them.
+    PlaylistExtrasLoaded(playlist_load::PlaylistExtras),
     SyncAccount,
     /// One step of the DAAP change listener has finished.
     DaapWatchStep {
@@ -660,6 +662,11 @@ pub enum Message {
     /// Seconds two songs overlap.
     SetFade(f32),
     SetMixLength(am_config::MixLength),
+    /// Apple is too busy to give the song; it may say when to ask again.
+    TrackRefused {
+        track: Box<Track>,
+        retry_after: Option<Duration>,
+    },
     TrackFailed {
         track: Box<Track>,
         error: String,
@@ -1044,8 +1051,6 @@ type Watched = (
 /// Ids of the pinned playlists in pin order, as Apple's servers save them.
 type Pins = Vec<(String, Option<String>)>;
 type Folders = Vec<am_core::PlaylistFolder>;
-/// The account playlists, with their pins and folders when those were read.
-type LoadedPlaylists = (Vec<am_core::Playlist>, Option<Pins>, Option<Folders>);
 
 impl std::fmt::Debug for WatchHandoff {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1297,6 +1302,7 @@ pub struct App {
     last_session_save: Option<std::time::Instant>,
     /// Failed tracks skipped since one last played to its end or was chosen by hand.
     skipped: u32,
+    loading: loading::Loading,
     now: Option<Track>,
     pub(crate) sound: song_sound::SongSound,
     /// Start timestamp and container of the current remote play activity.
@@ -1558,6 +1564,7 @@ impl App {
             session_saved: Some(session.clone()),
             last_session_save: None,
             skipped: 0,
+            loading: loading::Loading::default(),
             now: if resume {
                 session.current_track.clone()
             } else {
@@ -2804,63 +2811,9 @@ impl App {
                     }
                 };
             }
-            Message::LoadPlaylists => {
-                let catalog = self.services.catalog.clone_refs();
-                let data_dir = self.services.paths.data_dir.clone();
-                return Task::perform(
-                    async move {
-                        let playlists = catalog
-                            .library_playlists(100)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        // Prefer the native DAAP pin list used by iOS and the
-                        // desktop clients. REST remains only a read fallback.
-                        let pins = match catalog.apple_pins_native(&data_dir).await {
-                            Ok(pins) => Some(pins),
-                            Err(error) => {
-                                tracing::warn!(%error, "DAAP pin list failed; using REST fallback");
-                                match catalog.apple_pins().await {
-                                    Ok(pins) => Some(pins),
-                                    Err(fallback) => {
-                                        tracing::warn!(%fallback, "both pin readers failed");
-                                        None
-                                    }
-                                }
-                            }
-                        };
-                        let folders = load_playlist_folders(&catalog).await;
-                        Ok((playlists, pins, folders))
-                    },
-                    Message::PlaylistsLoaded,
-                );
-            }
-            Message::PlaylistsLoaded(result) => match result {
-                Ok((playlists, pins, folders)) => {
-                    tracing::info!(
-                        count = playlists.len(),
-                        pins = pins.as_ref().map_or(0, Vec::len),
-                        "account playlists loaded"
-                    );
-                    let artworks: Vec<Artwork> = playlists
-                        .iter()
-                        .filter_map(|playlist| playlist.artwork.clone())
-                        .collect();
-                    self.playlists = playlists;
-                    if let Some(folders) = folders {
-                        self.playlist_folders = folders;
-                    }
-                    if let Some(pins) = pins {
-                        if self.pin_pending.is_empty() {
-                            self.pinned_playlists = pins;
-                        }
-                    }
-                    return Task::batch([self.prefetch_artworks(artworks), self.load_song_pins()]);
-                }
-                Err(error) => {
-                    tracing::error!(%error, "loading the account playlists failed");
-                    self.error = Some(error);
-                }
-            },
+            Message::LoadPlaylists => return self.load_playlists(),
+            Message::PlaylistsLoaded(result) => return self.playlists_loaded(result),
+            Message::PlaylistExtrasLoaded(extras) => self.playlist_extras_loaded(extras),
             Message::SearchChanged(value) => {
                 self.search = value;
                 return self.suggest();
@@ -3486,6 +3439,7 @@ impl App {
                     .clone()
                     .filter(|pending| pending.track_id == track.id.0);
                 if let Some(decoded) = source.take() {
+                    self.loading.answered();
                     let decoded = self.ruled(&track.id.0, decoded);
                     self.lastfm.expect_deck(decoded.describe());
                     self.services
@@ -3523,6 +3477,7 @@ impl App {
                     .pending_restore
                     .clone()
                     .filter(|pending| pending.track_id == track.id.0);
+                self.loading.leave();
                 let rules = self.engine_rules(&track.id.0);
                 self.lastfm.expect_deck(path.display().to_string());
                 self.services
@@ -3555,6 +3510,9 @@ impl App {
             Message::NextSongOpened { id, result, source } => {
                 self.next_song_opened(id, result, source)
             }
+            Message::TrackRefused { track, retry_after } => {
+                return self.wait_for_apple(*track, retry_after);
+            }
             Message::TrackFailed { track, error } => {
                 // A late answer for a track the user already left changes nothing.
                 if self.now.as_ref().is_some_and(|now| now.id == track.id) {
@@ -3566,6 +3524,9 @@ impl App {
             Message::TogglePlay if self.video.open.is_some() => self.video.toggles += 1,
             Message::TogglePlay => {
                 self.cancel_restore();
+                if self.stop_loading() {
+                    return Task::none();
+                }
                 match self.transport {
                     Transport::Playing => {
                         self.services.engine.pause();
@@ -3588,7 +3549,9 @@ impl App {
             }
             Message::Pause => {
                 self.cancel_restore();
-                self.services.engine.pause();
+                if !self.stop_loading() {
+                    self.services.engine.pause();
+                }
             }
             Message::Next => {
                 self.cancel_restore();
@@ -4262,7 +4225,7 @@ impl App {
                             .await?
                             .begin()
                             .await
-                            .map_err(|e| e.to_string())
+                            .map_err(sign_in_error::explain)
                     },
                     Message::LoginStarted,
                 );
@@ -4326,7 +4289,7 @@ impl App {
                             .send_sms(pending)
                             .await
                             .map(am_auth::Outcome::TwoFactor)
-                            .map_err(|e| e.to_string())
+                            .map_err(sign_in_error::explain)
                     },
                     Message::LoginStarted,
                 );
@@ -4358,7 +4321,7 @@ impl App {
                             .verify(pending, &code)
                             .await
                             .map(am_auth::Outcome::Done)
-                            .map_err(|e| e.to_string())
+                            .map_err(sign_in_error::explain)
                     },
                     Message::LoginStarted,
                 );
@@ -4503,6 +4466,10 @@ impl App {
                 return self.prepare_transition();
             }
             Event::NextStarted { id } => return self.next_song_started(&id),
+            Event::NextMissing { id } => {
+                let track = self.now.clone().filter(|now| now.id.0 == id);
+                return track.map_or_else(Task::none, |track| self.load_song(track));
+            }
             Event::Mixing(since) => self.mixing = since,
             Event::Prepared {
                 label,
@@ -4637,6 +4604,7 @@ impl App {
     fn stop_playback(&mut self) {
         self.lastfm.new_song();
         self.cancel_restore();
+        self.loading.leave();
         self.station = None;
         self.services.engine.stop();
         self.transport = Transport::Idle;
@@ -4679,14 +4647,27 @@ impl App {
     }
 
     fn play_inner(&mut self, track: Track) -> Task<Message> {
-        self.forget_transition();
+        let ready = self.prepared(&track.id.0);
+        self.leave_song();
         let shown = self.show_song(&track);
+        if ready {
+            let begun = self.begin_prepared(&track);
+            return Task::batch([shown, begun]);
+        }
+        self.services.engine.silence();
+        let load = self.load_song(track);
+        Task::batch([shown, load])
+    }
+
+    /// Asks for the current song, wherever it is.
+    fn load_song(&mut self, track: Track) -> Task<Message> {
+        self.loading.begin();
         if let Some(row) = am_catalog::local_row(track.id.as_str()) {
             // The previous engine deck may still be marked Playing after it
             // ended. Mark the new load so the UI cannot remain stuck.
             self.transport = Transport::Playing;
             let catalog = self.services.catalog.clone_refs();
-            let load = Task::perform(
+            return self.loading.wanted().perform(
                 async move { catalog.local_path(row).await.map_err(|e| e.to_string()) },
                 move |result| match result {
                     Ok(path) => Message::LocalPathReady {
@@ -4699,13 +4680,12 @@ impl App {
                     },
                 },
             );
-            return Task::batch([shown, load]);
         }
         if self.is_downloaded(&track.id.0) {
             self.transport = Transport::Playing;
             let catalog = self.services.catalog.clone_refs();
             let id = track.id.0.clone();
-            let load = Task::perform(
+            return self.loading.wanted().perform(
                 async move {
                     match catalog.offline_path(&id).await {
                         Ok(Some(path)) => Ok(path),
@@ -4724,12 +4704,9 @@ impl App {
                     },
                 },
             );
-            return Task::batch([shown, load]);
         }
-        let apple = self.services.apple.read().clone();
-        let keys = self.services.key_source.clone();
-        let ram_cache = self.services.ram_cache.clone();
-        let Some(apple) = apple else {
+        if self.services.apple.read().is_none() {
+            self.loading.leave();
             if self
                 .pending_restore
                 .as_ref()
@@ -4741,44 +4718,14 @@ impl App {
                 self.status = Some(tr("Waiting for Apple Music to resume…").into());
             } else {
                 self.error = Some(tr("Apple Music is not connected").into());
+                self.transport = Transport::Idle;
             }
-            return shown;
-        };
+            return Task::none();
+        }
         // As above, do not wait for an event the engine may suppress because
         // its internal transport is already Playing.
         self.transport = Transport::Playing;
-        let slot = SourceSlot::new();
-        let slot_in = slot.clone();
-        let format = self.config().apple_music.format;
-        let load = Task::perform(
-            async move {
-                let source = am_applemusic::AppleTrackSource::open(
-                    &apple,
-                    track.id.as_str(),
-                    keys.clone(),
-                    None,
-                    format,
-                    None,
-                    Some(ram_cache),
-                )
-                .await;
-                match source {
-                    Ok(source) => {
-                        slot_in.put(Box::new(source));
-                        Message::TrackReady {
-                            track: Box::new(track),
-                            source: slot,
-                        }
-                    }
-                    Err(e) => Message::TrackFailed {
-                        track: Box::new(track),
-                        error: e.to_string(),
-                    },
-                }
-            },
-            |message| message,
-        );
-        Task::batch([shown, load])
+        self.load_online(track, Duration::ZERO)
     }
 
     /// Resolves the real quality of `ids` in the background, a few at a time.
@@ -5501,7 +5448,7 @@ async fn login_client(
 ) -> Result<am_auth::SignIn, String> {
     let report = am_auth::provision::ensure_device_state(&data_dir)
         .await
-        .map_err(|error| fill("device preparation failed: {0}", &[&error]))?;
+        .map_err(sign_in_error::of_the_device)?;
     if report.windows_provisioned || report.store_provisioned {
         tracing::info!(
             windows = report.windows_provisioned,

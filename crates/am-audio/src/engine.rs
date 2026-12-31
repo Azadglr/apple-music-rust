@@ -79,6 +79,10 @@ pub enum Event {
     NextStarted {
         id: String,
     },
+    /// The song given to [`Engine::play_next`] is not ready: it has to be loaded.
+    NextMissing {
+        id: String,
+    },
     /// Two songs have been heard together for so long. `None` once only one of
     /// them is left.
     Mixing(Option<Duration>),
@@ -159,6 +163,8 @@ enum Command {
         blend: Box<Blend>,
     },
     DropNext,
+    Silence,
+    PlayNext(String),
     Crossfade(u64),
     Shutdown,
 }
@@ -303,6 +309,18 @@ impl Engine {
         let _ = self.tx.send(Command::Stop);
     }
 
+    /// Ends the current song at once, while another one is on its way. The output
+    /// stays open for it.
+    pub fn silence(&self) {
+        let _ = self.tx.send(Command::Silence);
+    }
+
+    /// Leaves the current song for the one prepared with [`Engine::queue_next`],
+    /// from its beginning. [`Event::NextMissing`] answers when it is not there.
+    pub fn play_next(&self, id: String) {
+        let _ = self.tx.send(Command::PlayNext(id));
+    }
+
     pub fn seek(&self, to: Duration) {
         let _ = self.tx.send(Command::Seek(to));
     }
@@ -390,6 +408,8 @@ pub struct Deck {
     /// The song as it was before any conversion.
     origin: SourceQuality,
     duration: Option<Duration>,
+    /// Only the tests wait for a decoder.
+    #[cfg_attr(not(test), expect(dead_code))]
     handle: Mutex<Option<JoinHandle<()>>>,
     label: String,
     /// Set once the deck end has been reported upward.
@@ -595,6 +615,13 @@ impl Deck {
         frames
     }
 
+    /// Lets the decoder end by itself. It may be waiting for the network, and
+    /// nothing else has to wait with it.
+    fn retire(&self) {
+        self.finished.store(true, Ordering::Release);
+    }
+
+    #[cfg(test)]
     fn join(&self) {
         self.finished.store(true, Ordering::Release);
         if let Some(h) = self.handle.lock().take() {
@@ -686,6 +713,14 @@ impl Mixer {
         self.seek_target = 1.0;
         self.seek_step = 1.0 / frames.max(1) as f32;
         self.seek_hold = true;
+    }
+
+    /// Forgets a fade: what comes next is heard as it is.
+    fn end_seek_fade(&mut self) {
+        self.seek_gain = 1.0;
+        self.seek_target = 1.0;
+        self.seek_step = 0.0;
+        self.seek_hold = false;
     }
 
     /// True once a fade-out has reached silence.
@@ -1225,6 +1260,8 @@ struct Control {
     config: EngineConfig,
     mixer: Arc<Mutex<Mixer>>,
     device: Option<DeviceInfo>,
+    /// The device is being looked for.
+    finding: Option<JoinHandle<Option<DeviceInfo>>>,
     ended_reported: bool,
     last_sink_error: Option<String>,
     next: Option<Next>,
@@ -1246,6 +1283,13 @@ const SETTLING: Duration = Duration::from_secs(10);
 const KEPT: Duration = Duration::from_secs(5);
 
 impl Control {
+    /// Waits for the device that is being looked for, if it still is.
+    fn know_device(&mut self) {
+        if let Some(finding) = self.finding.take() {
+            self.device = finding.join().ok().flatten();
+        }
+    }
+
     fn is_exclusive(&self) -> bool {
         self.config.mode == OpenMode::Exclusive
     }
@@ -1316,6 +1360,7 @@ fn control_loop(
         config,
         mixer,
         device: None,
+        finding: None,
         ended_reported: false,
         last_sink_error: None,
         next: None,
@@ -1325,11 +1370,17 @@ fn control_loop(
         released: None,
         idle: None,
     };
-    ctl.device = resolve_device(&ctl.config);
+    // Asking a device what it takes may last seconds: only a song has to wait for it.
+    let config = ctl.config.clone();
+    let finding = std::thread::Builder::new().name("audio-device".into());
+    ctl.finding = finding.spawn(move || resolve_device(&config)).ok();
 
     loop {
         let received = rx.recv_timeout(TICK);
         wake(&mut ctl, received.as_ref().ok());
+        if received.as_ref().is_ok_and(needs_device) {
+            ctl.know_device();
+        }
         match received {
             Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
@@ -1443,9 +1494,9 @@ fn control_loop(
                 drop(sink);
                 ctl.sink_format = None;
                 end_mix(&mut ctl, &events);
-                let mut deck = ctl.mixer.lock().a.take();
-                if let Some(d) = deck.as_mut() {
-                    d.join();
+                let deck = ctl.mixer.lock().a.take();
+                if let Some(deck) = deck {
+                    deck.retire();
                 }
                 ctl.mixer.lock().b = None;
                 ctl.mixer.lock().fade = None;
@@ -1588,6 +1639,8 @@ fn control_loop(
                     end_mix(&mut ctl, &events);
                 }
             }
+            Ok(Command::Silence) => silence(&mut ctl, &events),
+            Ok(Command::PlayNext(id)) => play_next(&mut ctl, id, &events),
             Ok(Command::Crossfade(millis)) => {
                 let mut m = ctl.mixer.lock();
                 let rate =
@@ -1609,6 +1662,79 @@ fn control_loop(
     if let Some(sink) = ctl.sink.as_mut() {
         let _ = sink.stop();
     }
+}
+
+/// Brings what is being heard to silence, and waits for it to be there.
+fn fade_out(ctl: &Control, fade_frames: u64) {
+    if let Some(sink) = ctl
+        .sink
+        .as_ref()
+        .filter(|_| ctl.transport == Transport::Playing)
+    {
+        ctl.mixer.lock().begin_seek_fade_out(fade_frames);
+        let sink_rate = sink.format().sample_rate.max(1);
+        let callback_ms = u64::from(ctl.config.buffer_frames) * 1000 / u64::from(sink_rate);
+        // Some systems ask for sound at intervals of their own.
+        let callback_ms = callback_ms.max(25);
+        let deadline = Instant::now() + Duration::from_millis(SEEK_FADE_MS + callback_ms * 2 + 10);
+        while !ctl.mixer.lock().seek_faded_out() {
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+/// Ends the songs being heard, leaving the output open and empty.
+fn silence(ctl: &mut Control, events: &Sender<Event>) {
+    ctl.next = None;
+    let heard = ctl.mixer.lock().heard().cloned();
+    if let Some(deck) = heard.filter(|deck| !deck.is_over()) {
+        let rate = u64::from(deck.quality.sample_rate);
+        fade_out(ctl, (rate * SEEK_FADE_MS / 1000).max(1));
+    }
+    if let Some(mixing) = ctl.mixing.as_ref() {
+        mixing.old.retire();
+        mixing.new.retire();
+    }
+    end_mix(ctl, events);
+    let mut m = ctl.mixer.lock();
+    for deck in [m.a.take(), m.b.take()].into_iter().flatten() {
+        deck.retire();
+    }
+    m.fade = None;
+    m.splice = None;
+    m.end_seek_fade();
+}
+
+/// Goes on with the prepared song at once, if it can be heard from its beginning.
+fn play_next(ctl: &mut Control, id: String, events: &Sender<Event>) {
+    let ready = ctl.next.take();
+    let ready = ready.filter(|next| next.id == id && next.mix.is_none());
+    let deck = ready.and_then(|next| {
+        let mut m = ctl.mixer.lock();
+        let deck = m.b.take_if(|deck| !deck.is_over())?;
+        Some((next, deck))
+    });
+    silence(ctl, events);
+    let Some((next, deck)) = deck else {
+        let _ = events.send(Event::NextMissing { id });
+        return;
+    };
+    ensure_sink(ctl, &deck.quality, events);
+    let path = ctl.path_of(&next.quality, &deck.quality, false);
+    ctl.mixer.lock().a = Some(deck);
+    ctl.ended_reported = false;
+    if let Some(sink) = ctl.sink.as_mut() {
+        let _ = sink.start();
+    }
+    set_transport(ctl, Transport::Playing, events);
+    let _ = events.send(Event::Prepared {
+        label: id,
+        quality: next.quality,
+        path,
+    });
 }
 
 /// Moves the current song to `to`. A mix that is still to come after that point
@@ -1633,25 +1759,7 @@ fn seek(ctl: &mut Control, to: Duration, events: &Sender<Event>) {
     if let Some(deck) = deck {
         let source_rate = deck.quality.sample_rate.max(1);
         let fade_frames = (u64::from(source_rate) * SEEK_FADE_MS / 1000).max(1);
-        if let Some(sink) = ctl
-            .sink
-            .as_ref()
-            .filter(|_| ctl.transport == Transport::Playing)
-        {
-            ctl.mixer.lock().begin_seek_fade_out(fade_frames);
-            let sink_rate = sink.format().sample_rate.max(1);
-            let callback_ms = u64::from(ctl.config.buffer_frames) * 1000 / u64::from(sink_rate);
-            // Some systems ask for sound at intervals of their own.
-            let callback_ms = callback_ms.max(25);
-            let deadline =
-                Instant::now() + Duration::from_millis(SEEK_FADE_MS + callback_ms * 2 + 10);
-            while !ctl.mixer.lock().seek_faded_out() {
-                if Instant::now() >= deadline {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        }
+        fade_out(ctl, fade_frames);
         // Drop what is queued and move the cursor now, so the position and the
         // audio agree immediately instead of after the ring drains.
         deck.jump(to);
@@ -1868,6 +1976,18 @@ fn buffer_capacity(config: &EngineConfig) -> usize {
     usize::try_from(config.buffer_frames).unwrap_or(2048) * 64
 }
 
+/// The commands that open the output, or tell what reaches it.
+fn needs_device(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::LoadFile(..)
+            | Command::LoadSource(..)
+            | Command::ResumeFile(..)
+            | Command::ResumeSource(..)
+            | Command::Reconfigure { .. }
+    )
+}
+
 /// Whatever is asked while the sound fades out brings it back.
 fn wake(ctl: &mut Control, command: Option<&Command>) {
     let silent = matches!(
@@ -1968,7 +2088,7 @@ fn load_deck(
     {
         let mut m = ctl.mixer.lock();
         if let Some(old) = m.a.take() {
-            old.join();
+            old.retire();
         }
         m.b = None;
         m.fade = None;
@@ -2147,11 +2267,9 @@ fn open_mixed(
 
 /// Resolves the configured device, or the default one.
 fn resolve_device(config: &EngineConfig) -> Option<DeviceInfo> {
-    let devices = am_output::enumerate_for(config.mode).unwrap_or_default();
-    match &config.device {
-        Some(key) => am_output::chosen(&devices, key).cloned(),
-        None => devices.into_iter().find(|d| d.is_default),
-    }
+    am_output::find_for(config.mode, config.device.as_deref())
+        .ok()
+        .flatten()
 }
 
 #[cfg(test)]
@@ -2365,6 +2483,7 @@ mod tests {
             config: EngineConfig::default(),
             mixer: Arc::new(Mutex::new(mixer)),
             device: None,
+            finding: None,
             ended_reported: false,
             last_sink_error: None,
             mixing: None,
@@ -2499,6 +2618,105 @@ mod tests {
         assert_eq!(format(&ctl, 44_100), Some((SampleKind::S24, 44_100)));
         ctl.config.mode = OpenMode::Exclusive;
         assert_eq!(format(&ctl, 44_100), None);
+    }
+
+    /// Says when it was asked for more than it has, and answers only much later.
+    struct Stuck(PatternSource, Arc<AtomicBool>);
+
+    impl TrackSource for Stuck {
+        fn describe(&self) -> String {
+            "stuck".into()
+        }
+
+        fn quality(&self) -> SourceQuality {
+            self.0.quality
+        }
+
+        fn duration(&self) -> Option<Duration> {
+            None
+        }
+
+        fn read(&mut self, out: &mut [u8]) -> Result<usize> {
+            if self.0.sent {
+                self.1.store(true, Ordering::Release);
+                std::thread::sleep(Duration::from_secs(5));
+            }
+            self.0.read(out)
+        }
+
+        fn seek(&mut self, to: Duration) -> Result<()> {
+            self.0.seek(to)
+        }
+
+        fn is_exhausted(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn another_song_does_not_wait_for_a_decoder_that_waits_for_the_network() {
+        let (events, _seen) = std::sync::mpsc::channel();
+        let waiting = Arc::new(AtomicBool::new(false));
+        let source = Stuck(PatternSource::new(vec![1; 8]), waiting.clone());
+        let old = Deck::start(Box::new(source), 1 << 16);
+        while !waiting.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut ctl = control(old, second(2_000), Duration::ZERO);
+        // Without a device: what is measured is the wait for the old song.
+        ctl.config.mode = OpenMode::Exclusive;
+        let begun = Instant::now();
+        let song = PatternSource::new(vec![2; 4_096]);
+        load_deck(Box::new(song), &mut ctl, &events, false, None);
+        assert!(begun.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_song_that_is_left_is_silent_at_once() {
+        let (events, seen) = std::sync::mpsc::channel();
+        let mut ctl = control(second(1_000), second(2_000), Duration::ZERO);
+        assert_eq!(hear(&ctl, 100), vec![1_000; 100]);
+        silence(&mut ctl, &events);
+        assert!(ctl.mixer.lock().heard().is_none() && ctl.next.is_none());
+        // Nothing is told of the song that was left, not even its end.
+        report_position(&mut ctl, &events);
+        assert!(seen.try_recv().is_err());
+        // The next one is not faded in: its first beat is whole.
+        ctl.mixer.lock().a = Some(second(3_000));
+        assert_eq!(hear(&ctl, 100), vec![3_000; 100]);
+    }
+
+    #[test]
+    fn a_mix_that_is_left_is_silent_too() {
+        let (events, seen) = std::sync::mpsc::channel();
+        let mut ctl = mixed();
+        hear(&ctl, second(1).quality.sample_rate as usize / 2 + 1_000);
+        follow_mix(&mut ctl, &events);
+        silence(&mut ctl, &events);
+        assert!(ctl.mixing.is_none() && ctl.mixer.lock().heard().is_none());
+        assert_eq!(seen.try_iter().last(), Some(Event::Mixing(None)));
+    }
+
+    #[test]
+    fn the_prepared_song_is_told_apart_from_another_one() {
+        let (events, seen) = std::sync::mpsc::channel();
+        let mut ctl = control(second(1_000), second(2_000), Duration::ZERO);
+        play_next(&mut ctl, "3".into(), &events);
+        assert_eq!(seen.try_recv(), Ok(Event::NextMissing { id: "3".into() }));
+        assert!(ctl.mixer.lock().heard().is_none());
+    }
+
+    #[test]
+    #[ignore = "requires an audio device"]
+    fn the_prepared_song_begins_at_once() {
+        let (events, seen) = std::sync::mpsc::channel();
+        let mut ctl = control(second(1_000), second(2_000), Duration::ZERO);
+        play_next(&mut ctl, "2".into(), &events);
+        let next = ctl.mixer.lock().heard().cloned().expect("the next song");
+        assert!(ctl.mixer.lock().b.is_none() && next.buffered_frames() > 0);
+        assert!(!seen
+            .try_iter()
+            .any(|event| matches!(event, Event::NextMissing { .. })));
     }
 
     #[test]

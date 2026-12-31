@@ -508,7 +508,7 @@ impl App {
         if self.video.open.is_some() {
             return Some(self.update_video(crate::video::VideoMsg::Close));
         }
-        if self.transport == Transport::Playing {
+        if !self.stop_loading() && self.transport == Transport::Playing {
             self.sound.timer = Some(Timer::Fading);
             self.services.engine.rest(FADE);
         }

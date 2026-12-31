@@ -69,6 +69,14 @@ impl GlassApp {
         page(ui, |ui| {
             self.account_card(ui, app);
             ui.space(spacing::XL);
+            // The sidebar of a wide window has them.
+            if ui.ctx.screen.width() < 900.0 {
+                group(ui, "", |ui| {
+                    if button(ui, tr("Settings"), "", tr("Open")) {
+                        self.send(Message::Navigate(crate::Screen::Settings));
+                    }
+                });
+            }
             if app.web_only() {
                 group(ui, tr("Web access (temporary)"), |ui| {
                     let text = tr("No lossless, live sync between devices or uploads.");

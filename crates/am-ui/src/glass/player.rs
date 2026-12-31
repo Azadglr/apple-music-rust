@@ -15,6 +15,15 @@ const CONTROL: f32 = 32.0;
 /// Rounding of the bar, a soft rectangle rather than a capsule.
 const BAR_RADIUS: f32 = 16.0;
 
+/// A narrow window has a capsule, like an iPhone.
+fn bar_radius(area: Rect) -> f32 {
+    if area.height() < 60.0 {
+        area.height() * 0.5
+    } else {
+        BAR_RADIUS
+    }
+}
+
 /// "LIVE" on a line that has no end, in place of the timeline.
 fn on_air(ui: &mut Ui, area: Rect) {
     let color = ui.surface.secondary_color();
@@ -47,7 +56,7 @@ impl GlassApp {
         let tuning = Tuning::new(0.5, 1.0);
         let clear = ctx.animate_bool(Id::new("player-over-lyrics"), on_lyrics, tuning);
         Panel::new("glass-mini-player", area)
-            .corner(Corner::Radius(BAR_RADIUS))
+            .corner(Corner::Radius(bar_radius(area)))
             .material(bar_material(app.dark, clear))
             .padding(if metrics.compact { 8.0 } else { 10.0 })
             .adaptive()
@@ -77,7 +86,7 @@ impl GlassApp {
             // A band across the middle of the cover, as wide as the bar is.
             ui.painter().image(
                 area,
-                Corner::Radius(BAR_RADIUS),
+                Corner::Radius(bar_radius(area)),
                 backdrop,
                 rect(0.0, 0.35, 1.0, 0.3),
                 Color::white((opacity * share).clamp(0.0, 1.0)),
@@ -156,18 +165,19 @@ impl GlassApp {
     }
 
     fn player_narrow(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
-        let art = rect(inner.min.x + 6.0, inner.center().y - 20.0, 40.0, 40.0);
+        let art = rect(inner.min.x + 6.0, inner.center().y - 19.0, 38.0, 38.0);
         let turn = self.follow_turn(ui.ctx, app);
         self.player_art(ui, app, art, turn);
         // Previous and queue give way first when the window gets narrow.
-        let full = inner.width() >= 430.0;
+        let phone = inner.width() < 430.0;
+        let full = !phone;
         let modes = inner.width() >= 520.0;
         let buttons = if modes {
             10.0
         } else if full {
             8.0
         } else {
-            4.0
+            3.0
         };
         let controls = buttons * (CONTROL + 4.0);
         let text_width = (inner.width() - controls - 62.0).max(40.0);
@@ -184,8 +194,11 @@ impl GlassApp {
                 let sound = ui.allocate(vec2(CONTROL, CONTROL));
                 self.sound_badge(ui, app, sound);
             }
-            let heart = ui.allocate(vec2(CONTROL, CONTROL));
-            self.favourite_button(ui, app, heart);
+            // On a phone the heart is in the menu of the song.
+            if !phone {
+                let heart = ui.allocate(vec2(CONTROL, CONTROL));
+                self.favourite_button(ui, app, heart);
+            }
             if modes {
                 self.shuffle_button(ui, app);
             }
@@ -202,12 +215,12 @@ impl GlassApp {
             }
         });
         let progress = rect(
-            inner.min.x + 20.0,
-            inner.max.y - 1.0,
-            (inner.width() - 40.0).max(0.0),
+            inner.min.x + 24.0,
+            inner.max.y + 3.0,
+            (inner.width() - 48.0).max(0.0),
             2.0,
         );
-        if app.on_air() {
+        if phone || app.on_air() {
             return;
         }
         let duration = app.duration_ms().unwrap_or(1).max(1) as f32;
