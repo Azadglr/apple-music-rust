@@ -22,6 +22,9 @@ pub enum AppleError {
     Storefront(String),
     #[error("no playable rendition for this track ({0})")]
     NoRendition(String),
+    /// Apple's answer does not say which item of the library it is.
+    #[error("the library item of {0} is not certain")]
+    LibraryItemUnclear(String),
     #[error("cannot move a playlist track from {from} to {to}: the playlist has {count}")]
     BadMove {
         from: usize,

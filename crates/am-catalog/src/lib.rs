@@ -41,6 +41,8 @@ pub enum CatalogError {
     NotFound(String),
     #[error("apple music is not connected")]
     NotConnected,
+    #[error("not in the library of the account")]
+    NotInLibrary,
     /// The server took the edit but does not report these values back.
     #[error("Apple's server did not apply: {0}")]
     NotSynced(String),
@@ -752,8 +754,25 @@ impl Catalog {
         Ok((album, tracks))
     }
 
-    /// Adds a catalog album (`albums`) or playlist (`playlists`) to the
-    /// account's library.
+    /// Whether a song (`songs`) or an album (`albums`) is in the library of the
+    /// account.
+    pub async fn in_apple_library(&self, kind: &str, id: &str) -> Result<bool, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.library_item(kind, id).await?.is_some())
+    }
+
+    /// Removes an album from the library of the account and returns the id it
+    /// had there. The files of this computer are left alone.
+    pub async fn remove_album_from_library(&self, id: &str) -> Result<String, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        let own = apple.library_item("albums", id).await?;
+        let own = own.ok_or(CatalogError::NotInLibrary)?;
+        apple.delete_library_album(&own).await?;
+        Ok(own)
+    }
+
+    /// Adds a catalog song (`songs`), album (`albums`) or playlist
+    /// (`playlists`) to the account's library.
     pub async fn add_to_apple_library(&self, kind: &str, id: &str) -> Result<(), CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
         Ok(apple.add_library_collection(kind, id).await?)
@@ -880,7 +899,8 @@ impl Catalog {
             .map(|(track, _, _)| track))
     }
 
-    /// Removes a song of the user from the local library and, if it is there, its twin
+    /// Removes a song from the library of the account. One of the user's own files
+    /// goes from the local library and, if it is there, its twin
     /// from the cloud library. The local audio file isn't deleted. The cloud DELETE goes
     /// first: if it fails, the local row stays and the next sync doesn't make it look
     /// deleted.
@@ -892,6 +912,11 @@ impl Catalog {
             if let Some((_, id, _)) = self.find_cloud_twin_resource(track).await? {
                 cloud_id = Some(id);
             }
+        }
+        if row.is_none() && cloud_id.is_none() {
+            let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+            let own = apple.library_item("songs", &track.id.0).await?;
+            cloud_id = Some(own.ok_or(CatalogError::NotInLibrary)?);
         }
 
         if let Some(id) = cloud_id {
@@ -2286,6 +2311,105 @@ mod tests {
             catalog.apple_album("1").await,
             Err(CatalogError::NotConnected)
         ));
+    }
+
+    /// A catalog on a server that gives `replies` in order, and the first line
+    /// of the requests it gets.
+    async fn answering(
+        replies: Vec<serde_json::Value>,
+    ) -> (Catalog, Arc<parking_lot::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server");
+        let address = listener.local_addr().expect("server address");
+        let requests = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        tokio::spawn(async move {
+            for body in replies {
+                let (mut socket, _) = listener.accept().await.expect("connection");
+                let mut buffer = [0u8; 8192];
+                let read = socket.read(&mut buffer).await.expect("request");
+                let request = String::from_utf8_lossy(&buffer[..read]).into_owned();
+                let line = request.lines().next().unwrap_or_default();
+                seen.lock().push(line.replace(" HTTP/1.1", ""));
+                let body = body.to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket
+                    .write_all(response.as_bytes())
+                    .await
+                    .expect("response");
+            }
+        });
+        let client = AppleClient::new(am_applemusic::ClientConfig {
+            host: format!("http://{address}"),
+            storefront: am_core::Storefront("it".into()),
+            timeout: std::time::Duration::from_secs(2),
+            max_retries: 0,
+            ..Default::default()
+        })
+        .expect("client");
+        client.set_credentials(am_applemusic::auth::Credentials::new("developer"));
+        client.set_user_token("user");
+        let db = Db::open_memory().await.expect("db");
+        (Catalog::new(db, Some(Arc::new(client))), requests)
+    }
+
+    #[tokio::test]
+    async fn catalog_items_are_deleted_by_their_library_id_or_not_at_all() {
+        let answer = |id: &str, library: serde_json::Value| {
+            serde_json::json!({"data": [{
+                "id": id, "relationships": {"library": {"data": library}}
+            }]})
+        };
+        let empty = serde_json::Value::Null;
+        let song = domain_track("42", "Song", "Artist", Some(1000));
+
+        let item = serde_json::json!([{"id": "i.own", "type": "library-songs"}]);
+        let (catalog, requests) = answering(vec![answer("42", item), empty.clone()]).await;
+        catalog
+            .remove_track_from_library(&song)
+            .await
+            .expect("song");
+        assert_eq!(
+            *requests.lock(),
+            [
+                "GET /v1/catalog/it/songs/42?include=library",
+                "DELETE /v1/me/library/songs/i.own"
+            ]
+        );
+
+        let item = serde_json::json!([{"id": "l.own", "type": "library-albums"}]);
+        let (catalog, requests) = answering(vec![answer("7", item), empty.clone()]).await;
+        let own = catalog.remove_album_from_library("7").await.expect("album");
+        assert_eq!(own, "l.own");
+        assert_eq!(
+            *requests.lock(),
+            [
+                "GET /v1/catalog/it/albums/7?include=library",
+                "DELETE /v1/me/library/albums/l.own"
+            ]
+        );
+
+        // Not there, or an answer that does not tell: a second request, which
+        // the server would take, never leaves.
+        for library in [serde_json::json!([]), empty.clone()] {
+            let replies = vec![answer("42", library), empty.clone()];
+            let (catalog, requests) = answering(replies).await;
+            assert!(catalog.remove_track_from_library(&song).await.is_err());
+            assert_eq!(requests.lock().len(), 1);
+        }
+
+        let (catalog, requests) = answering(vec![empty]).await;
+        catalog
+            .add_to_apple_library("songs", "42")
+            .await
+            .expect("add");
+        assert_eq!(*requests.lock(), ["POST /v1/me/library?ids%5Bsongs%5D=42"]);
     }
 
     #[tokio::test]

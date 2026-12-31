@@ -159,6 +159,54 @@ ru Добавлено в медиатеку
 pt Adicionado à biblioteca
 ko 보관함에 추가함
 
+Delete “{0}” from the library?
+it Eliminare «{0}» dalla libreria?
+zh-Hans 要从资料库删除“{0}”吗？
+zh-Hant 要從資料庫刪除「{0}」嗎？
+ja 「{0}」をライブラリから削除しますか？
+es ¿Eliminar «{0}» de la biblioteca?
+fr Supprimer « {0} » de la bibliothèque ?
+de „{0}“ aus der Mediathek löschen?
+ru Удалить «{0}» из медиатеки?
+pt Apagar “{0}” da biblioteca?
+ko 보관함에서 ‘{0}’을(를) 삭제하겠습니까?
+
+The album and its songs leave your Apple Music library on all your devices. The files on this PC are not deleted.
+it L’album e i suoi brani vengono tolti dalla tua libreria di Apple Music su tutti i dispositivi. I file su questo PC non vengono cancellati.
+zh-Hans 专辑及其歌曲将从你所有设备上的 Apple Music 资料库中移除。这台电脑上的文件不会被删除。
+zh-Hant 專輯及其歌曲會從你所有裝置上的 Apple Music 資料庫中移除。這部電腦上的檔案不會刪除。
+ja アルバムとその曲は、すべてのデバイスのApple Musicライブラリから削除されます。このPCのファイルは削除されません。
+es El álbum y sus canciones se quitan de tu biblioteca de Apple Music en todos tus dispositivos. Los archivos de este PC no se borran.
+fr L’album et ses morceaux sont retirés de votre bibliothèque Apple Music sur tous vos appareils. Les fichiers de ce PC ne sont pas supprimés.
+de Das Album und seine Titel werden auf allen deinen Geräten aus deiner Apple Music-Mediathek entfernt. Die Dateien auf diesem PC bleiben erhalten.
+ru Альбом и его песни исчезнут из вашей медиатеки Apple Music на всех устройствах. Файлы на этом ПК не удаляются.
+pt O álbum e suas músicas saem da sua biblioteca do Apple Music em todos os seus dispositivos. Os arquivos deste PC não são apagados.
+ko 앨범과 수록곡이 모든 기기의 Apple Music 보관함에서 제거됩니다. 이 PC의 파일은 삭제되지 않습니다.
+
+Not removed from the library: {0}
+it Rimozione dalla libreria non riuscita: {0}
+zh-Hans 未能从资料库移除：{0}
+zh-Hant 未能從資料庫移除：{0}
+ja ライブラリから削除できませんでした：{0}
+es No se ha eliminado de la biblioteca: {0}
+fr Non supprimé de la bibliothèque : {0}
+de Nicht aus der Mediathek entfernt: {0}
+ru Не удалено из медиатеки: {0}
+pt Não removido da biblioteca: {0}
+ko 보관함에서 제거하지 못함: {0}
+
+Apple Music does not find it in your library.
+it Apple Music non lo trova nella tua libreria.
+zh-Hans Apple Music 在你的资料库中找不到它。
+zh-Hant Apple Music 在你的資料庫中找不到它。
+ja Apple Musicがライブラリ内で見つけられません。
+es Apple Music no lo encuentra en tu biblioteca.
+fr Apple Music ne le trouve pas dans votre bibliothèque.
+de Apple Music findet es nicht in deiner Mediathek.
+ru Apple Music не находит это в вашей медиатеке.
+pt O Apple Music não encontra isso na sua biblioteca.
+ko Apple Music이 보관함에서 찾지 못했습니다.
+
 Not added to the library: {0}
 it Aggiunta alla libreria non riuscita: {0}
 ru Не добавлено в медиатеку: {0}

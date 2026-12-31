@@ -43,6 +43,7 @@ pub mod fmp4;
 mod folders;
 pub mod home;
 pub mod key_source;
+mod library_items;
 pub mod link;
 pub mod lyrics;
 pub mod manifest;
