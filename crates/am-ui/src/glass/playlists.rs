@@ -219,6 +219,9 @@ impl GlassApp {
         } else {
             self.detail_header(ui, app, metrics, all);
             ui.space(spacing::XL);
+            if let Screen::Artist(name) = &app.screen {
+                self.draw_collaborators(ui, app, name);
+            }
         }
         if let (Some((id, sort, ..)), Some(page)) = (&playlist, page) {
             if !app.detail_tracks.is_empty() {
