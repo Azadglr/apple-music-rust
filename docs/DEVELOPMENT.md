@@ -209,6 +209,7 @@ Some keys are read but not used everywhere yet: `audio.mode`, `audio.allow_conve
 
 `AM_LOG` sets the log filter. The other `AM_…` variables are overrides for diagnostics,
 described where the code reads them; dumps and session files made with them are private.
+Those of `am-cloudsync` work only in a debug build.
 
 ### Last.fm
 
