@@ -22,6 +22,7 @@ am-output.workspace = true
 # The one rust-glass already uses for text, here for copied pictures.
 arboard = { version = "3", default-features = false, features = ["image-data"] }
 chrono.workspace = true
+sys-locale = "0.3"
 image.workspace = true
 lzfse_rust.workspace = true
 miniz_oxide.workspace = true

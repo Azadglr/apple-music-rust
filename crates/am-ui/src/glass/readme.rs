@@ -738,7 +738,7 @@ async fn welcome() {
     film.glide(vec2(600.0, 700.0), 0.5);
     film.drag(vec2(600.0, 260.0), 0.8);
     film.wait(1.6);
-    film.click("English");
+    film.click("English (UK)");
     film.wait(1.6);
     for x in [600.0, 362.0] {
         film.click_at(vec2(x, 402.0));

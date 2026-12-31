@@ -9,6 +9,7 @@ de {0} ist in deinen Favoriten
 ru {0} в избранном
 pt {0} está nos favoritos
 ko {0}을(를) 즐겨찾기에 추가함
+en-US {0} is in your favorites
 
 {0} is no longer in your favourites
 it {0} non è più tra i preferiti
@@ -21,10 +22,12 @@ de {0} ist nicht mehr in deinen Favoriten
 ru {0} больше не в избранном
 pt {0} não está mais nos favoritos
 ko {0}을(를) 즐겨찾기에서 제거함
+en-US {0} is no longer in your favorites
 
 Favourites not updated: {0}
 it Preferiti non aggiornati: {0}
 ru Избранное не обновлено: {0}
+en-US Favorites not updated: {0}
 
 Playlist
 it Playlist
@@ -65,6 +68,7 @@ de Zu Favoriten hinzugefügt: {0}
 ru Добавлено в избранное: {0}
 pt Adicionado aos favoritos: {0}
 ko 즐겨찾기에 추가함: {0}
+en-US Added to favorites: {0}
 
 Removed from favourites: {0}
 it Rimosso dai preferiti: {0}
@@ -77,6 +81,7 @@ de Aus Favoriten entfernt: {0}
 ru Удалено из избранного: {0}
 pt Removido dos favoritos: {0}
 ko 즐겨찾기에서 제거함: {0}
+en-US Removed from favorites: {0}
 
 Playlist “{0}” created
 it Playlist «{0}» creata
@@ -2017,6 +2022,7 @@ ru Свойства синхронизированы не полностью: {0
 the song is not in the Apple Music catalogue
 it il brano non è nel catalogo Apple Music
 ru этой песни нет в каталоге Apple Music
+en-US the song is not in the Apple Music catalog
 
 Volume
 it Volume
@@ -2317,6 +2323,7 @@ de Melde dich an, um den Apple Music-Katalog zu durchsuchen und zu hören.
 ru Войдите, чтобы искать и слушать музыку в каталоге Apple Music.
 pt Inicie a sessão para buscar e ouvir o catálogo do Apple Music.
 ko Apple Music 카탈로그를 검색하고 들으려면 로그인하세요.
+en-US Sign in to search and listen to the Apple Music catalog.
 
 Favourites
 it Preferiti
@@ -2329,6 +2336,7 @@ de Favoriten
 ru Избранное
 pt Favoritos
 ko 즐겨찾기
+en-US Favorites
 
 Plays Here
 it Ascolti qui
@@ -2857,6 +2865,7 @@ de Aus Favoriten entfernen
 ru Удалить из избранного
 pt Remover dos favoritos
 ko 즐겨찾기에서 제거
+en-US Remove from Favorites
 
 Add to Favourites
 it Aggiungi ai preferiti
@@ -2869,6 +2878,7 @@ de Zu Favoriten hinzufügen
 ru Добавить в избранное
 pt Adicionar aos favoritos
 ko 즐겨찾기에 추가
+en-US Add to Favorites
 
 Link copied
 it Link copiato negli appunti
@@ -2989,6 +2999,7 @@ de Keine Favoriten
 ru Нет избранного
 pt Nenhum favorito
 ko 즐겨찾기 없음
+en-US No Favorites
 
 History
 it Cronologia
@@ -3169,6 +3180,7 @@ de Höre Musik, füge Favoriten hinzu oder importiere Musik, um diese Seite zu f
 ru Слушайте, добавляйте в избранное или импортируйте музыку, чтобы заполнить эту страницу.
 pt Ouça, adicione favoritos ou importe músicas para preencher esta página.
 ko 음악을 듣거나 즐겨찾기에 추가하거나 가져와서 이 페이지를 채우세요.
+en-US Listen, add favorites or import music to fill this page.
 
 Apple Music isn’t answering. Trying again shortly.
 it Apple Music non risponde. Nuovo tentativo tra poco.
@@ -6517,6 +6529,7 @@ de Minimieren
 ru Свернуть
 pt Minimizar
 ko 최소화
+en-US Minimize
 
 Restore
 it Ripristina
@@ -6541,6 +6554,7 @@ de Maximieren
 ru Развернуть
 pt Maximizar
 ko 최대화
+en-US Maximize
 
 Mon
 it lunedì

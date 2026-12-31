@@ -473,7 +473,7 @@ pub struct UiConfig {
     pub window_buttons: WindowButtons,
     #[serde(skip_serializing_if = "is_default")]
     pub corners: Corners,
-    /// Tag of the language chosen for the interface, Italian until then.
+    /// Explicit interface language. Until then the UI picks an English variant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
     /// Font family chosen for the text, San Francisco until then.

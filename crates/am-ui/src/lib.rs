@@ -85,7 +85,7 @@ use serde::{Deserialize, Serialize};
 /// the folder it was opened from. Shown before the interface exists.
 /// It asks for a copy: a moved file keeps the limits of the folder it came from.
 pub fn copy_app_notice(language: Option<&str>, folder: &str) -> String {
-    lang::set(language.unwrap_or(lang::DEFAULT));
+    lang::set(lang::selected(language));
     [
         tr("Copy the app to another folder.").to_string(),
         fill(
@@ -1370,7 +1370,7 @@ impl App {
         } else {
             LibraryLink::default()
         };
-        lang::set(config.ui.language.as_deref().unwrap_or(lang::DEFAULT));
+        lang::set(lang::selected(config.ui.language.as_deref()));
         let session = session::load(&services.paths.data_dir);
         let (stations, station_error) = match stations::load(&services.paths.data_dir) {
             Ok(stations) => (stations, None),
