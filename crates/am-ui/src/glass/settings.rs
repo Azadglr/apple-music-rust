@@ -408,6 +408,7 @@ impl GlassApp {
             Page::Immersive => {
                 let config = app.config();
                 group(ui, "", |ui| {
+                    self.choose_buttons(ui, true, config.ui.immersive_buttons);
                     self.immersive_settings(ui, config.ui.immersive);
                 });
             }
@@ -416,11 +417,26 @@ impl GlassApp {
                 self.storage_settings(ui, app);
             }
             Page::Integrations => {
+                let config = app.config();
+                group(ui, "", |ui| {
+                    if switch(
+                        ui,
+                        tr("Pause Sharing"),
+                        tr("Pause Discord and Last.fm without clearing pending scrobbles."),
+                        config.paused_sharing,
+                    ) {
+                        self.send(Message::PauseSharing(!config.paused_sharing));
+                    }
+                });
                 self.lastfm_settings(ui, app);
-                self.discord_settings(ui, app, &app.config().discord, app.discord_status);
+                self.discord_settings(ui, app, &config, app.discord_status);
             }
             Page::Shortcuts => {
-                self.mouse_settings(ui, app.config().ui.mouse_buttons);
+                let (buttons, speed) = {
+                    let config = app.services.config.lock();
+                    (config.ui.mouse_buttons, config.ui.wheel_speed)
+                };
+                self.mouse_settings(ui, buttons, speed);
                 keyboard_shortcuts(ui);
             }
             Page::Advanced => group(ui, "", |ui| {
@@ -502,7 +518,12 @@ impl GlassApp {
                 self.send(Message::SetAppearance(looks[index]));
             }
             self.size_setting(ui, config);
+            self.choose_buttons(ui, false, config.ui.player_buttons);
             self.style_settings(ui, config);
+            let text = tr("Show artwork beside the album or playlist title in wide windows.");
+            if switch(ui, tr("Square Covers"), text, config.ui.square_covers) {
+                self.send(Message::SetSquareCovers(!config.ui.square_covers));
+            }
             self.font_settings(ui, config);
         });
     }
@@ -731,6 +752,22 @@ impl GlassApp {
                 gapless_enabled,
             ) {
                 self.send(Message::ToggleGapless);
+            }
+            let buttons = [
+                am_config::SongButton::Play,
+                am_config::SongButton::Next,
+                am_config::SongButton::Last,
+            ];
+            let index = buttons
+                .iter()
+                .position(|b| *b == config.ui.song_button)
+                .unwrap_or(0);
+            let text = tr(
+                "Choose what the button beside a song does during playback. Click the song itself to play it.",
+            );
+            let labels = [tr("Play"), tr("Play Next"), tr("Play Last")];
+            if let Some(picked) = choice(ui, tr("Song Row Button"), text, index, &labels) {
+                self.send(Message::SetSongButton(buttons[picked]));
             }
             let text = tr("When the queue ends, it goes on with songs that resemble it.");
             if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {

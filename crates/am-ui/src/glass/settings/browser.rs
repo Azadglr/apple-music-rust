@@ -126,10 +126,12 @@ fn find(query: &str) -> Vec<Hit> {
             Appearance => &[
                 "Theme",
                 "App Size",
+                "Player Controls",
                 "Design",
                 "Transparency",
                 "Window Buttons",
                 "Window Corners",
+                "Square Covers",
                 "Font",
                 "Emoji",
             ],
@@ -138,6 +140,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Gapless Playback",
                 "Fade Length",
                 "Mix Length",
+                "Song Row Button",
                 "Similar Songs",
                 "Restart with Previous",
                 "Slow Connection",
@@ -159,6 +162,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Only for this song",
             ],
             Immersive => &[
+                "Player Controls",
                 "Open in Full Screen",
                 "Background",
                 "Clock",
@@ -177,9 +181,10 @@ fn find(query: &str) -> Vec<Hit> {
                 "Downloaded Songs",
                 "History",
             ],
-            Integrations => &["Last.fm", "Discord"],
+            Integrations => &["Pause Sharing", "Last.fm", "Discord"],
             Shortcuts => &[
                 "Mouse Side Buttons",
+                "Mouse Wheel Speed",
                 "Keyboard Shortcuts",
                 "Previous",
                 "Next",
@@ -204,18 +209,24 @@ fn find(query: &str) -> Vec<Hit> {
                 "Transition Between Songs" => "automix crossfade fade",
                 "Gapless Playback" => "gapless seamless transition silence",
                 "Preload Next Songs" => "preload prefetch buffer cache next memory",
-                "Equalizer" => "eq bass equaliser filters",
+                "Equalizer" => "eq bass equaliser filters late night dynamic range compression drc",
+                "Preset" => "late night drc",
                 "Language" => "english",
                 "Remember Library" => "startup cache playlists songs",
                 "Saved Covers" => "storage cache artwork",
+                "Song Row Button" => "queue play next last track add",
                 "Similar Songs" => "autoplay recommendations",
+                "Pause Sharing" => "private privacy stop sharing",
                 "Open Settings" => "keyboard shortcuts ctrl command",
                 "App Size" => "scale zoom dpi",
                 "Design" => "glass frosted solid",
+                "Square Covers" => "album playlist artwork cover art wide header",
+                "Player Controls" => "player bar buttons icons show hide heart favorite favourite volume effects audio quality next previous shuffle repeat lyrics queue",
                 "Sleep Timer" => "sleep stop bedtime",
                 "Speed and pitch" => "slowed sped up",
                 "Theme" => "auto dark light",
                 "Mouse Side Buttons" => "back forward thumb navigation",
+                "Mouse Wheel Speed" => "scroll scrolling speed sensitivity wheel",
                 "Open in Full Screen" => "fullscreen window monitor",
                 "Keep Running When Closed" => "system tray close background quit",
                 "Hide When Minimised" => "system tray minimize background",
@@ -632,14 +643,22 @@ mod tests {
         assert!(find("preload")
             .iter()
             .any(|hit| hit.page == Page::Playback && hit.key == Some("Preload Next Songs")));
+        assert!(find("late night")
+            .iter()
+            .any(|hit| hit.page == Page::Effects && hit.key == Some("Equalizer")));
+        assert!(find("late night")
+            .iter()
+            .any(|hit| hit.page == Page::Effects && hit.key == Some("Preset")));
         for (term, page, key) in [
             ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
             ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),
+            ("scroll speed", Page::Shortcuts, "Mouse Wheel Speed"),
             ("ricorda libreria", Page::Library, "Remember Library"),
             ("playlist cache", Page::Library, "Remember Library"),
             ("scorciatoie", Page::Shortcuts, "Keyboard Shortcuts"),
             ("schermo intero", Page::Immersive, "Open in Full Screen"),
             ("fullscreen", Page::Immersive, "Open in Full Screen"),
+            ("album artwork", Page::Appearance, "Square Covers"),
             ("tray", Page::General, "Keep Running When Closed"),
             ("minimize tray", Page::General, "Hide When Minimised"),
         ] {

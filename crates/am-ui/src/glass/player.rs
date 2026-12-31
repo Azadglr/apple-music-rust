@@ -4,11 +4,14 @@ use crate::lang::tr;
 use rust_glass::geometry::lerp;
 use rust_glass::prelude::*;
 
+pub(super) mod controls;
+
 use super::{icons, marquee, GlassApp};
 use crate::theme::{self, colors, Metrics};
 use crate::widgets;
 use crate::Screen::Lyrics;
 use crate::{App, Message, Repeat, Screen};
+use am_config::PlayerButtons;
 
 /// Height of the controls inside the bar.
 const CONTROL: f32 = 32.0;
@@ -73,7 +76,9 @@ impl GlassApp {
                 ui.spacing = 4.0;
                 self.cover_wash(ui, area, 1.0 - clear);
                 let inner = ui.available();
-                if inner.width() >= 600.0 {
+                // The 54-point compact bar has no third line for the timeline,
+                // even at its maximum width.
+                if !metrics.compact && inner.width() >= 600.0 {
                     self.player_wide(ui, app, inner);
                 } else {
                     self.player_narrow(ui, app, inner);
@@ -107,15 +112,20 @@ impl GlassApp {
 
     fn player_wide(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
         let roomy = inner.width() >= 860.0;
-        let left = 5.0 * CONTROL + 4.0 * 4.0;
-        let right = if roomy { 232.0 } else { 140.0 };
+        let show = app.services.config.lock().ui.player_buttons;
+        let left = controls::transport_width(show, true);
+        let right = controls::trailing_width(show, roomy);
         let middle = inner.center().y - CONTROL * 0.5;
 
         let transport = rect(inner.min.x + 6.0, middle, left, CONTROL);
         ui.row_in_rect("player-transport", transport, |ui| {
-            self.shuffle_button(ui, app);
-            self.transport_buttons(ui, app, true);
-            self.repeat_button(ui, app);
+            if show.shuffle {
+                self.shuffle_button(ui, app);
+            }
+            self.transport_buttons(ui, app, show.previous, show.next);
+            if show.repeat {
+                self.repeat_button(ui, app);
+            }
         });
 
         let well = rect(
@@ -124,25 +134,34 @@ impl GlassApp {
             inner.width() - left - right - 40.0,
             inner.height(),
         );
-        self.now_playing(ui, app, well);
+        self.now_playing(ui, app, well, show);
+        if right == 0.0 {
+            return;
+        }
 
         let trailing = rect(inner.max.x - right - 6.0, middle, right, CONTROL);
         ui.row_in_rect("player-trailing", trailing, |ui| {
-            if roomy {
-                self.volume_bar(ui, app, 84.0);
-            } else {
-                self.volume_button(ui, app);
+            if show.volume {
+                if roomy {
+                    self.volume_bar(ui, app, 84.0);
+                } else {
+                    self.volume_button(ui, app);
+                }
             }
-            self.effects_button(ui, app, "bar");
-            if glyph_button(ui, Icon::Layers, 17.0, tr("Queue")) {
+            if show.effects {
+                self.effects_button(ui, app, "bar");
+            }
+            if show.queue && glyph_button(ui, Icon::Layers, 17.0, tr("Queue")) {
                 self.send(Message::Navigate(Screen::Queue));
             }
-            self.lyrics_button(ui, app);
+            if show.lyrics {
+                self.lyrics_button(ui, app);
+            }
         });
     }
 
     /// The inset panel with the cover, the titles and the timeline.
-    pub(super) fn now_playing(&mut self, ui: &mut Ui, app: &App, well: Rect) {
+    pub(super) fn now_playing(&mut self, ui: &mut Ui, app: &App, well: Rect, show: PlayerButtons) {
         let fill = ui.surface.fill_color().fade(0.66);
         ui.painter().fill(well, Corner::Radius(10.0), fill);
 
@@ -153,12 +172,20 @@ impl GlassApp {
 
         let left = art.max.x + 12.0;
         let right = well.max.x - 12.0;
-        // The titles are centred between the cover and the heart, mirrored so
-        // that they stay in the middle of the panel.
+        // Mirror the quality badge when both ends are in use. Otherwise
+        // let long titles use the space of the hidden controls.
         let side = if right - left >= 400.0 { 86.0 } else { CONTROL };
-        let width = (right - left - 2.0 * side).max(40.0);
-        let centre = (left + right) * 0.5;
-        let title = rect(centre - width * 0.5, well.min.y + 4.0, width, 16.0);
+        let start = left + if show.quality { side } else { 0.0 };
+        let end = right
+            - if !show.favourite {
+                0.0
+            } else if show.quality {
+                side
+            } else {
+                CONTROL
+            };
+        let width = (end - start).max(40.0);
+        let title = rect(start, well.min.y + 4.0, width, 16.0);
         let credits = rect(title.min.x, well.min.y + 21.0, width, 15.0);
         let lines = [(title, 13.5), (credits, 12.0)];
         self.turning_titles(ui, lines, true, turn, |me, ui, [title, credits]| {
@@ -166,10 +193,14 @@ impl GlassApp {
             me.credits_line(ui, app, "player-credits", credits, 12.0, true);
         });
         let sound = rect(left, well.min.y + 4.0, side - 6.0, CONTROL);
-        self.sound_badge(ui, app, sound);
+        if show.quality {
+            self.sound_badge(ui, app, sound);
+        }
 
         let heart = rect(right - CONTROL + 4.0, well.min.y + 4.0, CONTROL, CONTROL);
-        self.favourite_button(ui, app, heart);
+        if show.favourite {
+            self.favourite_button(ui, app, heart);
+        }
 
         let timeline = rect(left, well.max.y - 16.0, right - left, 14.0);
         self.timeline(ui, app, timeline);
@@ -179,18 +210,9 @@ impl GlassApp {
         let art = rect(inner.min.x + 6.0, inner.center().y - 19.0, 38.0, 38.0);
         let turn = self.follow_turn(ui.ctx, app);
         self.player_art(ui, app, art, turn);
-        // Previous and queue give way first when the window gets narrow.
         let phone = inner.width() < 430.0;
-        let full = !phone;
-        let modes = inner.width() >= 520.0;
-        let buttons = if modes {
-            10.0
-        } else if full {
-            8.0
-        } else {
-            3.0
-        };
-        let controls = buttons * (CONTROL + 4.0);
+        let chosen = app.services.config.lock().ui.player_buttons;
+        let (show, controls) = controls::narrow(chosen, inner.width());
         let text_width = (inner.width() - controls - 62.0).max(40.0);
         let titles = vec2(art.max.x + 8.0, art.min.y + 2.0);
         self.player_titles(ui, app, titles, text_width, turn);
@@ -201,27 +223,32 @@ impl GlassApp {
             CONTROL,
         );
         ui.row_in_rect("player-compact", row, |ui| {
-            if full {
+            if show.quality {
                 let sound = ui.allocate(vec2(CONTROL, CONTROL));
                 self.sound_badge(ui, app, sound);
             }
             // On a phone the heart is in the menu of the song.
-            if !phone {
+            if show.favourite {
                 let heart = ui.allocate(vec2(CONTROL, CONTROL));
                 self.favourite_button(ui, app, heart);
             }
-            if modes {
+            if show.shuffle {
                 self.shuffle_button(ui, app);
             }
-            self.transport_buttons(ui, app, full);
-            if modes {
+            self.transport_buttons(ui, app, show.previous, show.next);
+            if show.repeat {
                 self.repeat_button(ui, app);
             }
-            self.volume_button(ui, app);
-            if full {
-                if widgets::plain_icon(ui, Icon::Layers).clicked() {
-                    self.send(Message::Navigate(Screen::Queue));
-                }
+            if show.volume {
+                self.volume_button(ui, app);
+            }
+            if show.effects {
+                self.effects_button(ui, app, "bar");
+            }
+            if show.queue && glyph_button(ui, Icon::Layers, 17.0, tr("Queue")) {
+                self.send(Message::Navigate(Screen::Queue));
+            }
+            if show.lyrics {
                 self.lyrics_button(ui, app);
             }
         });
@@ -364,17 +391,12 @@ impl GlassApp {
         let favourite = track.is_some_and(|track| app.favourite_ids.contains(&track.id.0));
         let id = ui.make_id("player-favourite");
         let response = ui.interact(id, area, Sense::Click);
-        if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
-            node.label(if favourite {
-                tr("Remove from Favourites")
-            } else {
-                tr("Add to Favourites")
-            });
-            node.disabled = track.is_none();
-        }
-        if track.is_some() {
-            ui.focusable(id);
-        }
+        let label = if favourite {
+            tr("Remove from Favourites")
+        } else {
+            tr("Add to Favourites")
+        };
+        controls::accessible(ui, &response, label, track.is_some());
         let color = if favourite {
             crate::song_tone::accent(colors::CONTENT_PINK)
         } else if response.hovered && track.is_some() {
@@ -386,9 +408,6 @@ impl GlassApp {
         ui.focus_ring(response.id, area, Corner::Capsule);
         if response.clicked {
             if let Some(track) = track {
-                if response.focused {
-                    ui.ctx.input.take_key(rust_glass::input::Key::Space);
-                }
                 self.send(Message::ToggleFavourite(Box::new(track.clone())));
             }
         }
@@ -410,7 +429,7 @@ impl GlassApp {
         }
     }
 
-    pub(super) fn transport_buttons(&mut self, ui: &mut Ui, app: &App, previous: bool) {
+    pub(super) fn transport_buttons(&mut self, ui: &mut Ui, app: &App, previous: bool, next: bool) {
         let enabled = app.now.is_some();
         if previous && icon_button(ui, &icons::PREVIOUS, tr("Previous"), enabled) {
             self.send(Message::Previous);
@@ -424,7 +443,7 @@ impl GlassApp {
         if icon_button(ui, icon, name, enabled) {
             self.send(Message::TogglePlay);
         }
-        if icon_button(ui, &icons::NEXT, tr("Next"), enabled) {
+        if next && icon_button(ui, &icons::NEXT, tr("Next"), enabled) {
             self.send(Message::Next);
         }
     }
@@ -677,8 +696,7 @@ fn mode_button(ui: &mut Ui, key: &str, name: &str, active: bool) -> (Rect, Color
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(key);
     let response = ui.interact(id, area, Sense::Click);
-    ui.ctx.focusable(response.id);
-    ui.ctx.access_label(response.id, name);
+    controls::accessible(ui, &response, name, true);
     if response.hovered {
         tooltip(ui.ctx, response.id, area, name);
     }
@@ -711,8 +729,7 @@ pub(super) fn bare_button(ui: &mut Ui, name: &str, enabled: bool) -> (Rect, Colo
     let area = ui.allocate(vec2(CONTROL, CONTROL));
     let id = ui.make_id(("player-button", name));
     let response = ui.interact(id, area, Sense::Click);
-    ui.ctx.focusable(response.id);
-    ui.ctx.access_label(response.id, name);
+    controls::accessible(ui, &response, name, enabled);
     if enabled && response.hovered {
         let fill = ui.surface.fill_color();
         ui.painter().fill(area, Corner::Capsule, fill);

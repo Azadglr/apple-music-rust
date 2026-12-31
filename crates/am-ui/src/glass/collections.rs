@@ -54,12 +54,7 @@ impl GlassApp {
 
     pub(super) fn draw_songs(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(ui, tr("Songs"), None, app.dark);
-        if ui
-            .add(Button::new(tr("Add Song")).icon(Icon::Plus))
-            .clicked()
-        {
-            self.send(Message::Navigate(Screen::ImportTrack));
-        }
+        self.song_tools(ui, app);
         ui.space(spacing::LG);
         let wait = app.library_wait(app.account_songs_read);
         let none = tr("No Songs in the Library");
@@ -661,7 +656,8 @@ impl GlassApp {
         if app.can_share(&track.id.0) && !account.is_empty() {
             ui.caption(tr("  Those of your account (♥) upload it to Apple."));
         }
-        let rows = app.local_playlists.len() + account.len();
+        let local = app.visible_local_playlists();
+        let rows = local.clone().count() + account.len();
         // Past eight playlists the list scrolls, so the menu stays on screen.
         let height = rows.min(8) as f32 * 38.0;
         if rows > 0 {
@@ -669,7 +665,7 @@ impl GlassApp {
                 .id("playlist-choices")
                 .height(height)
                 .show(ui, |ui| {
-                    for playlist in &app.local_playlists {
+                    for playlist in local {
                         let name = widgets::fitted(&playlist.name, 200.0, 17.0);
                         if ui.add(MenuItem::new(&name).icon(Icon::Layers)).clicked() {
                             self.send(if position == 2 {

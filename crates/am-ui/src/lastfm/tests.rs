@@ -349,6 +349,10 @@ async fn desktop_auth_requires_approval_and_never_posts_the_shared_secret() {
     assert!(service.profile.as_ref().unwrap().connected());
     assert!(service.path.exists());
     assert_eq!(service.profile.as_ref().unwrap().name, "Example");
+    let saved = LastFm::load(temp.path());
+    let profile = saved.profile.as_ref().unwrap();
+    assert!(matches!(profile.reconnect(), Action::Connect(_)));
+    assert_eq!(profile.calls, 2);
 }
 
 #[tokio::test]
@@ -1496,4 +1500,123 @@ async fn a_pro_only_love_must_not_disconnect_scrobbling() {
     assert!(form.contains("method=track.unlove"));
     assert!(saved.sharing());
     assert!(saved.profile.as_ref().unwrap().love_unavailable);
+}
+
+#[test]
+fn a_new_connect_during_backoff_cannot_open_a_browser_later() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = LastFm::load(root.path());
+    drop(service.update(Action::WebConnect(keys())));
+    let id = service.flight.as_ref().unwrap().id;
+    service.answer(id, Err(Error::Offline(300)), |_| panic!("browser"));
+    assert!(!service.authorizing());
+    let next = service.next;
+    assert!(matches!(service.sign_in_wait(), Some(295..=300)));
+    for action in [Action::WebConnect(keys()), Action::Connect(keys())] {
+        drop(service.update(action));
+        assert!(!service.authorizing() && service.flight.is_none());
+        assert_eq!(service.next, next);
+    }
+    // Only a new action after the server's delay may start another attempt.
+    service.next = Instant::now();
+    assert!(service.sign_in_wait().is_none());
+    drop(service.update(Action::WebConnect(keys())));
+    assert!(service.waiting_for_browser());
+}
+
+#[test]
+fn a_manual_approval_survives_a_delayed_exchange() {
+    let root = tempfile::tempdir().unwrap();
+    let mut service = LastFm::load(root.path());
+    drop(service.update(Action::Connect(keys())));
+    let id = service.flight.as_ref().unwrap().id;
+    service.answer(id, Ok(Reply::Token("test".into())), |_| true);
+    assert!(service.can_finish());
+    drop(service.update(Action::Finish));
+    let id = service.flight.as_ref().unwrap().id;
+    service.answer(id, Err(Error::Offline(60)), |_| panic!("browser"));
+    assert!(service.authorizing() && !service.can_finish());
+    drop(service.update(Action::Finish));
+    assert!(service.flight.is_none());
+    service.next = Instant::now();
+    assert!(service.can_finish());
+}
+
+#[tokio::test]
+async fn web_approval_exchanges_once_without_manual_finish() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut service = LastFm::load(temp.path());
+    let (browser, mut opened) = tokio::sync::mpsc::unbounded_channel();
+    service.browser = Some(browser);
+    let simulate_browser = async {
+        let address = opened.recv().await.unwrap();
+        assert!(!address.contains(&keys().secret));
+        let auth = reqwest::Url::parse(&address).unwrap();
+        assert_eq!(auth.host_str(), Some("www.last.fm"));
+        let callback = auth.query_pairs().find(|(k, _)| k == "cb").unwrap().1;
+        let callback = reqwest::Url::parse(&callback).unwrap();
+        let addr = ("127.0.0.1", callback.port().unwrap());
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "GET {}?token=approved HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+            callback.path(),
+            addr.1
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        assert!(response.starts_with("HTTP/1.1 200") && response.contains("no-store"));
+        assert!(!response.contains("token="));
+    };
+    let approve = exchange(
+        &mut service,
+        |s| {
+            let work = s.update(Action::WebConnect(keys()));
+            assert!(s.waiting_for_browser() && !s.can_finish());
+            work
+        },
+        "200 OK",
+        r#"{"session":{"name":"Listener","key":"mock-session"}}"#,
+    );
+    let ((form, second_browser), ()) = tokio::join!(approve, simulate_browser);
+    assert!(form.contains("method=auth.getSession") && form.contains("token=approved"));
+    assert!(second_browser.is_none());
+    assert!(!service.authorizing());
+    let saved = LastFm::load(temp.path());
+    let profile = saved.profile.as_ref().unwrap();
+    assert!(profile.connected() && profile.sync_favourites);
+    assert_eq!(profile.name, "Listener");
+    assert_eq!(profile.calls, 1);
+    assert!(matches!(profile.reconnect(), Action::WebConnect(_)));
+}
+
+#[tokio::test]
+async fn cancelling_browser_approval_or_pausing_sharing_closes_the_return_port() {
+    for action in [Action::Cancel, Action::SharingPaused(true)] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut service = LastFm::load(temp.path());
+        let (browser, mut opened) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        service.browser = Some(browser);
+        service.update(Action::WebConnect(keys())).spawn(tx);
+        let address = tokio::time::timeout(Duration::from_secs(3), opened.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let auth = reqwest::Url::parse(&address).unwrap();
+        let cb = auth.query_pairs().find(|(k, _)| k == "cb").unwrap().1;
+        let port = reqwest::Url::parse(&cb).unwrap().port().unwrap();
+        drop(service.update(action));
+        assert!(!service.authorizing());
+        let event = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+            .await
+            .unwrap();
+        if let Some(Message::LastFm(answer)) = event {
+            drop(service.update(answer));
+        }
+        assert!(service.profile.is_none() && !service.path.exists());
+        assert!(tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_err());
+    }
 }

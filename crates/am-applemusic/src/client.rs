@@ -451,19 +451,15 @@ impl AppleClient {
         self.catalog_album(id).await
     }
 
-    /// An album of the account's library. The one of the catalog it comes from
-    /// says more about it; an upload has none and is read as it is.
+    /// A library album can contain just a few songs of its catalog edition.
+    /// Its own tracks relationship gives the saved rows in album order.
     async fn library_album(&self, id: &str) -> Result<AlbumResource> {
         let path = format!("/v1/me/library/albums/{id}");
-        let catalog: Result<crate::model::ResourceList<AlbumResource>> = self
-            .request(Method::GET, &format!("{path}/catalog"), &[], true, None)
-            .await;
-        if let Some(album) = catalog.ok().and_then(|mut list| list.data.pop()) {
-            if let Ok(album) = self.catalog_album(&album.id).await {
-                return Ok(album);
-            }
-        }
-        let query = [("include", "tracks".to_string()), ("l", self.language())];
+        let query = [
+            ("include", "tracks".to_string()),
+            ("relate", "catalog".to_string()),
+            ("l", self.language()),
+        ];
         let mut list: crate::model::ResourceList<AlbumResource> =
             self.request(Method::GET, &path, &query, true, None).await?;
         let mut resource = list
@@ -473,6 +469,22 @@ impl AppleClient {
         resource.relationships.tracks = self
             .fetch_track_pages(resource.track_list().clone(), true)
             .await?;
+        resource.attributes.track_count = Some(resource.relationships.tracks.data.len() as u32);
+        // Keep a way to open the whole release. Never substitute its tracks
+        // or infer the edition by name.
+        if let Some([album]) = resource
+            .relationships
+            .catalog
+            .as_ref()
+            .map(|c| c.data.as_slice())
+        {
+            if !album.id.is_empty() && album.id.bytes().all(|b| b.is_ascii_digit()) {
+                resource.attributes.url = Some(format!(
+                    "https://music.apple.com/{}/album/{}",
+                    self.config.storefront, album.id
+                ));
+            }
+        }
         Ok(resource)
     }
 

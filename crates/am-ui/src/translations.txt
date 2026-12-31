@@ -899,6 +899,30 @@ ru Удалить плейлист?
 pt Apagar a playlist?
 ko 플레이리스트를 삭제하겠습니까?
 
+Show Local Copy
+it Mostra copia locale
+zh-Hans 显示本地副本
+zh-Hant 顯示本機拷貝
+ja ローカルコピーを表示
+es Mostrar copia local
+fr Afficher la copie locale
+de Lokale Kopie anzeigen
+ru Показать локальную копию
+pt Mostrar cópia local
+ko 로컬 사본 보기
+
+Delete “{0}” on this PC and from Apple Music? This cannot be undone.
+it Vuoi eliminare “{0}” da questo PC e da Apple Music? L’operazione non può essere annullata.
+zh-Hans 要从此电脑和 Apple Music 中删除“{0}”吗？此操作无法撤销。
+zh-Hant 要從這部電腦和 Apple Music 刪除「{0}」嗎？此操作無法復原。
+ja このPCとApple Musicから「{0}」を削除しますか？この操作は取り消せません。
+es ¿Eliminar «{0}» de este PC y de Apple Music? Esta acción no se puede deshacer.
+fr Supprimer « {0} » de ce PC et d’Apple Music ? Cette action est irréversible.
+de „{0}“ von diesem PC und aus Apple Music löschen? Das lässt sich nicht rückgängig machen.
+ru Удалить «{0}» с этого компьютера и из Apple Music? Это действие нельзя отменить.
+pt Apagar “{0}” deste PC e do Apple Music? Esta ação não pode ser desfeita.
+ko 이 PC와 Apple Music에서 ‘{0}’을(를) 삭제하시겠습니까? 이 작업은 취소할 수 없습니다.
+
 Delete the playlist “{0}”? This cannot be undone.
 it Eliminare la playlist «{0}»? L’operazione non può essere annullata.
 zh-Hans 要删除歌单“{0}”吗？此操作无法撤销。
@@ -3334,6 +3358,42 @@ ru {0} секунд
 pt {0} segundos
 ko {0}초
 
+Pause Sharing
+it Sospendi la condivisione
+zh-Hans 暂停分享
+zh-Hant 暫停分享
+ja 共有を一時停止
+es Pausar el uso compartido
+fr Suspendre le partage
+de Teilen pausieren
+ru Приостановить передачу данных
+pt Pausar compartilhamento
+ko 공유 일시 정지
+
+Pause Discord and Last.fm without clearing pending scrobbles.
+it Sospendi la condivisione su Discord e Last.fm senza eliminare gli scrobble in attesa.
+zh-Hans 暂停向 Discord 和 Last.fm 分享，保留待提交的播放记录。
+zh-Hant 暫停向 Discord 和 Last.fm 分享，保留待提交的播放記錄。
+ja Discord と Last.fm での共有を一時停止します。保留中の Scrobble は削除されません。
+es Pausa el uso compartido en Discord y Last.fm sin borrar los scrobbles pendientes.
+fr Suspendez le partage sur Discord et Last.fm sans effacer les scrobbles en attente.
+de Pausiere das Teilen auf Discord und Last.fm, ohne ausstehende Scrobbles zu löschen.
+ru Приостановить передачу данных в Discord и Last.fm, сохранив неотправленные скробблы.
+pt Pause o compartilhamento no Discord e no Last.fm sem apagar os scrobbles pendentes.
+ko 대기 중인 스크로블을 삭제하지 않고 Discord 및 Last.fm 공유를 일시 정지합니다.
+
+Sharing is paused
+it Condivisione sospesa
+zh-Hans 分享已暂停
+zh-Hant 分享已暫停
+ja 共有を一時停止中
+es Uso compartido en pausa
+fr Partage suspendu
+de Teilen pausiert
+ru Передача данных приостановлена
+pt Compartilhamento em pausa
+ko 공유 일시 정지됨
+
 Paused
 it In pausa
 zh-Hans 已暂停
@@ -3429,6 +3489,42 @@ de Zufällig wiedergeben
 ru Воспроизвести вперемешку
 pt Reproduzir em ordem aleatória
 ko 임의 재생
+
+Song Row Button
+it Pulsante accanto ai brani
+zh-Hans 歌曲行按钮
+zh-Hant 歌曲列按鈕
+ja 曲の横のボタン
+es Botón junto a las canciones
+fr Bouton à côté des morceaux
+de Taste neben Titeln
+ru Кнопка рядом с песней
+pt Botão ao lado da música
+ko 곡 옆 버튼
+
+Choose what the button beside a song does during playback. Click the song itself to play it.
+it Scegli la funzione del pulsante accanto al brano durante la riproduzione. Fai clic sul brano per ascoltarlo.
+zh-Hans 选择播放时歌曲旁按钮的功能。点按歌曲本身即可播放。
+zh-Hant 選擇播放時歌曲旁按鈕的功能。按一下歌曲本身即可播放。
+ja 再生中に曲の横にあるボタンの動作を選びます。曲をクリックすると再生できます。
+es Elige la función del botón junto a las canciones durante la reproducción. Haz clic en la canción para escucharla.
+fr Choisissez l’action du bouton à côté des morceaux pendant la lecture. Cliquez sur un morceau pour l’écouter.
+de Wähle die Funktion der Taste neben einem Titel während der Wiedergabe. Klicke zum Abspielen auf den Titel.
+ru Выберите действие кнопки рядом с песней во время воспроизведения. Чтобы включить песню, нажмите на неё.
+pt Escolha o que o botão ao lado da música faz durante a reprodução. Clique na música para ouvi-la.
+ko 재생 중 곡 옆에 표시되는 버튼의 동작을 선택합니다. 곡을 클릭하면 재생됩니다.
+
+Play Last
+it Riproduci per ultimo
+zh-Hans 最后播放
+zh-Hant 最後播放
+ja 最後に再生
+es Reproducir al final
+fr Lire en dernier
+de Zuletzt spielen
+ru В конец очереди
+pt Reproduzir por último
+ko 마지막에 재생
 
 Play Next
 it Riproduci dopo
@@ -3997,6 +4093,18 @@ de Künstler anzeigen
 ru Показать артиста
 pt Mostrar artista
 ko 아티스트 보기
+
+Show Complete Album
+it Mostra album completo
+zh-Hans 显示完整专辑
+zh-Hant 顯示完整專輯
+ja アルバム全体を表示
+es Mostrar álbum completo
+fr Afficher l’album complet
+de Vollständiges Album anzeigen
+ru Показать весь альбом
+pt Mostrar álbum completo
+ko 전체 앨범 보기
 
 Show Album
 it Mostra album
@@ -5222,6 +5330,30 @@ ru Позиция
 pt Posição
 ko 재생 위치
 
+Player Controls
+it Controlli del lettore
+zh-Hans 播放器控件
+zh-Hant 播放器控制項
+ja プレーヤーのコントロール
+es Controles del reproductor
+fr Commandes de lecture
+de Steuerelemente
+ru Кнопки проигрывателя
+pt Controles do player
+ko 플레이어 제어기
+
+Choose which controls to show. Some need a wider window.
+it Scegli quali controlli mostrare. Alcuni richiedono una finestra più larga.
+zh-Hans 选择要显示的控件。部分控件需要较宽的窗口。
+zh-Hant 選擇要顯示的控制項。部分控制項需要較寬的視窗。
+ja 表示するコントロールを選びます。一部の項目は広いウインドウで表示されます。
+es Elige qué controles mostrar. Algunos requieren una ventana más ancha.
+fr Choisissez les commandes à afficher. Certaines nécessitent une fenêtre plus large.
+de Wähle die sichtbaren Steuerelemente. Manche benötigen ein breiteres Fenster.
+ru Выберите видимые кнопки. Для некоторых нужно более широкое окно.
+pt Escolha quais controles mostrar. Alguns precisam de uma janela mais larga.
+ko 표시할 제어기를 선택하세요. 일부 제어기는 창이 넓어야 표시됩니다.
+
 Show Remaining Time
 it Mostra il tempo rimanente
 zh-Hans 显示剩余时间
@@ -5389,6 +5521,42 @@ de {0}, {1}: umkehren
 ru {0}, {1}: изменить порядок
 pt {0}, ordem {1}: inverter
 ko {0}, {1}: 반대로
+
+Library Order
+it Ordine libreria
+zh-Hans 资料库顺序
+zh-Hant 資料庫順序
+ja ライブラリの順序
+es Orden de la biblioteca
+fr Ordre de la bibliothèque
+de Mediatheksreihenfolge
+ru Порядок медиатеки
+pt Ordem da biblioteca
+ko 보관함 순서
+
+Date Added
+it Data di aggiunta
+zh-Hans 添加日期
+zh-Hant 加入日期
+ja 追加日
+es Fecha de adición
+fr Date d’ajout
+de Hinzugefügt am
+ru Дата добавления
+pt Data de adição
+ko 추가된 날짜
+
+Duration
+it Durata
+zh-Hans 时长
+zh-Hant 長度
+ja 再生時間
+es Duración
+fr Durée
+de Dauer
+ru Длительность
+pt Duração
+ko 재생 시간
 
 Sort by {0}
 it Ordina per {0}
@@ -7493,17 +7661,101 @@ ru Личные ключи API
 pt Chaves de API pessoais
 ko 개인 API 키
 
-Register a desktop app to get your API key and shared secret. Last.fm Pro is required.
-it Registra un’app per computer su Last.fm e inserisci la chiave API e il segreto condiviso. Serve Last.fm Pro.
-zh-Hans 在 Last.fm 注册桌面应用，并在下方输入 API 密钥和共享密钥。需要订阅 Last.fm Pro。
-zh-Hant 在 Last.fm 註冊桌面 App，並在下方輸入 API 金鑰和共享密鑰。需要訂閱 Last.fm Pro。
-ja Last.fmでデスクトップアプリを登録し、APIキーと共有シークレットを入力してください。Last.fm Proが必要です。
-es Registra una app de escritorio en Last.fm e introduce su clave de API y su secreto compartido. Necesitas Last.fm Pro.
-fr Enregistrez une app de bureau sur Last.fm, puis saisissez sa clé d’API et son secret partagé. Last.fm Pro est requis.
-de Registriere eine Desktop-App bei Last.fm und gib unten den API-Schlüssel und das gemeinsame Geheimnis ein. Dafür brauchst du Last.fm Pro.
-ru Зарегистрируйте настольное приложение на Last.fm и введите его ключ API и общий секрет. Нужна подписка Last.fm Pro.
-pt Cadastre um app de computador no Last.fm e insira a chave de API e o segredo compartilhado. É preciso ter o Last.fm Pro.
-ko Last.fm에 데스크톱 앱을 등록하고 아래에 API 키와 공유 암호를 입력하세요. Last.fm Pro 구독이 필요합니다.
+Use your own Last.fm registration. Creating a new one requires Last.fm Pro.
+it Usa la tua registrazione Last.fm. Per crearne una nuova serve Last.fm Pro.
+zh-Hans 使用你自己的 Last.fm 应用注册信息。新注册应用需要 Last.fm Pro。
+zh-Hant 使用自己的 Last.fm App 註冊資料。註冊新 App 需要 Last.fm Pro。
+ja 登録済みのLast.fmアプリを使います。新規登録にはLast.fm Proが必要です。
+es Usa tu propio registro de Last.fm. Para crear uno nuevo necesitas Last.fm Pro.
+fr Utilisez votre propre application Last.fm. Last.fm Pro est requis pour en enregistrer une nouvelle.
+de Verwende deine eigene Last.fm-Registrierung. Für eine neue benötigst du Last.fm Pro.
+ru Используйте свою регистрацию Last.fm. Для создания новой нужна подписка Last.fm Pro.
+pt Use seu próprio cadastro do Last.fm. Para criar outro, é necessário o Last.fm Pro.
+ko 직접 등록한 Last.fm 앱을 사용하세요. 새로 등록하려면 Last.fm Pro가 필요합니다.
+
+Manual Finish
+it Conferma manuale
+zh-Hans 手动完成
+zh-Hant 手動完成
+ja 手動で完了
+es Finalización manual
+fr Validation manuelle
+de Manuell abschließen
+ru Завершать вручную
+pt Concluir manualmente
+ko 수동 완료
+
+For older registrations that can’t return to the player automatically.
+it Per le vecchie registrazioni che non consentono il ritorno automatico al lettore.
+zh-Hans 适用于无法自动返回播放器的旧版注册应用。
+zh-Hant 適用於無法自動返回播放器的舊版註冊 App。
+ja 自動でプレーヤーに戻れない以前の登録に使用します。
+es Para registros antiguos que no permiten volver automáticamente al reproductor.
+fr Pour les anciennes inscriptions sans retour automatique au lecteur.
+de Für ältere Registrierungen ohne automatische Rückkehr zum Player.
+ru Для старых регистраций без автоматического возврата в проигрыватель.
+pt Para cadastros antigos que não permitem voltar automaticamente ao player.
+ko 플레이어로 자동으로 돌아올 수 없는 이전 등록에 사용합니다.
+
+Approval received. Return to Apple Music Rust to check your connection.
+it Autorizzazione ricevuta. Torna ad Apple Music Rust per verificare la connessione.
+zh-Hans 已收到授权。请返回 Apple Music Rust 查看连接状态。
+zh-Hant 已收到授權。請返回 Apple Music Rust 查看連線狀態。
+ja 承認を受け取りました。Apple Music Rustに戻って接続を確認してください。
+es Autorización recibida. Vuelve a Apple Music Rust para comprobar la conexión.
+fr Autorisation reçue. Revenez à Apple Music Rust pour vérifier la connexion.
+de Bestätigung erhalten. Kehre zu Apple Music Rust zurück, um die Verbindung zu prüfen.
+ru Разрешение получено. Вернитесь в Apple Music Rust и проверьте подключение.
+pt Autorização recebida. Volte ao Apple Music Rust para conferir a conexão.
+ko 승인을 받았습니다. Apple Music Rust로 돌아가 연결 상태를 확인하세요.
+
+Approval timed out. Connect again to open a new request.
+it Tempo scaduto. Riconnettiti per inviare una nuova richiesta.
+zh-Hans 授权超时。请重新连接以发出新请求。
+zh-Hant 授權逾時。請重新連線以發出新要求。
+ja 承認がタイムアウトしました。もう一度接続してください。
+es La autorización caducó. Vuelve a conectarte para enviar una nueva solicitud.
+fr Le délai d’autorisation a expiré. Reconnectez-vous pour envoyer une nouvelle demande.
+de Die Zeit für die Bestätigung ist abgelaufen. Verbinde dich erneut.
+ru Время ожидания истекло. Подключитесь снова, чтобы отправить новый запрос.
+pt O tempo de autorização expirou. Conecte-se de novo para enviar outra solicitação.
+ko 승인 시간이 초과되었습니다. 다시 연결해 새로 요청하세요.
+
+Couldn’t start local approval. Try connecting again.
+it Impossibile avviare l’autorizzazione locale. Riprova a connetterti.
+zh-Hans 无法启动本地授权。请尝试重新连接。
+zh-Hant 無法啟動本機授權。請嘗試重新連線。
+ja ローカルでの承認を開始できませんでした。もう一度接続してください。
+es No se pudo iniciar la autorización local. Vuelve a conectarte.
+fr Impossible de lancer l’autorisation locale. Essayez de vous reconnecter.
+de Die lokale Bestätigung konnte nicht gestartet werden. Verbinde dich erneut.
+ru Не удалось запустить локальную авторизацию. Подключитесь снова.
+pt Não foi possível iniciar a autorização local. Tente se conectar novamente.
+ko 로컬 승인을 시작하지 못했습니다. 다시 연결해 보세요.
+
+This build needs an app registration for direct Last.fm scrobbling.
+it Per inviare ascolti direttamente a Last.fm, questa versione richiede la registrazione di un’app.
+zh-Hans 此版本需要注册应用才能直接向 Last.fm 提交播放记录。
+zh-Hant 此版本需要註冊 App 才能直接將播放記錄傳送至 Last.fm。
+ja このバージョンでLast.fmに直接送信するにはアプリの登録が必要です。
+es Esta versión necesita una aplicación registrada para enviar escuchas a Last.fm directamente.
+fr Cette version nécessite une application enregistrée pour envoyer directement vos écoutes à Last.fm.
+de Diese Version benötigt eine registrierte App, um direkt an Last.fm zu scrobbeln.
+ru Для отправки прослушиваний напрямую в Last.fm этой версии нужно зарегистрированное приложение.
+pt Esta versão exige um aplicativo registrado para enviar reproduções diretamente ao Last.fm.
+ko 이 버전에서 Last.fm으로 청취 기록을 직접 보내려면 앱 등록이 필요합니다.
+
+The owner of this Last.fm application needs an active Pro subscription.
+it Al proprietario di questa app Last.fm serve un abbonamento Pro attivo.
+zh-Hans 此 Last.fm 应用的所有者需要有效的 Pro 订阅。
+zh-Hant 此 Last.fm App 的擁有者需要有效的 Pro 訂閱。
+ja このLast.fmアプリの所有者には有効なProサブスクリプションが必要です。
+es El propietario de esta aplicación de Last.fm necesita una suscripción Pro activa.
+fr Le propriétaire de cette application Last.fm doit avoir un abonnement Pro actif.
+de Der Inhaber dieser Last.fm-App benötigt ein aktives Pro-Abo.
+ru Владельцу этого приложения Last.fm нужна действующая подписка Pro.
+pt O proprietário deste aplicativo do Last.fm precisa de uma assinatura Pro ativa.
+ko 이 Last.fm 앱의 소유자에게 유효한 Pro 구독이 필요합니다.
 
 Get API Key
 it Ottieni chiave
@@ -7996,18 +8248,6 @@ de Prüfe deinen API-Schlüssel und das gemeinsame Geheimnis von Last.fm.
 ru Проверьте ключ API и общий секрет Last.fm.
 pt Confira a chave de API e o segredo compartilhado do Last.fm.
 ko Last.fm API 키와 공유 암호를 확인하세요.
-
-Last.fm requires an active Pro subscription for API access.
-it Per accedere all’API di Last.fm serve un abbonamento Pro attivo.
-zh-Hans 访问 Last.fm API 需要有效的 Pro 订阅。
-zh-Hant 存取 Last.fm API 需要有效的 Pro 訂閱。
-ja Last.fmのAPIを利用するには有効なProサブスクリプションが必要です。
-es Last.fm requiere una suscripción Pro activa para usar la API.
-fr Un abonnement Pro actif est requis pour accéder à l’API Last.fm.
-de Für den API-Zugriff ist ein aktives Last.fm-Pro-Abo erforderlich.
-ru Для доступа к API Last.fm нужна активная подписка Pro.
-pt O Last.fm exige uma assinatura Pro ativa para acessar a API.
-ko Last.fm API를 사용하려면 활성 Pro 구독이 필요합니다.
 
 Approve access in your browser first.
 it Prima autorizza l’accesso nel browser.
@@ -11203,6 +11443,30 @@ ru «Системные» — это заголовок окна и кнопки
 pt “Sistema” usa a barra de título e os botões do seu computador.
 ko ‘시스템’은 컴퓨터의 제목 표시줄과 버튼을 사용합니다.
 
+Square Covers
+it Copertine quadrate
+zh-Hans 方形封面
+zh-Hant 方形封面
+ja 正方形のアートワーク
+es Portadas cuadradas
+fr Pochettes carrées
+de Quadratische Cover
+ru Квадратные обложки
+pt Capas quadradas
+ko 정사각형 앨범 표지
+
+Show artwork beside the album or playlist title in wide windows.
+it Nelle finestre larghe, mostra la copertina accanto al titolo dell’album o della playlist.
+zh-Hans 在较宽的窗口中，将封面显示在专辑或播放列表标题旁。
+zh-Hant 在較寬的視窗中，將封面顯示在專輯或播放列表標題旁。
+ja ウインドウが広いときは、アルバムやプレイリストのタイトルの横にアートワークを表示します。
+es En ventanas anchas, muestra la portada junto al título del álbum o de la playlist.
+fr Dans les fenêtres larges, affichez la pochette à côté du titre de l’album ou de la playlist.
+de Zeige das Cover in breiten Fenstern neben dem Titel des Albums oder der Playlist an.
+ru В широком окне обложка отображается рядом с названием альбома или плейлиста.
+pt Em janelas largas, mostre a capa ao lado do título do álbum ou da playlist.
+ko 넓은 창에서 앨범 또는 플레이리스트 제목 옆에 표지를 표시합니다.
+
 Window Corners
 it Angoli della finestra
 zh-Hans 窗口圆角
@@ -11706,6 +11970,30 @@ de Tastatur und Maus
 ru Клавиатура и мышь
 pt Teclado e mouse
 ko 키보드 및 마우스
+
+Mouse Wheel Speed
+it Velocità della rotellina
+zh-Hans 鼠标滚轮速度
+zh-Hant 滑鼠滾輪速度
+ja マウスホイールの速度
+es Velocidad de la rueda del ratón
+fr Vitesse de la molette
+de Mausradgeschwindigkeit
+ru Скорость колеса мыши
+pt Velocidade da roda do mouse
+ko 마우스 휠 속도
+
+How far a single step of the wheel scrolls.
+it Quanto scorre la pagina a ogni scatto della rotellina.
+zh-Hans 滚轮每滚动一格时页面移动的距离。
+zh-Hant 滾輪每滾動一格時頁面移動的距離。
+ja ホイールを1目盛り回したときのスクロール量です。
+es Distancia que se desplaza la página con cada paso de la rueda.
+fr Distance parcourue à chaque cran de la molette.
+de Scrollstrecke pro Rastschritt des Mausrads.
+ru Расстояние прокрутки за один шаг колеса.
+pt Distância percorrida a cada passo da roda do mouse.
+ko 휠을 한 칸 돌렸을 때 스크롤되는 거리입니다.
 
 Mouse Side Buttons
 it Tasti laterali del mouse
@@ -12249,3 +12537,15 @@ de Lädt kommende Titel in den Arbeitsspeicher vor, um Pausen bei Lossless und D
 ru Предзагружает следующие треки в память, чтобы убрать паузы в Lossless и Dolby Atmos.
 pt Pré-carrega as próximas faixas na memória para eliminar pausas em Lossless e Dolby Atmos.
 ko 예정된 트랙을 메모리에 미리 불러와 Lossless 및 Dolby Atmos 재생 시 끊김을 없앱니다.
+
+Late Night
+it Notte
+zh-Hans 深夜
+zh-Hant 深夜
+ja レイトナイト
+es Noche
+fr Tard le soir
+de Spätabends
+ru Ночной режим
+pt Madrugada
+ko 심야 모드

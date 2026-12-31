@@ -61,6 +61,7 @@ impl App {
             .collect();
         let changed = crate::playlist_refresh::playlists_changed(&mut self.playlists, &playlists);
         self.playlists = playlists;
+        self.refresh_playlist_links();
         self.remember_sidebar(changed, changed);
         let account = self.account_mark();
         if account == 0 {

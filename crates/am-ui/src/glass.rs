@@ -126,6 +126,7 @@ mod playlist_folders;
 mod playlists;
 mod properties;
 mod queue;
+mod queue_button;
 #[cfg(test)]
 mod readme;
 mod search;
@@ -133,6 +134,7 @@ mod settings;
 mod shell;
 mod side_buttons;
 mod smart_playlists;
+mod song_order;
 mod sound;
 mod tray;
 mod video;
@@ -976,6 +978,9 @@ impl GlassApp {
         smart: Option<(&[usize], usize)>,
     ) {
         let count = tracks.len().min(limit);
+        let button = app.song_button();
+        let show_added = app.screen == Screen::Songs
+            && app.services.config.lock().ui.song_sort.key == am_config::SongKey::Added;
         let reveal = locate::target(ui.ctx, app, &tracks[..count]);
         let reorderable = self.drag_reorder.is_some();
         if reorderable {
@@ -1032,7 +1037,10 @@ impl GlassApp {
                 false => am_platform::format_duration(track.duration_ms),
             };
             let audio = self.track_audio(app, track);
+            let quick = queue_button::available(button, track);
             let row = widgets::TrackRow {
+                show_play: !quick,
+                show_added,
                 title: &track.title,
                 artist: &track.artist,
                 duration: &duration,
@@ -1051,7 +1059,20 @@ impl GlassApp {
             if carried {
                 ui.opacity = opacity * 0.3;
             }
-            let (response, artist_clicked) = widgets::track_row(ui, &row, image, active, app.dark);
+            let (mut response, artist_clicked) =
+                widgets::track_row(ui, &row, image, active, app.dark);
+            if quick && !carried && (response.rect.intersects(&ui.clip) || ui.ctx.accessibility()) {
+                let at = vec2(response.rect.max.x - 22., response.rect.center().y);
+                let area = Rect::from_center_size(at, vec2(42., 42.));
+                self.queue_button(
+                    ui,
+                    &mut response,
+                    track,
+                    button,
+                    area,
+                    colors::label(app.dark),
+                );
+            }
             if reveal == Some(index) {
                 locate::found(ui.ctx, response.id);
             }
@@ -1270,6 +1291,8 @@ impl GlassApp {
         };
         let audio = self.track_audio(app, track);
         let view = widgets::TrackRow {
+            show_play: true,
+            show_added: false,
             title: &track.title,
             artist: &track.artist,
             duration: &duration,
@@ -1546,15 +1569,21 @@ impl GlassApp {
             &mut open,
             tr("Delete Playlist?"),
             &fill(
-                "Delete the playlist “{0}”? This cannot be undone.",
+                if self.app.lock().linked_playlist(&confirmation.id) {
+                    "Delete “{0}” on this PC and from Apple Music? This cannot be undone."
+                } else {
+                    "Delete the playlist “{0}”? This cannot be undone."
+                },
                 &[&confirmation.name],
             ),
-            &[tr("Cancel"), tr("Delete")],
+            // Return chooses the final action when nothing has focus.
+            // Removing a linked list needs an explicit choice.
+            &[tr("Delete"), tr("Cancel")],
         );
         if choice.is_some() || !open {
             self.playlist_deletion = None;
         }
-        if choice == Some(1) {
+        if choice == Some(0) {
             let edit = if confirmation.local {
                 crate::playlist_edit::PlaylistEdit::DeleteLocalPlaylist {
                     playlist: confirmation.id,
@@ -1847,6 +1876,7 @@ impl AppTrait for GlassApp {
             let app = self.app.lock();
             let config = app.services.config.lock();
             let ui = &config.ui;
+            ctx.wheel_multiplier = ui.wheel_speed.multiplier();
             (ui.scale, ui.design, ui.glass, ui.window_buttons, ui.corners)
         };
         self.chosen_zoom = zoom_in(self.window_points, scale);
@@ -2192,6 +2222,7 @@ pub(crate) mod preview_tests {
     mod preferences;
     mod side_buttons;
     mod smart_playlist_pages;
+    mod square_covers;
     use super::*;
     use rust_glass::headless::Headless;
 
@@ -2220,6 +2251,7 @@ pub(crate) mod preview_tests {
             has_lyrics: false,
             is_favourite: false,
             info: am_core::TrackInfo {
+                added_at: None,
                 unavailable: false,
                 explicit: index % 3 == 1,
                 genre: Some("Electronic".into()),
