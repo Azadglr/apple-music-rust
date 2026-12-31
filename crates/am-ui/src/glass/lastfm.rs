@@ -222,13 +222,18 @@ impl GlassApp {
 
     fn lastfm_sharing(&mut self, ui: &mut Ui, app: &App, profile: &Profile) {
         let service = &app.lastfm;
-        if let Some(song) = app.now_playing().and_then(|t| service.action_song(t, true)) {
-            if !profile.excludes(&song) {
+        if let Some(track) = app.now_playing() {
+            if let Some(song) = service
+                .action_song(track, true)
+                .filter(|song| !profile.excludes(song))
+            {
                 let (title, artist) = song.display();
                 if let Some(index) = buttons(ui, title, artist, [tr("Love"), tr("Unlove")]) {
-                    self.send(Message::LastFm(
-                        service.love_action(song.clone(), index == 0),
-                    ));
+                    self.send(Message::LastFm(service.love_action(
+                        &track.id,
+                        song.clone(),
+                        index == 0,
+                    )));
                 }
                 if let Some(index) = buttons(
                     ui,
@@ -372,7 +377,11 @@ impl GlassApp {
                         }))
                         .clicked()
                     {
-                        self.send(Message::LastFm(service.love_action(song.clone(), love)));
+                        self.send(Message::LastFm(service.love_action(
+                            &track.id,
+                            song.clone(),
+                            love,
+                        )));
                         close(ui);
                     }
                 }

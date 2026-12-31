@@ -11,7 +11,6 @@ use crate::{App, Message, Task};
 pub(super) struct PendingFavourite {
     id: u64,
     pub(super) track: Id,
-    play: Option<u64>,
 }
 
 fn apple_song(id: &str) -> bool {
@@ -31,12 +30,14 @@ pub(super) async fn local_tags(catalog: am_catalog::Catalog, row: i64) -> Option
 }
 
 impl LastFm {
-    pub(super) fn explicit_rating(&mut self) {
+    pub(super) fn explicit_rating(&mut self, track: &Id) {
         // A late automatic lookup must never reverse an explicit Unlove.
         self.play.love_checked = true;
+        self.play.waiting_for_favourites = false;
         self.play.rating_read = None;
-        self.pending_favourites
-            .retain(|p| p.play != Some(self.generation));
+        // A library favourite can still be resolving when the listener
+        // starts the same track on a new deck and explicitly un-loves it.
+        self.pending_favourites.retain(|p| p.track != *track);
     }
 
     pub(super) fn favourite_ticket(
@@ -49,9 +50,10 @@ impl LastFm {
             return None;
         }
         if current {
-            self.explicit_rating();
+            self.explicit_rating(&track.id);
+        } else {
+            self.pending_favourites.retain(|p| p.track != track.id);
         }
-        self.pending_favourites.retain(|p| p.track != track.id);
         // Removing the Apple heart never removes a Last.fm love.
         if !favourite || self.pending_favourites.len() >= 32 {
             return None;
@@ -70,7 +72,6 @@ impl LastFm {
         self.pending_favourites.push_back(PendingFavourite {
             id,
             track: track.id.clone(),
-            play: current.then_some(self.generation),
         });
         Some(id)
     }
@@ -81,6 +82,11 @@ impl LastFm {
         };
         self.pending_favourites.remove(index);
         if let Some(song) = song {
+            if self.play.song.as_ref().is_some_and(|s| s.same_track(&song)) {
+                self.play.love_checked = true;
+                self.play.waiting_for_favourites = false;
+                self.play.rating_read = None;
+            }
             self.queue_rating(song, true, true);
         }
     }
@@ -96,6 +102,7 @@ impl LastFm {
         }
         self.play.rating_read = None;
         if favourite && !self.play.excluded {
+            self.play.waiting_for_favourites = false;
             if let Some(song) = self.play.song.clone() {
                 self.queue_rating(song, true, true);
             }
@@ -104,6 +111,24 @@ impl LastFm {
 }
 
 impl App {
+    /// The first local or account snapshot may arrive after playback has
+    /// qualified. Retry only that one unresolved play on the next active
+    /// playback tick. A collection refresh itself never schedules a write.
+    pub(crate) fn lastfm_favourites_loaded(&mut self) {
+        let service = &mut self.lastfm;
+        if service.play.waiting_for_favourites
+            && service.sharing()
+            && self
+                .now
+                .as_ref()
+                .is_some_and(|t| self.favourite_ids.contains(t.id.as_str()))
+        {
+            service.play.rating_read = None;
+            service.play.waiting_for_favourites = false;
+            service.play.love_checked = false;
+        }
+    }
+
     /// Preserve the ordinary task when sync is off. When it is on, report
     /// the existing result first, then acknowledge only a successful write.
     pub(crate) fn follow_favourite<T, E, F>(
@@ -163,10 +188,11 @@ impl App {
             service.queue_rating(song.clone(), true, true);
             return None;
         }
-        if song.local || self.account_favourites.is_some() {
+        service.play.waiting_for_favourites = true;
+        if song.local || self.account_favourites_complete {
             return None;
         }
-        // Before the Favourites screen has ever loaded, ask the signed-in
+        // Until the Favourites screen has a complete answer, ask the signed-in
         // Apple client about this exact ID only. No playlist or history read.
         let client = self.services.apple.read().clone()?;
         let track_id = track.id.0.clone();

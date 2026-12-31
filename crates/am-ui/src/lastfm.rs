@@ -121,7 +121,7 @@ pub enum Action {
     Timing(Timing),
     Exclude(Exclusion),
     RemoveExclusion(Exclusion),
-    Love(u64, Song, bool),
+    Love(u64, am_core::Id, Song, bool),
     FavouriteDone(u64, Option<Song>),
     PlayedFavourite(u64, bool),
     ClearPending,
@@ -730,8 +730,8 @@ impl LastFm {
             Action::Cleanup | Action::Timing(_) | Action::SyncFavourites => self.settings(action),
             Action::Exclude(rule) => self.exclude(rule),
             Action::RemoveExclusion(rule) => self.remove_exclusion(&rule),
-            Action::Love(generation, song, love) if generation == self.generation => {
-                self.explicit_rating();
+            Action::Love(generation, track, song, love) if generation == self.generation => {
+                self.explicit_rating(&track);
                 self.queue_rating(song, love, false);
             }
             Action::FavouriteDone(id, song) => self.favourite_done(id, song),

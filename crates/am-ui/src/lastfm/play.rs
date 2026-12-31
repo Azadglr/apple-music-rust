@@ -79,6 +79,7 @@ pub(super) struct Play {
     pub(super) song: Option<Song>,
     pub(super) excluded: bool,
     pub(super) love_checked: bool,
+    pub(super) waiting_for_favourites: bool,
     pub(super) rating_read: Option<(u64, tokio::sync::oneshot::Sender<()>)>,
     pub(super) timing: Timing,
     pub(super) announced: bool,

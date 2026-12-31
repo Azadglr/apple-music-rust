@@ -171,30 +171,73 @@ straight to **Connect**. Keep these values out of source, build logs and release
 Last.fm [requires an active Pro subscription](https://www.last.fm/api/authentication).
 
 [Desktop authorization](https://www.last.fm/api/authspec) opens Last.fm in the system browser.
-**Finish** exchanges the approved, single-use token for a session. The player never asks for
-a Last.fm password. To revoke permission on the server, visit [Last.fm’s application settings](https://www.last.fm/settings/applications).
+Approve access there, then choose **Finish** in the player to exchange the single-use token for
+a session. The player never asks for a Last.fm password. To revoke access on the server, use
+[Last.fm’s application settings](https://www.last.fm/settings/applications).
 
-- **Now Playing** shares artist, title and available album, track number and duration. A failed
-  update isn’t replayed. Live radio streams are excluded.
-- **Scrobble Songs** adds the start time in UTC and marks station selections. Following
+#### Favourites and loved tracks
+
+**Love Favourites** is on for new connections. You can turn it off before connecting or at
+any time afterwards. Connections saved before this option existed leave it off until enabled.
+Reconnecting the same Last.fm account keeps its preferences.
+
+- Adding a favourite here sends [Love](https://www.last.fm/api/show/track.love) after the
+  change succeeds. Removing a favourite leaves its Last.fm love intact.
+- Playing a favourite sends Love once per play after two seconds of real listening. The
+  player checks the combined device and Apple Music favourite IDs. If the account list
+  is missing or incomplete, it can ask Apple for the rating of the current song alone.
+  A list that loads later can still identify that song while it’s playing. Rapid skips,
+  seeks and restoring a saved position don’t qualify. There’s no bulk import or history scan.
+- For an individual song, choose **Love** or [Unlove](https://www.last.fm/api/show/track.unlove)
+  in Settings or right-click the current title and open **Last.fm**. These actions work
+  independently of automatic sharing and leave Apple Music favourites unchanged. With
+  **Love Favourites** enabled, playing the same favourite again can love it again.
+- Only the song title and artist are sent as rating metadata. Ratings are best effort.
+  Up to 32 can wait in memory for a request slot. Automatic loves can wait out a temporary
+  service delay. Waiting ratings don’t survive pausing Last.fm, disconnecting or restarting.
+  A failed rating request isn’t replayed.
+
+#### Listening and privacy
+
+- **Now Playing** shares artist, title and available album, track number and duration.
+  Failed live updates aren’t replayed. Live radio streams are excluded.
+- **Scrobble Songs** adds the start time in UTC and marks station selections. Under
   [Last.fm’s rules](https://www.last.fm/api/scrobbling), songs must be longer than 30 seconds.
-  A play qualifies after half the duration or four minutes, whichever comes first. The player
-  counts forward progress from the audio engine, excluding seeks, pauses and buffering.
-- **Include Local Files** is off by default. When enabled, only files with embedded title
-  and artist tags qualify. Filename and folder fallbacks stay on this computer.
-- **Pause Last.fm** cancels pending network work, stops measuring new plays and keeps the
-  queue on disk. Listening during the pause never counts. The player and Settings share
-  this switch. **Clear** discards queued scrobbles without disconnecting. A play shows
-  as scrobbled only after a matching, fully accepted batch comes back from Last.fm.
-- The private file holds up to 500 pending plays for one Last.fm account. Temporary failures
-  back off and retry oldest first in batches of up to 50. A revoked session requires a new
-  approval. Only the same listener can resume a queue. Turning off scrobbling or local sharing
-  removes the corresponding pending plays after confirmation. **Disconnect** or signing out
-  of Apple Music clears the local connection and queue without changing Last.fm history.
-- Windows protects the file with the current user’s DPAPI key. Unix uses an owner-only file
-  (mode 0600). The registration saved after approval includes the shared secret, even when
-  supplied in the environment. Never share this file. If signing out can’t remove or read
-  the file, an empty `lastfm.off` marker requests fresh authorization on recovery.
+  **Scrobble Timing → Auto** waits for half the duration or four minutes, whichever comes
+  first. **75%** and **90%** wait for that share of the full song, including long tracks.
+  The player measures audio-engine progress and excludes pauses, seeks and buffering.
+  **Skip This Scrobble** skips just the current play. It doesn’t retract Now Playing or a love.
+- **Include Local Files** is off by default. All three kinds of sharing require embedded
+  artist and title tags for local files. Filename and folder fallbacks stay on this computer.
+- **Clean Up Titles** optionally removes recognised remaster, edition and featured-artist
+  labels from outgoing copies. It leaves Apple Music metadata, file tags and the originals
+  in the pending queue unchanged.
+- **Exclude Song** blocks an artist and title together. **Exclude Artist** blocks the artist
+  across songs. Matching ignores case and common cleanup labels even when cleanup is off.
+  Exclusions cover Now Playing, scrobbles and loves. Matching pending plays are discarded
+  after confirmation. Remove an exclusion in Settings or use **Allow Song** or **Allow Artist**
+  in the song’s Last.fm menu. Previously excluded listening is never backfilled.
+- **Pause Last.fm** in Settings or the player menu stops sharing, cancels outstanding work,
+  and preserves the scrobble queue and settings across restarts. Listening during the pause
+  never counts. A pause or exclusion can’t retract a request the service already received.
+
+#### Pending plays and storage
+
+The count in Settings includes only scrobbles Last.fm has accepted from this connection
+on this device. A current play shows as scrobbled only when its matching batch was fully
+accepted. **Clear** discards pending scrobbles without disconnecting or erasing history.
+
+The private `lastfm.dat` file holds up to 500 pending plays for one Last.fm account.
+Temporary failures back off and retry oldest first in batches of up to 50. A revoked session
+requires new approval. Only the same listener can resume a queue. Turning off scrobbling
+or local sharing removes the corresponding pending plays after confirmation. **Disconnect**
+or signing out of Apple Music clears the local connection, preferences, exclusions, counts and
+queue. Last.fm history is unchanged.
+
+Windows protects the file with the current user’s DPAPI key. Unix uses an owner-only file
+(mode 0600). The registration saved after approval includes the shared secret, even when
+supplied in the environment. Never share this file. An empty `lastfm.off` marker requests
+fresh authorization if a failed save or sign-out leaves an older connection on disk.
 
 The client spaces requests at least one second apart and limits the saved connection to
 50,000 calls per UTC calendar month. [Last.fm’s limits](https://www.last.fm/api/tos) apply

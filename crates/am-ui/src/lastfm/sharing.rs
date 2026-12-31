@@ -73,6 +73,7 @@ impl LastFm {
                 profile.sync_favourites = !profile.sync_favourites;
                 if !profile.sync_favourites {
                     self.play.rating_read = None;
+                    self.play.waiting_for_favourites = false;
                     self.pending_favourites.clear();
                     self.cancel_ratings(|r| r.apple);
                 }
@@ -109,6 +110,7 @@ impl LastFm {
         if current {
             self.play.excluded = true;
             self.play.rating_read = None;
+            self.play.waiting_for_favourites = false;
             self.play.reset_history();
         }
         self.cancel_ratings(|r| rule.matches(&r.song));
@@ -147,8 +149,8 @@ impl LastFm {
         Song::catalogue(track)
     }
 
-    pub(crate) fn love_action(&self, song: Song, love: bool) -> Action {
-        Action::Love(self.generation, song, love)
+    pub(crate) fn love_action(&self, track: &am_core::Id, song: Song, love: bool) -> Action {
+        Action::Love(self.generation, track.clone(), song, love)
     }
 
     pub(super) fn queue_rating(&mut self, song: Song, love: bool, apple: bool) -> Option<u64> {
@@ -164,9 +166,19 @@ impl LastFm {
         self.ratings.retain(|r| {
             !r.song.same_track(&song) || matches!(sending, Some(Kind::Rating(id)) if r.id == id)
         });
+        // The first write may still be in flight when a second source
+        // asks for the same change. An opposite choice must still run.
+        if let Some(in_flight) = self.ratings.front_mut().filter(|r| {
+            r.love == love
+                && r.song.same_track(&song)
+                && matches!(sending, Some(Kind::Rating(id)) if r.id == id)
+        }) {
+            in_flight.apple &= apple;
+            return Some(in_flight.id);
+        }
         if self.ratings.len() >= 32
             || profile.limited()
-            || profile.retry_at > chrono::Utc::now().timestamp()
+            || (!apple && profile.retry_at > chrono::Utc::now().timestamp())
         {
             self.feedback = Some(tr("Couldn’t update Last.fm. Try again later."));
             return None;

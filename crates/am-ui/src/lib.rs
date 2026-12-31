@@ -1338,6 +1338,7 @@ pub struct App {
     local_favourites: Vec<Track>,
     /// Last successfully read Apple ratings; `None` means not loaded yet.
     account_favourites: Option<Vec<Track>>,
+    account_favourites_complete: bool,
     favourite_ids: HashSet<String>,
     /// Recently played tracks, newest first.
     played: Vec<Track>,
@@ -1599,6 +1600,7 @@ impl App {
             favourites: Vec::new(),
             local_favourites: Vec::new(),
             account_favourites: None,
+            account_favourites_complete: false,
             favourite_ids: HashSet::new(),
             played: Vec::new(),
             local_playlists: Vec::new(),
@@ -1892,6 +1894,7 @@ impl App {
         self.rebuild_library_tracks();
         self.rebuild_library_albums();
         self.account_favourites = None;
+        self.account_favourites_complete = false;
         self.rebuild_favourites();
     }
 
@@ -1942,6 +1945,7 @@ impl App {
         }
         self.favourite_ids = ids;
         self.favourites = favourites;
+        self.lastfm_favourites_loaded();
     }
 
     /// Starts the next step of the library change listener, if it is idle.
@@ -2312,6 +2316,7 @@ impl App {
                 Ok(read) => {
                     let songs = read.tracks.len();
                     tracing::info!(songs, complete = read.complete, "Apple favourites read");
+                    self.account_favourites_complete = read.complete;
                     let mut tracks = read.tracks;
                     // A partial answer adds songs but takes none away.
                     if !read.complete {
