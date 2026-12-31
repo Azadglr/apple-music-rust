@@ -181,6 +181,43 @@ impl Db {
         &self.pool
     }
 
+    /// Writes a copy of the database in `to`, where the files that were in
+    /// `old` are now in `new`.
+    pub async fn copy_to(&self, to: &Path, old: &Path, new: &Path) -> Result<(), DbError> {
+        sqlx::query("VACUUM INTO ?1")
+            .bind(to.display().to_string())
+            .execute(&self.pool)
+            .await?;
+        let copy = Self::open(to).await?;
+        copy.move_paths(old, new).await?;
+        copy.close().await;
+        Ok(())
+    }
+
+    /// The files that were in the folder `old` are now in `new`.
+    pub async fn move_paths(&self, old: &Path, new: &Path) -> Result<(), DbError> {
+        // With the separator, so that a folder beside with a longer name stays.
+        let folder = |path: &Path| format!("{}{}", path.display(), std::path::MAIN_SEPARATOR);
+        let (old, new) = (folder(old), folder(new));
+        for (table, column) in [
+            ("apple_downloads", "path"),
+            ("local_tracks", "path"),
+            ("local_custom", "path"),
+            ("local_custom", "cover"),
+        ] {
+            let sql = format!(
+                "UPDATE {table} SET {column} = ?2 || substr({column}, length(?1) + 1)
+                 WHERE substr({column}, 1, length(?1)) = ?1"
+            );
+            sqlx::query(&sql)
+                .bind(&old)
+                .bind(&new)
+                .execute(&self.pool)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn close(&self) {
         self.pool.close().await;
     }
@@ -1246,5 +1283,38 @@ mod tests {
             Some(record)
         );
         db.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_copy_points_to_the_new_folder() {
+        let root = tempfile::tempdir().expect("folder");
+        let (old, new) = (root.path().join("data"), root.path().join("new"));
+        let db = Db::open(&old.join("library.sqlite")).await.expect("open");
+        let inside = old.join("covers").join("a.jpg");
+        let outside = root.path().join("data-2").join("a.jpg");
+        for (song, cover) in [("one", &inside), ("two", &outside)] {
+            sqlx::query("INSERT INTO local_custom (path, cover) VALUES (?1, ?2)")
+                .bind(song)
+                .bind(cover.display().to_string())
+                .execute(db.pool())
+                .await
+                .expect("row");
+        }
+        std::fs::create_dir_all(&new).expect("folder");
+        let to = new.join("library.sqlite");
+        db.copy_to(&to, &old, &new).await.expect("copy");
+
+        let covers = |db: Db| async move {
+            sqlx::query_scalar::<_, String>("SELECT cover FROM local_custom ORDER BY path")
+                .fetch_all(db.pool())
+                .await
+                .expect("covers")
+        };
+        let moved = new.join("covers").join("a.jpg").display().to_string();
+        let kept = outside.display().to_string();
+        let copy = Db::open(&to).await.expect("open");
+        assert_eq!(covers(copy).await, [moved, kept.clone()]);
+        // The old database is as it was.
+        assert_eq!(covers(db).await, [inside.display().to_string(), kept]);
     }
 }

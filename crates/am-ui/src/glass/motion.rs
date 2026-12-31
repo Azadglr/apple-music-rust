@@ -548,6 +548,39 @@ mod tests {
         assert!(longest.iter().all(|stop| *stop < Duration::from_secs(1)));
     }
 
+    /// The size asked for behind the immersive player. 1080 is not a whole
+    /// number of the blocks of 16 pixels a decoder works in, and the picture
+    /// is square: rows cut at the wrong place would come out slanted.
+    #[test]
+    fn a_full_screen_cover_comes_out_straight() {
+        let video = include_bytes!("../../../../testdata/backdrop-1080.mp4");
+        let player = MotionPlayer::start(video.to_vec(), None);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let frame = loop {
+            if let Some(frame) = player.take_frame() {
+                break frame;
+            }
+            assert!(Instant::now() < deadline, "no picture");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!((frame.width, frame.height), (1080, 1080));
+        // Red on the left and blue on the right, from the top to the bottom.
+        for row in [0, 1, 67, 540, 1079] {
+            let pixel = |column: usize| &frame.rgba[(row * 1080 + column) * 4..][..3];
+            for (column, red) in [(2, true), (530, true), (550, false), (1077, false)] {
+                let [r, _, b] = pixel(column) else {
+                    unreachable!()
+                };
+                assert_eq!(
+                    r > b,
+                    red,
+                    "row {row}, column {column}: {:?}",
+                    pixel(column)
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_stopped_player_ends_even_while_it_waits_to_try_again() {
         let player = MotionPlayer::start(b"not a video".to_vec(), None);

@@ -69,6 +69,19 @@ impl GlassApp {
         page(ui, |ui| {
             self.account_card(ui, app);
             ui.space(spacing::XL);
+            if app.web_only() {
+                group(ui, tr("Web access (temporary)"), |ui| {
+                    let text = tr("No lossless, live sync between devices or uploads.");
+                    if button(
+                        ui,
+                        tr("Sign in with your Apple Account"),
+                        text,
+                        tr("Sign In"),
+                    ) {
+                        self.send(Message::DisconnectAccount);
+                    }
+                });
+            }
             let count = |count: usize| count.to_string();
             let playlists = app.playlists.len()
                 + app
