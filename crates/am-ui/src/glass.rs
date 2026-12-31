@@ -119,6 +119,7 @@ mod motion;
 mod new_playlist;
 mod phone;
 mod player;
+mod playlist_folders;
 mod playlists;
 mod properties;
 mod queue;
@@ -449,6 +450,9 @@ struct GlassApp {
     left_at: Vec<(Screen, f32)>,
     /// Playlist waiting for the delete confirmation, if any.
     playlist_deletion: Option<PlaylistDeletion>,
+    folder_question: Option<playlist_folders::FolderQuestion>,
+    /// The question was just asked: its field takes the keyboard.
+    folder_fresh: bool,
     /// What waits for a yes, if anything.
     confirm: Option<Confirm>,
     /// Track waiting for the library deletion confirmation, if any.
@@ -1926,6 +1930,7 @@ impl AppTrait for GlassApp {
         let showing_properties = self.draw_properties(ctx);
         let showing_update = self.draw_update(ctx, &shared.lock());
         let asking_about_data = self.draw_data_move(ctx, &shared.lock());
+        let asking_about_folder = self.draw_folder_question(ctx, &shared.lock());
         if pasted && !confirming_playlist_delete && !confirming_track_delete {
             self.paste_cover(&shared.lock(), words);
         }
@@ -1934,6 +1939,7 @@ impl AppTrait for GlassApp {
             && !showing_properties
             && !showing_update
             && !asking_about_data
+            && !asking_about_folder
         {
             let scene = if self.big_player.open {
                 side_buttons::Scene::Player
@@ -2070,6 +2076,8 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
             on_screen: None,
             left_at: Vec::new(),
             playlist_deletion: None,
+            folder_question: None,
+            folder_fresh: false,
             confirm: None,
             track_deletion: None,
             properties: None,
@@ -2440,6 +2448,8 @@ pub(crate) mod preview_tests {
             on_screen: None,
             left_at: Vec::new(),
             playlist_deletion: None,
+            folder_question: None,
+            folder_fresh: false,
             confirm: None,
             track_deletion: None,
             properties: None,
@@ -3972,6 +3982,8 @@ pub(crate) mod preview_tests {
             on_screen: None,
             left_at: Vec::new(),
             playlist_deletion: None,
+            folder_question: None,
+            folder_fresh: false,
             confirm: None,
             track_deletion: None,
             properties: None,
@@ -4936,7 +4948,7 @@ pub(crate) mod preview_tests {
         services.engine.shutdown();
     }
 
-    fn save_preview(headless: &Headless, width: u32, height: u32, name: &str) {
+    pub(super) fn save_preview(headless: &Headless, width: u32, height: u32, name: &str) {
         let directory =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/ui-previews");
         std::fs::create_dir_all(&directory).expect("preview directory");

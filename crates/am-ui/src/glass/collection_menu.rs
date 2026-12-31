@@ -213,6 +213,11 @@ impl GlassApp {
                 close(ui);
             }
         }
+        let filed = !album && app.connected() && app.playlists.iter().any(|p| p.id.0 == id);
+        if filed && item(ui, tr("Move to Folder…"), Icon::Folder) {
+            self.ask_folder_of(id, &app.detail_title);
+            close(ui);
+        }
         let by_artist = match downloaded {
             Some((group, _)) => group
                 .album

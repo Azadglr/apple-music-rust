@@ -442,6 +442,7 @@ impl GlassApp {
                         secondary,
                     );
                     ui.focus_ring(response.id, row, Corner::Radius(8.0));
+                    self.folder_menu(ui, &response, app, folder);
                     if response.clicked {
                         if !self.open_folders.remove(folder) {
                             self.open_folders.insert(folder.clone());
@@ -578,6 +579,12 @@ impl GlassApp {
                                     ui.ctx.set_popup(menu, false);
                                 }
                                 if account {
+                                    let entry =
+                                        MenuItem::new(tr("Move to Folder…")).icon(Icon::Folder);
+                                    if ui.add(entry).clicked() {
+                                        self.ask_folder_of(&pid, title);
+                                        ui.ctx.set_popup(menu, false);
+                                    }
                                     let label = if pinned {
                                         tr("Unpin")
                                     } else {

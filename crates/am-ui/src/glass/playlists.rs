@@ -31,6 +31,11 @@ enum Card<'a> {
 impl GlassApp {
     pub(super) fn draw_my_playlists(&mut self, ui: &mut Ui, app: &App, metrics: Metrics) {
         widgets::page_title(ui, tr("My Playlists"), None, app.dark);
+        if app.account_mark() != 0
+            && widgets::plain_button(ui, tr("New Folder…"), Icon::Folder).clicked()
+        {
+            self.ask_new_folder(None, None);
+        }
         widgets::section_title(ui, tr("Created by You"), app.dark);
         let local: Vec<_> = std::iter::once(Card::New)
             .chain(app.local_playlists.iter().map(Card::Local))
@@ -69,7 +74,9 @@ impl GlassApp {
                 continue;
             }
             let open = self.open_folders.contains(&folder.id);
-            if folder_row(ui, folder, open, depth, app.dark).clicked() {
+            let row = folder_row(ui, folder, open, depth, app.dark);
+            self.folder_menu(ui, &row, app, &folder.id);
+            if row.clicked() {
                 if open {
                     self.open_folders.remove(&folder.id);
                 } else {
@@ -139,6 +146,14 @@ impl GlassApp {
                 if response.clicked() {
                     self.send(Message::OpenPlaylist(playlist.id.0.clone()));
                 }
+                let menu = response.id.with("ctx");
+                context_menu(ui.ctx, &response, 240.0, |ui| {
+                    let entry = MenuItem::new(tr("Move to Folder…")).icon(Icon::Folder);
+                    if ui.add(entry).clicked() {
+                        self.ask_folder_of(&playlist.id.0, &playlist.name);
+                        ui.ctx.set_popup(menu, false);
+                    }
+                });
             }
         }
     }

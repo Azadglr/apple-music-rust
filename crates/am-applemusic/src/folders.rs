@@ -11,6 +11,7 @@ use crate::{AppleClient, AppleError, Result};
 
 /// The folder that holds everything which is in no other folder.
 const ROOT: &str = "p.playlistsroot";
+const FOLDERS: &str = "library-playlist-folders";
 
 #[derive(Default, Deserialize)]
 struct Child {
@@ -42,7 +43,7 @@ impl AppleClient {
                 .folder_children(parent.as_deref().unwrap_or(ROOT))
                 .await?
             {
-                if child.kind == "library-playlist-folders" {
+                if child.kind == FOLDERS {
                     if seen.insert(child.id.clone()) {
                         queue.push_back(Some(folders.len()));
                         folders.push(PlaylistFolder {
@@ -61,6 +62,69 @@ impl AppleClient {
         let folders = tidy(folders);
         tracing::info!(read, shown = folders.len(), "playlist folders read");
         Ok(folders)
+    }
+
+    /// Makes a folder in the account's library, inside `parent` or at the top, and
+    /// returns its id. When there is one with that name already, it is that one:
+    /// Apple would keep both.
+    pub async fn create_playlist_folder(&self, name: &str, parent: Option<&str>) -> Result<String> {
+        let parent = parent.unwrap_or(ROOT);
+        if let Some(id) = self.folder_named(name, parent).await? {
+            return Ok(id);
+        }
+        let body = serde_json::json!({
+            "attributes": { "name": name },
+            "relationships": { "parent": { "data": [{ "id": parent, "type": FOLDERS }] } },
+        });
+        // Sent once: after an error of the server the folder may be there anyway, and
+        // sending it again would make a copy.
+        let made: Result<ResourceList<Child>> = self
+            .request_with(
+                0,
+                Method::POST,
+                "/v1/me/library/playlist-folders",
+                &[],
+                true,
+                Some(body),
+            )
+            .await;
+        match made {
+            Ok(list) => match list.data.into_iter().next() {
+                Some(folder) => Ok(folder.id),
+                None => Err(AppleError::Manifest("folder created without id".into())),
+            },
+            Err(error) => match self.folder_named(name, parent).await {
+                Ok(Some(id)) => Ok(id),
+                _ => Err(error),
+            },
+        }
+    }
+
+    async fn folder_named(&self, name: &str, parent: &str) -> Result<Option<String>> {
+        let children = self.folder_children(parent).await?;
+        let same =
+            |child: &Child| child.kind == FOLDERS && child.attributes.name.trim() == name.trim();
+        Ok(children.into_iter().find(same).map(|child| child.id))
+    }
+
+    /// Puts a playlist of the library in `folder`, or out of every folder, the way
+    /// the web player does.
+    pub async fn move_playlist_to_folder(
+        &self,
+        playlist: &str,
+        folder: Option<&str>,
+    ) -> Result<()> {
+        let folder = folder.unwrap_or(ROOT);
+        let _: serde_json::Value = self
+            .request(
+                Method::PUT,
+                &format!("/v1/me/library/playlists/{playlist}/parent"),
+                &[],
+                true,
+                Some(serde_json::json!({ "data": [{ "id": folder, "type": FOLDERS }] })),
+            )
+            .await?;
+        Ok(())
     }
 
     async fn folder_children(&self, folder: &str) -> Result<Vec<Child>> {
@@ -260,6 +324,60 @@ mod tests {
         assert!(requests[0]
             .starts_with("GET /v1/me/library/playlist-folders/p.playlistsroot/children?"));
         assert!(requests[3].starts_with("GET /v1/me/library/playlist-folders/p.old/children?"));
+    }
+
+    #[tokio::test]
+    async fn a_folder_is_made_once_even_when_the_server_fails_after_making_it() {
+        let none = || ("404 Not Found", String::new());
+        let there = || {
+            let list = r#"{"data": [
+                {"id": "p.new", "type": "library-playlist-folders", "attributes": {"name": "Trip"}}
+            ]}"#;
+            ("200 OK", list.to_string())
+        };
+        let made = r#"{"data": [{"id": "p.new", "type": "library-playlist-folders"}]}"#;
+        let posts = |requests: &[String]| {
+            let sent = requests.iter().filter(|r| r.starts_with("POST "));
+            sent.count()
+        };
+
+        let (client, handle) = server(vec![none(), ("201 Created", made.into())]).await;
+        let id = client.create_playlist_folder("Trip", Some("p.up")).await;
+        assert_eq!(id.expect("folder"), "p.new");
+        let requests = handle.await.expect("server");
+        assert!(requests[1].starts_with("POST /v1/me/library/playlist-folders "));
+        assert!(requests[1].contains(r#""name":"Trip""#));
+        assert!(requests[1].contains(r#""id":"p.up""#));
+
+        // The answer is lost, the folder is there.
+        let lost = ("504 Gateway Timeout", String::new());
+        let (client, handle) = server(vec![none(), lost.clone(), there()]).await;
+        let id = client.create_playlist_folder("Trip", None).await;
+        assert_eq!(id.expect("folder"), "p.new");
+        assert_eq!(posts(&handle.await.expect("server")), 1);
+
+        // It really failed: said, and not tried again.
+        let (client, handle) = server(vec![none(), lost, none()]).await;
+        assert!(client.create_playlist_folder("Trip", None).await.is_err());
+        assert_eq!(posts(&handle.await.expect("server")), 1);
+
+        // Made on another device in the meantime.
+        let (client, handle) = server(vec![there()]).await;
+        let id = client.create_playlist_folder("Trip ", None).await;
+        assert_eq!(id.expect("folder"), "p.new");
+        assert_eq!(posts(&handle.await.expect("server")), 0);
+    }
+
+    #[tokio::test]
+    async fn a_playlist_goes_in_a_folder_and_out_of_it() {
+        for (folder, wanted) in [(Some("p.trip"), "p.trip"), (None, super::ROOT)] {
+            let (client, handle) = server(vec![("204 No Content", String::new())]).await;
+            let moved = client.move_playlist_to_folder("p.1", folder).await;
+            moved.expect("moved");
+            let requests = handle.await.expect("server");
+            assert!(requests[0].starts_with("PUT /v1/me/library/playlists/p.1/parent "));
+            assert!(requests[0].contains(&format!(r#""id":"{wanted}""#)));
+        }
     }
 
     fn folder(id: &str, name: &str, parent: Option<&str>, playlists: &[&str]) -> PlaylistFolder {

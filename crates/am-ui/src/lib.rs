@@ -40,6 +40,7 @@ mod navigation;
 mod pictures;
 mod playlist_cover;
 mod playlist_edit;
+mod playlist_folders;
 mod playlist_load;
 mod playlist_refresh;
 mod playlist_view;
@@ -853,6 +854,7 @@ pub enum Message {
         result: Result<(), String>,
     },
     PlaylistEdit(playlist_edit::PlaylistEdit),
+    PlaylistFolder(playlist_folders::FolderMessage),
 }
 
 /// Payload of a successful sign-in.
@@ -1198,6 +1200,7 @@ pub struct App {
     playlists: Vec<am_core::Playlist>,
     /// The folders the account keeps its playlists in.
     playlist_folders: Folders,
+    folder_edits: playlist_folders::FolderEdits,
     /// The account playlists pinned to the top, in pin order: each entry is
     /// the playlist id and the pin's positionUUID, used to move it.
     pinned_playlists: Vec<(String, Option<String>)>,
@@ -1505,6 +1508,7 @@ impl App {
             search_state: Default::default(),
             playlists: Vec::new(),
             playlist_folders: Vec::new(),
+            folder_edits: Default::default(),
             pinned_playlists: Vec::new(),
             pinned_songs: Default::default(),
             song_pin_pending: std::collections::HashSet::new(),
@@ -2300,7 +2304,7 @@ impl App {
             self.playlists = snapshot.playlists.clone();
         }
         if let Some(folders) = snapshot.folders.take() {
-            self.playlist_folders = folders;
+            self.show_playlist_folders(folders);
         }
         if pins_changed && self.pin_pending.is_empty() {
             if let Ok(pins) = snapshot.pins {
@@ -2602,6 +2606,7 @@ impl App {
                 }
             }
             Message::PlaylistEdit(message) => return self.update_playlist_edit(message),
+            Message::PlaylistFolder(message) => return self.update_playlist_folders(message),
             Message::TrackMenu(message) => return self.update_track_menu(message),
             Message::Collection(message) => return self.update_collection_menu(message),
             Message::PlayPlaylist { id, shuffle } => {
@@ -4147,6 +4152,7 @@ impl App {
                 self.playlist_edit_pending = 0;
                 self.playlists.clear();
                 self.playlist_folders.clear();
+                self.folder_edits = Default::default();
                 self.profile = None;
                 self.pinned_playlists.clear();
                 self.forget_account_library();
@@ -4208,6 +4214,7 @@ impl App {
                 self.playlist_edit_pending = 0;
                 self.playlists.clear();
                 self.playlist_folders.clear();
+                self.folder_edits = Default::default();
                 self.profile = None;
                 self.pinned_playlists.clear();
                 self.lastfm.account_changed();

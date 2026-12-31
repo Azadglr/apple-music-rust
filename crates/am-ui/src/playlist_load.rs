@@ -16,7 +16,7 @@ pub struct PlaylistExtras {
 
 impl App {
     /// Which account is connected, 0 for none.
-    fn account_mark(&self) -> usize {
+    pub(crate) fn account_mark(&self) -> usize {
         let apple = self.services.apple.read();
         apple
             .as_ref()
@@ -117,7 +117,7 @@ impl App {
             return;
         }
         if let Some(folders) = extras.folders {
-            self.playlist_folders = folders;
+            self.show_playlist_folders(folders);
         }
         if let Some(pins) = extras.pins.filter(|_| self.pin_pending.is_empty()) {
             self.pinned_playlists = pins;

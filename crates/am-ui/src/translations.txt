@@ -11331,3 +11331,171 @@ de Titel
 ru Песни
 pt Música
 ko 노래 변경
+
+New Folder…
+it Nuova cartella…
+zh-Hans 新建文件夹…
+zh-Hant 新增檔案夾…
+ja 新規フォルダ…
+es Nueva carpeta…
+fr Nouveau dossier…
+de Neuer Ordner …
+ru Новая папка…
+pt Nova pasta…
+ko 새로운 폴더…
+
+New Folder
+it Nuova cartella
+zh-Hans 新建文件夹
+zh-Hant 新增檔案夾
+ja 新規フォルダ
+es Nueva carpeta
+fr Nouveau dossier
+de Neuer Ordner
+ru Новая папка
+pt Nova pasta
+ko 새로운 폴더
+
+New Folder Inside…
+it Nuova cartella qui dentro…
+zh-Hans 在其中新建文件夹…
+zh-Hant 在其中新增檔案夾…
+ja この中に新規フォルダ…
+es Nueva carpeta aquí dentro…
+fr Nouveau dossier à l’intérieur…
+de Neuer Ordner darin …
+ru Новая папка внутри…
+pt Nova pasta aqui dentro…
+ko 이 안에 새로운 폴더…
+
+Create Folder
+it Crea cartella
+zh-Hans 创建文件夹
+zh-Hant 製作檔案夾
+ja フォルダを作成
+es Crear carpeta
+fr Créer le dossier
+de Ordner erstellen
+ru Создать папку
+pt Criar pasta
+ko 폴더 생성
+
+Move to Folder…
+it Sposta in una cartella…
+zh-Hans 移到文件夹…
+zh-Hant 移到檔案夾…
+ja フォルダに移動…
+es Mover a una carpeta…
+fr Déplacer dans un dossier…
+de In Ordner bewegen …
+ru Переместить в папку…
+pt Mover para uma pasta…
+ko 폴더로 이동…
+
+Move to Folder
+it Sposta in una cartella
+zh-Hans 移到文件夹
+zh-Hant 移到檔案夾
+ja フォルダに移動
+es Mover a una carpeta
+fr Déplacer dans un dossier
+de In Ordner bewegen
+ru Переместить в папку
+pt Mover para uma pasta
+ko 폴더로 이동
+
+No Folder
+it Nessuna cartella
+zh-Hans 无文件夹
+zh-Hant 無檔案夾
+ja フォルダなし
+es Ninguna carpeta
+fr Aucun dossier
+de Kein Ordner
+ru Без папки
+pt Nenhuma pasta
+ko 폴더 없음
+
+Inside “{0}”
+it Dentro “{0}”
+zh-Hans 位于“{0}”中
+zh-Hant 位於「{0}」中
+ja “{0}”の中
+es Dentro de “{0}”
+fr Dans « {0} »
+de In „{0}“
+ru Внутри «{0}»
+pt Dentro de “{0}”
+ko ‘{0}’ 안
+
+On all your devices
+it Su tutti i tuoi dispositivi
+zh-Hans 在你的所有设备上
+zh-Hant 在你的所有裝置上
+ja すべてのデバイスで
+es En todos tus dispositivos
+fr Sur tous vos appareils
+de Auf all deinen Geräten
+ru На всех ваших устройствах
+pt Em todos os seus dispositivos
+ko 모든 기기에서
+
+There is already a folder “{0}” here.
+it Qui c’è già una cartella “{0}”.
+zh-Hans 这里已有文件夹“{0}”。
+zh-Hant 這裡已有檔案夾「{0}」。
+ja ここにはすでにフォルダ“{0}”があります。
+es Aquí ya hay una carpeta “{0}”.
+fr Il y a déjà un dossier « {0} » ici.
+de Hier gibt es bereits einen Ordner „{0}“.
+ru Здесь уже есть папка «{0}».
+pt Já existe uma pasta “{0}” aqui.
+ko 여기에 이미 ‘{0}’ 폴더가 있습니다.
+
+Folder “{0}” created on all your devices
+it Cartella “{0}” creata su tutti i tuoi dispositivi
+zh-Hans 已在你的所有设备上创建文件夹“{0}”
+zh-Hant 已在你的所有裝置上製作檔案夾「{0}」
+ja すべてのデバイスにフォルダ“{0}”を作成しました
+es Carpeta “{0}” creada en todos tus dispositivos
+fr Dossier « {0} » créé sur tous vos appareils
+de Ordner „{0}“ auf all deinen Geräten erstellt
+ru Папка «{0}» создана на всех ваших устройствах
+pt Pasta “{0}” criada em todos os seus dispositivos
+ko 모든 기기에 ‘{0}’ 폴더를 생성함
+
+Folder not created: {0}
+it Cartella non creata: {0}
+zh-Hans 未创建文件夹：{0}
+zh-Hant 未製作檔案夾：{0}
+ja フォルダを作成できませんでした: {0}
+es Carpeta no creada: {0}
+fr Dossier non créé : {0}
+de Ordner nicht erstellt: {0}
+ru Папка не создана: {0}
+pt Pasta não criada: {0}
+ko 폴더를 생성하지 못함: {0}
+
+Playlist moved on all your devices
+it Playlist spostata su tutti i tuoi dispositivi
+zh-Hans 已在你的所有设备上移动歌单
+zh-Hant 已在你的所有裝置上移動播放列表
+ja すべてのデバイスでプレイリストを移動しました
+es Playlist movida en todos tus dispositivos
+fr Playlist déplacée sur tous vos appareils
+de Playlist auf all deinen Geräten bewegt
+ru Плейлист перемещён на всех ваших устройствах
+pt Playlist movida em todos os seus dispositivos
+ko 모든 기기에서 플레이리스트를 이동함
+
+Playlist not moved: {0}
+it Playlist non spostata: {0}
+zh-Hans 未移动歌单：{0}
+zh-Hant 未移動播放列表：{0}
+ja プレイリストを移動できませんでした: {0}
+es Playlist no movida: {0}
+fr Playlist non déplacée : {0}
+de Playlist nicht bewegt: {0}
+ru Плейлист не перемещён: {0}
+pt Playlist não movida: {0}
+ko 플레이리스트를 이동하지 못함: {0}

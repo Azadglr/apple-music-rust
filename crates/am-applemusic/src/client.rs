@@ -237,6 +237,21 @@ impl AppleClient {
         needs_account: bool,
         body: Option<serde_json::Value>,
     ) -> Result<T> {
+        let tries = self.config.max_retries;
+        self.request_with(tries, method, path, query, needs_account, body)
+            .await
+    }
+
+    /// Like [`Self::request`], sent again up to `retries` times.
+    pub(crate) async fn request_with<T: DeserializeOwned>(
+        &self,
+        retries: u32,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        needs_account: bool,
+        body: Option<serde_json::Value>,
+    ) -> Result<T> {
         let url = self.url(path);
         let mut attempt = 0u32;
         loop {
@@ -252,7 +267,7 @@ impl AppleClient {
             let resp = match req.send().await {
                 Ok(resp) => resp,
                 // Reading again does no harm; a change may have got there.
-                Err(error) if method == Method::GET && attempt <= self.config.max_retries => {
+                Err(error) if method == Method::GET && attempt <= retries => {
                     tracing::warn!(%error, "asking Apple again");
                     tokio::time::sleep(self.config.base_backoff * 2u32.pow(attempt - 1)).await;
                     continue;
@@ -269,7 +284,7 @@ impl AppleClient {
                 continue;
             }
             let retriable = status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error();
-            if retriable && attempt <= self.config.max_retries {
+            if retriable && attempt <= retries {
                 let backoff = self.config.base_backoff * 2u32.pow(attempt - 1);
                 tracing::warn!(%status, ?backoff, "retrying Apple request");
                 tokio::time::sleep(backoff).await;

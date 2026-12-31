@@ -1601,6 +1601,26 @@ impl Catalog {
         Ok(apple.library_playlist_folders().await?)
     }
 
+    /// Makes a playlist folder on Apple's servers and returns its id.
+    pub async fn create_playlist_folder(
+        &self,
+        name: &str,
+        parent: Option<&str>,
+    ) -> Result<String, CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.create_playlist_folder(name, parent).await?)
+    }
+
+    /// Puts a playlist of the account in a folder, or out of every folder.
+    pub async fn move_playlist_to_folder(
+        &self,
+        playlist: &str,
+        folder: Option<&str>,
+    ) -> Result<(), CatalogError> {
+        let apple = self.apple().ok_or(CatalogError::NotConnected)?;
+        Ok(apple.move_playlist_to_folder(playlist, folder).await?)
+    }
+
     async fn apple_library_song_resources(
         &self,
     ) -> Result<Vec<am_applemusic::SongResource>, CatalogError> {
