@@ -574,6 +574,8 @@ pub(crate) async fn resolve_playlist(
                     keys = primed;
                     prepared
                 }
+                // The web player would only be asked for more.
+                Err(busy @ AppleError::Busy { .. }) => return Err(busy),
                 // The web player's licence does not go through that service.
                 Err(refused) => {
                     tracing::warn!(song_id, %refused, "playing the web AAC instead");
@@ -584,10 +586,14 @@ pub(crate) async fn resolve_playlist(
                             keys: web,
                         }) => {
                             adam_id = song_id;
-                            keys = Arc::new(web);
-                            fetch::prepare_media(&http, &playlist_url, LIBRARY_AAC).await?
+                            let prepared =
+                                fetch::prepare_media(&http, &playlist_url, LIBRARY_AAC).await?;
+                            keys =
+                                prime_keys(Arc::new(web), &adam_id, &prepared.media.keys).await?;
+                            prepared
                         }
                         Ok(LibraryAsset::File { .. }) => return Err(refused),
+                        Err(busy @ AppleError::Busy { .. }) => return Err(busy),
                         Err(error) => {
                             tracing::warn!(%error, "the web player has no copy either");
                             return Err(refused);
@@ -612,8 +618,9 @@ pub(crate) async fn resolve_playlist(
                     keys: web,
                 } => {
                     adam_id = song_id;
-                    keys = Arc::new(web);
-                    fetch::prepare_media(&http, &playlist_url, LIBRARY_AAC).await?
+                    let prepared = fetch::prepare_media(&http, &playlist_url, LIBRARY_AAC).await?;
+                    keys = prime_keys(Arc::new(web), &adam_id, &prepared.media.keys).await?;
+                    prepared
                 }
                 LibraryAsset::File { url, duration_ms } => {
                     plain_file_url = Some(url.clone());
@@ -653,8 +660,8 @@ impl KeySource for PrimedKeys {
 
 /// Asks for all of a song's keys, at once, before any of it plays. A song opens with
 /// a key every account gets, so a refusal of its own key would otherwise only show
-/// seconds into playback, too late to play it another way. Only that refusal is
-/// an error here: any other is met again by the segment that needs the key.
+/// seconds into playback, too late to play it another way. Only that refusal and a
+/// service too busy to answer are errors here: any other is met again by the segment that needs the key.
 async fn prime_keys(
     source: Arc<dyn KeySource>,
     adam_id: &str,
@@ -674,7 +681,9 @@ async fn prime_keys(
             Ok(key) => {
                 ready.insert(uri.clone(), key);
             }
-            Err(refused @ AppleError::KeyRefused(_)) => return Err(refused),
+            Err(refused @ (AppleError::KeyRefused(_) | AppleError::Busy { .. })) => {
+                return Err(refused)
+            }
             Err(_) => {}
         }
     }

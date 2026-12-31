@@ -116,31 +116,90 @@ pub fn open_url(url: &str) -> Result<(), PlatformError> {
     }
 }
 
+/// Selects a local file in Explorer or Finder. On Linux open its directory.
+/// The file itself must never be launched through its default application.
+pub fn reveal_file(path: &std::path::Path) -> Result<(), PlatformError> {
+    let path = std::path::absolute(path)?;
+    if !path.metadata()?.is_file() {
+        return Err(PlatformError::Unsupported);
+    }
+    #[cfg(windows)]
+    return select_in_explorer(&path);
+    #[cfg(not(windows))]
+    reveal_path(&path)
+}
+
+#[cfg(windows)]
+fn select_in_explorer(path: &std::path::Path) -> Result<(), PlatformError> {
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null;
+    use windows_sys::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+    };
+    use windows_sys::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: the terminated path and the item stay alive for both shell
+    // calls. Every successful COM initialization and allocation is balanced.
+    unsafe {
+        let hr = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
+        if hr < 0 {
+            return Err(PlatformError::Shell(hr));
+        }
+        let item = ILCreateFromPathW(wide.as_ptr());
+        let result = if item.is_null() {
+            Err(PlatformError::Unsupported)
+        } else {
+            // With zero children the shell selects the item in its parent.
+            let hr = SHOpenFolderAndSelectItems(item, 0, null(), 0);
+            ILFree(item);
+            if hr < 0 {
+                Err(PlatformError::Shell(hr))
+            } else {
+                Ok(())
+            }
+        };
+        CoUninitialize();
+        result
+    }
+}
+
 /// Reveals a path in the file manager.
 pub fn reveal_path(path: &std::path::Path) -> Result<(), PlatformError> {
-    let target = path.display().to_string();
-    match PlatformInfo::current().os {
+    let status = match PlatformInfo::current().os {
         Os::Windows => {
-            let status = std::process::Command::new("explorer").arg(&target).status();
-            status.map(|_| ()).map_err(PlatformError::Io)
+            // Explorer can reuse a window and return a nonzero exit code.
+            std::process::Command::new("explorer").arg(path).status()?;
+            return Ok(());
         }
         Os::Linux => {
-            let parent = path.parent().unwrap_or(path).display().to_string();
-            let status = std::process::Command::new("xdg-open").arg(parent).status();
-            status.map(|_| ()).map_err(PlatformError::Io)
+            let folder = if path.is_dir() {
+                path
+            } else {
+                path.parent().unwrap_or(path)
+            };
+            std::process::Command::new("xdg-open")
+                .arg(folder)
+                .status()?
         }
-        Os::MacOs => {
-            let status = std::process::Command::new("open")
-                .args(["-R", &target])
-                .status();
-            status.map(|_| ()).map_err(PlatformError::Io)
-        }
-        Os::Other => Err(PlatformError::Unsupported),
+        Os::MacOs => std::process::Command::new("open")
+            .arg("-R")
+            .arg(path)
+            .status()?,
+        Os::Other => return Err(PlatformError::Unsupported),
+    };
+    if status.success() {
+        Ok(())
+    } else {
+        Err(PlatformError::Exit(status.code().unwrap_or(-1)))
     }
 }
 
 #[derive(Debug, Error)]
 pub enum PlatformError {
+    #[cfg(windows)]
+    #[error("Explorer failed ({0:#x})")]
+    Shell(i32),
     #[error("unsupported on this platform")]
     Unsupported,
     #[error("process exited with {0}")]
@@ -163,6 +222,13 @@ pub fn format_duration(ms: Option<u64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn revealing_a_missing_song_or_a_directory_does_not_open_it() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(reveal_file(root).is_err());
+        assert!(reveal_file(&root.join("missing, song.flac")).is_err());
+    }
 
     #[test]
     fn platform_reports_an_os() {

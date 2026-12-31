@@ -71,6 +71,8 @@ pub struct AppleClient {
     creds: Arc<RwLock<Credentials>>,
     config: ClientConfig,
     language: RwLock<String>,
+    /// See [`crate::library_pages`].
+    pub(crate) library_places: tokio::sync::Semaphore,
 }
 
 impl std::fmt::Debug for AppleClient {
@@ -96,6 +98,7 @@ impl AppleClient {
             http,
             creds: Arc::new(RwLock::new(Credentials::new(""))),
             language: RwLock::new(config.language.clone()),
+            library_places: tokio::sync::Semaphore::new(crate::library_pages::AT_ONCE),
             config,
         })
     }
@@ -237,6 +240,21 @@ impl AppleClient {
         needs_account: bool,
         body: Option<serde_json::Value>,
     ) -> Result<T> {
+        let tries = self.config.max_retries;
+        self.request_with(tries, method, path, query, needs_account, body)
+            .await
+    }
+
+    /// Like [`Self::request`], sent again up to `retries` times.
+    pub(crate) async fn request_with<T: DeserializeOwned>(
+        &self,
+        retries: u32,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        needs_account: bool,
+        body: Option<serde_json::Value>,
+    ) -> Result<T> {
         let url = self.url(path);
         let mut attempt = 0u32;
         loop {
@@ -252,7 +270,7 @@ impl AppleClient {
             let resp = match req.send().await {
                 Ok(resp) => resp,
                 // Reading again does no harm; a change may have got there.
-                Err(error) if method == Method::GET && attempt <= self.config.max_retries => {
+                Err(error) if method == Method::GET && attempt <= retries => {
                     tracing::warn!(%error, "asking Apple again");
                     tokio::time::sleep(self.config.base_backoff * 2u32.pow(attempt - 1)).await;
                     continue;
@@ -269,7 +287,7 @@ impl AppleClient {
                 continue;
             }
             let retriable = status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error();
-            if retriable && attempt <= self.config.max_retries {
+            if retriable && attempt <= retries {
                 let backoff = self.config.base_backoff * 2u32.pow(attempt - 1);
                 tracing::warn!(%status, ?backoff, "retrying Apple request");
                 tokio::time::sleep(backoff).await;
@@ -514,6 +532,21 @@ impl AppleClient {
             let Some(next) = list.next else { break };
             path = next;
         }
+        // Apple can send the same playlist more than once.
+        let read = playlists.len();
+        let mut known = HashSet::new();
+        playlists.retain(|playlist: &PlaylistResource| known.insert(playlist.id.clone()));
+        // Copies with ids of their own are counted, not hidden: they can be edited apart.
+        let names: HashSet<&str> = playlists
+            .iter()
+            .map(|playlist| playlist.attributes.name.as_str())
+            .collect();
+        tracing::info!(
+            read,
+            shown = playlists.len(),
+            names = names.len(),
+            "account playlists read"
+        );
         Ok(playlists)
     }
 
@@ -557,7 +590,7 @@ impl AppleClient {
         self.with_all_playlist_tracks(resource, true).await
     }
 
-    async fn library_playlist_first_page(&self, id: &str) -> Result<PlaylistResource> {
+    pub(crate) async fn library_playlist_first_page(&self, id: &str) -> Result<PlaylistResource> {
         let mut list: crate::model::ResourceList<PlaylistResource> = self
             .request(
                 Method::GET,
@@ -772,22 +805,6 @@ impl AppleClient {
         self.request(
             Method::GET,
             "/v1/me/library/songs",
-            &[("limit", limit.to_string()), ("offset", offset.to_string())],
-            true,
-            None,
-        )
-        .await
-    }
-
-    /// Library albums, page by page.
-    pub async fn library_albums(
-        &self,
-        limit: u32,
-        offset: u32,
-    ) -> Result<crate::model::ResourceList<AlbumResource>> {
-        self.request(
-            Method::GET,
-            "/v1/me/library/albums",
             &[("limit", limit.to_string()), ("offset", offset.to_string())],
             true,
             None,

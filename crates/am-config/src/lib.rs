@@ -8,6 +8,7 @@
 //! The file is optional. A missing or corrupt file yields defaults plus a warning;
 //! the app is always startable.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 pub mod location;
@@ -73,6 +74,9 @@ pub struct AudioConfig {
     pub minimum_tier: Option<String>,
     /// Resume playback of the queue on start.
     pub resume_last_queue: bool,
+    /// Let Previous restart the current song after three seconds.
+    #[serde(skip_serializing_if = "is_off")]
+    pub restart_on_previous: bool,
     /// Go on with similar songs when the queue ends.
     pub autoplay: bool,
     /// How one song gives way to the next. Like its length, written only when
@@ -178,6 +182,7 @@ impl Default for AudioConfig {
             exclusive_fallback: true,
             minimum_tier: None,
             resume_last_queue: true,
+            restart_on_previous: false,
             autoplay: true,
             transition: Transition::None,
             fade_secs: FADE_SECS,
@@ -289,6 +294,9 @@ impl AutomixConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LibraryConfig {
+    /// Opt out of restoring the last complete account metadata while syncing.
+    #[serde(skip_serializing_if = "is_off")]
+    pub disable_snapshots: bool,
     pub folders: Vec<PathBuf>,
     pub watch: bool,
     pub extensions: Vec<String>,
@@ -302,6 +310,7 @@ impl Default for LibraryConfig {
     fn default() -> Self {
         Self {
             folders: Vec::new(),
+            disable_snapshots: false,
             watch: false,
             extensions: vec![
                 "flac".into(),
@@ -317,23 +326,6 @@ impl Default for LibraryConfig {
             min_file_bytes: 4096,
             import_sample_kind: SampleKind::S16,
         }
-    }
-}
-
-/// Look of the large player opened from the cover.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum PlayerStyle {
-    /// A panel on the right with the cover, the titles and the controls.
-    #[default]
-    Classic,
-    /// The whole window: moving backdrop, clock, queue and large lyrics.
-    Immersive,
-}
-
-impl PlayerStyle {
-    fn is_default(&self) -> bool {
-        *self == Self::default()
     }
 }
 
@@ -383,6 +375,18 @@ pub enum Corners {
     Square,
 }
 
+/// What the back and forward buttons on the side of the mouse do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MouseButtons {
+    /// The previous page, and the one that was left with it.
+    #[default]
+    Page,
+    /// The previous and the next song.
+    Song,
+    Off,
+}
+
 /// What moves behind the immersive player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -398,6 +402,10 @@ pub enum Backdrop {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ImmersiveConfig {
+    /// Fill the monitor as soon as it opens. Written only when on, so that
+    /// versions without this setting can still read the file.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fullscreen: bool,
     pub backdrop: Backdrop,
     pub clock: bool,
     /// The light that moves along the edges.
@@ -413,6 +421,7 @@ pub struct ImmersiveConfig {
 impl Default for ImmersiveConfig {
     fn default() -> Self {
         Self {
+            fullscreen: false,
             backdrop: Backdrop::default(),
             clock: true,
             edge_light: true,
@@ -434,6 +443,11 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
+/// Reads the value of a setting that no longer exists.
+fn ignored<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<(), D::Error> {
+    serde::de::IgnoredAny::deserialize(value).map(|_| ())
+}
+
 /// Interface section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -453,13 +467,16 @@ pub struct UiConfig {
     pub row_height: f32,
     /// Order chosen for each playlist, by playlist id, as `key:direction`.
     pub playlist_sort: std::collections::BTreeMap<String, String>,
-    /// Look of the large player. Written only when it is not the default, so
-    /// that versions without this setting can still read the file.
-    #[serde(skip_serializing_if = "PlayerStyle::is_default")]
-    pub player_style: PlayerStyle,
+    /// The large player had two looks. Files that still name one are read, and
+    /// lose it when they are written.
+    #[serde(skip_serializing, deserialize_with = "ignored")]
+    pub player_style: (),
+    /// Show the time left instead of the duration beside the scrubber.
+    #[serde(skip_serializing_if = "is_default")]
+    pub show_remaining_time: bool,
     #[serde(skip_serializing_if = "ImmersiveConfig::is_default")]
     pub immersive: ImmersiveConfig,
-    /// The next four are written only when they are not the default, so that
+    /// The next five are written only when they are not the default, so that
     /// versions without them can still read the file.
     #[serde(skip_serializing_if = "is_default")]
     pub design: DesignStyle,
@@ -469,7 +486,15 @@ pub struct UiConfig {
     pub window_buttons: WindowButtons,
     #[serde(skip_serializing_if = "is_default")]
     pub corners: Corners,
-    /// Tag of the language chosen for the interface, Italian until then.
+    #[serde(skip_serializing_if = "is_default")]
+    pub mouse_buttons: MouseButtons,
+    /// The window hides behind an icon next to the clock when it is closed, and
+    /// when it is minimised. Written only when on, for the same reason.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub close_to_tray: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub minimise_to_tray: bool,
+    /// Explicit interface language. Until then the UI picks an English variant.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
     /// Font family chosen for the text, San Francisco until then.
@@ -490,15 +515,94 @@ impl Default for UiConfig {
             debug: false,
             row_height: 36.0,
             playlist_sort: Default::default(),
-            player_style: PlayerStyle::default(),
+            player_style: (),
+            show_remaining_time: false,
             immersive: ImmersiveConfig::default(),
             design: DesignStyle::default(),
             glass: GlassClarity::default(),
             window_buttons: WindowButtons::default(),
             corners: Corners::default(),
+            mouse_buttons: MouseButtons::default(),
+            close_to_tray: false,
+            minimise_to_tray: false,
             language: None,
             font: None,
             emoji: None,
+        }
+    }
+}
+
+/// Discord's compact status can show the registered app, song or artist.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordDisplay {
+    App,
+    #[default]
+    Song,
+    Artist,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordPause {
+    #[default]
+    Hide,
+    Brief,
+    Extended,
+}
+
+/// The text on the two lines of a Discord listening activity.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DiscordFormat {
+    #[default]
+    Song,
+    Album,
+    Custom,
+}
+
+/// Public application ID only. Discord sign-in stays in its desktop client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DiscordConfig {
+    pub enabled: bool,
+    pub application_id: String,
+    pub display: DiscordDisplay,
+    pub paused: DiscordPause,
+    pub format: DiscordFormat,
+    // Defaults stay borrowed when the player snapshots its settings.
+    pub first_line: Cow<'static, str>,
+    pub second_line: Cow<'static, str>,
+    pub quality: bool,
+    pub album_link: bool,
+    pub public_only: bool,
+    pub hide_explicit: bool,
+    pub excluded_songs: String,
+    pub excluded_artists: String,
+    pub artwork: bool,
+    pub progress: bool,
+    pub link: bool,
+}
+
+impl Default for DiscordConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            application_id: String::new(),
+            display: DiscordDisplay::default(),
+            paused: DiscordPause::default(),
+            format: DiscordFormat::default(),
+            first_line: "{song}".into(),
+            second_line: "{artist}".into(),
+            quality: false,
+            album_link: false,
+            public_only: false,
+            hide_explicit: false,
+            excluded_songs: String::new(),
+            excluded_artists: String::new(),
+            artwork: true,
+            progress: true,
+            link: true,
         }
     }
 }
@@ -512,6 +616,8 @@ pub struct Config {
     pub automix: AutomixConfig,
     pub library: LibraryConfig,
     pub ui: UiConfig,
+    #[serde(skip_serializing_if = "is_default")]
+    pub discord: DiscordConfig,
     /// Paths that were unknown in the loaded file.
     #[serde(skip)]
     pub warnings: Vec<String>,
@@ -759,6 +865,25 @@ mod tests {
     }
 
     #[test]
+    fn discord_is_opt_in_and_keeps_the_selected_preferences() {
+        let mut config: Config = toml::from_str("[ui]").unwrap();
+        assert!(!config.discord.enabled);
+        assert!(!toml::to_string(&config).unwrap().contains("discord"));
+        config.discord.application_id = "123456789012345678".into();
+        config.discord.enabled = true;
+        config.discord.display = DiscordDisplay::Artist;
+        config.discord.paused = DiscordPause::Brief;
+        config.discord.artwork = false;
+        config.discord.format = DiscordFormat::Custom;
+        config.discord.first_line = "{song} · {quality}".into();
+        config.discord.album_link = true;
+        config.discord.excluded_songs = "Demo; Test".into();
+        config.discord.excluded_artists = "An artist".into();
+        let loaded: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(loaded.discord, config.discord);
+    }
+
+    #[test]
     fn buffer_is_clamped_and_reported() {
         let mut cfg = Config::default();
         cfg.audio.buffer_frames = 10;
@@ -771,6 +896,29 @@ mod tests {
     fn unknown_keys_are_rejected_by_deny_unknown() {
         let err = toml::from_str::<Config>("[audio]\nbogus = 1\n");
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn restart_on_previous_is_only_saved_when_enabled() {
+        let mut cfg = toml::from_str::<Config>("[audio]").expect("older config");
+        assert!(!cfg.audio.restart_on_previous);
+        let default = toml::to_string(&cfg).expect("save defaults");
+        assert!(!default.contains("restart_on_previous"));
+        cfg.audio.restart_on_previous = true;
+        let saved = toml::to_string(&cfg).expect("save setting");
+        let loaded = toml::from_str::<Config>(&saved).expect("read setting");
+        assert!(loaded.audio.restart_on_previous);
+    }
+
+    #[test]
+    fn the_tray_is_off_and_only_saved_when_enabled() {
+        let mut cfg = toml::from_str::<Config>("[ui]").expect("older config");
+        assert!(!cfg.ui.close_to_tray && !cfg.ui.minimise_to_tray);
+        assert!(!toml::to_string(&cfg).expect("save").contains("tray"));
+        cfg.ui.close_to_tray = true;
+        let saved = toml::to_string(&cfg).expect("save setting");
+        assert!(!saved.contains("minimise_to_tray"));
+        assert_eq!(toml::from_str::<Config>(&saved).expect("read"), cfg);
     }
 
     #[test]
@@ -806,6 +954,16 @@ mod tests {
     }
 
     #[test]
+    fn the_look_of_the_old_large_player_is_read_but_not_written() {
+        for style in ["immersive", "classic"] {
+            let text = format!("[ui]\nplayer_style = \"{style}\"\nscale = 1.25\n");
+            let config: Config = toml::from_str(&text).expect("old config loads");
+            assert_eq!(config.ui.scale, 1.25);
+            assert!(!toml::to_string(&config).unwrap().contains("player_style"));
+        }
+    }
+
+    #[test]
     fn playlist_order_survives_a_restart() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
@@ -828,18 +986,26 @@ mod tests {
     fn what_is_new_is_written_only_when_chosen() {
         let mut config = Config::default();
         let text = toml::to_string(&config).unwrap();
-        assert!(!text.contains("player_style") && !text.contains("immersive"));
+        assert!(!text.contains("immersive"));
+        assert!(!text.contains("show_remaining_time") && !text.contains("mouse_buttons"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         assert!(!text.contains("format =") && !text.contains("mix_length"));
         config.apple_music.format = AudioFormat::Dolby;
-        config.ui.player_style = PlayerStyle::Immersive;
+        config.ui.show_remaining_time = true;
         config.ui.immersive.clock = false;
         config.ui.immersive.backdrop = Backdrop::Cover;
         config.audio.mix_length = MixLength::Short;
         let text = toml::to_string(&config).unwrap();
-        assert!(text.contains("player_style = \"immersive\""));
+        assert!(text.contains("show_remaining_time = true"));
         assert!(text.contains("mix_length = \"short\""));
         assert!(text.contains("clock = false") && text.contains("backdrop = \"cover\""));
+        assert!(!text.contains("fullscreen"));
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
+        config.ui.immersive.fullscreen = true;
+        config.ui.mouse_buttons = MouseButtons::Song;
+        let text = toml::to_string(&config).unwrap();
+        assert!(text.contains("fullscreen = true"));
+        assert!(text.contains("mouse_buttons = \"song\""));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
     }
 }
