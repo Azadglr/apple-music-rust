@@ -11754,3 +11754,27 @@ de Eine andere Änderung an deinen Ordnern ist noch nicht abgeschlossen.
 ru Другое изменение папок ещё не завершено.
 pt Outra alteração das suas pastas ainda não terminou.
 ko 폴더에 대한 다른 변경이 아직 끝나지 않았습니다.
+
+Remember Library
+it Ricorda libreria
+zh-Hans 记住资料库
+zh-Hant 記住資料庫
+ja ライブラリを記憶
+es Recordar biblioteca
+fr Mémoriser la bibliothèque
+de Mediathek merken
+ru Запоминать медиатеку
+pt Lembrar da biblioteca
+ko 보관함 기억하기
+
+Show saved playlists and songs while Apple Music checks for changes. Turning this off clears saved details and keeps downloads.
+it Mostra le playlist e i brani salvati mentre Apple Music verifica le modifiche. Se disattivi questa opzione, vengono eliminati i dettagli salvati ma i download rimangono.
+zh-Hans 在 Apple Music 检查更新时显示已存储的播放列表和歌曲。关闭后将清除已存储的信息，保留下载内容。
+zh-Hant 在 Apple Music 檢查更新時顯示已儲存的播放列表和歌曲。關閉後會清除已儲存的資訊，並保留下載項目。
+ja Apple Music が変更を確認する間、保存したプレイリストと曲を表示します。オフにすると保存した情報が消去され、ダウンロードは残ります。
+es Muestra las listas y canciones guardadas mientras Apple Music busca cambios. Al desactivarlo, se borran los datos guardados y se conservan las descargas.
+fr Affiche les playlists et morceaux enregistrés pendant qu’Apple Music vérifie les modifications. Désactiver cette option efface les informations enregistrées et conserve les téléchargements.
+de Gespeicherte Playlists und Titel anzeigen, während Apple Music nach Änderungen sucht. Beim Ausschalten werden gespeicherte Details gelöscht und Downloads bleiben erhalten.
+ru Показывать сохранённые плейлисты и песни, пока Apple Music проверяет изменения. При отключении сохранённые сведения удаляются, а загрузки остаются.
+pt Mostra as playlists e músicas salvas enquanto o Apple Music verifica alterações. Desativar apaga os detalhes salvos e mantém os downloads.
+ko Apple Music이 변경 사항을 확인하는 동안 저장된 플레이리스트와 노래를 표시합니다. 끄면 저장된 정보가 삭제되며 다운로드 항목은 유지됩니다.

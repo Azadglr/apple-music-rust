@@ -139,6 +139,7 @@ logged. Unknown keys are rejected, so a typo doesn't go unnoticed. The schema is
 
 | Key | Default | Meaning |
 |---|---|---|
+| `disable_snapshots` | `false` | skip the local library snapshot |
 | `folders` | `[]` | folders to scan |
 | `watch` | `false` | watches them for changes |
 | `extensions` | the common audio ones | files to import |
@@ -426,6 +427,37 @@ Apple's web player. Genius stations made in the past are still read and played.
 TTML, word by word when Apple has the timing.
 
 ## Local library and sync
+
+### Restoring the last view
+
+**Remember Library** saves metadata under `library-v1/` in the system cache directory.
+The current sign-in selects a private cache namespace. The sidebar is read first, then
+Home and the library lists that Apple has already returned. A successful live response
+takes precedence, including an empty list. The cache cannot start playback by itself.
+
+Each playlist has a separate compressed file. Opening one reads only its own file and
+keeps the saved rows available until the replacement finishes. Only playlists that were
+opened are saved: nothing is asked of Apple just to fill the cache.
+
+### Reading the lists of the account
+
+Songs, albums and favourites are read each on its own (`library_lists.rs`), beside the
+playlists, folders and pins, and only for the open page. The pages of a list are read four
+at a time. A list that was read a moment ago isn't read again when its page is reopened,
+unless the change listener said that the library changed. A list that fails, or comes with
+a page missing, leaves the previous one in place.
+
+The playlist files have a combined 128 MiB budget. A single file is limited to 16 MiB
+compressed and 64 MiB decoded. Incomplete or unreadable files fall back to the normal
+loader. Individual caches can be evicted and rebuilt. No SQLite migration is needed.
+
+The snapshots contain personal library metadata. They are compressed, not encrypted.
+They contain no account credentials, audio, or animated-cover streams. Signed artwork
+is represented by its local cache identity. Turning the option off or signing out
+removes the current snapshot and leaves offline downloads and history alone.
+
+Run `cargo test -p am-ui --lib library_cache` for temporary-directory and loopback
+tests, including progressive replacement of a 1,852-song playlist.
 
 - Scanning reads tags with `am-meta`, updates the database and doesn't follow symlink loops.
 - A local song and its uploaded copy are matched by title, artist and length, within about

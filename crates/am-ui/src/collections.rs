@@ -5,6 +5,7 @@
 //! after a restart without asking the catalogue again.
 
 use crate::lang::{fill, tr};
+use crate::library_lists::List;
 use std::collections::HashMap;
 
 use am_core::{Artwork, Track};
@@ -484,6 +485,7 @@ impl App {
                 if let Some(account) = &mut self.account_favourites {
                     account.extend(removed);
                 }
+                self.remember_list(List::Favourites);
                 return self.update_collections(Message::CollectionsLoaded(Err(error)));
             }
             Message::ToggleFavourite(track) => {
@@ -513,6 +515,7 @@ impl App {
                         .partition(|song| Self::same_song(song, &track));
                     removed = gone;
                     *account = kept;
+                    self.remember_list(List::Favourites);
                 }
                 return self.follow_favourite(
                     track,

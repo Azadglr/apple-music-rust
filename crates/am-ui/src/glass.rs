@@ -240,7 +240,10 @@ fn dispatch_message(
     }
 
     let is_tick = matches!(&message, Message::Tick);
-    let is_account_sync = matches!(&message, Message::AccountSyncLoaded { .. });
+    let is_account_sync = matches!(
+        &message,
+        Message::AccountSyncLoaded { .. } | Message::LibraryListRead(_)
+    );
     // Progress messages change download state without changing transport or
     // status. Wake the renderer explicitly so bars and spinners stay live.
     let is_download = matches!(
@@ -551,7 +554,12 @@ impl GlassApp {
         if let Some(cover) = self.cover(artwork) {
             return Some(cover.image);
         }
-        let key = artwork_cache_key(&artwork.sized(ARTWORK_THUMBNAIL_SIZE));
+        let sized = artwork.sized(ARTWORK_THUMBNAIL_SIZE);
+        let key = if sized.starts_with(crate::library_cache::DISK_ART) {
+            sized
+        } else {
+            artwork_cache_key(&sized)
+        };
         if self.artwork_requested.borrow_mut().insert(key) {
             self.send(Message::PrefetchArtworks(vec![artwork.clone()]));
         }
@@ -566,7 +574,15 @@ impl GlassApp {
         if let Some(cover) = self.covers.get(&url) {
             return Some(cover.image);
         }
-        if self.artwork_requested.borrow_mut().insert(url) {
+        let request = if artwork
+            .url_template
+            .starts_with(crate::library_cache::DISK_ART)
+        {
+            artwork.sized(ARTWORK_DETAIL_SIZE)
+        } else {
+            url
+        };
+        if self.artwork_requested.borrow_mut().insert(request) {
             self.send(Message::LoadArtwork(artwork.clone()));
         }
         self.covers
@@ -605,6 +621,9 @@ impl GlassApp {
                     ctx.remove_image(backdrop);
                 }
                 self.artwork_requested.get_mut().remove(&url);
+                self.artwork_requested
+                    .get_mut()
+                    .remove(&format!("{}{url}", crate::library_cache::DISK_ART));
                 urls.push(url);
             }
             self.send(Message::ArtworksEvicted(urls));
@@ -2271,9 +2290,6 @@ pub(crate) mod preview_tests {
             playlists: Vec::new(),
             pins: Ok(pins),
             song_pins: None,
-            library: None,
-            albums: None,
-            favourites: None,
             open_playlist: None,
             open_playlist_edit_generation: 0,
         };
@@ -2299,24 +2315,13 @@ pub(crate) mod preview_tests {
 
     #[tokio::test]
     async fn a_partial_read_of_the_favourites_takes_none_away() {
+        use crate::library_lists::{Items, List};
         let services = services().await;
         let (mut app, _) = App::new(services.clone());
         let mut read = |rows: &[usize], complete| {
             let tracks = rows.iter().map(|&row| track(row)).collect();
-            let _ = app.dispatch(Message::AccountSyncLoaded {
-                generation: 0,
-                result: Ok(crate::AccountSyncSnapshot {
-                    folders: None,
-                    playlists: Vec::new(),
-                    pins: Ok(Vec::new()),
-                    song_pins: None,
-                    library: None,
-                    albums: None,
-                    favourites: Some(Ok(am_catalog::AppleFavourites { tracks, complete })),
-                    open_playlist: None,
-                    open_playlist_edit_generation: 0,
-                }),
-            });
+            let read = am_catalog::AppleFavourites { tracks, complete };
+            app.receive(List::Favourites, Ok(Items::Favourites(read)));
             app.favourites.len()
         };
         assert_eq!(read(&[1, 2], true), 2);
@@ -4932,7 +4937,8 @@ pub(crate) mod preview_tests {
             state.screen = Screen::Albums;
         }
         render(&mut app, 1280, 800, "account-albums-loading");
-        app.app.lock().library_retry_at = Some(std::time::Instant::now());
+        let albums = crate::library_lists::List::Albums;
+        app.app.lock().library_lists.fail(albums);
         render(&mut app, 1280, 800, "account-albums-failed");
         {
             let mut state = app.app.lock();

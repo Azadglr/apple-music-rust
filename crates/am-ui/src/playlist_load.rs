@@ -23,7 +23,10 @@ impl App {
             .map_or(0, |client| Arc::as_ptr(client) as *const () as usize)
     }
 
-    pub(crate) fn load_playlists(&self) -> Task<Message> {
+    pub(crate) fn load_playlists(&mut self) -> Task<Message> {
+        let cache = &mut self.library_cache;
+        cache.sidebar_request = cache.sidebar_request.wrapping_add(1);
+        let request = cache.sidebar_request;
         let catalog = self.services.catalog.clone_refs();
         Task::perform(
             async move {
@@ -32,7 +35,7 @@ impl App {
                     .await
                     .map_err(|error| error.to_string())
             },
-            Message::PlaylistsLoaded,
+            move |result| Message::PlaylistsLoaded(request, result),
         )
     }
 
@@ -56,7 +59,9 @@ impl App {
             .iter()
             .filter_map(|playlist| playlist.artwork.clone())
             .collect();
+        let changed = crate::playlist_refresh::playlists_changed(&mut self.playlists, &playlists);
         self.playlists = playlists;
+        self.remember_sidebar(changed, changed);
         let account = self.account_mark();
         if account == 0 {
             return Task::none();
@@ -116,12 +121,15 @@ impl App {
         if extras.account != self.account_mark() {
             return;
         }
+        let before = (self.playlist_folders.clone(), self.pinned_playlists.clone());
         if let Some(folders) = extras.folders {
             self.show_playlist_folders(folders);
         }
         if let Some(pins) = extras.pins.filter(|_| self.pin_pending.is_empty()) {
             self.pinned_playlists = pins;
         }
+        let changed = before.0 != self.playlist_folders || before.1 != self.pinned_playlists;
+        self.remember_sidebar(changed, false);
     }
 }
 

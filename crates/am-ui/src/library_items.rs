@@ -9,6 +9,7 @@ use rust_glass::icon::Icon;
 
 use crate::collection_menu::CollectionMessage;
 use crate::lang::{fill, tr};
+use crate::library_lists::List;
 use crate::{App, Message, Task};
 
 #[derive(Debug, Clone)]
@@ -190,6 +191,7 @@ impl App {
         self.library_items.changed.insert(id.to_string(), false);
         self.library.account_tracks.retain(|t| t.id.0 != id);
         self.rebuild_library_tracks();
+        self.remember_list(List::Songs);
     }
 
     pub(crate) fn update_library_items(&mut self, update: LibraryMessage) -> Task<Message> {
@@ -230,6 +232,7 @@ impl App {
                 {
                     songs.push((*track).clone());
                     self.rebuild_library_tracks();
+                    self.remember_list(List::Songs);
                 }
                 return self.added_to_apple_library(&track.id.0, result);
             }
@@ -288,6 +291,8 @@ impl App {
                 }
                 self.rebuild_library_tracks();
                 self.rebuild_library_albums();
+                self.remember_list(List::Songs);
+                self.remember_list(List::Albums);
                 self.notify(
                     Icon::Check,
                     fill("“{0}” removed from the library", &[&title]),

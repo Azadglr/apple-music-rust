@@ -856,6 +856,11 @@ impl GlassApp {
 
     fn storage_settings(&mut self, ui: &mut Ui, app: &App) {
         group(ui, tr("Storage and Data"), |ui| {
+            let enabled = !app.services.config.lock().library.disable_snapshots;
+            let text = tr("Show saved playlists and songs while Apple Music checks for changes. Turning this off clears saved details and keeps downloads.");
+            if switch(ui, tr("Remember Library"), text, enabled) {
+                self.send(Message::SetLibraryCache(!enabled));
+            }
             let covers = app.storage.map(|storage| storage.covers);
             let text = match covers {
                 Some(size) => fill(

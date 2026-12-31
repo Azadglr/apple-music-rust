@@ -34,6 +34,9 @@ pub enum AppleError {
     /// The folder stays: something in it could be lost.
     #[error("the folder still has something in it")]
     FolderNotEmpty,
+    /// A page is missing: what was read is not the whole list.
+    #[error("the list Apple sent is not complete")]
+    IncompleteList,
     #[error("manifest: {0}")]
     Manifest(String),
     #[error("station: {0}")]

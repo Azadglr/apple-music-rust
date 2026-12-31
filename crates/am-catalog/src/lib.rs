@@ -1714,38 +1714,23 @@ impl Catalog {
         &self,
     ) -> Result<Vec<am_applemusic::SongResource>, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
-        let mut resources = Vec::new();
-        let mut offset = 0u32;
-        loop {
-            let page = apple.library_songs(100, offset).await?;
-            let next = page.next_offset(offset, 100);
-            resources.extend(page.data);
-            let Some(next) = next else { break };
-            offset = next;
-        }
-        Ok(resources)
+        Ok(apple.every_library_song().await?)
     }
 
-    /// Every album in Apple's account library, following the offset pages.
+    /// Every album in Apple's account library.
     pub async fn apple_library_albums(&self) -> Result<Vec<LibraryAlbum>, CatalogError> {
         let apple = self.apple().ok_or(CatalogError::NotConnected)?;
-        let mut albums = Vec::new();
-        let mut offset = 0u32;
-        loop {
-            let page = apple.library_albums(100, offset).await?;
-            albums.extend(page.data.iter().map(|resource| LibraryAlbum {
+        let albums = apple.every_library_album().await?;
+        Ok(albums
+            .iter()
+            .map(|resource| LibraryAlbum {
                 album: resource.to_album(),
                 added: resource.attributes.date_added.clone(),
-            }));
-            let Some(next) = page.next_offset(offset, 100) else {
-                break;
-            };
-            offset = next;
-        }
-        Ok(albums)
+            })
+            .collect())
     }
 
-    /// Every song in Apple's account library, following the offset pages.
+    /// Every song in Apple's account library.
     /// The returned track id is the catalog id when Apple provides one, which
     /// is also the id accepted by the ratings endpoint.
     pub async fn apple_library_songs(&self) -> Result<Vec<Track>, CatalogError> {
@@ -1761,6 +1746,16 @@ impl Catalog {
         &self,
         library: Option<&[Track]>,
     ) -> Result<AppleFavourites, CatalogError> {
+        self.apple_favourites_beside(async { library.map(<[Track]>::to_vec) })
+            .await
+    }
+
+    /// Like [`Self::apple_favourites`], with a library that may still be on its
+    /// way: it is waited for only when the playlist is missing.
+    pub async fn apple_favourites_beside(
+        &self,
+        library: impl std::future::Future<Output = Option<Vec<Track>>>,
+    ) -> Result<AppleFavourites, CatalogError> {
         let playlist_failed = match self.apple_favourite_songs().await {
             Ok(Some(tracks)) => {
                 return Ok(AppleFavourites {
@@ -1774,15 +1769,11 @@ impl Catalog {
                 true
             }
         };
-        let read;
-        let library = match library {
+        let library = match library.await {
             Some(library) => library,
-            None => {
-                read = self.apple_library_songs().await?;
-                &read
-            }
+            None => self.apple_library_songs().await?,
         };
-        let mut favourites = self.apple_favourites_from_library(library).await?;
+        let mut favourites = self.apple_favourites_from_library(&library).await?;
         // The ratings cannot name a favourite that is outside the library.
         favourites.complete &= !playlist_failed;
         Ok(favourites)
@@ -1793,9 +1784,8 @@ impl Catalog {
         let Some(id) = apple.favourite_songs_playlist().await? else {
             return Ok(None);
         };
-        let playlist = apple.library_playlist(&id).await?;
-        let tracks = playlist.track_list().data.iter();
-        Ok(Some(tracks.map(|song| song.to_track()).collect()))
+        let songs = apple.library_playlist_songs(&id).await?;
+        Ok(Some(songs.iter().map(|song| song.to_track()).collect()))
     }
 
     /// Positive ratings among a previously fetched account library: they are
@@ -1810,9 +1800,12 @@ impl Catalog {
         let mut favourites: Vec<Track> = Vec::new();
         let mut answered = false;
         let mut refused = None;
-        for batch in library.chunks(50) {
-            let ids: Vec<String> = batch.iter().map(|track| track.id.0.clone()).collect();
-            let ratings = match apple.song_ratings(&ids).await {
+        let batches: Vec<Vec<String>> = library
+            .chunks(50)
+            .map(|batch| batch.iter().map(|track| track.id.0.clone()).collect())
+            .collect();
+        for ratings in apple.song_ratings_batches(&batches).await {
+            let ratings = match ratings {
                 Ok(ratings) => ratings,
                 Err(error) => {
                     tracing::warn!(%error, "a batch of ratings was not read");

@@ -100,10 +100,11 @@ impl App {
         }
         self.home.loading = true;
         self.home.stale = false;
+        let account = self.library_cache.login;
         let catalog = self.services.catalog.clone_refs();
         Task::perform(
             async move { catalog.apple_home().await.map_err(|e| e.to_string()) },
-            Message::HomeLoaded,
+            move |result| Message::HomeLoaded(account, result),
         )
     }
 
@@ -126,6 +127,7 @@ impl App {
                 }
                 self.home.sections = sections;
                 self.home.show_played();
+                self.library_cache.remember_home(&self.home.sections);
                 self.home.loaded_at = Some(Instant::now());
             }
             // The shelves already on screen, or the local page, stay.
