@@ -139,15 +139,14 @@ impl GlassApp {
         }
     }
 
-    /// Fills the monitor while the immersive player is open, unless it was put
-    /// back in its window by hand.
-    pub(super) fn follow_fullscreen(&mut self, ctx: &mut Context, allowed: bool) {
+    /// Fills the monitor while the immersive player is open, if that was chosen
+    /// in the settings or in the player.
+    /// `setting` is `None` while something else needs the window.
+    pub(super) fn follow_fullscreen(&mut self, ctx: &mut Context, setting: Option<bool>) {
         let player = &mut self.big_player;
-        let immersive = allowed && player.open && player.risen;
-        if !immersive {
-            player.immersive.windowed = false;
-        }
-        let wanted = immersive && !player.immersive.windowed;
+        let open = setting.is_some() && player.open && player.risen;
+        let screen = &mut player.immersive.screen;
+        let wanted = screen.wanted(open, setting.unwrap_or_default());
         if player.fullscreen != wanted {
             player.fullscreen = wanted;
             if let Some(window) = self.window {

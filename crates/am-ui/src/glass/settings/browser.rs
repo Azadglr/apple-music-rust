@@ -155,6 +155,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Only for this song",
             ],
             Immersive => &[
+                "Open in Full Screen",
                 "Background",
                 "Clock",
                 "Moving Light on the Edges",
@@ -203,6 +204,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Sleep Timer" => "sleep stop bedtime",
                 "Speed and pitch" => "slowed sped up",
                 "Theme" => "auto dark light",
+                "Open in Full Screen" => "fullscreen window monitor",
                 _ => "",
             };
             let words = format!("{title} {key} {} {synonyms}", tr(key)).to_lowercase();

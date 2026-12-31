@@ -11139,3 +11139,15 @@ de Immersiven Player öffnen
 ru Открыть иммерсивный плеер
 pt Abrir o player imersivo
 ko 몰입형 플레이어 열기
+
+Open in Full Screen
+it Apri a schermo intero
+zh-Hans 以全屏幕打开
+zh-Hant 以全螢幕打開
+ja フルスクリーンで開く
+es Abrir en pantalla completa
+fr Ouvrir en plein écran
+de Im Vollbild öffnen
+ru Открывать во весь экран
+pt Abrir em tela cheia
+ko 전체 화면으로 열기

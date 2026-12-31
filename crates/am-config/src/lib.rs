@@ -386,6 +386,10 @@ pub enum Backdrop {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ImmersiveConfig {
+    /// Fill the monitor as soon as it opens. Written only when on, so that
+    /// versions without this setting can still read the file.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub fullscreen: bool,
     pub backdrop: Backdrop,
     pub clock: bool,
     /// The light that moves along the edges.
@@ -401,6 +405,7 @@ pub struct ImmersiveConfig {
 impl Default for ImmersiveConfig {
     fn default() -> Self {
         Self {
+            fullscreen: false,
             backdrop: Backdrop::default(),
             clock: true,
             edge_light: true,
@@ -956,6 +961,11 @@ mod tests {
         assert!(text.contains("show_remaining_time = true"));
         assert!(text.contains("mix_length = \"short\""));
         assert!(text.contains("clock = false") && text.contains("backdrop = \"cover\""));
+        assert!(!text.contains("fullscreen"));
+        assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
+        config.ui.immersive.fullscreen = true;
+        let text = toml::to_string(&config).unwrap();
+        assert!(text.contains("fullscreen = true"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
     }
 }

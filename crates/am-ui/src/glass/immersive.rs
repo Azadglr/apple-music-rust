@@ -34,8 +34,7 @@ const POP: f64 = 0.16;
 
 #[derive(Default)]
 pub(super) struct Immersive {
-    /// Put back in the window from full screen, until it is closed.
-    pub(super) windowed: bool,
+    pub(super) screen: FullScreen,
     /// Only the current song of the queue is shown.
     queue_folded: bool,
     /// Rows scrolled past, and the song for which they were.
@@ -50,6 +49,31 @@ pub(super) struct Immersive {
     beat: f32,
     /// The song whose lyrics were asked for from here.
     lyrics_requested: String,
+}
+
+/// Whether the player fills the monitor: as the setting says, unless it was
+/// changed by hand since the player opened.
+#[derive(Default)]
+pub(super) struct FullScreen {
+    setting: bool,
+    by_hand: Option<bool>,
+}
+
+impl FullScreen {
+    /// For this time only: the setting stays as it is.
+    pub(super) fn set(&mut self, full: bool) {
+        self.by_hand = Some(full);
+    }
+
+    /// What is wanted now. Closing the player or changing the setting forgets
+    /// what was done by hand.
+    pub(super) fn wanted(&mut self, open: bool, setting: bool) -> bool {
+        if !open || self.setting != setting {
+            self.by_hand = None;
+        }
+        self.setting = setting;
+        open && self.by_hand.unwrap_or(setting)
+    }
 }
 
 /// A few words shown together, each with the moment it is sung.
@@ -382,7 +406,8 @@ impl GlassApp {
             tr("Full Screen")
         };
         if round_button(ui, buttons - vec2(40.0, 0.0), Icon::ChevronsUpDown, name) {
-            self.big_player.immersive.windowed = self.big_player.fullscreen;
+            let full = !self.big_player.fullscreen;
+            self.big_player.immersive.screen.set(full);
             ui.ctx.request_repaint();
         }
         let options = buttons - vec2(if narrow { 80.0 } else { 120.0 }, 0.0);
@@ -1368,6 +1393,25 @@ mod tests {
 
     fn texts(chunk: &Chunk) -> Vec<&str> {
         chunk.words.iter().map(|(word, _)| word.as_str()).collect()
+    }
+
+    #[test]
+    fn full_screen_follows_the_setting_until_it_is_changed_by_hand() {
+        let mut screen = FullScreen::default();
+        assert!(!screen.wanted(true, false), "it opens in the window");
+        screen.set(true);
+        assert!(screen.wanted(true, false) && screen.wanted(true, false));
+        // Closed and opened again: back to the setting.
+        assert!(!screen.wanted(false, false));
+        assert!(!screen.wanted(true, false));
+        // The setting applies at once, over what was done by hand.
+        screen.set(false);
+        assert!(screen.wanted(true, true));
+        screen.set(false);
+        assert!(!screen.wanted(true, true));
+        assert!(!screen.wanted(true, false));
+        // Nothing fills the monitor while the player is closed.
+        assert!(!screen.wanted(false, true) && screen.wanted(true, true));
     }
 
     #[test]

@@ -1958,7 +1958,8 @@ impl AppTrait for GlassApp {
             self.draw_player(ctx, &app, metrics);
         }
         self.draw_big_player(ctx, &app);
-        self.follow_fullscreen(ctx, true);
+        let fullscreen = app.services.config.lock().ui.immersive.fullscreen;
+        self.follow_fullscreen(ctx, Some(fullscreen));
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         self.handle_window_input(ctx, metrics);
         let lyrics = matches!(app.screen, Screen::Lyrics);
@@ -3560,7 +3561,10 @@ pub(crate) mod preview_tests {
                 state.queue_index = if name.contains("wide-") { 5 } else { 1 };
                 state.now = state.queue.get(state.queue_index).cloned();
             }
+            // The larger ones as they look when the player fills the monitor.
+            let full = size.1 > 960;
             services.config.lock().ui.immersive = am_config::ImmersiveConfig {
+                fullscreen: full,
                 queue_depth: name != "flat",
                 ..if name == "bare" {
                     am_config::ImmersiveConfig {
@@ -3641,7 +3645,7 @@ pub(crate) mod preview_tests {
                 }
             }
             assert!(app.big_player.covers, "the page below is still drawn");
-            assert!(app.big_player.fullscreen, "it fills the monitor");
+            assert_eq!(app.big_player.fullscreen, full, "only if it was chosen");
             if !playing {
                 // The backdrop goes on drifting, at its own slow pace.
                 assert!(

@@ -59,3 +59,7 @@ debug = false
 row_height = 36.0
 # Example: playlist_sort = { "playlist-id" = "title:desc" }
 playlist_sort = {}
+
+[ui.immersive]
+# Fills the monitor as soon as the immersive player opens.
+# fullscreen = true
