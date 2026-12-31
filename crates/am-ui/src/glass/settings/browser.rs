@@ -151,6 +151,7 @@ fn find(query: &str) -> Vec<Hit> {
             Quality => &["Song Format", "Audio Output", "Bit-perfect", "Volume Step"],
             Effects => &[
                 "Even volume",
+                "Equalizer by Genre",
                 "Equalizer",
                 "Equalizer type",
                 "Preamp",

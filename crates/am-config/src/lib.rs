@@ -100,6 +100,9 @@ pub struct AudioConfig {
     /// Built-in DSP preset active alongside the equalizer curve.
     #[serde(skip_serializing_if = "EqualizerPreset::is_default")]
     pub equalizer_preset: EqualizerPreset,
+    /// Songs without an equalizer of their own get the one of their genre.
+    #[serde(skip_serializing_if = "is_off")]
+    pub genre_equalizer: bool,
     /// Every song as loud as the others.
     #[serde(skip_serializing_if = "is_off")]
     pub even_volume: bool,
@@ -221,6 +224,7 @@ impl Default for AudioConfig {
             equalizer_on: false,
             equalizer: [0.0; 10],
             equalizer_preset: EqualizerPreset::default(),
+            genre_equalizer: false,
             even_volume: false,
             preamp: 0.0,
             preamp_fit: false,

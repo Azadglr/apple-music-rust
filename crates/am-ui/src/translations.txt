@@ -12717,3 +12717,27 @@ de Titel oder Künstler im Menü eines Titels blockieren. Sender und ähnliche T
 ru Заблокируйте песню или исполнителя в меню песни. Станции и похожие песни их пропускают, только на этом компьютере.
 pt Bloqueie uma música ou um artista no menu de uma música. Estações e músicas parecidas os ignoram, apenas neste computador.
 ko 노래 메뉴에서 노래나 아티스트를 차단하세요. 이 컴퓨터에서만 스테이션과 비슷한 노래에서 제외됩니다.
+
+Equalizer by Genre
+it Equalizzatore per genere
+zh-Hans 按流派均衡
+zh-Hant 依類型等化
+ja ジャンル別イコライザ
+es Ecualizador por género
+fr Égaliseur par genre
+de Equalizer nach Genre
+ru Эквалайзер по жанру
+pt Equalizador por gênero
+ko 장르별 이퀄라이저
+
+Experimental. Picks a preset from the genre of each song. Songs with an equalizer of their own keep it.
+it Sperimentale. Sceglie un preset in base al genere di ogni brano. I brani con un equalizzatore proprio lo mantengono.
+zh-Hans 实验功能。按每首歌的流派选择预设。自带均衡设置的歌曲保持不变。
+zh-Hant 實驗功能。依每首歌的類型選擇預設。自有等化設定的歌曲維持不變。
+ja 試験的な機能です。曲のジャンルに合わせてプリセットを選びます。独自の設定がある曲はそのままです。
+es Experimental. Elige un preajuste según el género de cada canción. Las canciones con ecualizador propio lo conservan.
+fr Expérimental. Choisit un préréglage selon le genre de chaque morceau. Les morceaux qui ont leur propre égaliseur le gardent.
+de Experimentell. Wählt eine Voreinstellung nach dem Genre jedes Titels. Titel mit eigenem Equalizer behalten ihn.
+ru Экспериментально. Подбирает пресет по жанру песни. Песни со своим эквалайзером сохраняют его.
+pt Experimental. Escolhe uma predefinição pelo gênero de cada música. Músicas com equalizador próprio o mantêm.
+ko 실험 기능입니다. 노래의 장르에 맞는 프리셋을 고릅니다. 자체 설정이 있는 노래는 그대로 둡니다.

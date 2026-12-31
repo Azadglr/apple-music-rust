@@ -136,6 +136,7 @@ impl App {
                     current.preamp = audio.preamp;
                     current.preamp_fit = audio.preamp_fit;
                     current.even_volume = audio.even_volume;
+                    current.genre_equalizer = audio.genre_equalizer;
                     // SoundMsg::Effect would edit the current song's override.
                     current.effect = audio.effect;
                 }
