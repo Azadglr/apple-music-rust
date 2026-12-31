@@ -16,6 +16,7 @@
 mod app_icon;
 mod apple_fonts;
 mod artist;
+mod artist_pictures;
 mod artwork_disk;
 mod chrome;
 mod collection_menu;
@@ -861,6 +862,7 @@ pub enum Message {
     },
     PlaylistEdit(playlist_edit::PlaylistEdit),
     PlaylistFolder(playlist_folders::FolderMessage),
+    ArtistPictures(artist_pictures::ArtistPicturesMessage),
 }
 
 /// Payload of a successful sign-in.
@@ -1266,6 +1268,7 @@ pub struct App {
     detail_album: Option<Album>,
     /// What is known to be in the library of the account.
     library_items: library_items::LibraryItems,
+    artist_pictures: artist_pictures::ArtistPictures,
     /// Catalog ids behind the names of the current track.
     track_links: HashMap<String, am_applemusic::client::SongLinks>,
     /// The picture of the account; the outer `None` until Apple has answered.
@@ -1548,6 +1551,7 @@ impl App {
             detail_title: String::new(),
             detail_album: None,
             library_items: Default::default(),
+            artist_pictures: Default::default(),
             track_links: HashMap::new(),
             profile: None,
             detail_loading: false,
@@ -1910,6 +1914,7 @@ impl App {
         (self.library.tracks, self.shared_songs) =
             merge_library_tracks(&self.library.local_tracks, &self.library.account_tracks);
         self.library.artists = artists_of(&self.library.tracks);
+        self.artist_pictures.follow(&self.library.account_tracks);
         self.refresh_search_library();
     }
 
@@ -1936,6 +1941,7 @@ impl App {
         self.library.account_tracks.clear();
         self.library.account_albums = None;
         self.library_items.forget();
+        self.artist_pictures.forget();
         self.account_songs_read = false;
         self.last_library_sync = None;
         self.library_retry_at = None;
@@ -2616,6 +2622,7 @@ impl App {
             }
             Message::PlaylistEdit(message) => return self.update_playlist_edit(message),
             Message::PlaylistFolder(message) => return self.update_playlist_folders(message),
+            Message::ArtistPictures(message) => return self.update_artist_pictures(message),
             Message::TrackMenu(message) => return self.update_track_menu(message),
             Message::Collection(message) => return self.update_collection_menu(message),
             Message::PlayPlaylist { id, shuffle } => {

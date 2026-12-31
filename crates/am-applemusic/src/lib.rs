@@ -54,6 +54,7 @@ mod playlist_edit;
 pub mod radio;
 pub mod search;
 pub mod session;
+pub mod song_artists;
 pub mod stream;
 pub mod track;
 pub mod track_actions;
