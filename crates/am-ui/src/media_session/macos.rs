@@ -12,9 +12,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::AnyThread;
 use objc2_app_kit::NSImage;
-use objc2_foundation::{
-    NSData, NSMutableDictionary, NSNumber, NSOperationQueue, NSString, NSURL,
-};
+use objc2_foundation::{NSData, NSMutableDictionary, NSNumber, NSOperationQueue, NSString, NSURL};
 use objc2_media_player::{
     MPChangePlaybackPositionCommandEvent, MPMediaItemArtwork, MPMediaItemPropertyAlbumTitle,
     MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork, MPMediaItemPropertyPlaybackDuration,
@@ -74,10 +72,7 @@ pub fn install(_window: &Window, send: impl Fn(Message) + Send + Sync + 'static)
                     }
                     None => None,
                 };
-                playing.store(
-                    shown.as_ref().is_some_and(|s| s.playing),
-                    Ordering::Release,
-                );
+                playing.store(shown.as_ref().is_some_and(|s| s.playing), Ordering::Release);
                 let update = shown;
                 let block = RcBlock::new(move || {
                     apply_now_playing(update.as_ref(), artwork_bytes.as_deref());
