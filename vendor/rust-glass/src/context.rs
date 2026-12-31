@@ -326,8 +326,9 @@ pub struct Context {
     /// The app is used with a remote control, as on a TV: an arrow key that no
     /// widget takes moves the focus to the nearest widget on that side.
     pub remote: bool,
-    /// The device has a touch screen and no keyboard: a tap on a text field
-    /// brings up the keyboard drawn on the screen.
+    /// The device has a touch screen and no keyboard. Text fields bring up the
+    /// keyboard of the system by themselves; what reads typing without one has
+    /// to open the keyboard drawn on the screen.
     pub screen_keyboard: bool,
     pub(crate) keyboard: Option<crate::remote_keyboard::Keyboard>,
     /// The keyboard of the remote was closed with its "OK" in this frame.

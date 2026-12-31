@@ -265,19 +265,6 @@ impl Widget for TextEdit<'_> {
             e.cursor = self.text.len();
             e.anchor = e.cursor;
         }
-        // On a phone a tap on the field brings up the keyboard.
-        if ui.ctx.screen_keyboard {
-            let tapped = r.released && ui.ctx.input.pointer.is_some_and(|p| r.rect.contains(p));
-            if tapped {
-                ui.ctx.open_remote_keyboard();
-            }
-            if r.focused
-                && let Some(board) = &mut ui.ctx.keyboard
-            {
-                board.for_field = true;
-                board.field_y = Some(r.rect.center().y);
-            }
-        }
         // With a remote, OK on the field brings up the keyboard.
         if ui.ctx.remote && r.focused {
             if !ui.ctx.remote_keyboard_open() && !ui.ctx.keyboard_done && ui.ctx.input.take_key(Key::Enter)

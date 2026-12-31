@@ -1003,6 +1003,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                         P::Ended => self.events.push(Event::PointerUp),
                         P::Cancelled => self.events.push(Event::PointerCancel),
                     }
+                    // The keyboard of the system may have been closed with the
+                    // field still focused: a tap asks for it again.
+                    if cfg!(target_os = "android") && t.phase == P::Ended {
+                        live.ime = None;
+                    }
                     if matches!(t.phase, P::Ended | P::Cancelled) {
                         live.finger = None;
                         self.events.push(Event::PointerLeft);

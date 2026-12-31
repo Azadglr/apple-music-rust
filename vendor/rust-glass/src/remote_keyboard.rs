@@ -36,8 +36,6 @@ pub(crate) struct Keyboard {
     symbols: bool,
     /// Opened by a text field, so it leaves with the field.
     pub(crate) for_field: bool,
-    /// The height of the field being typed in, so as not to cover it.
-    pub(crate) field_y: Option<f32>,
     /// Where it was drawn last, for presses on it.
     panel: Option<Rect>,
 }
@@ -167,10 +165,10 @@ impl Context {
             key.x * COLUMNS as f32 + gap * (COLUMNS + 1) as f32,
             key.y * 5.0 + gap * 6.0,
         );
-        // At the bottom, unless that would cover the field.
-        let bottom = screen.max.y - size.y - 12.0;
-        let top = if board.field_y.is_some_and(|y| y > bottom - 30.0) { 12.0 } else { bottom };
-        let panel = Rect::from_min_size(vec2(screen.center().x - size.x / 2.0, top), size);
+        let panel = Rect::from_min_size(
+            vec2(screen.center().x - size.x / 2.0, screen.max.y - size.y - 12.0),
+            size,
+        );
         board.panel = Some(panel);
         let layer = self.layer(Id::new("remote-keyboard"), Order::Toast);
         let (ground, face, ink, chosen) = if self.theme.dark {
