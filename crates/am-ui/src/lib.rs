@@ -910,9 +910,11 @@ struct SyncScope {
 impl SyncScope {
     fn of(screen: &Screen) -> Self {
         let (songs, albums, favourites) = match screen {
-            Screen::Home | Screen::Songs | Screen::LocalSongs | Screen::Artists => {
-                (true, false, false)
-            }
+            Screen::Home
+            | Screen::Songs
+            | Screen::LocalSongs
+            | Screen::Artists
+            | Screen::Search => (true, false, false),
             Screen::Albums | Screen::RecentlyAdded => (false, true, false),
             Screen::Library => (true, true, false),
             Screen::Favourites => (false, false, true),
@@ -1761,6 +1763,10 @@ impl App {
                 Task::done(Message::LoadListening),
             ]),
             Screen::NewPlaylist => Task::done(Message::LoadCollections),
+            Screen::Search if !self.account_songs_read => Task::batch([
+                Task::done(Message::Search(search::SearchMsg::LoadCategories)),
+                Task::done(Message::SyncAccount),
+            ]),
             Screen::Search => Task::done(Message::Search(search::SearchMsg::LoadCategories)),
             _ => Task::none(),
         }
@@ -1776,7 +1782,7 @@ impl App {
             // and Search are the only ones that need an additional request.
             Screen::Browse => self.load_browse(),
             Screen::Radio => self.load_radio(),
-            Screen::Search => Task::done(Message::Search(search::SearchMsg::LoadCategories)),
+            Screen::Search => self.load_screen(&Screen::Search),
             Screen::Downloaded | Screen::DownloadedGroup(_) => Task::done(Message::LoadDownloads),
             _ => Task::none(),
         }
@@ -1855,10 +1861,10 @@ impl App {
     /// Rebuilds the visible library without discarding either local or cloud
     /// rows. This is called after either source changes.
     fn rebuild_library_tracks(&mut self) {
-        self.library.tracks =
+        (self.library.tracks, self.shared_songs) =
             merge_library_tracks(&self.library.local_tracks, &self.library.account_tracks);
-        self.shared_songs = shared_songs(&self.library.local_tracks, &self.library.account_tracks);
         self.library.artists = artists_of(&self.library.tracks);
+        self.refresh_search_library();
     }
 
     /// Rebuilds the visible albums after either source changes.
@@ -2818,8 +2824,16 @@ impl App {
                 let recents = self.submit_search(&term);
                 let catalog = self.services.catalog.clone_refs();
                 let asked = term.clone();
+                let read_local = self.library.tracks.is_empty();
                 let search = Task::perform(
-                    async move { catalog.search(&asked, 50).await.map_err(|e| e.to_string()) },
+                    async move {
+                        if read_local {
+                            catalog.search(&asked, 50).await
+                        } else {
+                            catalog.search_catalogue(&asked, 50).await
+                        }
+                        .map_err(|e| e.to_string())
+                    },
                     move |result| Message::SearchDone(term.clone(), result),
                 );
                 return Task::batch([recents, search]);
@@ -2831,6 +2845,7 @@ impl App {
                     let ids: Vec<String> = results
                         .tracks
                         .iter()
+                        .filter(|t| !am_catalog::is_local(t.id.as_str()))
                         .take(40)
                         .map(|t| t.id.0.clone())
                         .collect();
@@ -2855,14 +2870,28 @@ impl App {
                             .filter_map(|playlist| playlist.artwork.clone()),
                     );
                     self.results = Some(results);
+                    // At startup the catalogue may have read the local files
+                    // before the first library snapshot reaches this window.
+                    if !self.library.tracks.is_empty() {
+                        self.refresh_search_library();
+                    }
                     return Task::batch([
                         self.probe_qualities(ids),
                         self.prefetch_artworks(artworks),
                     ]);
                 }
                 Err(e) => {
-                    // The suggestions come back, to try again from.
-                    self.search_state.submitted.clear();
+                    // A catalogue outage need not hide the songs already here.
+                    let local =
+                        playlist_view::matching(&self.library.tracks, &self.search_state.submitted);
+                    if local.is_empty() {
+                        self.search_state.submitted.clear();
+                    } else {
+                        self.results = Some(SearchResults {
+                            local,
+                            ..Default::default()
+                        });
+                    }
                     self.error = Some(e);
                 }
             },
@@ -4863,26 +4892,49 @@ async fn download_artwork(
 }
 
 /// Merges the two library sources without duplicating a local/cloud twin.
-fn merge_library_tracks(local: &[Track], account: &[Track]) -> Vec<Track> {
+fn merge_library_tracks(local: &[Track], account: &[Track]) -> (Vec<Track>, HashSet<String>) {
     let mut tracks = local.to_vec();
+    let mut shared = HashSet::new();
+    if account.is_empty() {
+        return (tracks, shared);
+    }
     // Twins share the id, or title and artist: only those are compared, because
     // every pair of a big library is millions.
     let key = |track: &Track| (track.title.to_lowercase(), track.artist.to_lowercase());
-    let mut ids: HashSet<String> = local.iter().map(|track| track.id.0.clone()).collect();
+    let mut ids: HashMap<_, _> = local
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id.as_str(), i))
+        .collect();
     let mut named: HashMap<(String, String), Vec<usize>> = HashMap::new();
     for (index, track) in local.iter().enumerate() {
         named.entry(key(track)).or_default().push(index);
     }
     for track in account {
         let twins = named.entry(key(track)).or_default();
-        if ids.contains(&track.id.0) || twins.iter().any(|at| App::same_song(&tracks[*at], track)) {
-            continue;
+        // Mark every matching file here. A separate scan through the entire
+        // account for each local song stalls the window on large libraries.
+        let same_id = ids.get(track.id.as_str());
+        if same_id.is_some_and(|&i| i < local.len()) {
+            shared.insert(track.id.0.clone());
         }
-        twins.push(tracks.len());
-        ids.insert(track.id.0.clone());
-        tracks.push(track.clone());
+        let mut known = same_id.is_some();
+        for &i in twins.iter() {
+            if App::same_song(&tracks[i], track) {
+                known = true;
+                if i >= local.len() {
+                    break;
+                }
+                shared.insert(tracks[i].id.0.clone());
+            }
+        }
+        if !known {
+            twins.push(tracks.len());
+            ids.insert(track.id.as_str(), tracks.len());
+            tracks.push(track.clone());
+        }
     }
-    tracks
+    (tracks, shared)
 }
 
 /// The albums of this computer and those of the account, by artist and title. An
@@ -4922,15 +4974,6 @@ fn artists_of(tracks: &[Track]) -> Vec<am_core::Artist> {
         .collect();
     artists.sort_by_cached_key(|artist| artist.name.to_lowercase());
     artists
-}
-
-/// The ids of the songs of this computer that the account has too.
-fn shared_songs(local: &[Track], account: &[Track]) -> std::collections::HashSet<String> {
-    local
-        .iter()
-        .filter(|track| account.iter().any(|other| App::same_song(track, other)))
-        .map(|track| track.id.0.clone())
-        .collect()
 }
 
 /// Rounds a float millisecond value into `u64`.
@@ -5451,12 +5494,12 @@ mod account_sync_tests {
         let local = track("local:1", "Song", 1_000);
         let cloud_twin = track("i.cloud", "Song", 1_000);
         let new_cloud = track("i.other", "Other", 2_000);
-        let merged = merge_library_tracks(&[local], &[cloud_twin, new_cloud.clone()]);
+        let (merged, _) = merge_library_tracks(&[local], &[cloud_twin, new_cloud.clone()]);
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].id.0, "local:1");
         let only_here = track("local:2", "Mine", 3_000);
         let local = [track("local:1", "Song", 1_000), only_here];
-        let shared = super::shared_songs(&local, &[track("i.cloud", "Song", 1_000)]);
+        let (_, shared) = merge_library_tracks(&local, &[track("i.cloud", "Song", 1_000)]);
         assert!(shared.contains("local:1") && shared.len() == 1);
         assert_eq!(merged[1].id, new_cloud.id);
     }
@@ -5465,9 +5508,26 @@ mod account_sync_tests {
     fn different_durations_are_not_treated_as_the_same_song() {
         let local = track("local:1", "Song", 1_000);
         let different = track("i.other", "Song", 5_000);
-        let merged = merge_library_tracks(&[local], std::slice::from_ref(&different));
+        let (merged, shared) = merge_library_tracks(&[local], std::slice::from_ref(&different));
+        assert!(shared.is_empty());
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[1].id, different.id);
+    }
+
+    #[test]
+    fn shared_files_match_by_id_and_by_name_even_when_the_account_row_is_already_known() {
+        let local = [
+            track("local:1", "Other", 10_000),
+            track("local:2", "Song", 1_000),
+            track("local:3", "SONG", 2_000),
+        ];
+        let account = [
+            track("local:1", "Song", 1_000),
+            track("i.new", "New", 5_000),
+        ];
+        let (rows, shared) = merge_library_tracks(&local, &account);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(shared, local.map(|t| t.id.0).into_iter().collect());
     }
 
     fn snapshot() -> AccountSyncSnapshot {
@@ -5499,6 +5559,89 @@ mod account_sync_tests {
             album,
             added: Some(added.into()),
         }
+    }
+
+    #[tokio::test]
+    async fn a_loaded_library_can_be_searched_without_rereading_local_files() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let song = track("local:1", "Sunset", 10_000);
+        app.library.tracks = vec![song.clone()];
+        app.search = "album sunset".into();
+        app.db().close().await;
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.dispatch(Message::SearchSubmitted).spawn(tx);
+        let reply = rx.recv().await.unwrap();
+        assert!(matches!(reply, Message::SearchDone(_, Ok(_))));
+        drop(app.dispatch(reply));
+        assert_eq!(app.results.as_ref().unwrap().local, [song]);
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn search_follows_the_merged_library_even_when_sync_finishes_late() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.screen = Screen::Search;
+        assert!(SyncScope::of(&app.screen).songs);
+        let term = "album ete";
+        drop(app.submit_search(term));
+        drop(app.dispatch(Message::SearchDone(
+            term.into(),
+            Ok(SearchResults::default()),
+        )));
+        let matches = |app: &App| app.results.as_ref().unwrap().local.clone();
+        assert!(matches(&app).is_empty());
+
+        let cloud = track("i.cloud", "Été", 100_000);
+        let other = track("i.other", "Winter", 100_000);
+        let mut read = snapshot();
+        read.library = Some(Ok(vec![other, cloud.clone()]));
+        drop(app.apply_account_sync(read));
+        assert_eq!(matches(&app), [cloud]);
+
+        let local = track("local:1", "Été", 100_000);
+        let library = LibrarySnapshot {
+            local_tracks: vec![local.clone()],
+            ..Default::default()
+        };
+        drop(app.dispatch(Message::LibraryLoaded(Box::new(library))));
+        assert_eq!(matches(&app), [local]);
+        app.search_state.filter = search::Filter::Local;
+        app.forget_account_library();
+        drop(app.dispatch(Message::LibraryLoaded(Box::default())));
+        assert!(matches(&app).is_empty());
+        assert_eq!(app.search_state.filter, search::Filter::All);
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn library_search_survives_catalogue_errors_and_ignores_old_answers() {
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        let song = track("i.cloud", "Sunset", 100_000);
+        app.library.tracks = vec![song.clone()];
+        let term = "artist sunset";
+        drop(app.submit_search(term));
+        drop(app.dispatch(Message::SearchDone(
+            "old".into(),
+            Ok(SearchResults::default()),
+        )));
+        assert!(app.results.is_none());
+        drop(app.dispatch(Message::SearchDone(term.into(), Err("offline".into()))));
+        assert_eq!(app.error.as_deref(), Some("offline"));
+        assert_eq!(
+            app.results.as_ref().unwrap().local,
+            std::slice::from_ref(&song)
+        );
+
+        drop(app.submit_search(term));
+        drop(app.dispatch(Message::SearchDone(
+            term.into(),
+            Ok(SearchResults::default()),
+        )));
+        assert_eq!(app.results.as_ref().unwrap().local, [song]);
+        drop(app.submit_search("missing"));
+        drop(app.dispatch(Message::SearchDone("missing".into(), Err("offline".into()))));
+        assert!(app.results.is_none() && app.search_state.submitted.is_empty());
+        app.services.engine.shutdown();
     }
 
     #[tokio::test]
@@ -5620,7 +5763,7 @@ mod account_sync_tests {
             .map(|n| track(&format!("i.{n}"), &format!("Song {n}"), 1_000))
             .collect();
         let start = std::time::Instant::now();
-        assert_eq!(merge_library_tracks(&[], &songs).len(), songs.len());
+        assert_eq!(merge_library_tracks(&[], &songs).0.len(), songs.len());
         assert!(start.elapsed() < Duration::from_secs(2));
     }
 }
