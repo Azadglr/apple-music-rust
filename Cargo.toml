@@ -19,6 +19,7 @@ members = [
     "crates/am-platform",
     "crates/am-ui",
     "crates/am-app",
+    "crates/am-android",
     "crates/am-tests",
 ]
 
