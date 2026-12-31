@@ -823,6 +823,7 @@ pub enum Message {
     SmartPlaylist(smart_playlists::Change),
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
+    SetSongSort(am_config::SongSort),
     SetRemainingTime(bool),
     SetSongButton(am_config::SongButton),
     SetDesign(am_config::DesignStyle),
@@ -2018,6 +2019,7 @@ impl App {
         self.smart.library_changed();
         (self.library.tracks, self.shared_songs) =
             merge_library_tracks(&self.library.local_tracks, &self.library.account_tracks);
+        self.order_songs();
         self.library.artists = artists_of(&self.library.tracks);
         self.artist_pictures.follow(&self.library.account_tracks);
         self.refresh_search_library();
@@ -3722,6 +3724,7 @@ impl App {
             }
             Message::MoveQueued { from, to } => self.move_upcoming(from, to),
             Message::SetPlaylistSort(id, sort) => self.set_playlist_sort(id, sort),
+            Message::SetSongSort(sort) => self.set_song_sort(sort),
             Message::PlayQueued(index) => {
                 let Some(track) = self.queue.get(index).cloned() else {
                     return Task::none();

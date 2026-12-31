@@ -526,6 +526,26 @@ fn ignored<'de, D: serde::Deserializer<'de>>(value: D) -> std::result::Result<()
     serde::de::IgnoredAny::deserialize(value).map(|_| ())
 }
 
+/// Sort choices for Songs, independent of each playlist's order.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SongKey {
+    #[default]
+    Library,
+    Added,
+    Title,
+    Artist,
+    Album,
+    Duration,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SongSort {
+    pub key: SongKey,
+    pub descending: bool,
+}
+
 /// Interface section.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -545,6 +565,8 @@ pub struct UiConfig {
     pub row_height: f32,
     /// Order chosen for each playlist, by playlist id, as `key:direction`.
     pub playlist_sort: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "is_default")]
+    pub song_sort: SongSort,
     /// The large player had two looks. Files that still name one are read, and
     /// lose it when they are written.
     #[serde(skip_serializing, deserialize_with = "ignored")]
@@ -600,6 +622,7 @@ impl Default for UiConfig {
             debug: false,
             row_height: 36.0,
             playlist_sort: Default::default(),
+            song_sort: SongSort::default(),
             player_style: (),
             show_remaining_time: false,
             song_button: SongButton::default(),
@@ -1132,6 +1155,19 @@ mod tests {
         config.ui.wheel_speed = WheelSpeed::Faster;
         let loaded: Config = toml::from_str(&toml::to_string(&config).unwrap()).unwrap();
         assert_eq!(loaded.ui.wheel_speed.multiplier(), 1.5);
+    }
+
+    #[test]
+    fn song_sort_does_not_change_existing_playlist_preferences() {
+        let mut settings: Config = toml::from_str("[ui]").unwrap();
+        assert!(!toml::to_string(&settings).unwrap().contains("song_sort"));
+        settings.ui.song_sort = SongSort {
+            key: SongKey::Added,
+            descending: true,
+        };
+        let saved: Config = toml::from_str(&toml::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(saved.ui.song_sort, settings.ui.song_sort);
+        assert!(saved.ui.playlist_sort.is_empty());
     }
 
     #[test]
