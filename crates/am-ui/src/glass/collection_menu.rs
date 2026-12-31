@@ -3,7 +3,7 @@
 use crate::lang::tr;
 use rust_glass::prelude::*;
 
-use super::album::{album_artist_track, song_by};
+use super::album::{album_artist_track, album_songs, song_by};
 use super::collections::back_item;
 use super::{Confirm, GlassApp, PlaylistDeletion};
 use crate::collection_menu::{CollectionMessage, ALBUM_DOWNLOAD};
@@ -73,6 +73,13 @@ impl GlassApp {
             }
         }
         context_menu(ui.ctx, &target, WIDTH, |ui| {
+            let playable;
+            let tracks = if matches!(app.screen, Screen::Album(_)) {
+                playable = album_songs(tracks);
+                &playable[..]
+            } else {
+                tracks
+            };
             if ui.ctx.get::<u8>(face) == 1 {
                 self.collection_playlists(ui, menu, face, app, tracks);
             } else {
