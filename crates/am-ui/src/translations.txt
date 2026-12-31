@@ -11778,3 +11778,15 @@ de Gespeicherte Playlists und Titel anzeigen, während Apple Music nach Änderun
 ru Показывать сохранённые плейлисты и песни, пока Apple Music проверяет изменения. При отключении сохранённые сведения удаляются, а загрузки остаются.
 pt Mostra as playlists e músicas salvas enquanto o Apple Music verifica alterações. Desativar apaga os detalhes salvos e mantém os downloads.
 ko Apple Music이 변경 사항을 확인하는 동안 저장된 플레이리스트와 노래를 표시합니다. 끄면 저장된 정보가 삭제되며 다운로드 항목은 유지됩니다.
+
+Late Night
+it Notte
+zh-Hans 深夜
+zh-Hant 深夜
+ja レイトナイト
+es Noche
+fr Tard le soir
+de Spätabends
+ru Ночной режим
+pt Madrugada
+ko 심야 모드

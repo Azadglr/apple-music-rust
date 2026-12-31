@@ -118,6 +118,7 @@ impl App {
                     let current = &mut self.services.config.lock().audio;
                     current.equalizer_on = audio.equalizer_on;
                     current.equalizer = audio.equalizer;
+                    current.equalizer_preset = audio.equalizer_preset;
                     current.equalizer_expert = audio.equalizer_expert;
                     current.preamp = audio.preamp;
                     current.preamp_fit = audio.preamp_fit;
@@ -208,8 +209,11 @@ mod tests {
         let own = Effect::new(0.8, 0.5);
         let _ = app.update_sound(SoundMsg::Effect(own));
         let _ = app.update_sound(SoundMsg::EffectOfSong(true));
+        let _ = app.update_sound(SoundMsg::LateNight);
         let _ = app.update_sound(SoundMsg::Equalizer([2.0; 10]));
+        let _ = app.update_sound(SoundMsg::LateNight);
         let _ = app.update_sound(SoundMsg::Expert(true));
+        let _ = app.update_sound(SoundMsg::LateNight);
         let saved = SavedEffect {
             name: "Night".into(),
             effect: own,

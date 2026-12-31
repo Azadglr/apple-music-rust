@@ -30,6 +30,7 @@ use am_core::effect::Effect;
 
 use crate::effect::Reverb;
 use crate::error::{EngineError, Result};
+use crate::late_night::LateNight;
 use crate::limiter::Limiter;
 use crate::ring::RingBuffer;
 use crate::source::{FileTrackSource, TrackSource};
@@ -697,7 +698,7 @@ impl Mixer {
     /// Whether the sound may be louder than what the device takes.
     fn may_exceed(&self) -> bool {
         let shaping = |deck: &Arc<Deck>| deck.voice.lock().is_shaping();
-        self.fade.is_some() || self.a.as_ref().is_some_and(shaping)
+        self.fade.is_some() || self.tone.late_night || self.a.as_ref().is_some_and(shaping)
     }
 
     /// Starts a short fade to silence before the queued audio is dropped for a seek.
@@ -966,6 +967,7 @@ pub struct MixerPacker {
     scratch: Vec<u8>,
     converted: Vec<u8>,
     meter: Meter,
+    late_night: LateNight,
     limiter: Limiter,
     reverb: Reverb,
     /// The last frames heard without a conversion, for one that begins there.
@@ -988,6 +990,7 @@ impl MixerPacker {
                 scratch: Vec::new(),
                 converted: Vec::new(),
                 meter,
+                late_night: LateNight::default(),
                 limiter: Limiter::default(),
                 reverb: Reverb::default(),
                 recent: Vec::with_capacity(crate::resample::HALF * 64),
@@ -1016,16 +1019,24 @@ impl Packer for MixerPacker {
         let sink = *self.sink.lock();
         let channels = usize::from(sink.channels);
         let width = channels * MIXED.bytes();
-        let (wanted, volume, levels, room) = {
+        let (wanted, volume, levels, room, late_night) = {
             let mixer = self.mixer.lock();
             let volume = f32::from_bits(mixer.after.load(Ordering::Relaxed));
             let room = mixer.effect.reverb;
-            (mixer.may_exceed(), volume, mixer.levels.clone(), room)
+            (
+                mixer.may_exceed(),
+                volume,
+                mixer.levels.clone(),
+                room,
+                mixer.tone.late_night,
+            )
         };
         let end = (frames * width).min(out.len());
         let format = (channels, sink.sample_rate);
         let filled = self.reverb.apply(&mut out[..end], filled, format, room);
-        let wanted = wanted || self.reverb.is_heard();
+        self.late_night
+            .apply(&mut out[..end], filled, format, late_night);
+        let wanted = wanted || self.reverb.is_heard() || self.late_night.is_active();
         self.limiter.lowest = 1.0;
         let filled = self
             .limiter

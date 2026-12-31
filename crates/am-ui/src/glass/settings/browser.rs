@@ -198,7 +198,8 @@ fn find(query: &str) -> Vec<Hit> {
                 "Audio Output" => "speakers devices dac headphones",
                 "Bit-perfect" => "exclusive wasapi",
                 "Transition Between Songs" => "automix crossfade fade",
-                "Equalizer" => "eq bass equaliser filters",
+                "Equalizer" => "eq bass equaliser filters late night dynamic range compression drc",
+                "Preset" => "late night drc",
                 "Language" => "english",
                 "Saved Covers" => "storage cache artwork",
                 "Similar Songs" => "autoplay recommendations",
@@ -613,6 +614,12 @@ mod tests {
         assert!(find("automix")
             .iter()
             .any(|hit| hit.key == Some("Transition Between Songs")));
+        assert!(find("late night")
+            .iter()
+            .any(|hit| hit.page == Page::Effects && hit.key == Some("Equalizer")));
+        assert!(find("late night")
+            .iter()
+            .any(|hit| hit.page == Page::Effects && hit.key == Some("Preset")));
         for (term, page, key) in [
             ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
             ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),
