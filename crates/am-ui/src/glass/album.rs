@@ -1052,6 +1052,81 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
 
+    #[tokio::test]
+    async fn a_recent_album_queues_the_saved_rows_in_page_order() {
+        use crate::glass::preview_tests::{preview_app, services, track};
+        use crate::glass::AppTrait;
+        use crate::Screen;
+        use rust_glass::input::Event;
+
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        let shared = app.app.clone();
+        let (tx, mut sent) = tokio::sync::mpsc::unbounded_channel();
+        app.input = tx;
+        let songs = [1, 2, 7, 10].map(|n| am_core::Track {
+            title: format!("Saved {n}"),
+            artwork: None,
+            ..track(n - 1)
+        });
+        let mut album = shared.lock().library.albums[0].clone();
+        album.id = am_core::Id::new("l.saved");
+        album.artwork = None;
+        {
+            let mut state = shared.lock();
+            state.library.recent_albums = vec![album.clone()];
+            state.library.account_tracks.clear();
+            state.screen = Screen::RecentlyAdded;
+        }
+        let mut ctx = Context::new();
+        ctx.set_accessibility(true);
+        app.setup(&mut ctx);
+        let mut time = 0.;
+        let mut frame = |ctx: &mut Context, events: &[Event]| {
+            time += 1. / 60.;
+            ctx.begin_frame(vec2(1280., 1000.), 1., time, events);
+            app.update(ctx, &FrameInfo::default());
+            ctx.end_frame();
+        };
+        let mut click = |ctx: &mut Context, label: &str| {
+            for _ in 0..8 {
+                frame(ctx, &[]);
+            }
+            let at = ctx
+                .access_nodes()
+                .iter()
+                .find(|n| n.label == label && n.focusable)
+                .unwrap_or_else(|| panic!("No {label}"))
+                .rect
+                .center();
+            for event in [
+                Event::PointerMoved(at),
+                Event::PointerDown,
+                Event::PointerUp,
+            ] {
+                frame(ctx, &[event]);
+            }
+        };
+        click(&mut ctx, &album.title);
+        let start = std::iter::from_fn(|| sent.try_recv().ok())
+            .find(|m| matches!(m, Message::OpenAlbum(id) if id == "l.saved"))
+            .expect("open the library ID");
+        {
+            let mut state = shared.lock();
+            drop(state.dispatch(start));
+            let generation = state.detail_generation;
+            drop(state.dispatch(Message::AlbumLoaded {
+                id: "l.saved".into(),
+                generation,
+                result: Ok((album, songs.to_vec())),
+            }));
+        }
+        click(&mut ctx, "Saved 7");
+        assert!(std::iter::from_fn(|| sent.try_recv().ok())
+            .any(|m| matches!(m, Message::PlayTracks { tracks, start: 2 } if tracks == songs)));
+        services.engine.shutdown();
+    }
+
     #[test]
     fn the_countdown_runs_to_the_midnight_of_the_release() {
         let day = chrono::NaiveDate::from_ymd_opt(2027, 1, 14).unwrap();
