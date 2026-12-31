@@ -1804,8 +1804,13 @@ impl AppTrait for GlassApp {
         // Only the page being drawn can have its rows reordered.
         self.drag_reorder = None;
         self.window_points = ctx.screen.size() * ctx.zoom;
-        let chosen = self.app.lock().config().ui.scale;
-        self.chosen_zoom = zoom_in(self.window_points, chosen);
+        let (scale, design, glass, buttons, corners) = {
+            let app = self.app.lock();
+            let config = app.services.config.lock();
+            let ui = &config.ui;
+            (ui.scale, ui.design, ui.glass, ui.window_buttons, ui.corners)
+        };
+        self.chosen_zoom = zoom_in(self.window_points, scale);
         if !self.big_player.fullscreen {
             let zoom = self.chosen_zoom;
             if (ctx.zoom - zoom).abs() > 0.01 {
@@ -1813,13 +1818,11 @@ impl AppTrait for GlassApp {
                 ctx.request_repaint();
             }
         }
-        let ui = self.app.lock().config().ui;
-        theme::set_style(ui.design);
-        ctx.theme.glass_tint = theme::glass_tint(ui.glass);
+        theme::set_style(design);
+        ctx.theme.glass_tint = theme::glass_tint(glass);
         // Opaque surfaces don't change their words with what is behind them.
         ctx.theme.adaptive = !theme::solid();
-        let buttons = shell::window_style(ui.window_buttons);
-        self.follow_window_style(ctx, buttons, ui.corners);
+        self.follow_window_style(ctx, shell::window_style(buttons), corners);
         let shared = self.app.clone();
         let (request, signed_in) = {
             let app = shared.lock();
@@ -2382,6 +2385,32 @@ pub(crate) mod preview_tests {
         assert_eq!(saved.ui.dark, app.dark);
         let backup = std::fs::read_to_string(path.with_extension("toml.bak")).unwrap();
         assert_eq!(backup, "not valid toml [");
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn idle_ticks_leave_saved_settings_alone_even_with_nan() {
+        let mut services = services().await;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        Arc::get_mut(&mut services).unwrap().paths.config_file = path.clone();
+        services.config.lock().audio.fade_secs = f32::NAN;
+        let (mut app, _) = App::new(services.clone());
+        app.save_config_if_changed();
+        assert!(!path.exists());
+
+        services.config.lock().ui.font = Some("Test Font".into());
+        app.save_config_if_changed();
+        let saved = am_config::Config::load_strict(&path).unwrap();
+        assert_eq!(saved.ui.font.as_deref(), Some("Test Font"));
+        std::fs::write(&path, "# unchanged").unwrap();
+        app.save_config_if_changed();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# unchanged");
+
+        services.config.lock().audio.fade_secs = 5.0;
+        app.save_config_if_changed();
+        let saved = am_config::Config::load_strict(&path).unwrap();
+        assert_eq!(saved.audio.fade_secs, 5.0);
         services.engine.shutdown();
     }
 
