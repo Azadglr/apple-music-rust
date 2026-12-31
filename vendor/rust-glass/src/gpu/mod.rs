@@ -102,36 +102,29 @@ impl Gpu {
         surface: Option<&wgpu::Surface<'_>>,
         low_power: bool,
     ) -> Result<Self, String> {
-        let env_backends = wgpu::Backends::from_env();
+        // Only the PCs whose Intel driver is known to crash leave the usual
+        // choice: a crash inside the driver cannot be caught.
+        let mut candidates = Vec::new();
+        if wgpu::Backends::from_env().is_none() {
+            candidates = usable_adapters(
+                pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12)),
+                surface,
+            );
+            if candidates.iter().any(|adapter| {
+                let info = adapter.get_info();
+                crashes_on_vulkan(info.vendor, &info.driver)
+            }) {
+                log::warn!("the Intel driver is too old for Vulkan: using DirectX 12");
+            } else {
+                candidates.clear();
+            }
+        }
         let want_low = match wgpu::PowerPreference::from_env() {
             Some(wgpu::PowerPreference::HighPerformance) => false,
             Some(wgpu::PowerPreference::LowPower) => true,
             _ => low_power,
         };
-        let mut candidates = Vec::new();
-        if env_backends.is_none() {
-            candidates = usable_adapters(
-                pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12)),
-                surface,
-            );
-            // A software adapter (WARP) alone should not stop the other
-            // backends from being tried.
-            if !candidates.is_empty()
-                && candidates
-                    .iter()
-                    .all(|a| a.get_info().device_type == wgpu::DeviceType::Cpu)
-            {
-                candidates.clear();
-            }
-        }
-        if candidates.is_empty() {
-            let backends = env_backends.unwrap_or(wgpu::Backends::PRIMARY);
-            candidates = usable_adapters(
-                pollster::block_on(instance.enumerate_adapters(backends)),
-                surface,
-            );
-        }
-        candidates.sort_by_key(|a| adapter_rank(&a.get_info(), want_low));
+        candidates.sort_by_key(|a| adapter_rank(a.get_info().device_type, want_low));
         for adapter in &candidates {
             let info = adapter.get_info();
             log::debug!(
@@ -264,33 +257,27 @@ impl Gpu {
     }
 }
 
+/// Whether the Vulkan part of a graphics driver is known to crash while the
+/// window opens: `igvk64.dll` 30.0.100.9805 does, and wgpu trusts Intel's from
+/// 31.0.101.2115 on. An unknown version is not touched.
+#[cfg(any(target_os = "windows", test))]
+fn crashes_on_vulkan(vendor: u32, driver: &str) -> bool {
+    const INTEL: u32 = 0x8086;
+    const FIRST_GOOD: [u32; 4] = [31, 0, 101, 2115];
+    let version: Result<Vec<u32>, _> = driver.trim().split('.').map(str::parse).collect();
+    vendor == INTEL && version.is_ok_and(|v| v.len() == 4 && v[..] < FIRST_GOOD[..])
+}
+
 /// Ranks a Windows adapter for the first device attempt; lower is preferred.
 #[cfg(target_os = "windows")]
-fn adapter_rank(info: &wgpu::AdapterInfo, want_low: bool) -> u32 {
-    let backend = match info.backend {
-        wgpu::Backend::Dx12 => 0,
-        wgpu::Backend::Vulkan => 1,
-        wgpu::Backend::Metal => 2,
-        wgpu::Backend::Gl => 3,
-        wgpu::Backend::BrowserWebGpu => 4,
-        wgpu::Backend::Noop => 5,
-    };
-    let (low_tier, high_tier) = match info.device_type {
-        wgpu::DeviceType::IntegratedGpu => (0, 1),
-        wgpu::DeviceType::DiscreteGpu => (1, 0),
-        wgpu::DeviceType::VirtualGpu => (2, 2),
-        wgpu::DeviceType::Other => (3, 3),
-        wgpu::DeviceType::Cpu => return 1000 + backend,
-    };
-    let tier = if want_low { low_tier } else { high_tier };
-    let mut rank = tier * 10 + backend;
-    // Integrated Vulkan on Windows can segfault in igvk64 with old Intel
-    // drivers.
-    if info.device_type == wgpu::DeviceType::IntegratedGpu && info.backend == wgpu::Backend::Vulkan
-    {
-        rank += 100;
+fn adapter_rank(kind: wgpu::DeviceType, want_low: bool) -> u32 {
+    match kind {
+        wgpu::DeviceType::IntegratedGpu => u32::from(!want_low),
+        wgpu::DeviceType::DiscreteGpu => u32::from(want_low),
+        wgpu::DeviceType::VirtualGpu => 2,
+        wgpu::DeviceType::Other => 3,
+        wgpu::DeviceType::Cpu => 4,
     }
-    rank
 }
 
 /// Keeps adapters that can present to the surface, without duplicates.
@@ -2537,6 +2524,17 @@ fn halve(src: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_old_intel_drivers_leave_vulkan() {
+        for old in ["30.0.100.9805", "31.0.101.2114", "26.20.100.7000"] {
+            assert!(crashes_on_vulkan(0x8086, old), "{old}");
+            assert!(!crashes_on_vulkan(0x10de, old), "{old}");
+        }
+        for fine in ["31.0.101.2115", "32.0.101.5972", "", "unknown", "30.0"] {
+            assert!(!crashes_on_vulkan(0x8086, fine), "{fine}");
+        }
+    }
 
     #[test]
     fn a_gone_device_is_noticed() {
