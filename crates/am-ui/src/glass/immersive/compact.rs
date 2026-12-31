@@ -19,6 +19,21 @@ impl GlassApp {
         let width = (quality.min.x - left - 6.0).max(1.0);
         let title = rect(left, y, width, 21.0);
         let credits = rect(left, y + 22.0, width, 18.0);
+        // Read the full caption once, even as the visible text scrolls or
+        // the cover gives way to lyrics.
+        if ui.ctx.accessibility() {
+            let id = ui.make_id("immersive-caption");
+            let area = rect(left, y, width, credits.max.y - y);
+            if let (Some(song), Some(node)) = (&app.now, ui.access(id, Role::Label, area)) {
+                let label = [&song.title, &song.artist, &song.album]
+                    .into_iter()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                node.label(label);
+            }
+        }
         let turn = self.follow_turn(ui.ctx, app);
         self.turning_titles(
             ui,

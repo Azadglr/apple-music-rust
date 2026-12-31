@@ -3787,6 +3787,15 @@ pub(crate) mod preview_tests {
                         .unwrap_or_else(|| panic!("missing {label}"));
                     (node.id, node.rect)
                 };
+                let song = app.app.lock().now.clone().unwrap();
+                assert!(
+                    headless.ctx.access_nodes().iter().any(|node| {
+                        node.role == rust_glass::accessibility::Role::Label
+                            && node.label.contains(&song.title)
+                            && node.label.contains(&song.artist)
+                    }),
+                    "the full title and artist stay available while lyrics are shown"
+                );
                 let mut edge = 0.0;
                 for label in [
                     tr("Shuffle"),
