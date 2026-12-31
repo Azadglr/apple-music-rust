@@ -148,6 +148,7 @@ struct DecodedArtwork {
     image: image::RgbaImage,
     backdrop: image::RgbaImage,
     color: Color,
+    light: crate::song_tone::BackdropLight,
 }
 
 fn decode_artwork(url: String, bytes: &[u8]) -> Option<DecodedArtwork> {
@@ -163,10 +164,12 @@ fn decode_artwork(url: String, bytes: &[u8]) -> Option<DecodedArtwork> {
         decoded.to_rgba8()
     };
     let backdrop = lyrics::backdrop(&decoded);
+    let (color, light) = crate::song_tone::analyse(&backdrop);
     Some(DecodedArtwork {
         url,
         image,
-        color: crate::song_tone::dominant(&backdrop),
+        color,
+        light,
         backdrop,
     })
 }
@@ -611,7 +614,8 @@ impl GlassApp {
                     ctx.remove_image(backdrop);
                 }
             }
-            self.covers.set_color(&artwork.url, artwork.color);
+            self.covers
+                .set_tone(&artwork.url, artwork.color, artwork.light);
             self.covers.set_bytes(&artwork.url, bytes);
         }
     }
@@ -2134,6 +2138,7 @@ pub fn run(services: Arc<Services>, link: Option<String>) -> Result<(), String> 
 
 #[cfg(test)]
 pub(crate) mod preview_tests {
+    mod artwork_contrast;
     use super::*;
     use rust_glass::headless::Headless;
 
