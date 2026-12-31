@@ -1,0 +1,39 @@
+# Maintainer: GodzHardYT <31403683+GodzHardYT@users.noreply.github.com>
+
+pkgname=apple-music-rust-bin
+_pkgname=apple-music-rust
+pkgver=0.2.3
+pkgrel=1
+pkgdesc='Lossless Apple Music player for your own subscription (prebuilt)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/cheditx/apple-music-rust'
+# Parts of crates/am-auth are ported from AGPL code, see LICENSE-THIRD-PARTY.md
+license=('AGPL-3.0-only AND (MIT OR Apache-2.0) AND MIT AND BSD-2-Clause')
+# The graphics, window and desktop libraries are opened while the app runs:
+# they don't show up among those the program is linked to.
+depends=('alsa-lib' 'dbus' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'libx11'
+         'libxcursor' 'libxi' 'libxkbcommon' 'libxkbcommon-x11'
+         'vulkan-icd-loader' 'wayland')
+optdepends=('pipewire-alsa: sound on a PipeWire desktop'
+            'pulseaudio-alsa: sound on a PulseAudio desktop'
+            'xdg-desktop-portal: file dialogs'
+            'zenity: file dialogs without a portal')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+# The program comes already stripped.
+options=('!strip' '!debug')
+
+_release="$url/releases/download/v$pkgver"
+source_x86_64=("$_pkgname-$pkgver-x86_64.deb::$_release/$_pkgname-linux-x64.deb")
+source_aarch64=("$_pkgname-$pkgver-aarch64.deb::$_release/$_pkgname-linux-arm64.deb")
+sha256sums_x86_64=('336b9d2ba53d28241c29c79d83907819d07c8e46cc304831fe3556c60eae5166')
+sha256sums_aarch64=('5cbd6456aa98931136eae65ba7e7d1e3d06b7556830377ee12b39d9298cd9885')
+
+package() {
+  bsdtar -xf data.tar.zst -C "$pkgdir"
+
+  # Licences go where Arch keeps them.
+  install -d "$pkgdir/usr/share/licenses"
+  mv "$pkgdir/usr/share/doc/$_pkgname" "$pkgdir/usr/share/licenses/$pkgname"
+  rmdir "$pkgdir/usr/share/doc"
+}

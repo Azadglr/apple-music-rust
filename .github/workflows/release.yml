@@ -117,9 +117,48 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # The package for Arch Linux is the .deb put together again by makepkg.
+  arch:
+    needs: build
+    runs-on: ubuntu-latest
+    # Without it the release still has all the others.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x64
+          path: dist
+
+      - name: Package for Arch Linux
+        run: |
+          docker run --rm -v "$PWD:/src" archlinux:base-devel bash -euc '
+            useradd -m builder
+            mkdir /build
+            cp -r /src/Cargo.toml /src/packaging /src/scripts /src/dist /build/
+            chown -R builder /build
+            su builder -c "bash /build/scripts/package-arch.sh"
+            cp /build/dist/*.pkg.tar.zst /src/dist/
+          '
+
+      - name: Install it on Arch Linux
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" archlinux:latest bash -euc '
+            pacman -Syu --noconfirm
+            pacman -U --noconfirm /dist/apple-music-rust-linux-x64.pkg.tar.zst
+            apple-music-rust --version
+          '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
   publish:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, arch]
     runs-on: ubuntu-latest
     permissions:
       contents: write
