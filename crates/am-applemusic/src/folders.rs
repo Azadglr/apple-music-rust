@@ -89,7 +89,8 @@ impl AppleClient {
 /// Apple keeps several copies of the same folder for some accounts, each with an
 /// id of its own, that its own apps show as one: folders with the same name in
 /// the same place become one with the content of all. No playlist is lost, and
-/// each is listed once. A folder whose parent is missing, or that is inside
+/// each is listed once, in the innermost folder that has it: Apple may list it in
+/// the folders above too. A folder whose parent is missing, or that is inside
 /// itself, goes to the top.
 fn tidy(folders: Vec<PlaylistFolder>) -> Vec<PlaylistFolder> {
     let mut known: HashMap<String, usize> = HashMap::new();
@@ -125,10 +126,11 @@ fn tidy(folders: Vec<PlaylistFolder>) -> Vec<PlaylistFolder> {
     }
 
     let mut tree: Vec<PlaylistFolder> = Vec::new();
-    let mut listed = HashSet::new();
-    // The places still to fill: the id of the folder, and all its copies.
-    let mut queue = VecDeque::from([(None, vec![None])]);
-    while let Some((parent, copies)) = queue.pop_front() {
+    // How deep each folder of the tree is.
+    let mut depths: Vec<usize> = Vec::new();
+    // The places still to fill: the id of the folder, all its copies, and the depth.
+    let mut queue = VecDeque::from([(None, vec![None], 0)]);
+    while let Some((parent, copies, depth)) = queue.pop_front() {
         let mut groups: Vec<Vec<usize>> = Vec::new();
         let mut by_name: HashMap<&str, usize> = HashMap::new();
         for index in copies.iter().filter_map(|copy| inside.get(copy)).flatten() {
@@ -149,7 +151,6 @@ fn tidy(folders: Vec<PlaylistFolder>) -> Vec<PlaylistFolder> {
             let playlists = group
                 .iter()
                 .flat_map(|&index| &unique[index].playlists)
-                .filter(|playlist| listed.insert(playlist.as_str()))
                 .cloned()
                 .collect();
             tree.push(PlaylistFolder {
@@ -158,8 +159,25 @@ fn tidy(folders: Vec<PlaylistFolder>) -> Vec<PlaylistFolder> {
                 parent: parent.clone(),
                 playlists,
             });
-            queue.push_back((Some(id), group.into_iter().map(Some).collect()));
+            depths.push(depth);
+            queue.push_back((Some(id), group.into_iter().map(Some).collect(), depth + 1));
         }
+    }
+    let mut homes: HashMap<String, usize> = HashMap::new();
+    for (index, folder) in tree.iter().enumerate() {
+        for playlist in &folder.playlists {
+            let home = homes.entry(playlist.clone()).or_insert(index);
+            if depths[index] > depths[*home] {
+                *home = index;
+            }
+        }
+    }
+    for (index, folder) in tree.iter_mut().enumerate() {
+        // Removed once kept, so that a second time in the same folder goes away.
+        let kept = |playlist: &String| {
+            homes.get(playlist) == Some(&index) && homes.remove(playlist).is_some()
+        };
+        folder.playlists.retain(kept);
     }
     tree
 }
@@ -276,6 +294,21 @@ mod tests {
         assert_eq!(tree, expected);
         // Reading the same again, or in another order, changes nothing.
         assert_eq!(super::tidy(tree.clone()), expected);
+    }
+
+    #[test]
+    fn a_playlist_stays_in_the_innermost_folder_that_has_it() {
+        let tree = super::tidy(vec![
+            folder("p.decades", "Decades", None, &["p.1", "p.2", "p.1"]),
+            folder("p.other", "Other", None, &["p.2"]),
+            folder("p.2000", "2000", Some("p.decades"), &["p.1", "p.3", "p.3"]),
+        ]);
+        let expected = [
+            folder("p.decades", "Decades", None, &["p.2"]),
+            folder("p.other", "Other", None, &[]),
+            folder("p.2000", "2000", Some("p.decades"), &["p.1", "p.3"]),
+        ];
+        assert_eq!(tree, expected);
     }
 
     #[test]
