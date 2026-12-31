@@ -1363,7 +1363,7 @@ pub struct App {
     pub(crate) storage: Option<Storage>,
     pub(crate) listening: Option<[Listening; 3]>,
     /// What `config.toml` last received, to write it only when a setting changes.
-    saved_config: String,
+    saved_config: Config,
     updater: update::Updater,
     lastfm: lastfm::LastFm,
     /// Asked after the program was moved to another disk.
@@ -1623,7 +1623,7 @@ impl App {
             listening: None,
             updater: Default::default(),
             data_move: None,
-            saved_config: format!("{config:?}"),
+            saved_config: config,
         };
         let saved = app.load_song_sound();
         (
@@ -1643,9 +1643,17 @@ impl App {
     /// Writes the settings to disk as soon as they differ from the last write.
     /// Runs on every tick, so dragging a slider costs one write per tick at most.
     pub(crate) fn save_config_if_changed(&mut self) {
-        let config = self.services.config.lock().clone();
-        let snapshot = format!("{config:?}");
-        if snapshot == self.saved_config {
+        let snapshot = {
+            let current = self.services.config.lock();
+            if *current == self.saved_config {
+                return;
+            }
+            current.clone()
+        };
+        // TOML accepts NaN, which compares unequal even to itself. Keep the
+        // previous comparison for that case so it never triggers a write loop.
+        if !snapshot.eq(&snapshot) && format!("{snapshot:?}") == format!("{:?}", self.saved_config)
+        {
             return;
         }
         // Recorded even on failure, so one bad write is not retried every tick.
@@ -1658,7 +1666,7 @@ impl App {
                 return;
             }
         }
-        if let Err(error) = config.save(path) {
+        if let Err(error) = self.saved_config.save(path) {
             self.error = Some(fill("Settings not saved: {0}", &[&error]));
         }
     }
