@@ -332,9 +332,10 @@ pub async fn receive(open: impl Fn(&str) + Send + Sync + 'static) {
             let mut client = client.take(LONGEST as u64);
             let read = client.read_to_end(&mut link);
             let read = tokio::time::timeout(std::time::Duration::from_secs(2), read).await;
-            let Ok(Ok(_)) = read else {
+            // The end of a pipe closed by its writer may come as an error.
+            if read.is_err() {
                 return;
-            };
+            }
             if let Ok(link) = std::str::from_utf8(&link) {
                 open(link.trim());
             }

@@ -68,6 +68,9 @@ impl Default for ClientConfig {
 
 pub struct AppleClient {
     http: Client,
+    /// For the sound, the pictures and the keys. It follows redirects anywhere:
+    /// a radio station often sends to another server.
+    media_http: Client,
     creds: Arc<RwLock<Credentials>>,
     config: ClientConfig,
     language: RwLock<String>,
@@ -108,14 +111,17 @@ impl AppleClient {
                 attempt.stop()
             }
         });
-        let http = Client::builder()
-            .timeout(config.timeout)
-            .connect_timeout(Duration::from_secs(10))
-            .user_agent(BROWSER_AGENT)
-            .redirect(redirect)
-            .build()?;
+        let builder = || {
+            Client::builder()
+                .timeout(config.timeout)
+                .connect_timeout(Duration::from_secs(10))
+                .user_agent(BROWSER_AGENT)
+        };
+        let http = builder().redirect(redirect).build()?;
+        let media_http = builder().build()?;
         Ok(Self {
             http,
+            media_http,
             creds: Arc::new(RwLock::new(Credentials::new(""))),
             language: RwLock::new(config.language.clone()),
             refresh_lock: tokio::sync::Mutex::new(()),
@@ -154,9 +160,9 @@ impl AppleClient {
         self.creds.read().clone()
     }
 
-    /// Shares the underlying HTTP client (connection pool reuse).
+    /// The client for the media, shared to reuse its connections.
     pub fn http_client(&self) -> Client {
-        self.http.clone()
+        self.media_http.clone()
     }
 
     /// Signs in: scrapes the developer token from the public web bundle.

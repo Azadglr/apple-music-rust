@@ -46,7 +46,7 @@ Francisco there or on the system, `crates/am-ui/src/apple_fonts.rs` takes it fro
 | File or folder | Content |
 |---|---|
 | `config.toml` | settings |
-| `session.json` and the device files | credentials and device state, kept on this computer only; on Windows the session is encrypted for the user (DPAPI) |
+| `session.json` and the device files | credentials and device state, kept on this computer only; the session is encrypted for the user (DPAPI on Windows, a key in the Keychain or in the Secret Service elsewhere, when there is one) |
 | `ui-state.json` | window, page, queue, position, shuffle and repeat |
 | `lastfm.dat` | optional Last.fm registration, session, preferences and pending scrobbles |
 | `tokens/`, `artwork/`, `logs/` | caches and logs |
@@ -321,8 +321,8 @@ or local sharing removes the corresponding pending plays after confirmation. **D
 or signing out of Apple Music clears the local connection, preferences, exclusions, counts and
 queue. Last.fm history is unchanged.
 
-Windows protects the file with the current user’s DPAPI key. Unix uses an owner-only file
-(mode 0600). The registration saved after approval includes the shared secret, even when
+Windows protects the file with the current user’s DPAPI key. macOS and Linux encrypt it with a key
+in the Keychain or in the Secret Service; without one, it is an owner-only file (mode 0600). The registration saved after approval includes the shared secret, even when
 supplied in the environment. Never share this file. An empty `lastfm.off` marker requests
 fresh authorization if a failed save or sign-out leaves an older connection on disk.
 

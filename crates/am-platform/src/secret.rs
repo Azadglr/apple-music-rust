@@ -3,7 +3,8 @@
 //! - Windows: DPAPI (`CryptProtectData` / `CryptUnprotectData`), with zeroized plaintext buffers.
 //! - Linux & macOS: AES-256-CBC + HMAC-SHA256 using a random 32-byte key stored in the OS
 //!   keyring (Secret Service on Linux, Keychain on macOS), falling back to the existing
-//!   owner-only `0600` file when no keyring daemon is available.
+//!   owner-only `0600` file when no keyring daemon is available. A debug build never
+//!   encrypts, so that tests and rebuilt programs don't ask for the keyring.
 
 use std::io;
 
@@ -64,6 +65,7 @@ mod platform {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod platform {
     use std::io;
+    use std::time::Duration;
 
     use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit};
     use base64::Engine as _;
@@ -79,19 +81,40 @@ mod platform {
     const IV_LEN: usize = 16;
     const TAG_LEN: usize = 32;
 
-    static CACHED_KEY: Mutex<Option<Zeroizing<[u8; 32]>>> = Mutex::new(None);
+    /// How long the keyring may take, with the time to type its password. The
+    /// app has no window yet, and some systems never answer.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
+    type Key = Zeroizing<[u8; 32]>;
+
+    /// The answer of the keyring, asked once while the app is open: a refusal
+    /// would otherwise bring its question up again at every save.
+    enum Keyring {
+        Unasked,
+        Open(Key),
+        Closed(String),
+    }
+
+    static KEYRING: Mutex<Keyring> = Mutex::new(Keyring::Unasked);
 
     pub fn is_protected(bytes: &[u8]) -> bool {
         bytes.starts_with(MAGIC)
     }
 
     pub fn protect(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+        if cfg!(debug_assertions) {
+            return Ok(bytes);
+        }
+        Ok(protect_with_keyring(bytes))
+    }
+
+    pub(super) fn protect_with_keyring(bytes: Vec<u8>) -> Vec<u8> {
         let bytes = Zeroizing::new(bytes);
-        match load_or_create_keyring_key() {
-            Ok(key) => Ok(seal_with_key(&key, &bytes)),
+        match storage_key(true) {
+            Ok(key) => seal_with_key(&key, &bytes),
             Err(error) => {
                 tracing::debug!(%error, "OS keyring unavailable; falling back to 0600 file");
-                Ok(bytes.to_vec())
+                bytes.to_vec()
             }
         }
     }
@@ -100,7 +123,7 @@ mod platform {
         if !is_protected(&bytes) {
             return Ok(bytes);
         }
-        let key = load_keyring_key()?;
+        let key = storage_key(false)?;
         open_with_key(&key, &bytes)
     }
 
@@ -224,40 +247,69 @@ mod platform {
         Ok(key)
     }
 
-    fn load_keyring_key() -> io::Result<Zeroizing<[u8; 32]>> {
-        if let Some(cached) = CACHED_KEY.lock().as_ref() {
-            return Ok(cached.clone());
+    /// The key of the saved files, made when there is none and `create` is set.
+    fn storage_key(create: bool) -> io::Result<Key> {
+        let mut keyring = KEYRING.lock();
+        match &*keyring {
+            Keyring::Open(key) => return Ok(key.clone()),
+            Keyring::Closed(why) => return Err(io::Error::other(why.clone())),
+            Keyring::Unasked => {}
         }
-        let entry = keyring::Entry::new(SERVICE, ACCOUNT).map_err(io::Error::other)?;
-        let secret = Zeroizing::new(entry.get_password().map_err(io::Error::other)?);
-        let key = decode_key(&secret)?;
-        *CACHED_KEY.lock() = Some(key.clone());
-        Ok(key)
+        match within(PATIENCE, move || ask(create)) {
+            Ok(Some(key)) => {
+                *keyring = Keyring::Open(key.clone());
+                Ok(key)
+            }
+            // A new key can still be made for the next save.
+            Ok(None) => Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "the key of the saved files is no longer in the keyring",
+            )),
+            Err(error) => {
+                *keyring = Keyring::Closed(error.to_string());
+                Err(error)
+            }
+        }
     }
 
-    fn load_or_create_keyring_key() -> io::Result<Zeroizing<[u8; 32]>> {
-        if let Some(cached) = CACHED_KEY.lock().as_ref() {
-            return Ok(cached.clone());
-        }
+    /// Runs `ask` on a thread of its own and gives up on it after `limit`.
+    pub(super) fn within<T: Send + 'static>(
+        limit: Duration,
+        ask: impl FnOnce() -> io::Result<T> + Send + 'static,
+    ) -> io::Result<T> {
+        let (sender, answer) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("keyring".into())
+            .spawn(move || {
+                let _ = sender.send(ask());
+            })?;
+        answer
+            .recv_timeout(limit)
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "the keyring doesn't answer"))?
+    }
+
+    fn ask(create: bool) -> io::Result<Option<Key>> {
         let entry = keyring::Entry::new(SERVICE, ACCOUNT).map_err(io::Error::other)?;
-        match entry.get_password() {
-            Ok(secret) => {
-                let secret = Zeroizing::new(secret);
-                let key = decode_key(&secret)?;
-                *CACHED_KEY.lock() = Some(key.clone());
-                Ok(key)
-            }
-            Err(keyring::Error::NoEntry) => {
-                let mut key = Zeroizing::new([0u8; 32]);
-                rand::thread_rng().fill_bytes(&mut *key);
-                let encoded =
-                    Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(*key));
-                entry.set_password(&encoded).map_err(io::Error::other)?;
-                *CACHED_KEY.lock() = Some(key.clone());
-                Ok(key)
-            }
+        let saved = || match entry.get_password() {
+            Ok(secret) => decode_key(&Zeroizing::new(secret)).map(Some),
+            Err(keyring::Error::NoEntry) => Ok(None),
             Err(error) => Err(io::Error::other(error)),
+        };
+        if let Some(key) = saved()? {
+            return Ok(Some(key));
         }
+        if !create {
+            return Ok(None);
+        }
+        let mut key = Zeroizing::new([0u8; 32]);
+        rand::thread_rng().fill_bytes(&mut *key);
+        let encoded = Zeroizing::new(base64::engine::general_purpose::STANDARD.encode(*key));
+        entry.set_password(&encoded).map_err(io::Error::other)?;
+        // Nothing is encrypted with a key that can't be read back. Another copy
+        // of the app may also have saved its own in the meantime.
+        saved()?
+            .map(Some)
+            .ok_or_else(|| io::Error::other("the keyring didn't keep the key"))
     }
 }
 
@@ -295,7 +347,7 @@ pub fn is_protected(bytes: &[u8]) -> bool {
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
-    use super::platform::{open_with_key, seal_with_key};
+    use super::platform::{open_with_key, protect_with_keyring, seal_with_key, within};
     use super::*;
 
     #[test]
@@ -327,5 +379,37 @@ mod tests {
         let plain = br#"{"user_token":"abc"}"#.to_vec();
         assert!(!is_protected(&plain));
         assert_eq!(unprotect(plain.clone()).unwrap(), plain);
+    }
+
+    #[test]
+    fn a_keyring_that_never_answers_is_not_waited_for() {
+        use std::time::Duration;
+
+        let slow = within(Duration::from_millis(50), || {
+            std::thread::sleep(Duration::from_secs(5));
+            Ok(())
+        });
+        assert_eq!(slow.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(within(Duration::from_secs(5), || Ok(7)).unwrap(), 7);
+    }
+
+    #[test]
+    fn debug_builds_leave_the_keyring_alone() {
+        let plain = b"{}".to_vec();
+        assert_eq!(protect(plain.clone()).unwrap(), plain);
+    }
+
+    #[test]
+    #[ignore = "writes a key in the keyring of the system"]
+    fn the_keyring_gives_the_same_key_back() {
+        let plain = b"{\"user_token\":\"abc\"}".to_vec();
+        let path = std::env::temp_dir().join("am-keyring-check");
+        if let Ok(earlier) = std::fs::read(&path) {
+            assert_eq!(unprotect(earlier).unwrap(), plain);
+        }
+        let sealed = protect_with_keyring(plain.clone());
+        assert!(is_protected(&sealed));
+        assert_eq!(unprotect(sealed.clone()).unwrap(), plain);
+        std::fs::write(path, sealed).unwrap();
     }
 }

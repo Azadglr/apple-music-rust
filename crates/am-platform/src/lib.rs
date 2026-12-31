@@ -119,7 +119,28 @@ pub fn open_url(url: &str) -> Result<(), PlatformError> {
             .spawn(),
         Os::Other => return Err(PlatformError::Unsupported),
     };
-    child.map(|_| ()).map_err(PlatformError::Io)
+    let child = child?;
+    // rundll32 says nothing about the browser.
+    if cfg!(windows) {
+        return Ok(());
+    }
+    opened(child)
+}
+
+/// Whether the program that opens an address or a folder has refused it. One
+/// that goes on for longer has found what to open, and is left to itself.
+fn opened(mut child: std::process::Child) -> Result<(), PlatformError> {
+    const STEP: std::time::Duration = std::time::Duration::from_millis(20);
+    for _ in 0..25 {
+        match child.try_wait()? {
+            Some(status) if status.success() => return Ok(()),
+            Some(status) => return Err(PlatformError::Exit(status.code().unwrap_or(-1))),
+            None => std::thread::sleep(STEP),
+        }
+    }
+    // Waited for elsewhere, so that it doesn't stay in the list of processes.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// Selects a local file in Explorer or Finder. On Linux open its directory.
@@ -184,23 +205,23 @@ pub fn reveal_path(path: &std::path::Path) -> Result<(), PlatformError> {
             } else {
                 path.parent().unwrap_or(path)
             };
-            std::process::Command::new("xdg-open")
+            let child = std::process::Command::new("xdg-open")
                 .arg(folder)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()?;
-            Ok(())
+            opened(child)
         }
         Os::MacOs => {
-            std::process::Command::new("open")
+            let child = std::process::Command::new("open")
                 .arg("-R")
                 .arg(path)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()?;
-            Ok(())
+            opened(child)
         }
         Os::Other => Err(PlatformError::Unsupported),
     }
@@ -239,6 +260,22 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         assert!(reveal_file(root).is_err());
         assert!(reveal_file(&root.join("missing, song.flac")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_refused_address_is_told_and_a_slow_program_is_not_waited_for() {
+        let run = |command: &str| {
+            let child = std::process::Command::new("sh")
+                .args(["-c", command])
+                .spawn();
+            opened(child.expect("sh"))
+        };
+        assert!(run("exit 0").is_ok());
+        assert!(matches!(run("exit 3"), Err(PlatformError::Exit(3))));
+        let start = std::time::Instant::now();
+        assert!(run("sleep 5").is_ok());
+        assert!(start.elapsed() < std::time::Duration::from_secs(4));
     }
 
     #[test]
