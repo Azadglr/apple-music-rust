@@ -213,6 +213,15 @@ impl GlassApp {
                 close(ui);
             }
         }
+        if !album {
+            if let Some(&row) = app.playlist_links.get(id) {
+                // Keep songs that have not finished syncing reachable.
+                if item(ui, tr("Show Local Copy"), Icon::Layers) {
+                    self.send(Message::OpenPlaylist(crate::local_playlist_id(row)));
+                    close(ui);
+                }
+            }
+        }
         let filed = !album && app.connected() && app.playlists.iter().any(|p| p.id.0 == id);
         if filed && item(ui, tr("Move to Folder…"), Icon::Folder) {
             self.ask_folder_of(id, &app.detail_title);
@@ -339,11 +348,10 @@ impl GlassApp {
         let account: Vec<_> = app
             .playlists
             .iter()
-            .filter(|p| apple && p.editable && p.id.0 != open)
+            .filter(|p| apple && p.editable && !app.showing_playlist(p.id.as_str()))
             .collect();
         let local: Vec<_> = app
-            .local_playlists
-            .iter()
+            .visible_local_playlists()
             .filter(|p| local_playlist_row(open) != Some(p.id))
             .collect();
         let rows = local.len() + account.len();

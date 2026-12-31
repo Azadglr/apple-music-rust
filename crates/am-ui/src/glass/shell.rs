@@ -88,6 +88,13 @@ fn layout(entries: &[Entry]) -> impl Iterator<Item = (&Entry, f32)> {
         })
 }
 
+fn selected(app: &App, screen: &Screen) -> bool {
+    match screen {
+        Screen::Playlist(id) => app.showing_playlist(id),
+        _ => *screen == app.screen,
+    }
+}
+
 fn entries(ctx: &mut Context, app: &App, open: &HashSet<String>) -> Vec<Entry> {
     let mut header = |section| {
         let expanded = !app.collapsed_sections.contains(&section);
@@ -126,7 +133,7 @@ fn entries(ctx: &mut Context, app: &App, open: &HashSet<String>) -> Vec<Entry> {
         Entry::item(Icon::Folder, tr("My Playlists"), Screen::Playlists),
         Entry::item(Icon::Plus, tr("Create Playlist"), Screen::NewPlaylist),
     ]);
-    entries.extend(app.local_playlists.iter().map(|playlist| {
+    entries.extend(app.visible_local_playlists().map(|playlist| {
         Entry::item(
             Icon::Star,
             &playlist.name,
@@ -153,7 +160,7 @@ fn entries(ctx: &mut Context, app: &App, open: &HashSet<String>) -> Vec<Entry> {
             &playlist.name,
             Screen::Playlist(playlist.id.0.clone()),
         )
-        .cover(playlist.artwork.clone());
+        .cover(app.listed_playlist_art(playlist).cloned());
         if let Entry::Item { depth: slot, .. } = &mut entry {
             *slot = depth;
         }
@@ -321,7 +328,7 @@ impl GlassApp {
             // A pinned playlist is also in its folder: the first row wins.
             if height > 0.0
                 && target.is_none()
-                && matches!(entry, Entry::Item { screen, .. } if *screen == app.screen)
+                && matches!(entry, Entry::Item { screen, .. } if selected(app,screen))
             {
                 target = Some((offset, height));
             }
@@ -462,7 +469,7 @@ impl GlassApp {
                     let response = ui.interact(id, row, Sense::Press);
                     ui.ctx.focusable(response.id);
                     ui.ctx.access_label(response.id, title.as_str());
-                    let selected = *screen == app.screen;
+                    let selected = selected(app, screen);
                     if response.hovered && !selected {
                         ui.painter()
                             .fill(row, Corner::Radius(8.0), selection.alpha(0.45));
@@ -525,7 +532,7 @@ impl GlassApp {
                         label,
                     );
                     ui.focus_ring(response.id, row, Corner::Radius(8.0));
-                    if response.clicked && !selected {
+                    if response.clicked && *screen != app.screen {
                         // A playlist has to be loaded, not only shown.
                         self.send(match screen {
                             Screen::Playlist(id) => Message::OpenPlaylist(id.clone()),
@@ -984,6 +991,126 @@ fn caption_buttons(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn the_sidebar_shows_one_row_per_linked_playlist_in_either_load_order() {
+        let services = crate::glass::preview_tests::services().await;
+        let rows = |app: &App| {
+            entries(&mut Context::new(), app, &HashSet::new())
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    Entry::Item {
+                        screen: Screen::Playlist(id),
+                        ..
+                    } => Some(id),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let linked = am_db::Playlist {
+            id: 17,
+            name: "Mix".into(),
+            description: None,
+            apple_id: Some("p.1".into()),
+            items: vec![],
+        };
+        let local = am_db::Playlist {
+            id: 18,
+            apple_id: None,
+            ..linked.clone()
+        };
+        let collections = || {
+            Message::CollectionsLoaded(Ok(Box::new(crate::collections::Collections {
+                playlists: vec![linked.clone(), local.clone()],
+                ..Default::default()
+            })))
+        };
+        let cloud = crate::glass::preview_tests::filed_playlists().0;
+        for first in [true, false] {
+            let (mut app, _) = App::new(services.clone());
+            if first {
+                drop(app.dispatch(collections()));
+                assert_eq!(rows(&app), ["db:17", "db:18"]);
+            }
+            drop(app.playlists_loaded(Ok(cloud.clone())));
+            if !first {
+                drop(app.dispatch(collections()));
+            }
+            // Three lists have the same title. Only the exact link is shared.
+            assert_eq!(rows(&app), ["db:18", "p.1", "p.2", "p.3"]);
+            assert_eq!(app.local_playlists.len(), 2);
+            app.screen = Screen::Playlist("db:17".into());
+            assert!(app.showing_playlist("p.1"));
+            assert!(!app.showing_playlist("p.2"));
+            assert!(app.linked_playlist("p.1") && app.linked_playlist("db:17"));
+            assert!(!app.linked_playlist("db:18"));
+            drop(app.playlists_loaded(Ok(Vec::new())));
+            assert_eq!(rows(&app), ["db:17", "db:18"]);
+            assert!(!app.showing_playlist("p.1"));
+            drop(app.playlists_loaded(Ok(cloud.clone())));
+            drop(
+                app.update_playlist_edit(crate::playlist_edit::PlaylistEdit::DeletedLocal {
+                    playlist: "db:17".into(),
+                    cloud_id: Some("p.1".into()),
+                    result: Ok(()),
+                    cloud_result: Some(Err("offline".into())),
+                }),
+            );
+            assert_eq!(rows(&app), ["db:18", "p.1", "p.2", "p.3"]);
+            assert!(!app.linked_playlist("p.1"));
+        }
+        services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; only inspects messages from the dialog"]
+    async fn deleting_a_playlist_requires_an_explicit_choice() {
+        use crate::glass::preview_tests::{preview_app, services};
+        use crate::glass::AppTrait;
+        use rust_glass::headless::Headless;
+        use rust_glass::input::Event;
+        let services = services().await;
+        let mut app = preview_app(services.clone());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        app.input = tx;
+        let mut host = Headless::new(390, 844, 1.0).unwrap();
+        host.ctx.set_accessibility(true);
+        app.setup(&mut host.ctx);
+        for key in [Some(Key::Escape), Some(Key::Enter), None] {
+            app.playlist_deletion = Some(PlaylistDeletion {
+                id: "p.1".into(),
+                name: "Mix".into(),
+                local: false,
+            });
+            host.settle(&mut app, 0.55);
+            if let Some(key) = key {
+                host.step(&mut app, 1. / 60., &[Event::Key(key)]);
+            } else {
+                let at = host
+                    .ctx
+                    .access_nodes()
+                    .iter()
+                    .find(|n| n.label == tr("Delete"))
+                    .unwrap()
+                    .rect
+                    .center();
+                for event in [
+                    Event::PointerMoved(at),
+                    Event::PointerDown,
+                    Event::PointerUp,
+                ] {
+                    host.step(&mut app, 1. / 60., &[event]);
+                }
+            }
+            host.settle(&mut app, 0.5);
+            assert!(app.playlist_deletion.is_none());
+            let edits = std::iter::from_fn(|| rx.try_recv().ok())
+                .filter(|m| matches!(m, Message::PlaylistEdit(_)))
+                .count();
+            assert_eq!(edits, usize::from(key.is_none()));
+        }
+        services.engine.shutdown();
+    }
 
     #[tokio::test]
     async fn folders_open_one_inside_the_other() {

@@ -307,6 +307,7 @@ impl App {
                     } if !self.library_cache.sidebar_live && self.playlist_edit_generation == 0 => {
                         self.library_cache.restored_sidebar = true;
                         self.playlists = playlists;
+                        self.refresh_playlist_links();
                         self.show_playlist_folders(folders);
                         if self.pin_pending.is_empty() {
                             self.pinned_playlists = pins;

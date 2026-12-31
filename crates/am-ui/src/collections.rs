@@ -170,6 +170,64 @@ fn radio_activity_container(
 }
 
 impl App {
+    /// Collections and the account sidebar can arrive in either order.
+    /// Index links when the lists change, never during frame layout.
+    pub(crate) fn refresh_playlist_links(&mut self) {
+        self.playlist_links.clear();
+        if self.playlists.is_empty() || !self.local_playlists.iter().any(|p| p.apple_id.is_some()) {
+            return;
+        }
+        let visible: std::collections::HashSet<_> =
+            self.playlists.iter().map(|p| p.id.as_str()).collect();
+        for local in &self.local_playlists {
+            if let Some(id) = local
+                .apple_id
+                .as_ref()
+                .filter(|id| !id.is_empty() && visible.contains(id.as_str()))
+            {
+                self.playlist_links.insert(id.clone(), local.id);
+            }
+        }
+    }
+
+    pub(crate) fn visible_local_playlists(&self) -> impl Iterator<Item = &am_db::Playlist> + Clone {
+        self.local_playlists.iter().filter(|p| {
+            p.apple_id
+                .as_ref()
+                .and_then(|id| self.playlist_links.get(id))
+                != Some(&p.id)
+        })
+    }
+
+    pub(crate) fn linked_playlist(&self, id: &str) -> bool {
+        self.playlist_links.contains_key(id)
+            || local_playlist_row(id).is_some_and(|row| {
+                self.local_playlists.iter().any(|p| {
+                    p.id == row && p.apple_id.as_ref().is_some_and(|link| !link.is_empty())
+                })
+            })
+    }
+
+    pub(crate) fn showing_playlist(&self, id: &str) -> bool {
+        let Screen::Playlist(current) = &self.screen else {
+            return false;
+        };
+        current == id
+            || local_playlist_row(current)
+                .is_some_and(|row| self.playlist_links.get(id) == Some(&row))
+    }
+
+    pub(crate) fn listed_playlist_art<'a>(
+        &'a self,
+        p: &'a am_core::Playlist,
+    ) -> Option<&'a Artwork> {
+        p.artwork.as_ref().or_else(|| {
+            self.playlist_links
+                .get(p.id.as_str())
+                .and_then(|row| self.local_covers.get(row))
+        })
+    }
+
     /// Whether a playlist of the account can hold this song.
     pub(crate) fn can_travel(&self, id: &str) -> bool {
         !am_catalog::is_local(id) || self.is_shared(id)
@@ -460,6 +518,7 @@ impl App {
                 self.local_favourites = collections.favourites;
                 self.played = collections.played;
                 self.local_playlists = collections.playlists;
+                self.refresh_playlist_links();
                 self.local_covers = collections.covers;
                 self.rebuild_favourites();
                 let artwork: Vec<_> = self
