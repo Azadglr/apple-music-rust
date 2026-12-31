@@ -170,6 +170,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Music Folders",
                 "Look for New Songs",
                 "Added Songs",
+                "Remember Library",
                 "Saved Covers",
                 "Downloaded Songs",
                 "History",
@@ -201,6 +202,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Transition Between Songs" => "automix crossfade fade",
                 "Equalizer" => "eq bass equaliser filters",
                 "Language" => "english",
+                "Remember Library" => "startup cache playlists songs",
                 "Saved Covers" => "storage cache artwork",
                 "Similar Songs" => "autoplay recommendations",
                 "Open Settings" => "keyboard shortcuts ctrl command",
@@ -617,6 +619,8 @@ mod tests {
         for (term, page, key) in [
             ("tasti laterali", Page::Shortcuts, "Mouse Side Buttons"),
             ("mouse back", Page::Shortcuts, "Mouse Side Buttons"),
+            ("ricorda libreria", Page::Library, "Remember Library"),
+            ("playlist cache", Page::Library, "Remember Library"),
             ("scorciatoie", Page::Shortcuts, "Keyboard Shortcuts"),
             ("schermo intero", Page::Immersive, "Open in Full Screen"),
             ("fullscreen", Page::Immersive, "Open in Full Screen"),
@@ -628,6 +632,34 @@ mod tests {
             assert!(hits.iter().any(found), "{term}");
         }
         assert!(find("  ").is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a GPU; checks the actual Settings rows"]
+    async fn search_reaches_the_shortcut_list_and_library_cache_switch() {
+        use crate::glass::preview_tests::{preview_app, services};
+        use crate::glass::AppTrait;
+        use rust_glass::headless::Headless;
+        let services = services().await;
+        for width in [390, 1280] {
+            let mut app = preview_app(services.clone());
+            let mut host = Headless::new(width, 844, 1.0).unwrap();
+            app.setup(&mut host.ctx);
+            for (page, key) in [
+                (Page::Shortcuts, "Keyboard Shortcuts"),
+                (Page::Library, "Remember Library"),
+            ] {
+                assert!(find(key)
+                    .iter()
+                    .any(|hit| hit.page == page && hit.key == Some(key)));
+                drop(app.app.lock().open_settings(Some(page), Some(key)));
+                host.settle(&mut app, 0.45);
+                let jump: Jump = host.ctx.get(Id::new("preferences-target"));
+                assert_eq!(jump.label, Some(tr(key)));
+                assert!(jump.y.is_some(), "no destination for {key} at {width}");
+            }
+        }
+        services.engine.shutdown();
     }
 
     #[tokio::test]

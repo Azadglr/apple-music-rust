@@ -234,7 +234,7 @@ fn keyboard_shortcuts(ui: &mut Ui) {
     } else {
         "Ctrl"
     };
-    group(ui, tr("Playback"), |ui| {
+    group(ui, tr("Keyboard Shortcuts"), |ui| {
         shortcut(
             ui,
             &format!("{} / {}", tr("Play"), tr("Pause")),
