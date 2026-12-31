@@ -266,20 +266,43 @@ impl Playlists {
     }
 
     fn for_login(root: &Path, signed_in: bool, session: Option<&am_applemusic::Session>) -> Self {
-        // Like the library cache, use only the active music login. The file
-        // contains neither the account nor its songs, just the listener's rules.
-        let partition = if !signed_in {
-            Some("offline".to_owned())
-        } else {
-            session.filter(|s| !s.user_token.is_empty()).map(|s| {
-                let mut hash = Sha256::new();
-                hash.update(b"am-smart-playlists-v1\0");
-                hash.update(&s.user_token);
-                format!("{:x}", hash.finalize())
-            })
+        // The file contains neither the account nor its songs, just the
+        // listener's rules.
+        let file = |key: &str| root.join("smart-playlists").join(format!("{key}.json"));
+        if !signed_in {
+            return Self::open(Some(file("offline")));
+        }
+        let Some(session) = session.filter(|s| !s.user_token.is_empty()) else {
+            return Self::open(None);
         };
-        let path = partition.map(|key| root.join("smart-playlists").join(format!("{key}.json")));
-        Self::open(path)
+        let hashed = |label: &[u8], value: &str| {
+            let mut hash = Sha256::new();
+            hash.update(label);
+            hash.update(value);
+            file(&format!("{:x}", hash.finalize()))
+        };
+        // The token changes at every sign-in, the account does not. Web access
+        // does not tell the account: its lists stay on this computer until a
+        // full sign-in takes them.
+        let web = file("web");
+        let account = [&session.store, &session.store_windows]
+            .into_iter()
+            .flatten()
+            .find(|store| !store.dsid.is_empty());
+        let path = account.map_or_else(
+            || web.clone(),
+            |store| hashed(b"am-smart-playlists-account\0", &store.dsid),
+        );
+        // The first version named the file after the token.
+        let old = hashed(b"am-smart-playlists-v1\0", &session.user_token);
+        for earlier in [old, web] {
+            if !path.exists() && earlier.exists() {
+                if let Err(error) = fs::rename(&earlier, &path) {
+                    tracing::warn!(%error, "the earlier Smart Playlists stay where they are");
+                }
+            }
+        }
+        Self::open(Some(path))
     }
 
     fn open(mut path: Option<PathBuf>) -> Self {

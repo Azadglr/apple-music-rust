@@ -154,8 +154,8 @@ async fn a_large_view_follows_the_library_not_the_queue() {
 #[test]
 fn rules_round_trip_and_stay_with_one_login() {
     let root = tempfile::tempdir().unwrap();
-    let first = am_applemusic::Session::new("listener-a", "example");
-    let second = am_applemusic::Session::new("listener-b", "example");
+    let first = sign_in("listener-a", "111");
+    let second = sign_in("listener-b", "222");
     let open = || Playlists::for_login(root.path(), true, Some(&first));
     let mut lists = open();
     let mut stale = open();
@@ -184,6 +184,58 @@ fn rules_round_trip_and_stay_with_one_login() {
     assert_eq!(open().lists[0].id, id);
     restored.apply(Some(id), None).unwrap();
     assert!(open().lists.is_empty());
+}
+
+/// A sign-in of the account `dsid`, which gives a new `token` every time.
+fn sign_in(token: &str, dsid: &str) -> am_applemusic::Session {
+    let mut session = am_applemusic::Session::new(token, "example");
+    session.store = Some(am_auth::store::StoreSession::new("g", dsid, "t", "s"));
+    session
+}
+
+#[test]
+fn signing_in_again_keeps_the_lists_of_the_account() {
+    let root = tempfile::tempdir().unwrap();
+    let open = |session| Playlists::for_login(root.path(), true, Some(&session));
+    let mut lists = open(sign_in("token-1", "111"));
+    lists.apply(None, Some(playlist("Morning"))).unwrap();
+    assert_eq!(open(sign_in("token-2", "111")).lists, lists.lists);
+    assert!(open(sign_in("token-3", "222")).lists.is_empty());
+}
+
+#[test]
+fn web_access_keeps_its_lists_and_hands_them_to_the_full_sign_in() {
+    let root = tempfile::tempdir().unwrap();
+    let web = |token| {
+        let session = am_applemusic::Session::new(token, "example");
+        Playlists::for_login(root.path(), true, Some(&session))
+    };
+    let full = |dsid| Playlists::for_login(root.path(), true, Some(&sign_in("full", dsid)));
+    let mut lists = web("token-1");
+    lists.apply(None, Some(playlist("Morning"))).unwrap();
+    assert_eq!(web("token-2").lists, lists.lists);
+    assert_eq!(full("111").lists, lists.lists);
+    // They are of that account from now on, and nothing replaces its lists.
+    assert!(full("222").lists.is_empty());
+    assert!(web("token-3").lists.is_empty());
+    let mut later = web("token-3");
+    later.apply(None, Some(playlist("Evening"))).unwrap();
+    assert_eq!(full("111").lists, lists.lists);
+    assert_eq!(web("token-4").lists, later.lists);
+}
+
+#[test]
+fn lists_saved_under_a_token_are_kept() {
+    let root = tempfile::tempdir().unwrap();
+    let old = root.path().join("smart-playlists").join(format!(
+        "{:x}.json",
+        Sha256::digest(b"am-smart-playlists-v1\0token-1")
+    ));
+    let mut lists = Playlists::open(Some(old));
+    lists.apply(None, Some(playlist("Morning"))).unwrap();
+    let session = sign_in("token-1", "111");
+    let kept = Playlists::for_login(root.path(), true, Some(&session));
+    assert_eq!(kept.lists, lists.lists);
 }
 
 #[test]
