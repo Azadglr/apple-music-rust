@@ -128,6 +128,9 @@ async fn smart_playlists_render_and_queue_in_filtered_order() {
         app.app.lock().screen = Screen::Playlists;
         host.settle(&mut app, 0.6);
         save_preview(&host, w, h, &format!("smart-overview-{w}"));
+        click(&mut host, &mut app, tr("New Smart Playlist"));
+        assert!(std::iter::from_fn(|| sent.try_recv().ok())
+            .any(|msg| matches!(msg, Message::Navigate(Screen::SmartPlaylist(None)))));
         app.app.lock().screen = Screen::SmartPlaylist(None);
         host.settle(&mut app, 0.6);
         save_preview(&host, w, h, &format!("smart-new-{w}"));

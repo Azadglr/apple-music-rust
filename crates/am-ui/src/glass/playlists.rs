@@ -39,8 +39,8 @@ impl GlassApp {
             self.ask_new_folder(None, None);
         }
         widgets::section_title(ui, tr("Created by You"), app.dark);
-        let local: Vec<_> = [Card::New, Card::NewSmart]
-            .into_iter()
+        let local: Vec<_> = std::iter::once(Card::New)
+            .chain(app.smart.available().then_some(Card::NewSmart))
             .chain(app.smart.lists.iter().map(Card::Smart))
             .chain(app.local_playlists.iter().map(Card::Local))
             .collect();
