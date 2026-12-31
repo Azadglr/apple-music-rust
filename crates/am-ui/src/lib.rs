@@ -40,6 +40,7 @@ mod queue;
 mod search;
 mod session;
 mod settings;
+mod sign_in_error;
 mod song_sound;
 mod song_tone;
 mod stations;
@@ -4159,7 +4160,7 @@ impl App {
                             .await?
                             .begin()
                             .await
-                            .map_err(|e| e.to_string())
+                            .map_err(sign_in_error::explain)
                     },
                     Message::LoginStarted,
                 );
@@ -4223,7 +4224,7 @@ impl App {
                             .send_sms(pending)
                             .await
                             .map(am_auth::Outcome::TwoFactor)
-                            .map_err(|e| e.to_string())
+                            .map_err(sign_in_error::explain)
                     },
                     Message::LoginStarted,
                 );
@@ -4255,7 +4256,7 @@ impl App {
                             .verify(pending, &code)
                             .await
                             .map(am_auth::Outcome::Done)
-                            .map_err(|e| e.to_string())
+                            .map_err(sign_in_error::explain)
                     },
                     Message::LoginStarted,
                 );
@@ -5373,7 +5374,7 @@ async fn login_client(
 ) -> Result<am_auth::SignIn, String> {
     let report = am_auth::provision::ensure_device_state(&data_dir)
         .await
-        .map_err(|error| fill("device preparation failed: {0}", &[&error]))?;
+        .map_err(sign_in_error::of_the_device)?;
     if report.windows_provisioned || report.store_provisioned {
         tracing::info!(
             windows = report.windows_provisioned,
