@@ -104,6 +104,7 @@ logged. Unknown keys are rejected, so a typo doesn't go unnoticed. The schema is
 | `exclusive_fallback` | `true` | falls back to shared if exclusive access fails |
 | `minimum_tier` | none | lowest quality to accept |
 | `resume_last_queue` | `true` | brings the queue back at start-up |
+| `restart_on_previous` | `false` | after 3 seconds, Previous restarts the song. Press again to go back one song |
 | `transition` | `none` | between songs: `none`, `fade` or `auto-mix` |
 | `fade_secs` | `6.0` | length of the fade, from 1 to 12 |
 | `mix_length` | `medium` | length of AutoMix: `short` (about 10 s), `medium` (20) or `long` (30) |

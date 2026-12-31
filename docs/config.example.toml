@@ -20,6 +20,8 @@ allow_conversion = true
 # Optional: lowest quality to accept.
 # minimum_tier = "..."
 resume_last_queue = true
+# After 3 seconds, Previous restarts the song. Press again to go back one song.
+restart_on_previous = false
 
 [apple_music]
 # Optional: two-letter storefront. Detected from the account if missing.

@@ -617,6 +617,17 @@ impl GlassApp {
             if switch(ui, tr("Similar Songs"), text, config.audio.autoplay) {
                 self.send(Message::ToggleAutoplay);
             }
+            let text = tr(
+                "After 3 seconds, press Previous to restart the song. Press again to go back a song.",
+            );
+            if switch(
+                ui,
+                tr("Restart with Previous"),
+                text,
+                config.audio.restart_on_previous,
+            ) {
+                self.send(Message::ToggleRestartOnPrevious);
+            }
             let text = tr("At startup you find the queue and the song from before.");
             if switch(
                 ui,

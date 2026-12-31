@@ -252,6 +252,10 @@ impl App {
                 let mut config = self.services.config.lock();
                 config.audio.resume_last_queue = !config.audio.resume_last_queue;
             }
+            Message::ToggleRestartOnPrevious => {
+                let mut config = self.services.config.lock();
+                config.audio.restart_on_previous = !config.audio.restart_on_previous;
+            }
             Message::PickFolder => {
                 return Task::perform(
                     crate::local_editor::pick_folder(tr("Choose a music folder")),

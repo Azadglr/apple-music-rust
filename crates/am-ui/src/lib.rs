@@ -701,6 +701,7 @@ pub enum Message {
     },
     /// Whether the queue of the last time is there again at the next start.
     ToggleResume,
+    ToggleRestartOnPrevious,
     /// Asks the system for a folder of songs to add.
     PickFolder,
     /// Looks for new songs in the folders already added.
@@ -3513,8 +3514,18 @@ impl App {
                 return self.queue_ended();
             }
             Message::Previous => {
-                self.cancel_restore();
                 self.skipped = 0;
+                // Use the actual playhead, even while dragging the scrubber. A
+                // second press sees zero right away and goes back one song.
+                if self.position_ms >= 3_000
+                    && matches!(self.transport, Transport::Playing | Transport::Paused)
+                    && self.now.is_some()
+                    && !self.on_air()
+                    && self.services.config.lock().audio.restart_on_previous
+                {
+                    return self.update(Message::Seek(0.0));
+                }
+                self.cancel_restore();
                 self.queue_index = self.queue_index.saturating_sub(1);
                 self.turning_back = true;
                 if let Some(previous) = self.queue.get(self.queue_index).cloned() {
@@ -3795,6 +3806,7 @@ impl App {
             | Message::SetFade(_)
             | Message::SetMixLength(_)
             | Message::ToggleResume
+            | Message::ToggleRestartOnPrevious
             | Message::PickFolder
             | Message::RescanFolders
             | Message::MeasureStorage
