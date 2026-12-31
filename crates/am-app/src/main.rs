@@ -230,7 +230,6 @@ fn run() -> Result<()> {
     let guard = runtime.enter();
 
     let session_store = am_applemusic::SessionStore::new(paths.data_dir.join("session.json"));
-    #[cfg(windows)]
     if let Err(error) = session_store.seal() {
         tracing::warn!(%error, "the saved session can't be encrypted");
     }

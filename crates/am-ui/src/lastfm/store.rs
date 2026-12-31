@@ -5,6 +5,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
+use zeroize::Zeroizing;
+
 use super::Profile;
 
 pub(super) fn read(path: &Path) -> io::Result<Option<Profile>> {
@@ -13,8 +15,7 @@ pub(super) fn read(path: &Path) -> io::Result<Option<Profile>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    #[cfg(windows)]
-    let bytes = am_platform::secret::unprotect(bytes)?;
+    let bytes = Zeroizing::new(am_platform::secret::unprotect(bytes)?);
     let mut profile: Profile = serde_json::from_slice(&bytes)?;
     if path.with_extension("off").try_exists()? {
         profile.session.clear();
@@ -23,11 +24,19 @@ pub(super) fn read(path: &Path) -> io::Result<Option<Profile>> {
 }
 
 pub(super) fn save(path: &Path, profile: &Profile) -> io::Result<()> {
-    let dir = path.parent().unwrap();
+    let dir = match path.parent() {
+        Some(dir) if dir.as_os_str().is_empty() => Path::new("."),
+        Some(dir) => dir,
+        None => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "lastfm store path has no parent directory",
+            ));
+        }
+    };
     fs::create_dir_all(dir)?;
-    let bytes = serde_json::to_vec(profile)?;
-    #[cfg(windows)]
-    let bytes = am_platform::secret::protect(bytes)?;
+    let bytes = Zeroizing::new(serde_json::to_vec(profile)?);
+    let bytes = am_platform::secret::protect(bytes.to_vec())?;
     // A new, random file with mode 0600 on Unix, even before the first write.
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(&bytes)?;
@@ -53,5 +62,19 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_rejects_paths_without_a_parent_directory() {
+        let profile = Profile::new(crate::lastfm::Keys::default(), String::new(), String::new());
+        for invalid in [Path::new("/"), Path::new("")] {
+            let err = save(invalid, &profile).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        }
     }
 }
