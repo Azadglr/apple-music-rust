@@ -216,13 +216,17 @@ impl Gpu {
         adapter: &wgpu::Adapter,
     ) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
-        // OpenGL ES offers less than the default limits ask for, so take what
-        // there is.
-        let required_limits = if adapter.get_info().backend == wgpu::Backend::Gl {
-            adapter.limits()
-        } else {
-            wgpu::Limits::default().using_resolution(adapter.limits())
-        };
+        let mut required_limits = wgpu::Limits::default().using_resolution(adapter.limits());
+        if adapter.get_info().backend == wgpu::Backend::Gl {
+            // OpenGL ES offers less than the default limits ask for, so take
+            // what there is.
+            required_limits = adapter.limits();
+        }
+        // The Apple TV's GPU passes one variable less between shaders than
+        // wgpu asks for by default. The shaders use three.
+        required_limits.max_inter_stage_shader_variables = required_limits
+            .max_inter_stage_shader_variables
+            .min(adapter.limits().max_inter_stage_shader_variables);
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rust-glass"),
             required_features: features,

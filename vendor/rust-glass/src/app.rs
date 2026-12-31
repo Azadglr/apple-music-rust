@@ -583,10 +583,12 @@ impl<A: App> Host<A> {
         let o = &self.options;
         let attrs = Window::default_attributes()
             .with_title(&o.title)
-            .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
             .with_decorations(o.decorations)
             // Shown after the first frame, so there is no flash.
-            .with_visible(false);
+            // The TV's window is the whole screen: nothing to size or wait for.
+            .with_visible(cfg!(target_os = "tvos"));
+        #[cfg(not(target_os = "tvos"))]
+        let attrs = attrs.with_inner_size(LogicalSize::new(o.size.0, o.size.1));
         #[cfg(target_os = "macos")]
         let attrs = if o.content_under_title_bar {
             use winit::platform::macos::WindowAttributesExtMacOS;
@@ -628,8 +630,8 @@ impl<A: App> Host<A> {
             let target_size = fit_on_screen(&window, o.shrink_to_fit, o.size);
             Some((original_size, target_size))
         };
-        self.show_pending = o.visible;
-        self.show_deadline = o.visible.then(|| Instant::now() + Duration::from_millis(250));
+        self.show_pending = o.visible && cfg!(not(target_os = "tvos"));
+        self.show_deadline = self.show_pending.then(|| Instant::now() + Duration::from_millis(250));
         let graphics = Some(Graphics::new(&window, o)?);
         let cursor = Cursor::Default;
         Ok(Live { window, graphics, failed: 0, cursor, access, ime: None, finger: None })
@@ -934,8 +936,10 @@ impl<A: App> Host<A> {
         Some(match k {
             WKey::Named(n) => match n {
                 NamedKey::Enter => Key::Enter,
+                NamedKey::Escape => Key::Escape,
                 // The Back button of a remote.
-                NamedKey::Escape | NamedKey::BrowserBack | NamedKey::GoBack => Key::Escape,
+                #[cfg(any(target_os = "android", target_os = "tvos"))]
+                NamedKey::BrowserBack | NamedKey::GoBack => Key::Escape,
                 NamedKey::Tab => Key::Tab,
                 NamedKey::Space => Key::Space,
                 NamedKey::Backspace => Key::Backspace,
@@ -1196,7 +1200,11 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         self.run_commands(el);
-        if self.error.is_some() {
+        if let Some(e) = &self.error {
+            // iOS and tvOS ignore the exit below: say what went wrong.
+            if cfg!(target_os = "tvos") {
+                eprintln!("cannot show the app: {e}");
+            }
             el.exit();
             return;
         }
@@ -1240,6 +1248,20 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                     el.set_control_flow(ControlFlow::WaitUntil(at));
                     return;
                 }
+            }
+            // On tvOS a redraw asked from here waits for the next thing to
+            // happen, so the frame is drawn at once.
+            if cfg!(target_os = "tvos") {
+                self.redraw = false;
+                self.frame();
+                let soon = Instant::now() + Duration::from_millis(16);
+                let next = if self.redraw {
+                    Some(self.next_frame.unwrap_or(soon).min(soon))
+                } else {
+                    self.wake_at
+                };
+                el.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+                return;
             }
             live.window.request_redraw();
             el.set_control_flow(ControlFlow::Wait);

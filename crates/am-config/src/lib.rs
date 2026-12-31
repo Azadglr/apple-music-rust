@@ -810,6 +810,7 @@ pub struct Paths {
 impl Paths {
     /// Resolves the platform paths, or falls back to a `.` directory when the
     /// platform has no config dir (rare) .
+    #[cfg(not(target_os = "tvos"))]
     pub fn resolve() -> Result<Self, ConfigError> {
         let dirs = directories::ProjectDirs::from("dev", "apple-music-rust", "AppleMusicRust")
             .ok_or(ConfigError::NoHome)?;
@@ -824,6 +825,23 @@ impl Paths {
             artwork_cache: cache_dir.join("artwork"),
             token_cache: data_dir.join("tokens"),
             config_file,
+            data_dir,
+            cache_dir,
+        })
+    }
+
+    /// On tvOS an app can only write in its caches, which the system may empty
+    /// while the app isn't running.
+    #[cfg(target_os = "tvos")]
+    pub fn resolve() -> Result<Self, ConfigError> {
+        let home = std::env::var_os("HOME").ok_or(ConfigError::NoHome)?;
+        let cache_dir = PathBuf::from(home).join("Library/Caches/AppleMusicRust");
+        let data_dir = cache_dir.join("data");
+        Ok(Self {
+            config_file: data_dir.join("config.toml"),
+            log_dir: data_dir.join("logs"),
+            artwork_cache: cache_dir.join("artwork"),
+            token_cache: data_dir.join("tokens"),
             data_dir,
             cache_dir,
         })

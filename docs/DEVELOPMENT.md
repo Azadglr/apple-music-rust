@@ -8,6 +8,7 @@ How apple-music-rust is built, configured and organised. For what the app does, 
 > documentation and can change without notice.
 
 - [Build and run](#build-and-run)
+- [Apple TV (beta)](#apple-tv-beta)
 - [Command line](#command-line)
 - [Configuration](#configuration)
 - [Architecture](#architecture)
@@ -50,6 +51,24 @@ Francisco there or on the system, `crates/am-ui/src/apple_fonts.rs` takes it fro
 | `lastfm.dat` | optional Last.fm registration, session, preferences and pending scrobbles |
 | `tokens/`, `artwork/`, `logs/` | caches and logs |
 | SQLite database | library, history, favourites and song analysis |
+
+## Apple TV (beta)
+
+The app is installed from a Mac with Xcode; there is no file to download and open on the TV.
+It has only been run on the simulator: signing in and playing on a real Apple TV are untried.
+
+You need Xcode with its tvOS components and Rust from [rustup](https://rustup.rs).
+
+- **Simulator:** `bash scripts/tvos/simulator.sh` builds, opens the app and saves a picture in
+  `target/tvos/`. `CONFIGURATION=Debug` builds faster.
+- **Apple TV:** open `scripts/tvos/AMRust.xcodeproj`, choose your team under *Signing &
+  Capabilities* (change the bundle identifier if Apple says it is taken), pair the TV in
+  *Window > Devices and Simulators*, choose it and press Run. With a free Apple ID the app stops
+  opening after 7 days and has to be installed again.
+
+What differs from the computers: files live in the caches, which tvOS may empty while the app is
+closed (you would sign in again); there are no music videos, moving covers, clipboard or updates
+from inside the app. `vendor/` holds local copies of the libraries that leave tvOS out.
 
 ## Updates
 

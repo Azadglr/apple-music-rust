@@ -128,6 +128,12 @@ opt-level = 1
 [profile.dev.package.am-output]
 opt-level = 1
 
-# Local copy: fonts compiled into the program and Apple emoji ahead of the system's.
+# Local copies. rust-glass: fonts compiled into the program and Apple emoji ahead of the system's.
+# winit, cpal, coreaudio and dispatch: the same as iOS on tvOS too, which they leave out.
 [patch.crates-io]
 rust-glass = { path = "vendor/rust-glass" }
+winit = { path = "vendor/winit" }
+cpal = { path = "vendor/cpal" }
+coreaudio-rs = { path = "vendor/coreaudio-rs" }
+coreaudio-sys = { path = "vendor/coreaudio-sys" }
+dispatch = { path = "vendor/dispatch" }
