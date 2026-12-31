@@ -3362,6 +3362,42 @@ ru Свойства…
 pt Propriedades…
 ko 속성…
 
+Show in Explorer
+it Mostra in Esplora file
+zh-Hans 在文件资源管理器中显示
+zh-Hant 在檔案總管中顯示
+ja エクスプローラーで表示
+es Mostrar en el Explorador de archivos
+fr Afficher dans l’Explorateur
+de Im Explorer anzeigen
+ru Показать в Проводнике
+pt Mostrar no Explorador de Arquivos
+ko 파일 탐색기에서 보기
+
+Show in Finder
+it Mostra nel Finder
+zh-Hans 在“访达”中显示
+zh-Hant 在 Finder 中顯示
+ja Finder で表示
+es Mostrar en el Finder
+fr Afficher dans le Finder
+de Im Finder anzeigen
+ru Показать в Finder
+pt Mostrar no Finder
+ko Finder에서 보기
+
+Couldn’t show this song in its folder. Check that the file is still available.
+it Impossibile mostrare il brano nella cartella. Verifica che il file sia ancora disponibile.
+zh-Hans 无法在文件夹中显示此歌曲。请确认文件仍然可用。
+zh-Hant 無法在檔案夾中顯示這首歌曲。請確認檔案仍可使用。
+ja この曲をフォルダに表示できませんでした。ファイルがまだ利用できるか確認してください。
+es No se ha podido mostrar la canción en su carpeta. Comprueba que el archivo siga disponible.
+fr Impossible d’afficher le morceau dans son dossier. Vérifiez que le fichier est toujours disponible.
+de Der Titel konnte nicht im Ordner angezeigt werden. Prüfe, ob die Datei noch verfügbar ist.
+ru Не удалось показать песню в папке. Проверьте, доступен ли ещё файл.
+pt Não foi possível mostrar a música na pasta. Confira se o arquivo ainda está disponível.
+ko 폴더에서 이 노래를 표시할 수 없습니다. 파일을 계속 사용할 수 있는지 확인하세요.
+
 Show Artist
 it Mostra autore
 zh-Hans 显示艺人

@@ -406,6 +406,17 @@ impl GlassApp {
             ))));
             close(ui);
         }
+        if let Some(row) = local_row {
+            let label = match app.services.platform.os {
+                am_platform::Os::Windows => tr("Show in Explorer"),
+                am_platform::Os::MacOs => tr("Show in Finder"),
+                _ => tr("Open Folder"),
+            };
+            if ui.add(MenuItem::new(label).icon(Icon::Folder)).clicked() {
+                self.send(Message::TrackMenu(TrackMenuMessage::RevealFile(row)));
+                close(ui);
+            }
+        }
         // Show Artist: with several artists the user picks one.
         let artists = app.links_for(track).map_or(0, |links| links.artists.len());
         if artists > 1 {
