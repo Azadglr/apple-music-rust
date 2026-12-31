@@ -1,6 +1,7 @@
 //! The Settings page and the audio diagnostics behind it.
 
 pub(super) mod browser;
+mod outputs;
 
 use super::welcome::LANGUAGES;
 use crate::lang::{fill, tr};
@@ -254,53 +255,6 @@ fn keyboard_shortcuts(ui: &mut Ui) {
     });
 }
 
-/// One of the outputs, lit when it is the one in use.
-fn output(ui: &mut Ui, key: &str, name: &str, text: &str, on: bool) -> bool {
-    let width = ui.available_width();
-    let area = ui.allocate(vec2(width, 52.0));
-    let id = ui.make_id(("output", key));
-    let response = ui.interact(id, area, Sense::Click);
-    if let Some(node) = ui.access(id, rust_glass::accessibility::Role::RadioButton, area) {
-        node.label(name).toggled(on);
-    }
-    ui.focusable(id);
-    let (ink, soft) = (ui.surface.text_color(), ui.surface.secondary_color());
-    if response.hovered {
-        ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
-        ui.painter().fill(area.shrink(4.0), 12.0, ink.alpha(0.05));
-    }
-    let middle = area.center().y;
-    let left = area.min.x + PAD.x;
-    ui.painter()
-        .icon(vec2(left + 10.0, middle), 18.0, Icon::Speaker, soft);
-    let room = width - PAD.x * 2.0 - 70.0;
-    let name = widgets::fitted(name, room, 14.5);
-    let weight = if on {
-        Weight::Semibold
-    } else {
-        Weight::Regular
-    };
-    let top = if text.is_empty() { 9.0 } else { 17.0 };
-    widgets::text(
-        ui,
-        vec2(left + 34.0, middle - top),
-        &name,
-        14.5,
-        weight,
-        ink,
-    );
-    if !text.is_empty() {
-        let at = vec2(left + 34.0, middle + 3.0);
-        widgets::text(ui, at, text, 12.0, Weight::Regular, soft);
-    }
-    if on {
-        let sign = vec2(area.max.x - PAD.x - 9.0, middle);
-        ui.painter().icon(sign, 18.0, Icon::Check, ink);
-    }
-    ui.focus_ring(id, area, Corner::Radius(12.0));
-    response.clicked()
-}
-
 /// Whether the song of now arrives as it is, and if not why, from what the engine
 /// measured.
 fn verdict(path: &PathReport, transport: Transport) -> (&'static str, String) {
@@ -412,8 +366,8 @@ impl GlassApp {
                     if let Some(index) = choice(ui, tr("Song Format"), &text, on, &labels) {
                         self.send(Message::SetFormat(FORMATS[index].0));
                     }
+                    self.output_settings(ui, app, &config);
                 });
-                self.output_settings(ui, app, &config);
             }
             Page::Effects => {
                 self.sound_settings(ui, &app.config(), app.services.engine.held());
@@ -475,7 +429,7 @@ impl GlassApp {
                 }
             }),
         }
-        if page.resettable() && ui.add(Button::new(tr("Reset Section")).plain()).clicked() {
+        if page.resettable() && browser::action(ui, Button::new(tr("Reset Section"))).clicked() {
             self.confirm = Some(super::Confirm::ResetSettings(page));
         }
     }
@@ -834,47 +788,31 @@ impl GlassApp {
     }
 
     fn output_settings(&mut self, ui: &mut Ui, app: &App, config: &am_config::Config) {
-        group(ui, tr("Audio Output"), |ui| {
-            let chosen = config.audio.device.as_deref();
-            let standard = app.devices.iter().find(|device| device.is_default);
-            let name = standard.map_or("", |device| device.name.as_str());
-            ui.space(6.0);
-            if output(ui, "", tr("System Default"), name, chosen.is_none()) {
-                self.send(Message::SelectDevice(None));
-            }
-            for device in &app.devices {
-                let on = chosen == Some(device.key.as_str());
-                if output(ui, &device.key, &device.name, "", on) {
-                    self.send(Message::SelectDevice(Some(device.key.clone())));
-                }
-            }
-            ui.space(6.0);
-            let direct = app.is_direct();
-            let text = tr(
-                "The sound card receives the exact samples of the song, at its own rate. \
-                 Equalizer, effects, even volume and transitions are skipped, the volume of \
-                 the system may not count and the other apps are silent while music plays.",
-            );
-            if switch(ui, "Bit-perfect", text, direct) {
-                self.send(Message::ToggleBitPerfect);
-            }
-            if direct {
-                let (title, text) = verdict(app.path(), app.transport);
-                row(ui, title, &text, 0.0, |_, _| ());
-            }
-            let step = config.audio.volume_step;
-            let on = (0..STEPS.len())
-                .min_by(|a, b| {
-                    let far = |index: &usize| (STEPS[*index] - step).abs();
-                    far(a).total_cmp(&far(b))
-                })
-                .unwrap_or(0);
-            let text = tr("How much it changes with the wheel and with the + and − keys.");
-            if let Some(index) = choice(ui, tr("Volume Step"), text, on, &["1%", "2%", "5%", "10%"])
-            {
-                self.send(Message::SetVolumeStep(STEPS[index]));
-            }
-        });
+        self.choose_output(ui, &app.devices, &config.audio);
+        let direct = config.audio.output_mode.is_exclusive();
+        let text = tr(
+            "The sound card receives the exact samples of the song, at its own rate. \
+             Equalizer, effects, even volume and transitions are skipped, the volume of \
+             the system may not count and the other apps are silent while music plays.",
+        );
+        if switch(ui, "Bit-perfect", text, direct) {
+            self.send(Message::ToggleBitPerfect);
+        }
+        if direct {
+            let (title, text) = verdict(app.path(), app.transport);
+            row(ui, title, &text, 0.0, |_, _| ());
+        }
+        let step = config.audio.volume_step;
+        let on = (0..STEPS.len())
+            .min_by(|a, b| {
+                let far = |index: &usize| (STEPS[*index] - step).abs();
+                far(a).total_cmp(&far(b))
+            })
+            .unwrap_or(0);
+        let text = tr("How much it changes with the wheel and with the + and − keys.");
+        if let Some(index) = choice(ui, tr("Volume Step"), text, on, &["1%", "2%", "5%", "10%"]) {
+            self.send(Message::SetVolumeStep(STEPS[index]));
+        }
     }
 
     fn local_settings(&mut self, ui: &mut Ui, app: &App) {

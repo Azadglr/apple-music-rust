@@ -175,3 +175,95 @@ async fn render_preference_pages() {
     }
     services.engine.shutdown();
 }
+
+#[tokio::test]
+#[ignore = "requires a GPU; exercises selection while hovering another group"]
+async fn settings_selection_stays_with_the_detail_on_neutral_artwork() {
+    use crate::preferences::Page;
+    use rust_glass::input::Event;
+
+    let services = services().await;
+    let mut app = preview_app(services.clone());
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.input = tx;
+    let (w, h) = (1764, 1100);
+    let mut host = Headless::new(w, h, 1.).unwrap();
+    host.ctx.set_accessibility(true);
+    app.setup(&mut host.ctx);
+    let rect_for = |host: &Headless, title: &str| {
+        host.ctx
+            .access_nodes()
+            .iter()
+            .find(|node| node.label == title)
+            .unwrap()
+            .rect
+    };
+    for (dark, grey, theme) in [(true, 246, "dark"), (false, 12, "light")] {
+        let art = image::RgbaImage::from_pixel(64, 64, image::Rgba([grey, grey, grey, 255]));
+        let tone = crate::song_tone::dominant(&art);
+        let key = "preview://cover/800/800";
+        app.covers = Default::default();
+        let cover = host.ctx.add_image(64, 64, art.clone().into_raw());
+        let back = host.ctx.add_image(64, 64, art.into_raw());
+        app.covers.insert(key.into(), cover, Some(back));
+        app.covers.set_color(key, tone);
+        {
+            let mut state = app.app.lock();
+            state.screen = Screen::Settings;
+            state.dark = dark;
+            drop(state.open_settings(Some(Page::Effects), None));
+        }
+        host.settle(&mut app, 1.5);
+        let effects = rect_for(&host, tr("Audio Effects"));
+        let immersive = rect_for(&host, tr("Immersive Player"));
+        for event in [
+            Event::PointerMoved(immersive.center()),
+            Event::PointerDown,
+            Event::PointerUp,
+        ] {
+            host.step(&mut app, 1. / 60., &[event]);
+            while let Ok(msg) = rx.try_recv() {
+                if matches!(msg, Message::OpenSettings(..)) {
+                    drop(app.app.lock().dispatch(msg));
+                }
+            }
+        }
+        assert_eq!(app.app.lock().preferences.page, Some(Page::Immersive));
+        host.step(&mut app, 1. / 60., &[]);
+        save_preview(&host, w, h, &format!("settings-selection-{theme}-click"));
+        host.settle(&mut app, 0.7);
+        host.step(&mut app, 1. / 60., &[Event::PointerMoved(effects.center())]);
+        host.settle(&mut app, 0.5);
+        save_preview(&host, w, h, &format!("settings-selection-{theme}-hover"));
+        let selected: Vec<_> = host
+            .ctx
+            .access_nodes()
+            .iter()
+            .filter(|n| {
+                n.selected == Some(true)
+                    && n.rect.min.x < immersive.max.x
+                    && n.rect.min.x >= immersive.min.x
+            })
+            .map(|n| n.label.as_str())
+            .collect();
+        assert_eq!(selected, [tr("Immersive Player")]);
+        // Both rows sit on the same flat artwork. Sample between the icon
+        // and the label, away from text and rounded corners.
+        let pixels = host.pixels();
+        let contrast = |area: Rect| {
+            let x = area.min.x as usize + 40;
+            let at = |y: f32| (y as usize * w as usize + x) * 4;
+            let a = at(area.center().y);
+            let b = at(area.min.y + 1.);
+            (0..3)
+                .map(|i| pixels[a + i].abs_diff(pixels[b + i]) as usize)
+                .sum::<usize>()
+        };
+        let (active, hover) = (contrast(immersive), contrast(effects));
+        assert!(
+            active > hover + 12,
+            "{theme} active {active}, hover {hover}"
+        );
+    }
+    services.engine.shutdown();
+}

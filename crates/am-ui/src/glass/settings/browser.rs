@@ -241,8 +241,20 @@ pub(in crate::glass) fn target(ui: &mut Ui, label: &str, area: Rect) {
         jump.y = Some(area.min.y);
         ui.ctx.set(id, jump);
     }
-    let tint = ui.ctx.theme.accent;
-    ui.painter().fill(area.shrink(3.), 14., tint.alpha(0.16));
+    let tint = ui
+        .surface
+        .text_color()
+        .lerp(crate::song_tone::accent(colors::SYSTEM_BLUE), 0.62);
+    let fade = ((jump.until - ui.ctx.time) * 3.).clamp(0., 1.) as f32;
+    if fade < 1. {
+        ui.ctx.request_repaint();
+    } else {
+        let delay = (jump.until - ui.ctx.time - 1. / 3.).max(0.);
+        ui.ctx
+            .request_repaint_after(std::time::Duration::from_secs_f64(delay));
+    }
+    ui.painter()
+        .fill(area.shrink(3.), 14., tint.alpha(0.17 * fade));
 }
 
 fn nav_row(ui: &mut Ui, hit: Hit, subtitle: Option<&str>, selected: bool) -> bool {
@@ -273,27 +285,40 @@ fn nav_row(ui: &mut Ui, hit: Hit, subtitle: Option<&str>, selected: bool) -> boo
     ui.focusable(id);
     let ink = ui.surface.text_color();
     let muted = ui.surface.secondary_color();
-    let accent = crate::song_tone::text(ink);
+    // The tint of a filled control can be exactly the same grey as the
+    // cover behind this row. Mix in label contrast and give the open page
+    // its own checkmark. Hover must never look like a second selection.
+    let accent = crate::song_tone::accent(colors::SYSTEM_BLUE);
     if r.hovered {
         ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
     }
+    let hover = ui
+        .ctx
+        .animate_bool(id.with("hover"), r.hovered, Tuning::SNAP);
+    let press = ui.ctx.animate_bool(id.with("press"), r.held, Tuning::SNAP);
     let amount = ui.ctx.animate_bool(id.with("on"), selected, Tuning::SNAP);
-    if amount > 0.001 || r.hovered {
-        let wash = if selected {
-            ui.ctx.theme.accent.alpha(0.18 * amount + 0.04)
-        } else {
-            ink.alpha(if r.held { 0.12 } else { 0.06 })
-        };
-        ui.painter().fill(area.shrink(4.0), 13.0, wash);
+    let reduce = ui.ctx.theme.reduce_motion;
+    let inset = if reduce { 4. } else { 4. + 1.5 * press };
+    if selected {
+        let wash = ink.lerp(accent, 0.52).alpha(0.13 + 0.08 * amount);
+        ui.painter().fill(area.shrink(inset), 13., wash);
+    } else if hover > 0. || press > 0. {
+        let wash = ink.alpha(0.035 * hover + 0.05 * press);
+        ui.painter().fill(area.shrink(inset), 13., wash);
     }
     let middle = area.center().y;
     let left = area.min.x + 46.0;
     let room = (area.width() - 78.0).max(28.0);
+    let size = if reduce {
+        18.
+    } else {
+        18. + amount - 1.5 * press
+    };
     ui.painter().icon(
         vec2(area.min.x + 24., middle),
-        18.,
+        size,
         hit.page.symbol(),
-        if selected { accent } else { ink.alpha(0.78) },
+        ink.alpha(0.78 + 0.22 * amount.max(hover)),
     );
     let layout = ui.layout_text(
         title,
@@ -311,14 +336,38 @@ fn nav_row(ui: &mut Ui, hit: Hit, subtitle: Option<&str>, selected: bool) -> boo
         let note = ui.layout_text(hint, &TextStyle::new(12.5).truncate(room));
         ui.painter().text(vec2(left, middle + 2.), &note, muted);
     }
-    ui.painter().icon(
-        vec2(area.max.x - 18., middle),
-        13.,
-        Icon::ChevronRight,
-        muted,
-    );
+    let trailing = area.max.x - 18.;
+    if selected {
+        let size = if reduce { 15. } else { 12. + 3. * amount };
+        ui.painter()
+            .icon(vec2(trailing, middle), size, Icon::Check, ink);
+    } else {
+        let x = if reduce {
+            trailing
+        } else {
+            trailing + 1.5 * hover
+        };
+        ui.painter().icon(
+            vec2(x, middle),
+            13.,
+            Icon::ChevronRight,
+            muted.lerp(ink, hover * 0.5),
+        );
+    }
     ui.focus_ring(id, area.shrink(4.0), 13.0);
     r.clicked()
+}
+
+/// A text action needs the foreground tint. The theme's default accent is
+/// the background colour for buttons with a white title.
+pub(super) fn action(ui: &mut Ui, button: Button<'_>) -> rust_glass::context::Response {
+    let saved = ui.ctx.theme.accent;
+    let label = ui.surface.text_color();
+    let accent = crate::song_tone::accent(colors::SYSTEM_BLUE);
+    ui.ctx.theme.accent = label.lerp(accent, 0.64);
+    let response = ui.add(button.plain());
+    ui.ctx.theme.accent = saved;
+    response
 }
 
 impl GlassApp {
@@ -333,7 +382,9 @@ impl GlassApp {
             .min(if split { NAV + GAP + PAGE } else { PAGE });
         let left = available.center().x - width * 0.5;
         let top = available.min.y + spacing::SM;
-        let height = (available.height() - spacing::SM).max(1.0);
+        // The last line of text and the scrollbar both stop above the player.
+        let clearance = (bottom - 20.).max(0.);
+        let height = (available.height() - spacing::SM - clearance).max(1.0);
         let nav = if split { NAV.min(width * 0.31) } else { width };
         let key = Id::new("preferences-revision");
         let change = ui.ctx.get::<Option<u64>>(key) != Some(route.revision);
@@ -359,10 +410,6 @@ impl GlassApp {
                     y: None,
                 },
             );
-            if label.is_some() {
-                ui.ctx
-                    .request_repaint_after(std::time::Duration::from_millis(1650));
-            }
         }
         let depth = if route.page.is_some() { 1.0 } else { 0.0 };
         let shift = if split || ui.ctx.theme.reduce_motion {
@@ -419,8 +466,8 @@ impl GlassApp {
                     ui.ctx.set(Id::new("settings-typing"), field.focused);
                     ScrollArea::new()
                         .id(INDEX)
-                        .insets(0., bottom)
-                        .fade(0., 16.)
+                        .insets(0., spacing::SM)
+                        .fade(14., 18.)
                         .show(ui, |ui| {
                             ui.spacing = 0.;
                             if !query.trim().is_empty() {
@@ -474,14 +521,31 @@ impl GlassApp {
         }
         let Some(page) = page else { return };
         let offset = if split { nav + GAP } else { 0. };
-        let box_area = rect(left + offset + shift, top, width - offset, height);
+        // Animate just the incoming detail. The previous controls never
+        // linger behind it or receive input, even on rapid navigation.
+        let entrance = if split && !ui.ctx.theme.reduce_motion {
+            let dest = route.revision as f32;
+            let shown = ui
+                .ctx
+                .animate(Id::new("settings-entrance"), dest, Tuning::SNAP);
+            (dest - shown).clamp(0., 1.)
+        } else {
+            0.
+        };
+        let box_area = rect(
+            left + offset + shift + entrance * 10.,
+            top,
+            width - offset,
+            height,
+        );
         ui.in_rect(("settings-page", page), box_area, |ui| {
             ui.spacing = 0.;
+            ui.opacity *= 1. - 0.44 * entrance;
             let header = ui.allocate(vec2(ui.available_width(), TOP));
             let mut x = header.min.x;
             if !split {
                 ui.in_rect("back", rect(x, header.min.y + 3., 40., 44.), |ui| {
-                    let id = ui.add(Button::icon_only(Icon::ChevronLeft).plain());
+                    let id = action(ui, Button::icon_only(Icon::ChevronLeft));
                     ui.ctx.access_label(id.id, tr("Back"));
                     if id.clicked() {
                         self.send(Message::Back);
@@ -509,8 +573,8 @@ impl GlassApp {
             let start = ui.next_pos().y;
             ScrollArea::new()
                 .id(DETAIL)
-                .insets(0., bottom)
-                .fade(0., 20.)
+                .insets(0., spacing::SM)
+                .fade(16., 24.)
                 .show(ui, |ui| {
                     ui.spacing = 0.;
                     self.settings_content(ui, app, page);
