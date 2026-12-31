@@ -5318,6 +5318,18 @@ ru Попробуйте другое название, артиста или а�
 pt Tente outro título, artista ou álbum.
 ko 다른 제목, 아티스트 또는 앨범을 입력해 보세요.
 
+Show Current Song
+it Mostra il brano attuale
+zh-Hans 显示当前歌曲
+zh-Hant 顯示目前歌曲
+ja 現在の曲を表示
+es Mostrar canción actual
+fr Afficher le morceau en cours
+de Aktuellen Titel anzeigen
+ru Показать текущую песню
+pt Mostrar música atual
+ko 현재 곡 보기
+
 Search in Playlist
 it Cerca nella playlist
 zh-Hans 在歌单中搜索
