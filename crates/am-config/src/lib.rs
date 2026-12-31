@@ -461,6 +461,9 @@ pub struct UiConfig {
     /// that versions without this setting can still read the file.
     #[serde(skip_serializing_if = "PlayerStyle::is_default")]
     pub player_style: PlayerStyle,
+    /// Show the time left instead of the duration beside the scrubber.
+    #[serde(skip_serializing_if = "is_default")]
+    pub show_remaining_time: bool,
     #[serde(skip_serializing_if = "ImmersiveConfig::is_default")]
     pub immersive: ImmersiveConfig,
     /// The next four are written only when they are not the default, so that
@@ -495,6 +498,7 @@ impl Default for UiConfig {
             row_height: 36.0,
             playlist_sort: Default::default(),
             player_style: PlayerStyle::default(),
+            show_remaining_time: false,
             immersive: ImmersiveConfig::default(),
             design: DesignStyle::default(),
             glass: GlassClarity::default(),
@@ -845,15 +849,18 @@ mod tests {
         let mut config = Config::default();
         let text = toml::to_string(&config).unwrap();
         assert!(!text.contains("player_style") && !text.contains("immersive"));
+        assert!(!text.contains("show_remaining_time"));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);
         assert!(!text.contains("format =") && !text.contains("mix_length"));
         config.apple_music.format = AudioFormat::Dolby;
         config.ui.player_style = PlayerStyle::Immersive;
+        config.ui.show_remaining_time = true;
         config.ui.immersive.clock = false;
         config.ui.immersive.backdrop = Backdrop::Cover;
         config.audio.mix_length = MixLength::Short;
         let text = toml::to_string(&config).unwrap();
         assert!(text.contains("player_style = \"immersive\""));
+        assert!(text.contains("show_remaining_time = true"));
         assert!(text.contains("mix_length = \"short\""));
         assert!(text.contains("clock = false") && text.contains("backdrop = \"cover\""));
         assert_eq!(toml::from_str::<Config>(&text).unwrap(), config);

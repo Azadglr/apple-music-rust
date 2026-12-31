@@ -427,7 +427,7 @@ impl GlassApp {
         }
     }
 
-    /// Elapsed time, a thin scrubber and the total duration.
+    /// Elapsed time, a thin scrubber and either the duration or the time left.
     pub(super) fn timeline(&mut self, ui: &mut Ui, app: &App, area: Rect) {
         const TIME: f32 = 36.0;
         if app.on_air() {
@@ -435,25 +435,37 @@ impl GlassApp {
             on_air(ui, area);
             return;
         }
-        let duration = app.duration_ms().unwrap_or(1).max(1) as f32;
+        let total = app.duration_ms();
+        let duration = total.unwrap_or(1).max(1) as f32;
+        let position = app.position_ms();
         let secondary = ui.surface.secondary_color();
-        let elapsed = am_platform::format_duration(app.now.as_ref().map(|_| app.position_ms()));
-        let total = am_platform::format_duration(app.duration_ms());
+        let elapsed = am_platform::format_duration(app.now.as_ref().map(|_| position));
         let style = TextStyle::new(10.5);
         let layout = ui.layout_text(&elapsed, &style);
         let top = area.center().y - layout.size.y * 0.5;
         ui.painter().text(vec2(area.min.x, top), &layout, secondary);
-        let layout = ui.layout_text(&total, &style);
+
+        // Leave room for the minus sign on long tracks in both modes, so the
+        // scrubber stays put even as the time left loses a digit.
+        let minutes = total.unwrap_or_default().div_ceil(1000) / 60;
+        let end = TIME + 7.0 * minutes.checked_ilog10().unwrap_or_default() as f32;
+        let target = rect(area.max.x - end, area.min.y, end, area.height());
+        let (text, color) = if let Some(ms) = total.filter(|&ms| ms > 0 && app.now.is_some()) {
+            self.duration_button(ui, app, target, ms, position)
+        } else {
+            (am_platform::format_duration(total), secondary)
+        };
+        let layout = ui.layout_text(&text, &style);
         ui.painter()
-            .text(vec2(area.max.x - layout.size.x, top), &layout, secondary);
+            .text(vec2(area.max.x - layout.size.x, top), &layout, color);
 
         let bar = rect(
             area.min.x + TIME,
             area.min.y,
-            (area.width() - TIME * 2.0).max(20.0),
+            (area.width() - TIME - end).max(20.0),
             area.height(),
         );
-        let fraction = app.position_ms() as f32 / duration;
+        let fraction = position as f32 / duration;
         let (held, value) = thin_bar(ui, "player-scrubber", bar, fraction, tr("Position"));
         if app.now.is_none() {
             return;
@@ -472,6 +484,47 @@ impl GlassApp {
             self.seeking = false;
             self.send(Message::SeekReleased);
         }
+    }
+
+    fn duration_button(
+        &self,
+        ui: &mut Ui,
+        app: &App,
+        area: Rect,
+        duration: u64,
+        position: u64,
+    ) -> (String, Color) {
+        let remaining = app.services.config.lock().ui.show_remaining_time;
+        let (text, label) = if remaining {
+            (time_left(duration, position), tr("Show Total Duration"))
+        } else {
+            (
+                am_platform::format_duration(Some(duration)),
+                tr("Show Remaining Time"),
+            )
+        };
+        let id = ui.make_id("player-duration");
+        let response = ui.interact(id, area, Sense::Click);
+        ui.focusable(id);
+        if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Button, area) {
+            node.label(label).value(&text);
+        }
+        ui.focus_ring(id, area, Corner::Capsule);
+        if ui.ctx.shows_focus(id) {
+            // Space here should not also pause the song.
+            ui.ctx.input.take_key(rust_glass::input::Key::Space);
+        }
+        if response.clicked {
+            self.send(Message::SetRemainingTime(!remaining));
+        }
+        let color = if response.hovered {
+            ui.ctx.cursor = rust_glass::context::Cursor::Pointer;
+            tooltip(ui.ctx, id, area, label);
+            crate::song_tone::text(ui.surface.text_color())
+        } else {
+            ui.surface.secondary_color()
+        };
+        (text, color)
     }
 
     pub(super) fn volume_bar(&mut self, ui: &mut Ui, app: &App, width: f32) {
@@ -508,6 +561,19 @@ impl GlassApp {
             self.volume_bar(ui, app, 130.0);
         });
     }
+}
+
+/// Keep the last second visible until playback actually ends.
+fn time_left(duration: u64, position: u64) -> String {
+    let seconds = duration.saturating_sub(position).div_ceil(1000);
+    format!("−{}:{:02}", seconds / 60, seconds % 60)
+}
+
+#[test]
+fn time_left_counts_down_to_zero_without_wrapping() {
+    assert_eq!(time_left(224_000, 68_000), "−2:36");
+    assert_eq!(time_left(224_000, 223_999), "−0:01");
+    assert_eq!(time_left(224_000, 224_100), "−0:00");
 }
 
 /// Two circles that pass through each other, as long as two songs are mixed.

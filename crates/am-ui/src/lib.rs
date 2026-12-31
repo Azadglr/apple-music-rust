@@ -781,6 +781,7 @@ pub enum Message {
     PlaylistCover(CoverMessage),
     SetPlaylistSort(String, playlist_view::PlaylistSort),
     SetPlayerStyle(am_config::PlayerStyle),
+    SetRemainingTime(bool),
     SetDesign(am_config::DesignStyle),
     SetGlassClarity(am_config::GlassClarity),
     SetWindowButtons(am_config::WindowButtons),
@@ -3665,6 +3666,9 @@ impl App {
             }
             Message::SetPlayerStyle(style) => {
                 self.services.config.lock().ui.player_style = style;
+            }
+            Message::SetRemainingTime(on) => {
+                self.services.config.lock().ui.show_remaining_time = on;
             }
             Message::SetDesign(design) => self.services.config.lock().ui.design = design,
             Message::SetGlassClarity(glass) => self.services.config.lock().ui.glass = glass,
