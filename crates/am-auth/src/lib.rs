@@ -53,6 +53,11 @@ pub enum AuthError {
     Transport(String),
     #[error("FPS refused the SPC: {0}")]
     KeyRefused(String),
+    #[error("the key service is busy (HTTP {status})")]
+    Throttled {
+        status: u16,
+        retry_after: Option<std::time::Duration>,
+    },
     #[error("unexpected answer {0}: {1}")]
     Unexpected(u16, String),
 }

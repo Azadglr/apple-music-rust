@@ -138,7 +138,13 @@ pub fn hand_over(link: &str) -> bool {
     pipe.write_all(link.as_bytes()).is_ok()
 }
 
-#[cfg(not(windows))]
+/// Here only a hidden window comes back: otherwise a second one opens.
+#[cfg(target_os = "linux")]
+pub fn hand_over(link: &str) -> bool {
+    link.is_empty() && crate::media_session::bring_back()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn hand_over(_link: &str) -> bool {
     false
 }

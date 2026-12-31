@@ -743,6 +743,7 @@ async fn play_headless(
                 am_audio::Event::TrackEnded => println!("song ended"),
                 am_audio::Event::Mixing(since) => println!("mix: {since:?}"),
                 am_audio::Event::NextStarted { id } => println!("next song: {id}"),
+                am_audio::Event::NextMissing { id } => println!("next song not ready: {id}"),
                 am_audio::Event::Stats {
                     quality,
                     sink_format,

@@ -131,6 +131,23 @@ impl App {
             .unwrap_or(upcoming.len())
     }
 
+    /// Current song and the chosen part of Up Next, in the order shown.
+    /// A live stream and the automatic suggestions aren't playlist entries.
+    pub(crate) fn queue_songs(&self) -> impl Iterator<Item = &Track> {
+        let current = self
+            .now
+            .as_ref()
+            .or_else(|| self.queue.get(self.queue_index));
+        let chosen = self
+            .upcoming()
+            .iter()
+            .take_while(|song| !self.is_similar(song.id.as_str()));
+        current
+            .into_iter()
+            .chain(chosen)
+            .filter(|t| playable(t) && !am_applemusic::radio::is_radio(t.id.as_str()))
+    }
+
     /// Moves an upcoming song. It joins the part of the queue it lands in.
     pub(crate) fn move_upcoming(&mut self, from: usize, to: usize) {
         let first = self.queue_index + 1;
@@ -386,6 +403,61 @@ mod tests {
             .collect();
         ids.sort_unstable();
         assert_eq!(ids, (0..20).collect::<Vec<_>>());
+    }
+
+    #[tokio::test]
+    async fn previous_can_restart_before_going_back_one_song() {
+        use am_audio::Transport;
+
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        app.queue = (0..3).map(track).collect();
+        app.queue_index = 2;
+        app.now = Some(track(2));
+        app.transport = Transport::Playing;
+        app.position_ms = 15_000;
+        drop(app.dispatch(Message::Previous));
+        assert_eq!(app.queue_index, 1, "off by default");
+
+        drop(app.dispatch(Message::ToggleRestartOnPrevious));
+        for transport in [Transport::Playing, Transport::Paused] {
+            app.transport = transport;
+            app.position_ms = 3_000;
+            app.scrubbing = Some(500.0);
+            drop(app.dispatch(Message::Previous));
+            assert_eq!(app.position(), 0);
+            assert_eq!(app.transport, transport);
+            assert_eq!(app.queue_index, 1);
+            assert_eq!(app.now, Some(track(1)));
+        }
+        drop(app.dispatch(Message::Previous));
+        assert_eq!(app.queue_index, 0, "press again to go back");
+        app.services.engine.shutdown();
+    }
+
+    #[tokio::test]
+    async fn previous_still_skips_near_the_start_after_the_end_and_on_air() {
+        use am_audio::Transport;
+
+        let (mut app, _) = App::new(crate::glass::preview_tests::services().await);
+        drop(app.dispatch(Message::ToggleRestartOnPrevious));
+        let mut live = track(1);
+        live.id = am_core::Id::new("ra.live");
+        live.album = crate::home::ON_AIR.into();
+        for (song, transport, position) in [
+            (track(1), Transport::Playing, 2_999),
+            (track(1), Transport::Ended, 90_000),
+            (live, Transport::Playing, 10_000),
+        ] {
+            app.queue = vec![track(0), song.clone()];
+            app.queue_index = 1;
+            app.now = Some(song);
+            app.transport = transport;
+            app.position_ms = position;
+            drop(app.dispatch(Message::Previous));
+            assert_eq!(app.queue_index, 0);
+            assert_eq!(app.now, Some(track(0)));
+        }
+        app.services.engine.shutdown();
     }
 
     #[tokio::test]
