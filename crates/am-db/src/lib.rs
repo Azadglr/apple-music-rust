@@ -275,15 +275,37 @@ impl Db {
 
     /// All library rows, alphabetical by artist then album then disc/track.
     pub async fn list_local_tracks(&self) -> Result<Vec<LocalTrack>, DbError> {
+        self.local_track_rows()
+            .await?
+            .into_iter()
+            .map(row_to_track)
+            .collect()
+    }
+
+    /// Import dates come from the original insert. Editing a file leaves
+    /// that timestamp unchanged. Read it in the same query as the songs.
+    pub async fn local_tracks_with_dates(&self) -> Result<Vec<(LocalTrack, Option<i64>)>, DbError> {
+        self.local_track_rows()
+            .await?
+            .into_iter()
+            .map(|row| {
+                let added = row.try_get("added_ms")?;
+                Ok((row_to_track(row)?, added))
+            })
+            .collect()
+    }
+
+    async fn local_track_rows(&self) -> Result<Vec<sqlx::sqlite::SqliteRow>, DbError> {
         let rows = sqlx::query(
             "SELECT id, path, title, artist, album, album_artist, track_number, disc_number, year,
-                    genre, duration_ms, codec, sample_kind, sample_rate, channels, bitrate, size_bytes
+                    genre, duration_ms, codec, sample_kind, sample_rate, channels, bitrate, size_bytes,
+                    unixepoch(added_at) * 1000 AS added_ms
              FROM local_tracks
              ORDER BY artist COLLATE NOCASE, album COLLATE NOCASE, disc_number, track_number, title COLLATE NOCASE",
         )
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter().map(row_to_track).collect()
+        Ok(rows)
     }
 
     pub async fn delete_local_track(&self, path: &str) -> Result<u64, DbError> {
@@ -1163,6 +1185,23 @@ mod tests {
             bitrate: None,
             size_bytes: 1234,
         }
+    }
+
+    #[tokio::test]
+    async fn local_tracks_with_dates_keep_the_first_import() {
+        let db = Db::open_memory().await.unwrap();
+        let mut song = sample_track("example.flac");
+        db.upsert_local_track(&song).await.unwrap();
+        sqlx::query("UPDATE local_tracks SET added_at = '2020-01-01 00:00:00'")
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        song.title = "Edited".into();
+        db.upsert_local_track(&song).await.unwrap();
+        let rows = db.local_tracks_with_dates().await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0.title, "Edited");
+        assert_eq!(rows[0].1, Some(1_577_836_800_000));
     }
 
     #[tokio::test]

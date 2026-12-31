@@ -130,6 +130,7 @@ mod search;
 mod settings;
 mod shell;
 mod side_buttons;
+mod song_order;
 mod sound;
 mod tray;
 mod video;
@@ -944,6 +945,8 @@ impl GlassApp {
 
     fn draw_tracks(&mut self, ui: &mut Ui, tracks: &[am_core::Track], limit: usize, app: &App) {
         let count = tracks.len().min(limit);
+        let show_added = app.screen == Screen::Songs
+            && app.services.config.lock().ui.song_sort.key == am_config::SongKey::Added;
         let reorderable = self.drag_reorder.is_some();
         if reorderable {
             self.drag_rows.clear();
@@ -994,6 +997,7 @@ impl GlassApp {
             };
             let audio = self.track_audio(app, track);
             let row = widgets::TrackRow {
+                show_added,
                 title: &track.title,
                 artist: &track.artist,
                 duration: &duration,
@@ -1225,6 +1229,7 @@ impl GlassApp {
         };
         let audio = self.track_audio(app, track);
         let view = widgets::TrackRow {
+            show_added: false,
             title: &track.title,
             artist: &track.artist,
             duration: &duration,
@@ -2169,6 +2174,7 @@ pub(crate) mod preview_tests {
             has_lyrics: false,
             is_favourite: false,
             info: am_core::TrackInfo {
+                added_at: None,
                 unavailable: false,
                 explicit: index % 3 == 1,
                 genre: Some("Electronic".into()),

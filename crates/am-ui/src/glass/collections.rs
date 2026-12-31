@@ -54,12 +54,7 @@ impl GlassApp {
 
     pub(super) fn draw_songs(&mut self, ui: &mut Ui, app: &App) {
         widgets::page_title(ui, tr("Songs"), None, app.dark);
-        if ui
-            .add(Button::new(tr("Add Song")).icon(Icon::Plus))
-            .clicked()
-        {
-            self.send(Message::Navigate(Screen::ImportTrack));
-        }
+        self.song_tools(ui, app);
         ui.space(spacing::LG);
         let wait = app.library_wait(app.account_songs_read);
         let none = tr("No Songs in the Library");

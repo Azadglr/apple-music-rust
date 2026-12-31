@@ -5378,6 +5378,42 @@ ru {0}, {1}: изменить порядок
 pt {0}, ordem {1}: inverter
 ko {0}, {1}: 반대로
 
+Library Order
+it Ordine libreria
+zh-Hans 资料库顺序
+zh-Hant 資料庫順序
+ja ライブラリの順序
+es Orden de la biblioteca
+fr Ordre de la bibliothèque
+de Mediatheksreihenfolge
+ru Порядок медиатеки
+pt Ordem da biblioteca
+ko 보관함 순서
+
+Date Added
+it Data di aggiunta
+zh-Hans 添加日期
+zh-Hant 加入日期
+ja 追加日
+es Fecha de adición
+fr Date d’ajout
+de Hinzugefügt am
+ru Дата добавления
+pt Data de adição
+ko 추가된 날짜
+
+Duration
+it Durata
+zh-Hans 时长
+zh-Hant 長度
+ja 再生時間
+es Duración
+fr Durée
+de Dauer
+ru Длительность
+pt Duração
+ko 재생 시간
+
 Sort by {0}
 it Ordina per {0}
 zh-Hans 按{0}排序

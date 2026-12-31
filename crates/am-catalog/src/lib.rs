@@ -550,11 +550,15 @@ impl Catalog {
 
     /// All local tracks, as domain tracks.
     pub async fn local_tracks(&self) -> Result<Vec<Track>, CatalogError> {
-        let rows = self.db.list_local_tracks().await?;
+        let rows = self.db.local_tracks_with_dates().await?;
         let covers = self.db.custom_covers().await?;
         Ok(rows
             .iter()
-            .map(|row| local_to_track(row, covers.get(&row.path)))
+            .map(|(row, added)| {
+                let mut track = local_to_track(row, covers.get(&row.path));
+                track.info.added_at = added.and_then(std::num::NonZeroI64::new);
+                track
+            })
             .collect())
     }
 
@@ -2331,6 +2335,13 @@ mod tests {
             .expect("insert");
         }
         Catalog::new(db, None)
+    }
+
+    #[tokio::test]
+    async fn local_import_dates_reach_the_library() {
+        let songs = seeded().await.local_tracks().await.unwrap();
+        assert_eq!(songs.len(), 3);
+        assert!(songs.iter().all(|s| s.info.added_at.is_some()));
     }
 
     #[test]
