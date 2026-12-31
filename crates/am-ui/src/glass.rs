@@ -3703,6 +3703,7 @@ pub(crate) mod preview_tests {
             // The zoom of a full screen this large.
             let zoom = (height as f32 / 960.0).max(1.0);
             let mut headless = Headless::new(width, height, zoom).expect("GPU headless renderer");
+            headless.ctx.set_accessibility(name == "compact");
             app.setup(&mut headless.ctx);
             app.covers = Default::default();
             let cover = headless.ctx.add_image(256, 256, cover_pixels());
@@ -3773,6 +3774,64 @@ pub(crate) mod preview_tests {
                 }
             }
             save_preview(&headless, width, height, &format!("immersive-{name}"));
+            if name == "compact" {
+                use rust_glass::accessibility::Action;
+                use rust_glass::input::{Event, Key};
+                let control = |host: &Headless, label: &str| {
+                    let node = host
+                        .ctx
+                        .access_nodes()
+                        .iter()
+                        .rev()
+                        .find(|n| n.label == label)
+                        .unwrap_or_else(|| panic!("missing {label}"));
+                    (node.id, node.rect)
+                };
+                let song = app.app.lock().now.clone().unwrap();
+                assert!(
+                    headless.ctx.access_nodes().iter().any(|node| {
+                        node.role == rust_glass::accessibility::Role::Label
+                            && node.label.contains(&song.title)
+                            && node.label.contains(&song.artist)
+                    }),
+                    "the full title and artist stay available while lyrics are shown"
+                );
+                let mut edge = 0.0;
+                for label in [
+                    tr("Shuffle"),
+                    tr("Previous"),
+                    tr("Pause"),
+                    tr("Next"),
+                    crate::Repeat::Off.label(),
+                ] {
+                    let (_, area) = control(&headless, label);
+                    assert!(area.min.x >= edge && area.max.x <= width as f32);
+                    assert!(area.width() >= 44.0 && area.height() >= 44.0);
+                    edge = area.max.x;
+                }
+                let (id, next) = control(&headless, tr("Next"));
+                for event in [
+                    Event::PointerMoved(next.center()),
+                    Event::TouchDown,
+                    Event::PointerUp,
+                ] {
+                    headless.step(&mut app, 1.0 / 60.0, &[event]);
+                }
+                headless.ctx.move_focus_to(id);
+                headless.step(&mut app, 1.0 / 60.0, &[Event::Key(Key::Enter)]);
+                let sent = std::iter::from_fn(|| asked.try_recv().ok())
+                    .filter(|m| matches!(m, Message::Next));
+                assert_eq!(sent.count(), 2, "one touch and one key press");
+                let (position, scrubber) = control(&headless, tr("Position"));
+                assert!(scrubber.width() > 200.0);
+                headless.step(
+                    &mut app,
+                    1.0 / 60.0,
+                    &[Event::Access(position, Action::SetNumber(17.0))],
+                );
+                assert!(std::iter::from_fn(|| asked.try_recv().ok())
+                    .any(|m| matches!(m, Message::Seek(ms) if (ms - 17_000.0).abs() < 1.0)));
+            }
             if name.starts_with("options") {
                 use rust_glass::input::{Event, Key};
                 headless.step(&mut app, 1.0 / 60.0, &[Event::Key(Key::Escape)]);
@@ -3801,7 +3860,8 @@ pub(crate) mod preview_tests {
             // The arrow over the bar closes it, and the page comes back.
             let (wide, tall) = (width as f32 / zoom, height as f32 / zoom);
             let bar = immersive::controls_width(headless.ctx.screen);
-            let arrow = vec2((wide + bar) * 0.5 - 20.0, tall - 72.0 - 34.0 - 26.0);
+            let (bar_height, gap) = immersive::controls_size(wide);
+            let arrow = vec2((wide + bar) * 0.5 - 20.0, tall - bar_height - gap - 26.0);
             for event in [
                 Event::PointerMoved(arrow),
                 Event::PointerDown,
