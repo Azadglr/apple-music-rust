@@ -67,7 +67,16 @@ impl GlassApp {
             } else if service.authorizing() {
                 self.lastfm_form = None;
                 let title = tr("Connect to Last.fm");
-                if service.can_finish() {
+                if service.waiting_for_browser() {
+                    if button(
+                        ui,
+                        tr("Waiting for Approval"),
+                        tr("Approve access in your browser, then return here."),
+                        tr("Cancel"),
+                    ) {
+                        self.send(Message::LastFm(Action::Cancel));
+                    }
+                } else if service.can_finish() {
                     let text = tr("Approve access in your browser, then return here.");
                     if button(ui, tr("Waiting for Approval"), text, tr("Open Browser")) {
                         self.send(Message::LastFm(Action::OpenApproval));
@@ -98,14 +107,18 @@ impl GlassApp {
             } else {
                 let keys = Keys::configured();
                 let title = tr("Connect to Last.fm");
-                let text = notice.unwrap_or_else(|| {
-                    tr("Show what you’re playing and save your listening history on Last.fm.")
-                });
                 let connect = keys.is_some() && !service.needs_keys();
+                let text = notice.unwrap_or_else(|| {
+                    if connect {
+                        tr("Show what you’re playing and save your listening history on Last.fm.")
+                    } else {
+                        tr("This build needs an app registration for direct Last.fm scrobbling.")
+                    }
+                });
                 let label = if connect { tr("Connect") } else { tr("Set Up") };
                 if button(ui, title, text, label) {
                     if let Some(keys) = keys.filter(|_| connect) {
-                        self.send(Message::LastFm(Action::Connect(keys)));
+                        self.send(Message::LastFm(Action::WebConnect(keys.clone())));
                     } else {
                         self.lastfm_form = Some(Keys::default());
                     }
@@ -127,7 +140,8 @@ impl GlassApp {
     }
 
     fn lastfm_setup(&mut self, ui: &mut Ui, notice: Option<&str>) {
-        let text = tr("Register a desktop app to get your API key and shared secret. Last.fm Pro is required.");
+        let text =
+            tr("Use a Last.fm application you own. The application owner needs Last.fm Pro.");
         if button(ui, tr("Personal API Keys"), text, tr("Get API Key")) {
             self.send(Message::OpenLink(
                 "https://www.last.fm/api/account/create".into(),
@@ -149,6 +163,17 @@ impl GlassApp {
                 value.retain(|c| !c.is_whitespace());
             }
         }
+        let id = Id::new("lastfm-manual-approval");
+        let mut manual = ui.ctx.get::<bool>(id);
+        if switch(
+            ui,
+            tr("Manual Finish"),
+            tr("For older registrations that can’t return to the player automatically."),
+            manual,
+        ) {
+            manual = !manual;
+            ui.ctx.set(id, manual);
+        }
         let text = notice.unwrap_or_else(|| {
             tr("Show what you’re playing and save your listening history on Last.fm.")
         });
@@ -164,7 +189,11 @@ impl GlassApp {
             }
             Some(_) => {
                 let keys = form.clone();
-                self.send(Message::LastFm(Action::Connect(keys)));
+                self.send(Message::LastFm(if manual {
+                    Action::Connect(keys)
+                } else {
+                    Action::WebConnect(keys)
+                }));
             }
             None => {}
         }

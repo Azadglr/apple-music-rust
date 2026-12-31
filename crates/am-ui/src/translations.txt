@@ -7094,17 +7094,101 @@ ru Личные ключи API
 pt Chaves de API pessoais
 ko 개인 API 키
 
-Register a desktop app to get your API key and shared secret. Last.fm Pro is required.
-it Registra un’app per computer su Last.fm e inserisci la chiave API e il segreto condiviso. Serve Last.fm Pro.
-zh-Hans 在 Last.fm 注册桌面应用，并在下方输入 API 密钥和共享密钥。需要订阅 Last.fm Pro。
-zh-Hant 在 Last.fm 註冊桌面 App，並在下方輸入 API 金鑰和共享密鑰。需要訂閱 Last.fm Pro。
-ja Last.fmでデスクトップアプリを登録し、APIキーと共有シークレットを入力してください。Last.fm Proが必要です。
-es Registra una app de escritorio en Last.fm e introduce su clave de API y su secreto compartido. Necesitas Last.fm Pro.
-fr Enregistrez une app de bureau sur Last.fm, puis saisissez sa clé d’API et son secret partagé. Last.fm Pro est requis.
-de Registriere eine Desktop-App bei Last.fm und gib unten den API-Schlüssel und das gemeinsame Geheimnis ein. Dafür brauchst du Last.fm Pro.
-ru Зарегистрируйте настольное приложение на Last.fm и введите его ключ API и общий секрет. Нужна подписка Last.fm Pro.
-pt Cadastre um app de computador no Last.fm e insira a chave de API e o segredo compartilhado. É preciso ter o Last.fm Pro.
-ko Last.fm에 데스크톱 앱을 등록하고 아래에 API 키와 공유 암호를 입력하세요. Last.fm Pro 구독이 필요합니다.
+Use a Last.fm application you own. The application owner needs Last.fm Pro.
+it Usa un’app Last.fm di tua proprietà. Il proprietario dell’app deve avere Last.fm Pro.
+zh-Hans 使用你自己的 Last.fm 应用。应用所有者需要订阅 Last.fm Pro。
+zh-Hant 使用你自己的 Last.fm App。App 擁有者需要訂閱 Last.fm Pro。
+ja 自分で登録したLast.fmアプリを使います。アプリの所有者にはLast.fm Proが必要です。
+es Usa una aplicación de Last.fm que te pertenezca. El propietario necesita Last.fm Pro.
+fr Utilisez votre propre application Last.fm. Son propriétaire doit avoir un abonnement Last.fm Pro.
+de Verwende deine eigene Last.fm-App. Der App-Inhaber benötigt Last.fm Pro.
+ru Используйте своё приложение Last.fm. Его владельцу нужна подписка Last.fm Pro.
+pt Use seu próprio aplicativo do Last.fm. O proprietário precisa do Last.fm Pro.
+ko 직접 등록한 Last.fm 앱을 사용합니다. 앱 소유자에게는 Last.fm Pro 구독이 필요합니다.
+
+Manual Finish
+it Conferma manuale
+zh-Hans 手动完成
+zh-Hant 手動完成
+ja 手動で完了
+es Finalización manual
+fr Validation manuelle
+de Manuell abschließen
+ru Завершать вручную
+pt Concluir manualmente
+ko 수동 완료
+
+For older registrations that can’t return to the player automatically.
+it Per le vecchie registrazioni che non consentono il ritorno automatico al lettore.
+zh-Hans 适用于无法自动返回播放器的旧版注册应用。
+zh-Hant 適用於無法自動返回播放器的舊版註冊 App。
+ja 自動でプレーヤーに戻れない以前の登録に使用します。
+es Para registros antiguos que no permiten volver automáticamente al reproductor.
+fr Pour les anciennes inscriptions sans retour automatique au lecteur.
+de Für ältere Registrierungen ohne automatische Rückkehr zum Player.
+ru Для старых регистраций без автоматического возврата в проигрыватель.
+pt Para cadastros antigos que não permitem voltar automaticamente ao player.
+ko 플레이어로 자동으로 돌아올 수 없는 이전 등록에 사용합니다.
+
+Approval received. Return to Apple Music Rust to check your connection.
+it Autorizzazione ricevuta. Torna ad Apple Music Rust per verificare la connessione.
+zh-Hans 已收到授权。请返回 Apple Music Rust 查看连接状态。
+zh-Hant 已收到授權。請返回 Apple Music Rust 查看連線狀態。
+ja 承認を受け取りました。Apple Music Rustに戻って接続を確認してください。
+es Autorización recibida. Vuelve a Apple Music Rust para comprobar la conexión.
+fr Autorisation reçue. Revenez à Apple Music Rust pour vérifier la connexion.
+de Bestätigung erhalten. Kehre zu Apple Music Rust zurück, um die Verbindung zu prüfen.
+ru Разрешение получено. Вернитесь в Apple Music Rust и проверьте подключение.
+pt Autorização recebida. Volte ao Apple Music Rust para conferir a conexão.
+ko 승인을 받았습니다. Apple Music Rust로 돌아가 연결 상태를 확인하세요.
+
+Approval timed out. Connect again to open a new request.
+it Tempo scaduto. Riconnettiti per inviare una nuova richiesta.
+zh-Hans 授权超时。请重新连接以发出新请求。
+zh-Hant 授權逾時。請重新連線以發出新要求。
+ja 承認がタイムアウトしました。もう一度接続してください。
+es La autorización caducó. Vuelve a conectarte para enviar una nueva solicitud.
+fr Le délai d’autorisation a expiré. Reconnectez-vous pour envoyer une nouvelle demande.
+de Die Zeit für die Bestätigung ist abgelaufen. Verbinde dich erneut.
+ru Время ожидания истекло. Подключитесь снова, чтобы отправить новый запрос.
+pt O tempo de autorização expirou. Conecte-se de novo para enviar outra solicitação.
+ko 승인 시간이 초과되었습니다. 다시 연결해 새로 요청하세요.
+
+Couldn’t start local approval. Try connecting again.
+it Impossibile avviare l’autorizzazione locale. Riprova a connetterti.
+zh-Hans 无法启动本地授权。请尝试重新连接。
+zh-Hant 無法啟動本機授權。請嘗試重新連線。
+ja ローカルでの承認を開始できませんでした。もう一度接続してください。
+es No se pudo iniciar la autorización local. Vuelve a conectarte.
+fr Impossible de lancer l’autorisation locale. Essayez de vous reconnecter.
+de Die lokale Bestätigung konnte nicht gestartet werden. Verbinde dich erneut.
+ru Не удалось запустить локальную авторизацию. Подключитесь снова.
+pt Não foi possível iniciar a autorização local. Tente se conectar novamente.
+ko 로컬 승인을 시작하지 못했습니다. 다시 연결해 보세요.
+
+This build needs an app registration for direct Last.fm scrobbling.
+it Per inviare ascolti direttamente a Last.fm, questa versione richiede la registrazione di un’app.
+zh-Hans 此版本需要注册应用才能直接向 Last.fm 提交播放记录。
+zh-Hant 此版本需要註冊 App 才能直接將播放記錄傳送至 Last.fm。
+ja このバージョンでLast.fmに直接送信するにはアプリの登録が必要です。
+es Esta versión necesita una aplicación registrada para enviar escuchas a Last.fm directamente.
+fr Cette version nécessite une application enregistrée pour envoyer directement vos écoutes à Last.fm.
+de Diese Version benötigt eine registrierte App, um direkt an Last.fm zu scrobbeln.
+ru Для отправки прослушиваний напрямую в Last.fm этой версии нужно зарегистрированное приложение.
+pt Esta versão exige um aplicativo registrado para enviar reproduções diretamente ao Last.fm.
+ko 이 버전에서 Last.fm으로 청취 기록을 직접 보내려면 앱 등록이 필요합니다.
+
+The owner of this Last.fm application needs an active Pro subscription.
+it Al proprietario di questa app Last.fm serve un abbonamento Pro attivo.
+zh-Hans 此 Last.fm 应用的所有者需要有效的 Pro 订阅。
+zh-Hant 此 Last.fm App 的擁有者需要有效的 Pro 訂閱。
+ja このLast.fmアプリの所有者には有効なProサブスクリプションが必要です。
+es El propietario de esta aplicación de Last.fm necesita una suscripción Pro activa.
+fr Le propriétaire de cette application Last.fm doit avoir un abonnement Pro actif.
+de Der Inhaber dieser Last.fm-App benötigt ein aktives Pro-Abo.
+ru Владельцу этого приложения Last.fm нужна действующая подписка Pro.
+pt O proprietário deste aplicativo do Last.fm precisa de uma assinatura Pro ativa.
+ko 이 Last.fm 앱의 소유자에게 유효한 Pro 구독이 필요합니다.
 
 Get API Key
 it Ottieni chiave
@@ -7573,18 +7657,6 @@ de Prüfe deinen API-Schlüssel und das gemeinsame Geheimnis von Last.fm.
 ru Проверьте ключ API и общий секрет Last.fm.
 pt Confira a chave de API e o segredo compartilhado do Last.fm.
 ko Last.fm API 키와 공유 암호를 확인하세요.
-
-Last.fm requires an active Pro subscription for API access.
-it Per accedere all’API di Last.fm serve un abbonamento Pro attivo.
-zh-Hans 访问 Last.fm API 需要有效的 Pro 订阅。
-zh-Hant 存取 Last.fm API 需要有效的 Pro 訂閱。
-ja Last.fmのAPIを利用するには有効なProサブスクリプションが必要です。
-es Last.fm requiere una suscripción Pro activa para usar la API.
-fr Un abonnement Pro actif est requis pour accéder à l’API Last.fm.
-de Für den API-Zugriff ist ein aktives Last.fm-Pro-Abo erforderlich.
-ru Для доступа к API Last.fm нужна активная подписка Pro.
-pt O Last.fm exige uma assinatura Pro ativa para acessar a API.
-ko Last.fm API를 사용하려면 활성 Pro 구독이 필요합니다.
 
 Approve access in your browser first.
 it Prima autorizza l’accesso nel browser.
