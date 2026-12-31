@@ -385,7 +385,7 @@ impl GlassApp {
         }
     }
 
-    fn favourite_button(&mut self, ui: &mut Ui, app: &App, area: Rect) {
+    pub(super) fn favourite_button(&mut self, ui: &mut Ui, app: &App, area: Rect) {
         // The radio is not a song to keep.
         let track = app.now.as_ref().filter(|_| !app.on_radio());
         let favourite = track.is_some_and(|track| app.favourite_ids.contains(&track.id.0));
@@ -517,6 +517,26 @@ impl GlassApp {
         let (held, value) = thin_bar(ui, "player-scrubber", bar, fraction, tr("Position"));
         if app.now.is_none() {
             return;
+        }
+        // A drag target has no implicit accessibility node. Describe its
+        // position in seconds. The player already handles Left and Right.
+        if duration > 1.0 {
+            let id = ui.make_id("player-scrubber");
+            if let Some(node) = ui.access(id, rust_glass::accessibility::Role::Slider, bar) {
+                let total = f64::from(duration) / 1000.0;
+                node.label(tr("Position")).value(&elapsed).numeric(
+                    (app.position_ms() as f64 / 1000.0).min(total),
+                    0.0,
+                    total,
+                    None,
+                );
+            }
+            ui.focusable(id);
+            ui.focus_ring(id, bar, Corner::Capsule);
+            if let Some(seconds) = ui.ctx.take_access_number(id).filter(|s| s.is_finite()) {
+                let target = (seconds as f32 * 1000.0).clamp(0.0, duration - 1.0);
+                self.send(Message::Seek(target));
+            }
         }
         if let Some(begins) = app.mix_begins() {
             // Where AutoMix is going to pass to the next song.
