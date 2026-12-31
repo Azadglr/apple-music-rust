@@ -826,6 +826,10 @@ pub enum Message {
     SetSongSort(am_config::SongSort),
     SetRemainingTime(bool),
     SetSongButton(am_config::SongButton),
+    SetPlayerButtons {
+        immersive: bool,
+        buttons: am_config::PlayerButtons,
+    },
     SetDesign(am_config::DesignStyle),
     SetGlassClarity(am_config::GlassClarity),
     SetWindowButtons(am_config::WindowButtons),
@@ -3741,6 +3745,14 @@ impl App {
             Message::SetSongButton(mode) => self.services.config.lock().ui.song_button = mode,
             Message::SetRemainingTime(on) => {
                 self.services.config.lock().ui.show_remaining_time = on;
+            }
+            Message::SetPlayerButtons { immersive, buttons } => {
+                let mut config = self.services.config.lock();
+                if immersive {
+                    config.ui.immersive_buttons = buttons;
+                } else {
+                    config.ui.player_buttons = buttons;
+                }
             }
             Message::SetDesign(design) => self.services.config.lock().ui.design = design,
             Message::SetGlassClarity(glass) => self.services.config.lock().ui.glass = glass,

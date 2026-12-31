@@ -8,13 +8,27 @@ use rust_glass::accessibility::Role;
 const HIT: f32 = 44.0;
 
 impl GlassApp {
-    pub(super) fn narrow_immersive_controls(&mut self, ui: &mut Ui, app: &App, inner: Rect) {
+    pub(super) fn narrow_immersive_controls(
+        &mut self,
+        ui: &mut Ui,
+        app: &App,
+        inner: Rect,
+        show: am_config::PlayerButtons,
+    ) {
         // Use the panel itself. A second inset and another cover would squeeze
         // the title to a few characters on a phone-sized window.
         let left = inner.min.x + 10.0;
         let y = inner.min.y + 2.0;
-        let heart = rect(inner.max.x - HIT, inner.min.y, HIT, HIT);
-        let badge = if inner.width() >= 420.0 { 76.0 } else { 32.0 };
+        let favourite = show.favourite && !app.on_radio();
+        let margin = if favourite { HIT } else { 10.0 };
+        let heart = rect(inner.max.x - margin, inner.min.y, HIT, HIT);
+        let badge = if !show.quality {
+            0.0
+        } else if inner.width() >= 420.0 {
+            76.0
+        } else {
+            32.0
+        };
         let quality = rect(heart.min.x - badge, y + 4.0, badge, 32.0);
         let width = (quality.min.x - left - 6.0).max(1.0);
         let title = rect(left, y, width, 21.0);
@@ -45,8 +59,10 @@ impl GlassApp {
                 me.credits_line(ui, app, "immersive-credits", credits, 14.0, false);
             },
         );
-        self.sound_badge(ui, app, quality);
-        if !app.on_radio() {
+        if show.quality {
+            self.sound_badge(ui, app, quality);
+        }
+        if favourite {
             self.favourite_button(ui, app, heart);
         }
 
@@ -94,9 +110,18 @@ impl GlassApp {
                 Message::CycleRepeat,
             ),
         ];
-        let step = ((inner.width() - HIT - 8.0) / 4.0).min(88.0);
-        for (index, (icon, width, label, selected, message)) in controls.into_iter().enumerate() {
-            let x = inner.center().x + (index as f32 - 2.0) * step;
+        let visible = [show.shuffle, show.previous, true, show.next, show.repeat];
+        let gaps = visible.iter().filter(|v| **v).count() as f32 - 1.;
+        let step = ((inner.width() - HIT - 8.0) / gaps.max(1.)).min(88.0);
+        // Use the original index for focus and animation, and the visible
+        // position for layout. Even a lone Play button stays centered.
+        for (slot, (index, (icon, width, label, selected, message))) in controls
+            .into_iter()
+            .enumerate()
+            .filter(|(i, _)| visible[*i])
+            .enumerate()
+        {
+            let x = inner.center().x + (slot as f32 - gaps * 0.5) * step;
             let area = rect(x - HIT * 0.5, inner.max.y - HIT, HIT, HIT);
             let id = ui.make_id(("immersive-control", index));
             let response = ui.interact(id, area, Sense::Click);

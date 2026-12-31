@@ -126,6 +126,7 @@ fn find(query: &str) -> Vec<Hit> {
             Appearance => &[
                 "Theme",
                 "App Size",
+                "Player Controls",
                 "Design",
                 "Transparency",
                 "Window Buttons",
@@ -161,6 +162,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "Only for this song",
             ],
             Immersive => &[
+                "Player Controls",
                 "Open in Full Screen",
                 "Background",
                 "Clock",
@@ -218,6 +220,7 @@ fn find(query: &str) -> Vec<Hit> {
                 "App Size" => "scale zoom dpi",
                 "Design" => "glass frosted solid",
                 "Square Covers" => "album playlist artwork cover art wide header",
+                "Player Controls" => "player bar buttons icons show hide heart favorite favourite volume effects audio quality next previous shuffle repeat lyrics queue",
                 "Sleep Timer" => "sleep stop bedtime",
                 "Speed and pitch" => "slowed sped up",
                 "Theme" => "auto dark light",
