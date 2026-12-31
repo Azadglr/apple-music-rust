@@ -93,11 +93,29 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
+# Tests use this one too. Most of the time goes into compiling, not running.
 [profile.dev]
-opt-level = 1
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
+
+# Sound has to keep up with the clock, even here.
+[profile.dev.package.am-analysis]
+opt-level = 1
+
+[profile.dev.package.am-audio]
+opt-level = 1
+
+[profile.dev.package.am-automix]
+opt-level = 1
+
+[profile.dev.package.am-fps]
+opt-level = 1
+
+[profile.dev.package.am-output]
+opt-level = 1
 
 # Local copy: fonts compiled into the program and Apple emoji ahead of the system's.
 [patch.crates-io]
