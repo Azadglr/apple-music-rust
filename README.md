@@ -393,6 +393,10 @@ Found a problem? [Open an issue](https://github.com/cheditx/apple-music-rust/iss
 | `←` / `→` | Back / forward 5 seconds | `M` | Mute |
 | `+` / `-` | Volume | `Ctrl` + `F` | Search |
 
+You can also use **Ctrl + Space** to play or pause, **Ctrl + ←/→** to change songs,
+**Ctrl + ↑/↓** to adjust the volume and **Ctrl + Alt + ←/→** to seek by five seconds.
+On macOS use Command and Option in place of Ctrl and Alt.
+
 ## License
 
 [MIT or Apache-2.0](LICENSE), at your choice, for this project's own code. Some parts come from other projects with their own terms, including AGPL-3.0, which then apply to the app as a whole: see [LICENSE-THIRD-PARTY.md](LICENSE-THIRD-PARTY.md).
