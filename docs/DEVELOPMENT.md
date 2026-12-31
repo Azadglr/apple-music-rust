@@ -98,8 +98,8 @@ logged. Unknown keys are rejected, so a typo doesn't go unnoticed. The schema is
 |---|---|---|
 | `output_mode` | `shared` | `shared` for the system mixer, `exclusive` for bit-perfect output |
 | `mode` | `pure-lossless` | `pure-lossless` or `automix` |
-| `volume` | `1.0` | digital gain; 1.0 leaves the samples alone |
-| `volume_step` | `0.05` | step of the mouse wheel and shortcuts, from 0.01 to 0.5 |
+| `volume` | `1.0` | digital gain, not the position of the slider, which is logarithmic; 1.0 leaves the samples alone |
+| `volume_step` | `0.05` | part of the volume slider moved by the mouse wheel and shortcuts, from 0.01 to 0.5 |
 | `device` | none | stable name of the output device |
 | `buffer_frames` | `2048` | frames decoded ahead, from 64 to 65536 |
 | `allow_conversion` | `true` | converts when song and device differ |

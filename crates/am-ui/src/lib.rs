@@ -71,6 +71,7 @@ mod transition;
 mod tray;
 mod update;
 mod video;
+mod volume;
 mod widgets;
 
 pub(crate) use collections::{
@@ -698,6 +699,7 @@ pub enum Message {
     Previous,
     Seek(f32),
     SeekReleased,
+    /// Moves the volume to a position of the slider, from 0 to 1.
     SetVolume(f32),
     SetVolumeStep(f32),
     ToggleSlowNetwork,
@@ -1364,6 +1366,7 @@ pub struct App {
     position_ms: u64,
     duration_ms: Option<u64>,
     scrubbing: Option<f32>,
+    /// The position of the slider; the configuration and the engine have its gain.
     volume: f32,
     /// The volume before the sound was turned off.
     unmuted: f32,
@@ -1655,8 +1658,8 @@ impl App {
                 None
             },
             scrubbing: None,
-            volume: config.audio.volume,
-            unmuted: config.audio.volume,
+            volume: volume::position(config.audio.volume),
+            unmuted: volume::position(config.audio.volume),
             debug: config.ui.debug,
             stats: None,
             shuffle: if resume { session.shuffle } else { false },
@@ -3664,9 +3667,10 @@ impl App {
             }
             Message::ScrubberMoved(ms) => self.scrubbing = Some(ms),
             Message::SetVolume(value) => {
+                let gain = volume::gain(value);
                 self.volume = value;
-                self.services.engine.set_volume(value);
-                self.services.config.lock().audio.volume = value;
+                self.services.engine.set_volume(gain);
+                self.services.config.lock().audio.volume = gain;
             }
             Message::SetVolumeStep(value) => {
                 self.services.config.lock().audio.volume_step = value.clamp(0.01, 0.5);
@@ -4420,7 +4424,7 @@ impl App {
                         "m" => {
                             let silent = self.volume <= 0.0;
                             let before = std::mem::replace(&mut self.unmuted, self.volume);
-                            let volume = if silent { before.max(volume_step) } else { 0.0 };
+                            let volume = if silent { volume::unmuted(before) } else { 0.0 };
                             return Task::done(Message::SetVolume(volume));
                         }
                         "+" => {
